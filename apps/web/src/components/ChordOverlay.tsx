@@ -75,6 +75,8 @@ import {
   TALL_NOW_PX,
   TALLER_NOW_PX,
   growScale,
+  linesThatFit,
+  MAX_LINES,
   grownFontPx,
   stageChromePx,
   STAGE_GAP_PX,
@@ -266,6 +268,8 @@ export interface ChordOverlayProps extends Partial<ChordPlayheadProps> {
   onShape?: (chord: ShapeChord, from: HTMLElement, byPointer: boolean) => void;
   /** Stage view: show the "tap a chord" line, where it fits beside the position. */
   shapeHint?: 'tap' | 'click' | null;
+  /** Stage: only the section's name on the top line, clear of "Start from the beginning" (PlayerScreen). */
+  sectionOnly?: boolean;
   /** Stage view: how much larger than asked the browser draws text (lib/play/text-scale.ts). */
   textScale?: number;
 }
@@ -285,6 +289,8 @@ export interface NowNext {
 
 export const SHAPE_HINT = 'Tap a chord to see how to play it';
 export const SHAPE_HINT_MOUSE = 'Click a chord to see how to play it';
+/** The narrowest phones, where the line above does not fit beside "Section 2". */
+export const SHAPE_HINT_SHORT = 'Tap a chord to learn it';
 
 export { observationsToRuns };
 
@@ -324,6 +330,7 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
   playing = false,
   onShape,
   shapeHint = null,
+  sectionOnly = false,
   textScale = 1,
 }) => {
   // The chord editor exists only when someone consumes its picks (see the
@@ -922,6 +929,7 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
             heightPx={heightPx}
             onShape={onShape}
             shapeHint={shapeHint}
+            sectionOnly={sectionOnly}
             textScale={textScale}
           />
         ) : (
@@ -1650,6 +1658,8 @@ interface PhoneChordsProps {
   onNowNext?: (v: NowNext | null) => void;
   onShape?: ChordOverlayProps['onShape'];
   shapeHint?: 'tap' | 'click' | null;
+  /** Stage: only the section's name on the top line, clear of "Start from the beginning" (PlayerScreen). */
+  sectionOnly?: boolean;
   /** The stage's height (stage view); 0 = unknown, nothing grows. */
   heightPx?: number;
   textScale?: number;
@@ -1705,7 +1715,7 @@ interface PhoneLineViewProps {
   runs: readonly OverlayRun[];
   box: LineBox;
   lineIndex: number;
-  role: 'current' | 'next';
+  role: 'current' | 'next' | 'later';
   currentCell: number;
   activeIdx: number;
   positionSec: number | null;
@@ -1721,7 +1731,7 @@ const PhoneLineView: FC<PhoneLineViewProps> = memo(function PhoneLineView({ mode
   const k = Number.isFinite(scale) && scale > 0 ? Math.max(MIN_LINE_SCALE, scale) : 1;
   return (
     <div
-      data-testid={role === 'current' ? 'phone-line-current' : 'phone-line-next'}
+      data-testid={`phone-line-${role}`}
       data-line={lineIndex}
       data-rows={box.rows}
       data-scale={k.toFixed(3)}
@@ -1762,7 +1772,7 @@ const PhoneLineView: FC<PhoneLineViewProps> = memo(function PhoneLineView({ mode
             }}
           >
             {bars ? (
-              <span style={textScale > 1 ? { ...barNumberStyle, fontSize: 12 / textScale } : barNumberStyle} aria-hidden="true" data-testid="phone-bar-number">
+              <span style={textScale > 1 ? { ...barNumberStyle, fontSize: 14 / textScale } : barNumberStyle} aria-hidden="true" data-testid="phone-bar-number">
                 {cell.numberInSection}
               </span>
             ) : null}
@@ -1915,7 +1925,7 @@ const Countdown: FC<{ cd: CountdownState; reduceMotion: boolean; textScale: numb
   );
 };
 
-const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx, widthPx, loop, onOpen, onNowNext, heightPx = 0, beatGrid = null, onShape, shapeHint = null, textScale = 1 }) => {
+const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx, widthPx, loop, onOpen, onNowNext, heightPx = 0, beatGrid = null, onShape, shapeHint = null, sectionOnly = false, textScale = 1 }) => {
   const reduceMotion = useReducedMotion();
   const shortPortrait = useShortPortrait();
   const bars = model.mode === 'bars';
@@ -1932,6 +1942,18 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
     () => (next >= 0 && model.lines[next] ? layoutLine(model, runs, model.lines[next], widthPx, -1) : null),
     [model, runs, next, widthPx],
   );
+  // The lines after the next one, for a stage tall enough to show them.
+  const laterBoxes = useMemo(() => {
+    const out: { line: number; box: LineBox }[] = [];
+    for (let from = next; from >= 0 && out.length < MAX_LINES - 2; ) {
+      const first = model.cells[model.lines[from]?.cells[0]];
+      // Inside a loop the line after its end is its start again.
+      const at = first ? Math.max(first.startSec, loop && first.startSec < loop.startSec && first.endSec > loop.startSec ? loop.startSec : first.startSec) : null;
+      from = nextLineIndex(model, from, loop, at);
+      if (from >= 0) out.push({ line: from, box: layoutLine(model, runs, model.lines[from], widthPx, -1) });
+    }
+    return out;
+  }, [model, runs, next, loop, widthPx]);
   const nowRun = activeIdx >= 0 ? runs[activeIdx] : null;
   const nx = nextChord(runs, positionSec, activeIdx, loop);
   const nextRun = nx ? runs[nx.runIndex] : null;
@@ -1969,7 +1991,7 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
   const curH = curBox?.h ?? 0;
   const bothH = curH + (nextBox ? nextBox.h + LINE_GAP_PX : 0);
   const ladder = wide ? WIDE_NOW_SIZES : TALLER_NOW_SIZES;
-  const nextLabelH = Math.ceil(13 * 1.3 * textScale);
+  const nextLabelH = Math.ceil(14 * 1.3 * textScale);
   // Larger text (lib/play/text-scale.ts): the words around the chords grow, so their rows do. The
   // chord names are already as large as the stage allows: they are drawn at the size chosen here.
   const wordsH = Math.ceil((textScale - 1) * (20 + COUNTDOWN_ROW_PX));
@@ -1999,7 +2021,7 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
     ? [[WIDE_NEXT_PX, grownNextPx], [WIDE_NEXT_PX, WIDE_NEXT_PX]]
     : [[NEXT_PX, grownNextPx], [NEXT_PX, NEXT_PX], [SHORT_NEXT_PX, SHORT_NEXT_PX]];
   const sizedFor = (nowName: string, nextName: string) => configs.map(([basePx, belowPx]) => {
-    const w = nx ? Math.max(nameWidthPx(whenText, 13 * textScale, 1.05), nameWidthPx(nextName, basePx, 1.12)) : 0;
+    const w = nx ? Math.max(nameWidthPx(whenText, 14 * textScale, 0.975), nameWidthPx(nextName, basePx, 1.12)) : 0;
     const colH = nextLabelH + Math.ceil(basePx * 1.1) + 6;
     const need = (f: NowFit, lines: number) =>
       stageChromePx(f.lines.length * f.px, !nx) +
@@ -2054,8 +2076,15 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
           for (const sq of [false, true]) {
             if (sq && (both ? kc >= 1 && kN >= 1 : kc >= 1)) continue;
             const h = heights(both, sq, cb);
-            const f = z.cands.find((c) => (raisedOk ? c.raised : !c.raised) && (big ? c.px >= NOW_FLOOR_PX : c.px < NOW_FLOOR_PX) && z.need(c, h) <= heightPx);
-            if (f) return { fit: f, both, need: z.need, squeeze: sq ? [kC, both ? kN : 1] : null, basePx: z.basePx, belowPx: z.belowPx };
+            const fitIn = (y: typeof z) => y.cands.find((c) => (raisedOk ? c.raised : !c.raised) && (big ? c.px >= NOW_FLOOR_PX : c.px < NOW_FLOOR_PX) && y.need(c, h) <= heightPx);
+            const f = fitIn(z);
+            if (!f) continue;
+            // Room kept for Next's last-beat growth never makes Now smaller: without it, at the
+            // same Next and the same lines, Now may be a step larger.
+            const still = zs.find((y) => y.basePx === z.basePx && y.belowPx < z.belowPx);
+            const g = still && fitIn(still);
+            const [y, fit] = still && g && g.px > f.px ? [still, g] : [z, f];
+            return { fit, both, need: y.need, squeeze: sq ? [kC, both ? kN : 1] : null, basePx: y.basePx, belowPx: y.belowPx };
           }
       }
       return null;
@@ -2094,6 +2123,9 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
     return chooseNowLayout(search, fallback)!;
   };
   const picked = pickLayout();
+  // The room for the big name is the song's, not the chord's: the largest size any of its chords can
+  // take here. So the beat bar and the bars under it stay where they are when a longer name comes.
+  const names = useMemo(() => Array.from(new Set(runs.filter((r) => r.kind === 'chord').map((r) => leadSheetSymbol(r)))), [runs]);
   const nextPx = picked.basePx;
   const belowPx = picked.belowPx;
   const fit = picked.fit;
@@ -2101,6 +2133,15 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
   const need = picked.need;
   const showCur = picked.cur !== false;
   const linesH = !showCur ? 0 : showNext ? bothH : curH;
+  const nowPx = fit.lines.length * fit.px;
+  const roomPx = useMemo(() => {
+    if (!(heightPx > 0) || !showCur) return 0;
+    const w = nameWidthPx('A', NEXT_PX, 1.12);
+    const best = Math.max(0, ...names.map((n) => nowFitCandidates(n, widthPx - 4, w, ladder).find((c) => c.lines.length === 1 && !c.nextBelow && stageChromePx(c.px, false) + wordsH + linesH <= heightPx)?.px ?? 0));
+    return best;
+  }, [names, heightPx, widthPx, ladder, wordsH, linesH, showCur]);
+  /** Empty height over a name smaller than the song's largest. */
+  const nowPad = nx && !fit.nextBelow && fit.px >= NOW_FLOOR_PX ? Math.max(0, Math.ceil(roomPx * 1.05) - Math.ceil(nowPx * 1.05)) : 0;
   // How far Next may grow WITHOUT moving anything or touching Now: its column
   // keeps one fixed height on every beat (the bars below never jump); beside
   // Now it gets the width Now left and stays inside Now's own height; below
@@ -2117,8 +2158,20 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
   }
   const nextNowPx = cd.lastBeat ? nextGrowPx : nextPx;
   const sq = picked.squeeze;
-  // Spare height grows the bars only once Now has its 72px (it is Now's first).
-  const lineScale = sq || fit.px < NOW_FLOOR_PX ? 1 : growScale(heightPx > 0 ? heightPx - need(fit, linesH) : 0, curBox, showNext ? nextBox : null);
+  // Spare height goes to the bars, once Now has its 72px (it is Now's first): more lines of them
+  // where they stay tall, then taller ones. Nothing is left as an empty band over them.
+  const grows = !sq && fit.px >= NOW_FLOOR_PX && heightPx > 0;
+  const linesRoom = heightPx - need(fit, 0) - nowPad;
+  const coming = curBox && nextBox && showNext ? [curBox, nextBox, ...laterBoxes.map((l) => l.box)] : [];
+  const nLines = grows ? linesThatFit(coming, linesRoom, LINE_GAP_PX) : coming.length > 1 ? 2 : 1;
+  const later = laterBoxes.slice(0, Math.max(0, nLines - 2));
+  const lineScale = !grows
+    ? 1
+    : growScale(
+        linesRoom - linesH - later.reduce((a, l) => a + l.box.h + LINE_GAP_PX, 0),
+        curBox,
+        ...(showNext ? [nextBox, ...later.map((l) => l.box)] : []),
+      );
 
   // The Mix sheet header reads these. Fired on a CHANGE of name, never per frame.
   const nowSpoken = nowRun ? spokenSymbol(nowRun) : '';
@@ -2126,7 +2179,9 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
   const nowLabel = nowRun?.label ?? '';
   const nextLabel = nextRun?.label ?? '';
   const nowAt = nowRun?.startSec ?? 0;
-  const where = cur >= 0 ? positionLabel(model, cur, positionSec) : 'Now';
+  const place = cur >= 0 ? positionLabel(model, cur, positionSec) : 'Now';
+  const where = sectionOnly ? place.replace(/ · bar [\d/]+$/, '') : place;
+  const hintFits = (px: number) => (where.length * 9 + px) * textScale <= widthPx;
   useEffect(() => {
     if (!onNowNext) return;
     onNowNext(nowRun ? { now: nowText, nowSpoken, next: nextText, nextSpoken, nowLabel, nextLabel, nowAt } : null);
@@ -2144,13 +2199,13 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
       style={{ display: 'flex', flexDirection: 'column', gap: STAGE_GAP_PX, flex: '1 1 auto', minHeight: 0 }}
     >
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 20 * textScale }}>
-        <span style={positionStyle} data-testid="phone-position">
+        <span style={sectionOnly ? { ...positionStyle, maxWidth: 'calc(100% - 172px)' } : positionStyle} data-testid="phone-position">
           {where}
         </span>
         {/* In the position row's empty half, so it takes no height; left out where it does not fit. */}
-        {shapeHint && onShape && (where.length * 9 + SHAPE_HINT_PX) * textScale <= widthPx ? (
+        {shapeHint && onShape && hintFits(shapeHint === 'tap' ? SHAPE_HINT_SHORT_PX : SHAPE_HINT_PX) ? (
           <span style={shapeHintStyle} data-testid="shape-hint">
-            {shapeHint === 'click' ? SHAPE_HINT_MOUSE : SHAPE_HINT}
+            {shapeHint === 'click' ? SHAPE_HINT_MOUSE : hintFits(SHAPE_HINT_PX) ? SHAPE_HINT : SHAPE_HINT_SHORT}
           </span>
         ) : null}
       </div>
@@ -2161,7 +2216,7 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
           {`Now ${nowSpoken}.${nextRun ? ` ${spokenWhen} ${nextSpoken}.` : ''}`}
         </p>
       ) : null}
-      <div style={{ display: 'flex', flexWrap: fit.nextBelow ? 'wrap' : 'nowrap', alignItems: 'flex-end', justifyContent: 'space-between', columnGap: NOW_NEXT_GAP_PX, rowGap: NEXT_BELOW_GAP_PX }}>
+      <div style={{ display: 'flex', flexWrap: fit.nextBelow ? 'wrap' : 'nowrap', paddingTop: nowPad, alignItems: 'flex-end', justifyContent: 'space-between', columnGap: NOW_NEXT_GAP_PX, rowGap: NEXT_BELOW_GAP_PX }}>
         <span data-testid="playhead-now" data-run-index={activeIdx} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, position: 'relative' }}>
           <span
             data-testid="playhead-now-name"
@@ -2252,13 +2307,16 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
           ))}
         </div>
       ) : null}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: LINE_GAP_PX, marginTop: 'auto' }} data-testid="phone-bar-lines" data-shown={showCur ? 'true' : 'false'}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: LINE_GAP_PX }} data-testid="phone-bar-lines" data-shown={showCur ? 'true' : 'false'}>
         {curBox && showCur ? (
           <PhoneLineView model={model} runs={runs} box={curBox} lineIndex={line} role="current" currentCell={cur} activeIdx={activeIdx} positionSec={positionSec} onOpen={onOpen} onShape={onShape} scale={sq ? sq[0] : lineScale} textScale={textScale} />
         ) : null}
         {nextBox && showNext ? (
           <PhoneLineView model={model} runs={runs} box={nextBox} lineIndex={next} role="next" currentCell={-1} activeIdx={-1} positionSec={null} onOpen={onOpen} onShape={onShape} scale={sq ? sq[1] : lineScale} textScale={textScale} />
         ) : null}
+        {later.map((l, i) => (
+          <PhoneLineView key={i} model={model} runs={runs} box={l.box} lineIndex={l.line} role="later" currentCell={-1} activeIdx={-1} positionSec={null} onOpen={onOpen} onShape={onShape} scale={lineScale} textScale={textScale} />
+        ))}
       </div>
     </div>
   );
@@ -2291,7 +2349,7 @@ const barNumberStyle: CSSProperties = {
   top: 1,
   left: 5,
   height: CELL_HEAD_PX - 2,
-  fontSize: 12,
+  fontSize: 14,
   lineHeight: `${CELL_HEAD_PX - 2}px`,
   color: 'var(--text-label, #8a8a8a)',
   fontFamily: 'var(--font-mono)',
@@ -2329,15 +2387,17 @@ const positionStyle: CSSProperties = {
   overflow: 'hidden',
   textOverflow: 'ellipsis',
 };
-/** The hint's room: 33 letters at 13px (about 205px) and a gap. */
-const SHAPE_HINT_PX = 220;
-const shapeHintStyle: CSSProperties = { fontSize: 13, color: 'var(--text-label, #8a8a8a)', whiteSpace: 'nowrap', flex: 'none' };
+/** The hint's room: 33 letters at 14px (about 220px) and a gap; the short one has 23 (about 155px). */
+const SHAPE_HINT_PX = 236;
+const SHAPE_HINT_SHORT_PX = 170;
+const shapeHintStyle: CSSProperties = { fontSize: 14, color: 'var(--text-label, #8a8a8a)', whiteSpace: 'nowrap', flex: 'none' };
 const nowTapStyle: CSSProperties = { position: 'absolute', inset: 0, minWidth: 44, minHeight: 44, padding: 0, border: 0, borderRadius: 6, background: 'transparent', cursor: 'pointer', WebkitTapHighlightColor: 'transparent' };
 const stageLabelStyle: CSSProperties = {
-  fontSize: 13,
+  fontSize: 14,
+  lineHeight: 1.3,
   color: 'var(--text-muted, #999999)',
   textTransform: 'uppercase',
-  letterSpacing: '0.08em',
+  letterSpacing: '0.02em', // as wide at 14px as it was at 13px: the big name keeps its size
   whiteSpace: 'nowrap',
 };
 /** The stage's edit popover, laid over the bottom of the stage (scrolls if taller). */

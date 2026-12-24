@@ -12,7 +12,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  COUNT_IN_BEATS, COUNT_IN_KEY, COUNT_IN_NEEDS_BPM, CANCEL_SWALLOW_MS, beatSec, clickOffsets, countInBpm, countInSec,
+  COUNT_IN_BEATS, COUNT_IN_KEY, COUNT_IN_NEEDS_BPM, COUNT_IN_NOTE, CANCEL_SWALLOW_MS, beatSec, clickOffsets, countInBpm, countInSec,
   createCountIn, cancelOnOtherInput, readCountIn, writeCountIn, createClickSink, timingOffsets, engineCountLatencySec, SETTLE_MS, CLICK_LEAD_SEC, ENGINE_LEAD_SEC,
   MAX_LATENCY_SEC, MAX_ENGINE_LATENCY_SEC, contextLatencySec, countRate,
   COUNT_PENDING_RATE_KEY, readCountPendingRate, countRateFor,
@@ -466,7 +466,7 @@ async function turnOn(dom) {
 }
 const fresh = () => { try { globalThis.localStorage?.removeItem(COUNT_IN_KEY); } catch { /* none */ } };
 
-test('menu: "Count-in" is one contiguous item, off by default, a 44px pressed-state button; the toggle is remembered', async () => {
+test('menu: "Count in every time" is off by default and says what it adds to the first bar; the toggle is remembered', async () => {
   await withDom(async (dom) => {
     setMedia(); fresh();
     await dom.mount(React.createElement(Rig, { log: [] }));
@@ -476,13 +476,11 @@ test('menu: "Count-in" is one contiguous item, off by default, a 44px pressed-st
     const t = dom.find('[data-testid="count-in-toggle"]');
     assert.equal(t.getAttribute('aria-pressed'), 'false', 'off by default');
     assert.equal(t.disabled, false);
-    assert.match(t.textContent, /Count-in\s*Off/);
-    // D6 (audit #2): the item is the toggle alone, no explainer line and no description.
-    assert.deepEqual([...item.children], [t]);
-    assert.equal(item.textContent, 'Count-inOff');
-    assert.equal(t.getAttribute('aria-describedby'), null);
-    assert.equal(dom.find('#player-count-in-note'), null);
-    assert.equal(dom.find('#player-count-in-why'), null);
+    assert.equal(t.textContent, 'Count in every timeOff');
+    const note = dom.find('#player-count-in-note');
+    assert.deepEqual([...item.children].map((c) => c === t || c === note), [true, true]);
+    assert.equal(t.getAttribute('aria-describedby'), 'player-count-in-note');
+    assert.equal(note.textContent, COUNT_IN_NOTE);
     await dom.act(() => t.click());
     assert.equal(dom.find('[data-testid="count-in-toggle"]').getAttribute('aria-pressed'), 'true');
     assert.equal(globalThis.localStorage.getItem(COUNT_IN_KEY), '1', 'remembered');
@@ -509,13 +507,8 @@ test('menu: with NO BPM the toggle is disabled and gives a one-line reason; a st
     const t = dom.find('[data-testid="count-in-toggle"]');
     assert.equal(t.disabled, true);
     assert.equal(t.getAttribute('aria-pressed'), 'false');
-    // D6 (audit #2): no note line under the toggle. The reason a disabled toggle
-    // needs is still its description, for screen readers only.
-    assert.equal(t.getAttribute('aria-describedby'), 'player-count-in-why');
-    const why = dom.find('#player-count-in-why');
-    assert.equal(why.textContent, COUNT_IN_NEEDS_BPM);
-    assert.match(why.className, /\bsr\b/, 'screen-reader only: no visible line');
-    assert.equal(dom.find('#player-count-in-note'), null);
+    assert.equal(t.getAttribute('aria-describedby'), 'player-count-in-note');
+    assert.equal(dom.find('#player-count-in-note').textContent, COUNT_IN_NEEDS_BPM, 'the reason, in plain sight');
     await dom.act(() => t.click());
     assert.equal(globalThis.localStorage.getItem(COUNT_IN_KEY), '1', 'a disabled toggle writes nothing');
     await dom.act(() => dom.find('button[aria-controls="player-menu"]').click());
@@ -660,8 +653,10 @@ test('NOT on a loop wrap: the count only ever starts from a user action (source 
   // snapshot/position change to `counted`/`start`: assert that structurally.
   const src = read('src/components/play/PlayerScreen.tsx');
   const callers = [...src.matchAll(/\bcounted\(/g)].length;
-  assert.equal(callers, 6, 'tap + hold + ⟲ + Play + the start card + the next song of a set: nothing else starts a count');
-  const effects = [...src.matchAll(/useEffect\(\(\) => \{[^]*?\}, \[[^\]]*\]\);/g)].map((m) => m[0]);
+  assert.equal(callers, 7, 'tap + hold + ⟲ + Play + the start card + the next song of a set + "Loop a section" at the end: nothing else starts a count');
+  // Each effect of the component, to its own end (one of them has no dependency list).
+  const effects = [...src.matchAll(/\n  (useEffect\((?:.*\);|[^]*?\n  (?:\}(?:, \[[^\]]*\])?)?\);))/g)].map((m) => m[1]);
+  assert.equal(effects.length, src.match(/\n  useEffect\(/g).length, 'every effect is read');
   for (const e of effects) assert.doesNotMatch(e, /counted\(|\.start\(/, 'no effect starts a count');
   // One effect starts the song: the start card's tap that was waiting for the load. It does
   // nothing without that tap, and it reads no position and no loop, so a wrap cannot reach it.
@@ -705,7 +700,7 @@ test('ON: while looping, position wrapping back to the loop start never counts i
 
 test('brand: the count-in numbers are neutral (never amber or lime); no animation; targets stay 44 px', () => {
   const css = read('src/components/play/Player.module.css');
-  const block = css.slice(css.indexOf('/* ── count-in')).replace(/\/\*[^]*?\*\//g, '');
+  const block = css.slice(css.indexOf('/* ── count-in'), css.indexOf('/* ──', css.indexOf('/* ── count-in') + 8)).replace(/\/\*[^]*?\*\//g, '');
   assert.doesNotMatch(block, /accent|chord-now|#f59e0b|#a3e635/i);
   assert.doesNotMatch(block, /animation|transition|@keyframes/, 'reduced motion: numbers only, nothing moves');
   assert.match(css, /\.menuItem\s*\{[^}]*min-height:\s*var\(--touch-min, 44px\)/);
@@ -773,7 +768,7 @@ test('F3: a hold that EXTENDS a loop that is already playing does exactly what i
     const log = [];
     await dom.mount(React.createElement(Rig, { log, status0: 'playing', loop0: { startSec: 47, endSec: 66 } }));
     await turnOn(dom);
-    await dom.keydown('Enter', { target: chip(dom, 3), shiftKey: true }); // hold Part 4: extend the run
+    await dom.keydown('Enter', { target: chip(dom, 3), shiftKey: true }); // hold Section 4: extend the run
     assert.ok(log.includes('loop 47-104'), `extended: ${log}`);
     assert.ok(!log.includes('pause') && !log.some((l) => l.startsWith('seek')) && !log.includes('play'), `untouched music: ${log}`);
     assert.equal(countNum(dom), null);

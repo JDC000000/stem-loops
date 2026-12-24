@@ -127,7 +127,7 @@ test('M20: --border-control is >= 3:1 on every surface a control sits on, and co
   const section = uncomment(read('src/components/play/SectionLoop.module.css'));
   assert.match(section, /\.chip\s*\{[^}]*--sec:\s*var\(--border-control\)/);
   assert.match(section, /\.chip\s*\{[^}]*border:\s*1px solid var\(--sec\)/);
-  for (const f of ['Transport', 'Presets', 'MixSheet']) {
+  for (const f of ['Transport', 'PracticeSheets', 'MixSheet']) {
     const css = uncomment(read(`src/components/play/${f}.module.css`));
     assert.match(css, /border:\s*1(\.5)?px solid var\(--border-control\)/, `${f}: controls take the control edge`);
     assert.doesNotMatch(css, /border[\w-]*:[^;]*var\(--border-(default|strong)\)[^;]*;[^}]*cursor:\s*pointer/, `${f}: a 1.35-1.71:1 control edge`);
@@ -208,8 +208,8 @@ test('A5/M19: no link, selected state or progress is lime', () => {
   assert.doesNotMatch(transport.match(/\.thumb\s*\{([^}]*)\}/)[1], /accent/, 'the seek thumb is not lime');
   assert.doesNotMatch(transport.match(/\.band\s*\{([^}]*)\}/)[1], /accent|chord-now/, 'the loop band is neutral');
   assert.doesNotMatch(transport.match(/\.loop\[data-state='on'\]\s*\{([^}]*)\}/)[1], /accent|chord-now/, 'the pressed loop button is neutral');
-  const presets = uncomment(read('src/components/play/Presets.module.css'));
-  assert.doesNotMatch(presets.match(/\.preset\[aria-pressed='true'\],\s*\.part\[aria-pressed='true'\]\s*\{([^}]*)\}/)[1], /accent|chord-now/, 'the pressed preset is neutral');
+  const sheets = uncomment(read('src/components/play/PracticeSheets.module.css'));
+  assert.doesNotMatch(sheets.match(/\.choice\[aria-pressed='true'\]\s*\{([^}]*)\}/)[1], /accent|chord-now/, 'the chosen part and speed are neutral');
   const nav = uncomment(read('src/styles/signed-in-nav.css'));
   assert.doesNotMatch(nav.match(/\.sin-item\.sin-current\s*\{([^}]*)\}/)[1], /accent|#1c1c1f/, 'current nav item is white on --bg-selected');
 });

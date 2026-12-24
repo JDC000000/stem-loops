@@ -5,9 +5,9 @@
  * Main.dc.html, NoChords.dc.html, Main360/Main664.dc.html, DesktopPlayer.dc.html).
  *
  * One fixed, non-scrolling screen of exactly 100svh, top to bottom:
- *   compact header (back · song title h1 · "<BPM> BPM · <key> · <artist>" · ⋯)
+ *   compact header (back · song title h1 · "<BPM> BPM · <key>", on a computer with the artist · ⋯)
  *   → CHORD STAGE (the remainder; the one notice bar sits at its top)
- *   → section strip → seek line → transport (⟲ · Play · Loop · Mix).
+ *   → section strip → who is playing · Mix → seek line → transport (⟲ · Play · Loop · Speed).
  * Desktop (≥ 1024 wide): two columns, the mixer always visible on the right.
  *
  * PlayerView (Player.tsx) decides everything that depends on the engine
@@ -20,12 +20,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { ChordOverlay, type NowNext } from '@/components/ChordOverlay';
 import { type ChordMode, DEFAULT_CHORD_MODE, readChordMode, writeChordMode } from '@/lib/play/chord-mode';
 import {
-  CANCEL_SWALLOW_MS,
+  COUNT_IN_NAME,
   COUNT_IN_NEEDS_BPM,
+  COUNT_IN_NOTE,
   type ClickSink,
   type CountIn,
   cancelOnOtherInput,
-  isNewPress,
   countInBpm,
   createClickSink,
   createCountIn,
@@ -39,14 +39,11 @@ import { loadingNoticeText, loadingProgress, type StemProgress } from '@/lib/pla
 import { TransposeMenuItem } from './TransposeMenuItem';
 import { LIGHT_AUDIO_NOTE } from '@/lib/play/device-support';
 import { songFacts } from '@/lib/play/notation';
-import { readMixTouched, writeMixTouched } from '@/lib/play/part-pills';
-import { type Part, type PresetId, type PresetOp, presetBlocked, presetOps, resetOps, partLabel, readPart, writePart, mixStateLabel } from '@/lib/play/presets';
+import { readMixTouched, writeMixTouched } from '@/lib/play/mix-parts';
+import { type Part, type PresetOp, presetBlocked, presetOps, activePreset, resetOps, mixLine, readPart, writePart } from '@/lib/play/presets';
 import {
   NO_RUN,
-  RUN_HINT,
   type RunState,
-  STRIP_HINT,
-  STRIP_HINT_MOUSE,
   holdChip,
   loopHere,
   nameRegions,
@@ -54,21 +51,24 @@ import {
   reliableSectionName,
   restartTarget,
   runFromRegion,
-  runReadout,
+  runName,
   runRegion,
   sameRegion,
   sanitizeRegions,
   sectionAt,
+  sectionTone,
   tapChip,
 } from '@/lib/play/sections';
 import type { LoopRegion, TransportStatus } from '@/lib/play/types';
 import type { Notice, PlayerViewProps } from './Player';
 import Mixer from './Mixer';
 import { MixSheet } from './MixSheet';
-import { PartPills } from './PartPills';
-import { Presets } from './Presets';
+import { PartLine } from './PartLine';
+import { PartSheet } from './PartSheet';
 import { SectionLoop } from './SectionLoop';
+import { SpeedSheet } from './SpeedSheet';
 import { StartCard, showStartCard, withoutLabel } from './StartCard';
+import { END_CARD_DELAY_MS, EndCard, NextCard, type NextCardProps } from './EndCard';
 import { ChordShapeSheet } from './ChordShapeSheet';
 import { SHAPE_TAP_ATTR, type ShapeChord } from '@/lib/play/chord-shapes';
 import { RenameParts } from './RenameParts';
@@ -81,15 +81,15 @@ import { useBackToClose } from '@/lib/ui/back-to-close';
 import { Transport } from './Transport';
 import styles from './Player.module.css';
 import { SetListMenuItem, SetListPicker } from '@/components/setlists/AddToSetList';
-import { PLAYBACK_RATES } from '@/lib/play/engine';
-import { speedLabel } from '@/lib/play/stretch';
-import { LOOP_TRAINER_NAME, LOOP_TRAINER_NEEDS_LOOP, LOOP_TRAINER_NOTE } from '@/lib/play/loop-trainer';
+import { trainerNote, trainerPass } from '@/lib/play/loop-trainer';
 import { useLoopTrainer } from './useLoopTrainer';
-import { SetListNext } from '@/components/setlists/SetListNext';
+import { SetListNext, type SetPlace } from '@/components/setlists/SetListNext';
 import { FEEDBACK_URL } from '@/components/landing/legal';
 import setStyles from '@/components/setlists/SetLists.module.css';
 import { isSetId, setHref } from '@/lib/set-lists';
-import { keepClicks, leavingForNext, takeClicks, takeStart } from '@/lib/play/auto-next';
+import { keepClicks, leavingForNext, openNext, takeClicks, takeStart, willStart } from '@/lib/play/auto-next';
+import { type ResumePoint, readResume, writeResume } from '@/lib/play/resume';
+import { songName } from '@/lib/song-title';
 import { practiceEvents } from '@/lib/practice-events';
 import { useTextScale } from '@/lib/play/text-scale';
 
@@ -113,10 +113,9 @@ export function showSignUpCard(o: { href: string | null; dismissed: boolean; pla
   return o.status === 'ready' && o.playedSec >= SIGN_UP_AFTER_SEC;
 }
 /** Song info (P1.5): the one honest caveat about the detected facts. */
+export const FROM_START = 'Start from the beginning';
 export const DETECTED_NOTE = 'Tempo and key are detected automatically and can be off.';
 export const NO_CHORDS_LINE = 'No chords for this song.';
-/** The one-time "Tap to jump · hold to loop" hint (D4) is remembered here once the strip is used. */
-export const STRIP_HINT_SEEN_KEY = 'sl.play.sectionHintSeen.v1';
 /** The "Tap a chord" hint is gone once a chord has been tapped on this device. */
 export const SHAPE_HINT_SEEN_KEY = 'sl.play.shapeHintSeen.v1';
 /** The chord area is never squeezed below this by the shape sheet (its CSS floor, .chords). */
@@ -134,18 +133,16 @@ export const PART_NAMES_NOT_SAVED = 'Names not saved: this browser blocked stora
 export const PART_NAMES_SAVED_LATER = 'Saved on this device. We will save it to your account later.';
 export const PART_NAMES_FULL = 'This song has as many saved names as it can hold. This one stays on this device.';
 /** Shown when a name just given lost to one saved later from another device or tab. */
-export const PART_NAME_KEPT = 'This part was renamed somewhere else. We kept that name.';
+export const PART_NAME_KEPT = 'This section was renamed somewhere else. We kept that name.';
 
 /** The ⋯ button's accessible name lists what its menu holds (QA S8), in menu
- *  order. Design D6 (audit #2): seven entries at most. The chord entries (all
- *  chords, capo) only when the song has chords (#496), speed only when the
- *  engine offers it. Send feedback (#487, QA S4) is always last. The chord
+ *  order. The chord entries (all chords, capo) only when the song has chords
+ *  (#496). Speed is on the screen, in the transport. Send feedback (#487, QA S4) is always last. The chord
  *  view (Simple / Detailed) is in the All chords sheet and Rename parts is in
  *  Song info, so neither is named here. */
-export function moreMenuLabel(o: { hasChords: boolean; speed: boolean }): string {
+export function moreMenuLabel(o: { hasChords: boolean }): string {
   const items = [
     o.hasChords ? 'all chords' : null,
-    o.speed ? 'speed' : null,
     o.hasChords ? 'capo' : null,
     'count-in',
     'add to set list',
@@ -268,7 +265,7 @@ export function PlayerScreen(props: ScreenProps) {
     onBack,
     signUpHref = null,
     playable,
-    chordPosition,
+    chordPosition: enginePosition,
     banner,
   } = props;
 
@@ -320,7 +317,8 @@ export function PlayerScreen(props: ScreenProps) {
   /** Each part's saved name, or null. */
   const savedNames = slots.map((k) => (k === null ? null : customNames[k]));
   const times = useMemo(() => named.map((n) => n.time), [named]);
-  const tones = useMemo(() => named.map((n) => n.tone), [named]);
+  // By the names on screen: a section renamed to "Verse" takes the verses' colour.
+  const tones = useMemo(() => names.map(sectionTone), [names]);
   // The run starts from whatever the engine is looping (a gate or a remount may
   // hand in a loop). After that the screen REMEMBERS the run, but whether it is
   // LOOPING is always the engine's answer (review S3): the UI says "Looping"
@@ -334,17 +332,6 @@ export function PlayerScreen(props: ScreenProps) {
   const wanted = run.on ? runRegion(sections, run.run) : null;
   const engineLoops = !!wanted && sameRegion(snapshot.loop, wanted);
   const shown: RunState = { run: run.run, on: engineLoops };
-  const [hintSeen, setHintSeen] = useState(false);
-  const [hint, setHint] = useState(false);
-  // D4: "Tap to jump · hold to loop" until the strip is first used (then remembered).
-  // true until the stored flag is read, so a returning visitor never sees it flash.
-  const [stripHintSeen, setStripHintSeen] = useState(true);
-  useEffect(() => setStripHintSeen(readFlag(STRIP_HINT_SEEN_KEY)), []);
-  const stripUsed = () => {
-    if (stripHintSeen) return;
-    setStripHintSeen(true);
-    writeFlag(STRIP_HINT_SEEN_KEY);
-  };
   const applyRun = useCallback(
     (next: RunState) => {
       setRun(next);
@@ -458,11 +445,14 @@ export function PlayerScreen(props: ScreenProps) {
   }, []);
   // The next song of the set is about to start: the card would only flash.
   const [nextComing, setNextComing] = useState(false);
+  const [nextUp, setNextUp] = useState<NextCardProps | null>(null);
   const signUpShown = !nextComing && showSignUpCard({ href: signUpHref, dismissed: signUpClosed, playedSec, status: snapshot.status });
 
   // ── count-in (Phase C C2; story 4.8) ───────────────────────────────────────
-  // Optional, off by default, remembered per browser. One bar of clicks (4 beats
-  // at the song's BPM) before playback starts from a chip tap, a long-press loop
+  // The FIRST start of a song counts one bar when the player's own part is muted, whichever control
+  // starts it: they have to come in. The whole song just starts. After that it is
+  // optional ("Count in every time"), off by default, remembered per browser: one bar of clicks
+  // (4 beats at the song's BPM) before playback starts from a chip tap, a long-press loop
   // start, ⟲ (while playing) or Play from pause. Never on a loop wrap: the wrap
   // is the engine's native loop and does not come through here. Any other tap or
   // key during the count cancels it.
@@ -509,7 +499,8 @@ export function PlayerScreen(props: ScreenProps) {
       c.cancel();
       countRef.current = null;
     };
-  }, [bpmNum]);
+    // jobId: a count that is running belongs to its song and does not start the next one.
+  }, [bpmNum, jobId]);
   const toggleCountIn = () => {
     if (bpmNum === null) return;
     const next = !countInOn;
@@ -521,7 +512,7 @@ export function PlayerScreen(props: ScreenProps) {
    * Run `go` (seek + play) after the count-in, or at once when it is off or the
    * song has no tempo. While counting, the engine is paused: `before` is the
    * seek, done now so the playhead already shows where the music will start.
-   * `force`: the start card's one bar, counted even when the toggle is off.
+   * `force`: the first start's one bar, counted even when the toggle is off.
    */
   const counted = (before: (() => void) | null, go: () => void, force = false): void => {
     const c = countRef.current;
@@ -547,36 +538,10 @@ export function PlayerScreen(props: ScreenProps) {
     if (!counting || !c) return undefined;
     return cancelOnOtherInput(c);
   }, [counting]);
-  // Whether the tap or key now going on began while a count ran, so it is the one that cut it. Added
-  // at mount, before the count's own listener above, so it reads the count before that one cancels it.
-  // Forgotten once the click of that press has had its time: a later click may come without a press.
-  const cutCount = useRef(false);
-  useEffect(() => {
-    const doc = globalThis.document;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const on = (e: Event) => {
-      if (!isNewPress(e)) return;
-      clearTimeout(timer);
-      cutCount.current = countRef.current?.active ?? false;
-    };
-    const off = () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => (cutCount.current = false), CANCEL_SWALLOW_MS);
-    };
-    const press = ['pointerdown', 'keydown'];
-    const release = ['pointerup', 'pointercancel', 'keyup'];
-    for (const t of press) doc.addEventListener(t, on, true);
-    for (const t of release) doc.addEventListener(t, off, true);
-    return () => {
-      clearTimeout(timer);
-      for (const t of press) doc.removeEventListener(t, on, true);
-      for (const t of release) doc.removeEventListener(t, off, true);
-    };
-  }, []);
   // Play from pause (button, Space, Replay, the Mix sheet's Play): count in first.
   const onPlayCounted = () => {
     const c = countRef.current;
-    // Not gated on the toggle: the start card counts with it off, and that count cancels the same way.
+    // Not gated on the toggle: the first start counts with it off, and that count cancels the same way.
     if (c) {
       if (c.swallowPlay()) return; // the click of the tap that just cancelled the count
       if (c.active) {
@@ -585,21 +550,16 @@ export function PlayerScreen(props: ScreenProps) {
       }
     }
     firstStart();
-    counted(null, onPlay);
+    counted(null, onPlay, firstCount);
   };
   // Every control that starts a paused song calls this first (Play, Space, the Mix sheet's Play, a tap
-  // or a hold on a part): the first start mutes the remembered part, like the card's "Play without guitar".
-  // "Tap to resume sound" is not that start: it only brings the sound back, and the next start mutes.
+  // or a hold on a section): the first start is without the remembered part, as the line by Play says.
+  // It is already muted by then (the effect below); this is for a press that comes before it.
+  // "Tap to resume sound" is not that start: it only brings the sound back.
   const firstStart = () => {
     if (!snapshot.audioBlocked) setResumed(false);
     else if (!started) setResumed(true);
     if (firstPlayPart) applyOps(presetOps('mine', firstPlayPart, snapshot.stems));
-  };
-
-  // A tap or hold on a part: the same, but not when it cuts the count after "Tap to resume sound".
-  // The screen promised no mute then, so it only moves that start; the next one says so and mutes.
-  const firstStartOnPart = () => {
-    if (!playingNow && !counting && !cutCount.current) firstStart();
   };
   // Play on the lock screen or headphones: the green Play's rule, without its count (as before). During
   // a count it does nothing (the count starts the song, on the beat), and Pause cancels the count.
@@ -620,15 +580,13 @@ export function PlayerScreen(props: ScreenProps) {
   // D4: a TAP jumps to the section and plays (a loop that was on goes off);
   // a tap on a chip of the running loop stops the loop.
   const onTap = (i: number) => {
-    stripUsed();
-    setHint(false);
     const { state, jump } = tapChip(shown, i);
     if (state.run !== shown.run || state.on !== shown.on) applyRun(state);
     const target = sections[i];
     if (jump && target) {
-      firstStartOnPart();
-      if (countInReady) {
-        counted(() => onSeek(target.startSec), onPlay);
+      if (!playingNow) firstStart();
+      if (countInReady || (firstCount && bpmNum !== null)) {
+        counted(() => onSeek(target.startSec), onPlay, firstCount);
       } else {
         onSeek(target.startSec);
         if (!playingNow) onPlay();
@@ -637,50 +595,33 @@ export function PlayerScreen(props: ScreenProps) {
   };
   // D4: a HOLD loops; held while looping, it extends or shrinks the run (P2).
   const onLongPress = (i: number) => {
-    stripUsed();
-    const { state, extended } = holdChip(shown, i);
+    const { state } = holdChip(shown, i);
     const region = state.on ? runRegion(sections, state.run) : null;
     // A loop START only: a hold that extends or shrinks a loop that is already
     // playing keeps the music going, exactly as before. The count pauses a playing
     // song BEFORE the loop is installed (no blip of the new loop).
-    const countLoop = countInReady && !!region && !(playingNow && shown.on);
+    const countLoop = (countInReady || (firstCount && bpmNum !== null)) && !!region && !(playingNow && shown.on);
     if (countLoop && playingNow) onPause();
     if (state.run !== shown.run || state.on !== shown.on) applyRun(state);
-    if (extended && !hintSeen) {
-      setHint(true);
-      setHintSeen(true);
-    } else {
-      setHint(false);
-    }
-    firstStartOnPart();
-    if (countLoop && region) counted(() => onSeek(region.startSec), onPlay);
+    if (!playingNow) firstStart();
+    if (countLoop && region) counted(() => onSeek(region.startSec), onPlay, firstCount);
     else if (!playingNow) onPlay();
   };
   // The Loop button: loop the section under the playhead (or resume the run).
   const currentSection = sectionAt(sections, snapshot.positionSec);
   const onToggleLoop = () => {
-    setHint(false);
     applyRun(loopHere(shown, currentSection));
   };
   const runOn = shown.on && !!shown.run;
   const band = runOn ? snapshot.loop : null;
-  // ⟲ back to the start of this section (the loop's start while looping; the song's start
-  // once it has ended, QA-09); play state is kept.
+  // ⟲ back to the start of this section (the loop's start while looping); play state is kept.
   const onRestart = () => {
-    const to = restartTarget(sections, runOn ? snapshot.loop : null, snapshot.positionSec, snapshot.status === 'ended');
+    const to = restartTarget(sections, runOn ? snapshot.loop : null, snapshot.positionSec);
     // Count-in only when it is playing (a paused ⟲ just moves the playhead).
     if (countInReady && playingNow) counted(() => onSeek(to), onPlay);
     else onSeek(to);
   };
   const mouse = useMedia('(pointer: fine)');
-  // The first-use hint is drawn on the strip's top edge (SectionLoop firstHint),
-  // above the chips, so it costs the chord stage no height and never sits next
-  // to the "my part" pills (where "hold" solos: PR #331 r2 M-1). The run hint
-  // stays under the strip.
-  const firstHint = !stripHintSeen && sections.length > 0 ? (mouse ? STRIP_HINT_MOUSE : STRIP_HINT) : '';
-  // The transport's loop readout ("Looping …", "Loop off" or ""). The pills'
-  // first-use hint is drawn over that line, so it shows only while it is empty.
-  const loopReadout = runReadout(names, sections, shown);
 
   // ── the mix (P1.3) ─────────────────────────────────────────────────────────
   const [part, setPart] = useState<Part | null>(null);
@@ -708,11 +649,6 @@ export function PlayerScreen(props: ScreenProps) {
     touch();
     go(...a);
   };
-  const onGain = touching(setGain);
-  const onMute = touching(setMute);
-  const onSolo = touching(setSolo);
-  // Presets are desktop-only since design audit #6; phones get one Reset.
-  const onPreset = touching((id: PresetId, p: Part) => applyOps(presetOps(id, p, snapshot.stems)));
   const onReset = touching(() => applyOps(resetOps(snapshot.stems)));
   // Created before useMedia's own list (in render, not in an effect), so its 'change' listener runs
   // first, while the old transport still has the focus (see below).
@@ -744,6 +680,51 @@ export function PlayerScreen(props: ScreenProps) {
   const [nowNext, setNowNext] = useState<NowNext | null>(null);
   const onNowNext = useCallback((v: NowNext | null) => setNowNext(v), []);
 
+  // ── continue where you stopped (lib/play/resume.ts) ────────────────────────
+  // The song opens at the start of the section it was left in. `waiting` until the engine has been
+  // moved there. A visitor's demo and the next song of a set (it starts by itself) open at 0:00.
+  const remembers = !signUpHref && !onBack;
+  const [resume, setResume] = useState<(ResumePoint & { readonly jobId: string; readonly waiting: boolean }) | null>(null);
+  // Before the effect below that takes the set's request to start: it must still be there to see.
+  useLayoutEffect(() => {
+    const p = remembers && !willStart(jobId) ? readResume(jobId) : null;
+    setResume(p && { ...p, jobId, waiting: true });
+  }, [jobId, remembers]);
+  // `placeOf`: the song that the engine's position belongs to. The first render of a new song still has
+  // the old one's: until the engine has let go of it, nothing is moved and nothing is written.
+  const [placeOf, setPlaceOf] = useState<string | null>(null);
+  useEffect(() => {
+    if (placeOf !== jobId && (placeOf === null || !playable || snapshot.positionSec === 0)) setPlaceOf(jobId);
+  }, [placeOf, jobId, playable, snapshot.positionSec]);
+  useEffect(() => {
+    if (!resume?.waiting || resume.jobId !== jobId || placeOf !== jobId || !playable || snapshot.durationSec <= 0) return;
+    // The sections as they are now: a corrected song may have moved the line it was saved at.
+    const at = sections[sectionAt(sections, resume.atSec)]?.startSec ?? 0;
+    if (at > 0 && at < snapshot.durationSec && snapshot.positionSec === 0 && snapshot.status === 'ready') {
+      onSeek(at);
+      setResume({ ...resume, atSec: at, waiting: false });
+    } else setResume(null);
+  }, [resume, jobId, placeOf, playable, sections, snapshot.durationSec, snapshot.positionSec, snapshot.status, onSeek]);
+  const resuming = resume?.jobId === jobId ? resume : null;
+  // Shown there from the first paint, so nothing jumps when the sound is ready.
+  const chordPosition = resuming?.waiting ? resuming.atSec : enginePosition;
+  // Still where it opened: nothing played, nothing tapped.
+  const atResume = !!resuming && !resuming.waiting && snapshot.status === 'ready' && Math.abs(snapshot.positionSec - resuming.atSec) < 0.05;
+  const fromStart = () => {
+    setResume(null);
+    onSeek(0);
+    playButtonRef.current?.focus({ preventScroll: true });
+  };
+  // Written as each section starts, so it is already there on a pause, on leaving, or if the phone
+  // kills the page. Forgotten at the end.
+  const hereIdx = playable && remembers && placeOf === jobId && !resuming?.waiting && snapshot.durationSec > 0 ? sectionAt(sections, snapshot.positionSec) : -1;
+  const hereName = hereIdx >= 0 ? names[hereIdx] : '';
+  const hereAt = hereIdx > 0 ? sections[hereIdx].startSec : 0;
+  useEffect(() => {
+    if (hereIdx < 0) return;
+    writeResume(jobId, snapshot.status === 'ended' ? null : { atSec: hereAt, name: hereName });
+  }, [jobId, hereIdx, hereAt, hereName, snapshot.status]);
+
   // ── the start card ("What do you play?", StartCard.tsx) ────────────────────
   const [started, setStarted] = useState(false);
   // It started by "Tap to resume sound", so its first real Play is still to come.
@@ -752,14 +733,18 @@ export function PlayerScreen(props: ScreenProps) {
   // A tap that came before the song was ready. `armed`: the song is ready and this screen has
   // rendered once with it, so `snapshot.stems` is the mix the Mixer has already restored.
   const [pendingStart, setPendingStart] = useState<{ jobId: string; part: Part | null; armed: boolean; auto?: true } | null>(null);
+  // The song has been heard on this page: until then the next start counts one bar.
+  const [heard, setHeard] = useState(false);
   // The song became ready while nobody was looking, so it did not start: the card says so.
   const [startMissed, setStartMissed] = useState(false);
   // `jobId` is not a dependency: on a song change the old song's "playing" must not count for the new one.
   useEffect(() => {
     if (playingNow || counting) setStarted(true);
+    if (playingNow) setHeard(true);
   }, [playingNow, counting]);
   useEffect(() => {
     setStarted(false);
+    setHeard(false);
     setResumed(false);
     setStartClosed(false);
     setStartMissed(false);
@@ -767,7 +752,7 @@ export function PlayerScreen(props: ScreenProps) {
   // The chord as it was tapped, and the capo / transpose it was tapped at.
   const [shape, setShape] = useState<{ readonly chord: ShapeChord; readonly semis: number } | null>(null);
   // The shape sheet and the card never show together: the card waits until the sheet closes.
-  const startShown = !shape && showStartCard({
+  const startShown = !shape && !resuming?.waiting && showStartCard({
     phaseKind,
     loaded: phase.kind === 'loading' ? phase.loaded : 0,
     playable,
@@ -777,7 +762,18 @@ export function PlayerScreen(props: ScreenProps) {
     started,
     closed: startClosed,
     mixOpen,
+    known: part !== null,
+    pending: pendingStart !== null,
   });
+  // The part the next Play mutes, or null: only the first Play of a song whose mix nobody touched.
+  const firstPlayPart =
+    (!started || resumed) && !playingNow && !snapshot.audioBlocked && !touched && presetBlocked('mine', part, snapshot.stems) === null
+      ? part
+      : null;
+  // The player's own part is out, or the next Play takes it out: they are the one who comes in.
+  const playsAlong = firstPlayPart !== null || (part !== null && snapshot.stems.some((s) => s.name === part && s.availability === 'ready' && s.muted));
+  // "Tap to resume sound" only brings the sound back: the start after it is the first one.
+  const firstCount = (!heard || resumed) && !snapshot.audioBlocked && playsAlong;
   const beginStart = (p: Part | null) => {
     // The whole song means every part: a mix remembered from earlier in this tab is put back first.
     applyOps(p ? presetOps('mine', p, snapshot.stems) : resetOps(snapshot.stems));
@@ -786,20 +782,60 @@ export function PlayerScreen(props: ScreenProps) {
   // The next song of a set: as if Play was pressed. A set plays on behind another tab too.
   const beginNext = () => {
     firstStart();
-    counted(null, onPlay);
+    // Behind another tab the browser slows our timers, so a count could hold the set up: start at once.
+    counted(null, onPlay, firstCount && !globalThis.document?.hidden);
     // The old page took the focus with it: Space and Enter work Play again.
     if (!document.activeElement || document.activeElement === document.body) playButtonRef.current?.focus({ preventScroll: true });
   };
-  // The part the next Play mutes, or null: only the first Play of a song whose mix nobody touched.
-  const firstPlayPart =
-    (!started || resumed) && !playingNow && !snapshot.audioBlocked && !touched && presetBlocked('mine', part, snapshot.stems) === null
-      ? part
-      : null;
+  // The screen says "Without guitar" from the start, so it is true from the start: the part is
+  // muted as soon as the song is ready, not at the first Play. Runs until it holds (the Mixer may
+  // still be putting a remembered mix back); any touch of the mix ends it (`touched`).
+  useEffect(() => {
+    if (playable && !startShown && firstPlayPart) applyOps(presetOps('mine', firstPlayPart, snapshot.stems));
+  });
   // Said only while Play is what comes next: a count is already running towards its own start.
   const saidPart = counting ? null : firstPlayPart;
-  // What Play will do comes first: a long loop text is cut at its end on a narrow phone.
-  const playText = saidPart && `Play mutes ${partLabel(saidPart).toLowerCase()}`;
-  const readout = [playText, loopReadout].filter(Boolean).join(' \u00b7 ');
+  // Who is playing, for the line by Play and the sheet it opens.
+  const mixNow = activePreset(snapshot.stems, part);
+  const partOn = firstPlayPart ?? (mixNow === 'mine' ? part : mixNow === 'full' ? ('full' as const) : null);
+  const [partOpen, setPartOpen] = useState(false);
+  const partButton = useRef<HTMLButtonElement | null>(null);
+  const onPickPart = (p: Part | null) => {
+    setPartOpen(false);
+    if (p) onPart(p);
+    touch();
+    applyOps(p ? presetOps('mine', p, snapshot.stems) : resetOps(snapshot.stems));
+  };
+  const onOnlyPart = () => {
+    setPartOpen(false);
+    if (!part) return;
+    touch();
+    applyOps(presetOps('solo', part, snapshot.stems));
+  };
+
+  // ── speed, and "Speed up as I loop" ────────────────────────────────────────
+  const [speedOpen, setSpeedOpen] = useState(false);
+  const speedButton = useRef<HTMLButtonElement | null>(null);
+  const rate = snapshot.pendingRate ?? snapshot.playbackRate ?? 1;
+  const pickSpeed = (next: number) => {
+    setSpeedOpen(false);
+    // A manual pick turns the loop trainer off (the user wins).
+    trainer.manualSpeed();
+    onSpeed?.(next);
+  };
+  // The switch is only there while a loop is on: a speed setting never starts a loop.
+  const loopOn = snapshot.loop !== null;
+  const speedUp =
+    onSpeed && loopOn
+      ? {
+          on: trainer.state.on,
+          note: trainerNote(trainer.state),
+          onToggle: () => {
+            setSpeedOpen(false);
+            trainer.toggle();
+          },
+        }
+      : null;
   // Set by a tap in the card: once the card is gone, focus goes to Play (never when nobody tapped).
   const focusPlay = useRef(false);
   const onStart = (p: Part | null) => {
@@ -946,9 +982,9 @@ export function PlayerScreen(props: ScreenProps) {
       ? { ...banner, text: loadingNoticeText({ hasChords }), progress: loadingProgress(phase) }
       : banner;
   // #951 (28C PR-18): the two-sentence notice ("Other is not available for this song.
-  // Every other stem still plays.") wraps its second sentence so short portrait phones
+  // Every other part still plays.") wraps its second sentence so short portrait phones
   // can hide it visually (Player.module.css .noticeMore). The text node's textContent is
-  // unchanged, so the role="status" read-out and the pills' description keep it.
+  // unchanged, so the role="status" read-out keeps it.
   const noticeMore = notice ? noticeParts(notice) : null;
 
   // ── set lists (#322, Phase B B2) ───────────────────────────────────────────
@@ -956,8 +992,8 @@ export function PlayerScreen(props: ScreenProps) {
   // shows "Next song ›" under the header and points the back link at the set.
   const [setId, setSetId] = useState<string | null>(null);
   useEffect(() => setSetId(readSetParam(globalThis.location?.search)), []);
-  const [setInfo, setSetInfo] = useState<{ id: string; name: string } | null>(null);
-  const onSet = useCallback((s: { id: string; name: string }) => setSetInfo(s), []);
+  const [setInfo, setSetInfo] = useState<SetPlace | null>(null);
+  const onSet = useCallback((s: SetPlace) => setSetInfo(s), []);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [setToast, setSetToast] = useState<string | null>(null);
   useEffect(() => {
@@ -971,7 +1007,6 @@ export function PlayerScreen(props: ScreenProps) {
   const [nameUndo, setNameUndo] = useState<{ text: string; edit: PartNameEdit } | null>(null);
   const nameUndoRef = useRef(nameUndo);
   nameUndoRef.current = nameUndo;
-  const nameOpener = useRef<HTMLElement | null>(null);
   const endUndo = useCallback(() => setNameUndo(null), []);
   useEffect(() => {
     setNamingPart(null);
@@ -1008,7 +1043,7 @@ export function PlayerScreen(props: ScreenProps) {
     endUndo();
     saveNames([nameUndo.edit]);
     // The button that was used is gone.
-    nameOpener.current?.focus({ preventScroll: true });
+    menuButton.current?.focus({ preventScroll: true });
   };
   const naming = namingPart !== null && sections[namingPart] ? namingPart : null;
   const namingSaved = naming === null ? null : savedNames[naming];
@@ -1017,9 +1052,51 @@ export function PlayerScreen(props: ScreenProps) {
   const backLink = setInfo ? { href: setHref(setInfo.id), label: `Back to ${setInfo.name}` } : back;
   const backClick = setInfo ? undefined : onBack;
 
+  // ── the end of the song (EndCard.tsx) ──────────────────────────────────────
+  const [endCard, setEndCard] = useState(false);
+  const atEnd = playable && snapshot.status === 'ended' && !nextComing;
+  useEffect(() => {
+    if (!atEnd) {
+      setEndCard(false);
+      return undefined;
+    }
+    const t = setTimeout(() => setEndCard(true), END_CARD_DELAY_MS);
+    return () => clearTimeout(t);
+  }, [atEnd]);
+  const endShown = endCard && atEnd && !signUpShown && !shape && !mixOpen;
+  const nextCovered = !!shape || (mixOpen && !desktop);
+  // Under an open sheet the set's row does the counting, and it keeps it until this count is over: the
+  // tap on its "Next song" also closes the sheet, and the link must still be there to take that tap.
+  const [nextInRow, setNextInRow] = useState(false);
+  const nextIsUp = nextUp !== null;
+  useEffect(() => {
+    if (!nextIsUp) setNextInRow(false);
+    else if (nextCovered) setNextInRow(true);
+  }, [nextIsUp, nextCovered]);
+  const nextShown = nextIsUp && snapshot.status === 'ended' && !nextCovered && !nextInRow;
+  const cardUp = endShown || nextShown;
+  const loopSection = (i: number) => {
+    const region = sections[i];
+    if (!region) return;
+    applyRun({ run: { lo: i, hi: i }, on: true });
+    counted(() => onSeek(region.startSec), onPlay);
+    playButtonRef.current?.focus({ preventScroll: true });
+  };
+  // The last song of a set is over: Play is for the set. From its first song, or this one when it is the only one.
+  const setFirst = setInfo?.last && atEnd ? setInfo.first : null;
+  const playSet = setFirst && setFirst.jobId !== jobId ? () => openNext(setFirst.jobId, setFirst.href) : null;
+
+  const playSongAgain = () => {
+    onSeek(0);
+    onPlayCounted();
+    playButtonRef.current?.focus({ preventScroll: true });
+  };
+
   // ── header facts ───────────────────────────────────────────────────────────
   const facts = songFacts(bpm, musicalKey);
   const songTitle = (title ?? '').trim() || 'Your song';
+  // Song first, artist small (lib/song-title.ts); a demo song comes with its artist already apart.
+  const shownName = artist ? { song: songTitle, artist } : songName(songTitle);
 
   // ── QA A-03: keep the current bar in view when the chord area scrolls ──────
   // In short landscape (844x390, 800x360) a line of stacked bars can be taller
@@ -1060,12 +1137,16 @@ export function PlayerScreen(props: ScreenProps) {
   });
 
   const place = placeInSong(sections, beatGrid, chordPosition);
+  // The section on screen: the strip follows the chords, which can run a little behind the audio.
+  const shownSection = sectionAt(sections, chordPosition ?? snapshot.positionSec);
   const whereText =
     place.section >= 0
       ? `${names[place.section]}${place.bar !== null ? ` · bar ${place.bar}` : ''}`
       : null;
 
   const playing = snapshot.status === 'playing';
+  // On its way: the controls are laid out but not shown, so the chords already stand where they will stay.
+  const coming = !playable && (phaseKind === 'idle' || (phaseKind === 'loading' && notice?.tone !== 'error'));
   const togglePlay = () => (playing ? onPause() : onPlayCounted());
 
   // ── a tap on a chord: its shape (ChordShapeSheet.tsx) ──────────────────────
@@ -1099,7 +1180,7 @@ export function PlayerScreen(props: ScreenProps) {
       else chords.style.marginBottom = `${Math.max(0, Math.min(c.bottom - s.top + 8, c.height - CHORDS_MIN_H))}px`;
     };
     fit();
-    const covered = desktop ? [] : Array.from(chords.closest('[data-testid="player-body"]')?.querySelectorAll<HTMLElement>('fieldset, [data-testid="part-pills"], [data-testid="transport"]') ?? []);
+    const covered = desktop ? [] : Array.from(chords.closest('[data-testid="player-body"]')?.querySelectorAll<HTMLElement>('fieldset, [data-testid="transport"]') ?? []);
     for (const el of covered) el.inert = true;
     const onClick = (e: MouseEvent) => {
       const t = e.target as Element | null;
@@ -1148,10 +1229,7 @@ export function PlayerScreen(props: ScreenProps) {
   const shapeNow = useMemo(() => (nowNext?.nowLabel ? { label: nowNext.nowLabel, name: nowNext.now, spoken: nowNext.nowSpoken, at: nowNext.nowAt } : null), [nowNext]);
   const shapeNext = useMemo(() => (nowNext?.nextLabel ? { label: nowNext.nextLabel, name: nowNext.next, spoken: nowNext.nextSpoken } : null), [nowNext]);
 
-  // P1.2: no chords -> the section name large, bar/beat, one line. Design audit
-  // #6 (2026-11-30): no presets here any more (they were phone-only here, and
-  // phones have none now); the Mix sheet, and the pills where they show, mix.
-  // Desktop keeps its presets in the mixer column.
+  // P1.2: no chords -> the section name large, bar/beat, one line.
   const emptyStage = (reason: string | null) => (
     <div className={styles.noChords} data-testid="no-chords">
       <span className={styles.stageLabel}>Now playing</span>
@@ -1179,7 +1257,7 @@ export function PlayerScreen(props: ScreenProps) {
   const transport = (
     <Transport
       buttonsFirst={desktop}
-      status={snapshot.status}
+      status={coming ? 'idle' : snapshot.status}
       audioBlocked={!!snapshot.audioBlocked}
       positionSec={snapshot.positionSec}
       durationSec={snapshot.durationSec}
@@ -1190,26 +1268,86 @@ export function PlayerScreen(props: ScreenProps) {
       tickTones={tones.slice(1)}
       onRestart={onRestart}
       loopBand={band}
-      speedLabel={trainer.label ?? speedLabel(snapshot.playbackRate)}
-      loopText={readout}
+      line={
+        <PartLine
+          // Nothing is said while the start card asks: there is no choice yet to report.
+          text={startShown ? null : mixLine(snapshot.stems, part, firstPlayPart)}
+          action={part ? 'Change' : 'Pick your part'}
+          onChange={() => setPartOpen(true)}
+          buttonRef={partButton}
+        >
+          {desktop ? null : (
+            <button
+              type="button"
+              className={styles.mixButton}
+              aria-haspopup="dialog"
+              aria-expanded={mixOpen}
+              ref={mixButton}
+              onClick={() => setMixOpen(true)}
+              data-testid="transport-mix"
+            >
+              Mix
+            </button>
+          )}
+        </PartLine>
+      }
+      loopName={runOn && shown.run ? runName(names, shown.run) : null}
       loopState={sections.length === 0 ? 'disabled' : shown.on ? 'on' : 'off'}
       onToggleLoop={onToggleLoop}
-      playButtonRef={playButtonRef}
+      playButtonRef={coming ? undefined : playButtonRef}
       playLabel={saidPart ? withoutLabel(saidPart) : null}
-      mix={
-        desktop
-          ? null
-          : {
-              label: mixStateLabel(snapshot.stems),
-              open: mixOpen,
-              onOpen: () => setMixOpen(true),
-              buttonRef: (el) => {
-                mixButton.current = el;
-              },
-            }
+      onPlaySet={playSet}
+      speed={
+        onSpeed
+          ? { rate, climb: trainerPass(trainer.state), pending: !!snapshot.speedPending, open: speedOpen, onOpen: () => setSpeedOpen(true), buttonRef: speedButton }
+          : null
       }
     />
   );
+
+  // The one notice. While the song loads it stands where Play will be, so the chords do not move when
+  // it goes; everything else is said at the top of the stage.
+  const noticeBar = notice ? (
+      <div className={notice.tone === 'error' ? styles.error : coming ? styles.loading : styles.notice} data-testid="player-notice">
+        <p
+          className={styles.noticeText}
+          role={notice.tone === 'error' ? 'alert' : 'status'}
+          data-testid={notice.testId ?? 'player-banner'}
+          id="player-notice-text"
+          ref={noticeTextRef}
+        >
+          {noticeMore ? (
+            <>
+              {noticeMore[0]}{' '}
+              <span className={styles.noticeMore} data-testid="player-notice-more">
+                {noticeMore[1]}
+              </span>
+            </>
+          ) : (
+            notice.text
+          )}
+        </p>
+        {notice.progress ? (
+          <span
+            className={styles.noticeCount}
+            role="progressbar"
+            aria-label="Loading audio"
+            aria-valuemin={0}
+            aria-valuemax={notice.progress.total}
+            aria-valuenow={notice.progress.loaded}
+            aria-valuetext={`${notice.progress.loaded} of ${notice.progress.total}`}
+            data-testid="player-loading-count"
+          >
+            {notice.progress.text}
+          </span>
+        ) : null}
+        {notice.retry && onRetry ? (
+          <button type="button" className={styles.retry} onClick={pressRetry} ref={retryBtnRef} data-testid="player-retry">
+            Try again
+          </button>
+        ) : null}
+      </div>
+  ) : null;
 
   return (
     <section
@@ -1256,21 +1394,19 @@ export function PlayerScreen(props: ScreenProps) {
               heaviest; a long one is cut with an ellipsis (CSS) and named in full by `title`
               (the h1's own text stays whole, so a screen reader hears all of it). */}
           <h1 className={styles.title} data-testid="player-title" title={songTitle}>
-            {songTitle}
+            {shownName.song}
           </h1>
-          {facts || artist || badge ? (
-            <span className={badge ? `${styles.sub} ${styles.subWrap}` : styles.sub} data-testid="player-meta">
-              {/* ONE secondary line under the title: "<BPM> BPM · <key> · <artist>". BPM · key
-                  are 20px sans in --text-primary with tabular figures (addendum v2.4 B3); the
-                  artist is small, in --text-label. One source: jobs.bpm / jobs.musical_key. */}
+          {facts || shownName.artist || badge ? (
+            <span className={styles.sub} data-testid="player-meta">
+              {/* ONE quiet line under the title: "<artist> · <BPM> BPM · <key>". A long artist is cut,
+                  the facts never are. One source: jobs.bpm / jobs.musical_key. */}
+              {shownName.artist ? <span className={styles.artist}>{shownName.artist}</span> : null}
               {facts ? (
                 <span className={styles.facts} data-testid="player-facts">
                   <span className={styles.sr}>Detected: </span>
                   {facts.text}
                 </span>
               ) : null}
-              {artist ? <span className={styles.artist}>{artist}</span> : null}
-              {/* .subWrap (badge only): when the badge does not fit it takes its own line. */}
               {badge ? (
                 <span className={styles.capoBadge} data-testid="capo-indicator">
                   {badge}
@@ -1284,7 +1420,7 @@ export function PlayerScreen(props: ScreenProps) {
             ref={menuButton}
             type="button"
             className={styles.more}
-            aria-label={moreMenuLabel({ hasChords, speed: Boolean(onSpeed) })}
+            aria-label={moreMenuLabel({ hasChords })}
             aria-haspopup="true"
             aria-expanded={menuOpen}
             aria-controls="player-menu"
@@ -1318,78 +1454,25 @@ export function PlayerScreen(props: ScreenProps) {
                   See all chords
                 </button>
               ) : null}
-              {onSpeed ? (
-                <div className={styles.menuGroup} role="group" aria-labelledby="player-speed" data-testid="speed-group">
-                  {/* Phase C C1 (Beta): pitch-kept slow-down. 50% is not offered. */}
-                  <span id="player-speed" className={styles.menuLabel}>
-                    Speed <span className={styles.beta}>Beta</span>
-                  </span>
-                  <div className={`${styles.segmented} ${styles.segmented3}`}>
-                    {PLAYBACK_RATES.map((r) => (
-                      <button
-                        key={r}
-                        type="button"
-                        className={styles.segment}
-                        aria-pressed={(snapshot.playbackRate ?? 1) === r}
-                        aria-busy={snapshot.speedPending && (snapshot.playbackRate ?? 1) !== r ? true : undefined}
-                        onClick={() => {
-                          // A manual pick turns the loop trainer off (the user wins).
-                          trainer.manualSpeed();
-                          onSpeed(r);
-                        }}
-                        data-testid={`speed-${Math.round(r * 100)}`}
-                      >
-                        {`${Math.round(r * 100)}%`}
-                      </button>
-                    ))}
-                  </div>
-                  {/* 29C: the loop trainer. Needs a loop (hold a part); its reason is for screen readers. */}
-                  <div className={styles.countInItem} data-testid="loop-trainer-item">
-                    <button
-                      type="button"
-                      className={styles.menuItem}
-                      aria-pressed={trainer.state.on}
-                      disabled={!snapshot.loop}
-                      aria-describedby={snapshot.loop ? 'player-loop-trainer-note' : 'player-loop-trainer-why'}
-                      onClick={trainer.toggle}
-                      data-testid="loop-trainer-toggle"
-                    >
-                      <span className={styles.countInName}>{LOOP_TRAINER_NAME}</span>
-                      <span className={styles.countInState}>{trainer.state.on ? 'On' : 'Off'}</span>
-                    </button>
-                    <span id="player-loop-trainer-note" className={styles.trainerNote}>
-                      {LOOP_TRAINER_NOTE}
-                    </span>
-                    {snapshot.loop ? null : (
-                      <span id="player-loop-trainer-why" className={styles.sr}>
-                        {LOOP_TRAINER_NEEDS_LOOP}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              ) : null}
               {hasChords ? <TransposeMenuItem value={transpose} onChange={pickTranspose} easiest={easiest} /> : null}
-              {/* D6: the toggle only. The one case that needs words (no detected
-                  tempo, so the toggle is disabled) keeps its reason for screen
-                  readers; there is no note line under the item. */}
+              {/* The first play always counts, so the toggle says "every time" and the
+                  note says the rest; with no tempo it says why there is no count. */}
               <div className={styles.countInItem} data-testid="count-in-item">
                 <button
                   type="button"
                   className={styles.menuItem}
                   aria-pressed={countInReady}
                   disabled={bpmNum === null}
-                  aria-describedby={bpmNum === null ? 'player-count-in-why' : undefined}
+                  aria-describedby="player-count-in-note"
                   onClick={toggleCountIn}
                   data-testid="count-in-toggle"
                 >
-                  <span className={styles.countInName}>Count-in</span>
+                  <span className={styles.countInName}>{COUNT_IN_NAME}</span>
                   <span className={styles.countInState}>{countInReady ? 'On' : 'Off'}</span>
                 </button>
-                {bpmNum === null ? (
-                  <span id="player-count-in-why" className={styles.sr}>
-                    {COUNT_IN_NEEDS_BPM}
-                  </span>
-                ) : null}
+                <span id="player-count-in-note" className={styles.countInNote}>
+                  {bpmNum === null ? COUNT_IN_NEEDS_BPM : COUNT_IN_NOTE}
+                </span>
               </div>
               {/* D6: one set-list entry. The quick "Add to <last list>" is the first
                   thing in the sheet it opens (AddToSetList.tsx). */}
@@ -1431,12 +1514,14 @@ export function PlayerScreen(props: ScreenProps) {
           onSet={onSet}
           ended={playable && snapshot.status === 'ended'}
           // Not the chord shape sheet: it covers nothing and is left open to play from ("Follow the song").
-          hold={menuOpen || (mixOpen && !desktop) || chartOpen || infoOpen || renameOpen || pickerOpen || naming !== null}
+          hold={menuOpen || (mixOpen && !desktop) || chartOpen || infoOpen || renameOpen || pickerOpen || partOpen || speedOpen || naming !== null}
           onComing={setNextComing}
+          onNext={setNextUp}
+          cardShown={nextShown}
         />
       ) : null}
 
-      {/* While the non-modal Mix sheet is open, what it covers (pills, chips,
+      {/* While the non-modal Mix sheet is open, what it covers (chips,
           transport) and the stage above it are inert: visible, but not in the
           Tab order and not tappable, so focus never lands under the sheet and a
           tap on a chord cannot open the editor half behind it (review M3/M4). */}
@@ -1462,7 +1547,6 @@ export function PlayerScreen(props: ScreenProps) {
       {startShown ? (
         <StartCard
           key={jobId}
-          part={part}
           pending={pendingStart}
           stems={playable ? snapshot.stems : null}
           canCount={bpmNum !== null}
@@ -1473,7 +1557,8 @@ export function PlayerScreen(props: ScreenProps) {
           largeText={textScale > 1}
           onStart={onStart}
           onCancel={() => {
-            focusPlay.current = false;
+            // A part picked and cancelled is still their part: the card has nothing left to ask, and goes.
+            focusPlay.current = part !== null;
             dropStart();
           }}
           onClose={() => {
@@ -1484,50 +1569,11 @@ export function PlayerScreen(props: ScreenProps) {
       ) : null}
 
       <div className={styles.body} {...(mixOpen && !desktop ? INERT : {})} data-testid="player-body">
-        <div className={styles.main}>
-          {playable && desktop ? transport : null}
+        <div className={styles.main} data-coming={coming ? '' : undefined}>
+          {(playable || coming) && desktop ? transport : null}
           <div className={styles.stage}>
-            {notice ? (
-              <div className={notice.tone === 'error' ? styles.error : styles.notice} data-testid="player-notice">
-                <p
-                  className={styles.noticeText}
-                  role={notice.tone === 'error' ? 'alert' : 'status'}
-                  data-testid={notice.testId ?? 'player-banner'}
-                  id="player-notice-text"
-                  ref={noticeTextRef}
-                >
-                  {noticeMore ? (
-                    <>
-                      {noticeMore[0]}{' '}
-                      <span className={styles.noticeMore} data-testid="player-notice-more">
-                        {noticeMore[1]}
-                      </span>
-                    </>
-                  ) : (
-                    notice.text
-                  )}
-                </p>
-                {notice.progress ? (
-                  <span
-                    className={styles.noticeCount}
-                    role="progressbar"
-                    aria-label="Loading audio"
-                    aria-valuemin={0}
-                    aria-valuemax={notice.progress.total}
-                    aria-valuenow={notice.progress.loaded}
-                    aria-valuetext={`${notice.progress.loaded} of ${notice.progress.total}`}
-                    data-testid="player-loading-count"
-                  >
-                    {notice.progress.text}
-                  </span>
-                ) : null}
-                {notice.retry && onRetry ? (
-                  <button type="button" className={styles.retry} onClick={pressRetry} ref={retryBtnRef} data-testid="player-retry">
-                    Try again
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
+            {/* One place in the page whatever it says (the CSS moves it), so focus on it survives a retry. */}
+            {noticeBar}
             {countBeat !== null ? (
               // Neutral numbers (amber is only the current chord). No animation at all, so
               // reduced motion needs no special case; a polite live region says it once.
@@ -1544,12 +1590,41 @@ export function PlayerScreen(props: ScreenProps) {
               className={styles.chords}
               ref={chordsRef}
               tabIndex={-1}
+              data-ended={cardUp ? '' : undefined}
+              data-behind={startShown ? '' : undefined}
               data-testid="player-harmony-track"
               onWheel={onUserScroll}
               onTouchMove={onUserScroll}
               onPointerDown={onUserScroll}
               onKeyDown={onUserScroll}
             >
+              {endShown ? (
+                <EndCard
+                  key={`end-${jobId}`}
+                  song={shownName.song}
+                  artist={shownName.artist}
+                  setName={setInfo?.last ? setInfo.name : null}
+                  sections={names.map((name, i) => ({ name, time: times[i] }))}
+                  onLoop={loopSection}
+                  setHref={backLink.href}
+                  onSongAgain={playSet ? playSongAgain : null}
+                />
+              ) : null}
+              {nextShown && nextUp ? (
+                <NextCard
+                  {...nextUp}
+                  onStop={() => {
+                    nextUp.onStop();
+                    // The button that was tapped goes away.
+                    playButtonRef.current?.focus({ preventScroll: true });
+                  }}
+                />
+              ) : null}
+              {atResume && !counting && !shapeOpen ? (
+                <button type="button" className={styles.fromStart} onClick={fromStart} data-testid="player-from-start">
+                  {FROM_START}
+                </button>
+              ) : null}
               <ChordOverlay
                 jobId={jobId}
                 view="stage"
@@ -1566,45 +1641,43 @@ export function PlayerScreen(props: ScreenProps) {
                 onEasiestCapo={setCapoAdvice}
                 playing={playing}
                 onShape={onShape}
-                shapeHint={shapeHintSeen || startShown ? null : mouse ? 'click' : 'tap'}
+                shapeHint={shapeHintSeen || startShown || atResume ? null : mouse ? 'click' : 'tap'}
                 textScale={textScale}
+                sectionOnly={atResume}
               />
             </div>
           </div>
 
-          {playable ? (
+          {playable || coming ? (
             <>
-              <SectionLoop
-                names={names}
-                times={times}
-                tones={tones}
-                current={sectionAt(sections, chordPosition ?? snapshot.positionSec)}
-                state={shown}
-                onTap={onTap}
-                onLongPress={onLongPress}
-                hint={hint && runOn ? RUN_HINT : null}
-                firstHint={firstHint || null}
-                mouse={mouse}
-                onName={(i, button) => {
-                  nameOpener.current = button;
-                  setNamingPart(i);
-                }}
-              />
-              {/* Phase A D5: lower, mute and solo a part in one tap/hold, chords still on screen.
-                  Below the section strip, just above the transport: the strip's "+N more"
-                  cue sits on the strip's top edge, over the stage, and must not cover a pill. */}
-              {desktop ? null : <PartPills stems={snapshot.stems} onGain={onGain} onMute={onMute} onSolo={onSolo} reasonId={notice?.testId === 'player-degraded' ? 'player-notice-text' : null} hintRoom={readout === ''} />}
+              {/* Under an end card there is nothing to jump to: its own button offers the sections. */}
+              {cardUp ? null : (
+                <SectionLoop
+                  names={names}
+                  times={times}
+                  tones={tones}
+                  current={shownSection}
+                  state={shown}
+                  onTap={onTap}
+                  onLongPress={onLongPress}
+                  mouse={mouse}
+                />
+              )}
               {desktop ? null : transport}
             </>
           ) : null}
         </div>
 
+        {coming && desktop ? (
+          <div className={styles.aside} aria-hidden="true">
+            <span className={styles.asideTitle}>Mix</span>
+          </div>
+        ) : null}
         {playable && desktop ? (
           <aside className={styles.aside} aria-labelledby="mix-h">
             <h2 id="mix-h" className={styles.asideTitle}>
               Mix
             </h2>
-            <Presets stems={snapshot.stems} part={part} onPreset={onPreset} onPart={onPart} idPrefix="desk-presets" />
             <div className={styles.asideMixer}>
               {/* Story 2.7: `jobId` is what makes the Mixer remember this job's
                   fader positions, mutes and solos for the session. */}
@@ -1644,7 +1717,6 @@ export function PlayerScreen(props: ScreenProps) {
           whereText={nowNext ? null : whereText}
           playing={playing}
           playLabel={saidPart ? withoutLabel(saidPart) : null}
-          playText={playText}
           canPlay={snapshot.durationSec > 0}
           onTogglePlay={togglePlay}
         />
@@ -1665,6 +1737,27 @@ export function PlayerScreen(props: ScreenProps) {
         easiest={shapeCapo}
       />
 
+      <PartSheet
+        open={partOpen}
+        onClose={() => setPartOpen(false)}
+        returnFocus={() => partButton.current}
+        stems={snapshot.stems}
+        chosen={partOn}
+        onPick={onPickPart}
+        part={part}
+        only={mixNow === 'solo'}
+        onOnly={onOnlyPart}
+      />
+      <SpeedSheet
+        open={speedOpen && !!onSpeed}
+        onClose={() => setSpeedOpen(false)}
+        returnFocus={() => speedButton.current}
+        rate={rate}
+        pending={!!snapshot.speedPending}
+        onPick={pickSpeed}
+        speedUp={speedUp}
+      />
+
       <Sheet
         open={chartOpen}
         onClose={() => setChartOpen(false)}
@@ -1683,7 +1776,7 @@ export function PlayerScreen(props: ScreenProps) {
         {/* D6 (audit #2): the chord view lives here, not in the ⋯ menu. Simple is
             the default; the same stored choice drives the stage and this chart. */}
         <div className={styles.chartMode} role="group" aria-labelledby="player-chord-mode">
-          <span id="player-chord-mode" className={styles.menuLabel}>
+          <span id="player-chord-mode" className={styles.sr}>
             Chords
           </span>
           <div className={styles.segmented}>
@@ -1735,7 +1828,7 @@ export function PlayerScreen(props: ScreenProps) {
       <NamePart
         open={naming !== null}
         onClose={() => setNamingPart(null)}
-        returnFocus={() => (nameOpener.current?.isConnected ? nameOpener.current : menuButton.current)}
+        returnFocus={() => menuButton.current}
         current={naming === null ? '' : names[naming]}
         time={naming === null ? '' : times[naming]}
         chosen={naming === null ? null : namingSaved !== null ? (isChoice(namingSaved) ? namingSaved : null) : reliableSectionName(sections[naming])}
@@ -1775,7 +1868,8 @@ export function PlayerScreen(props: ScreenProps) {
               caveat (+ the light-audio clause on the light path); line 2, only for a trimmed
               song: the trim note. BPM/key are in the header right above, not repeated. */}
           <p className={`${styles.info} ${styles.infoSongTitle}`} data-testid="song-info-title">
-            {songTitle}
+            {/* The phone's header leaves the artist out. */}
+            {shownName.artist && !songTitle.includes(shownName.artist) ? `${songTitle} · ${shownName.artist}` : songTitle}
           </p>
           <p className={styles.info} data-testid="song-info-detected">
             {lightAudio ? `${DETECTED_NOTE} ${LIGHT_AUDIO_NOTE}` : DETECTED_NOTE}
@@ -1788,17 +1882,31 @@ export function PlayerScreen(props: ScreenProps) {
           {/* D6 (audit #2): Rename parts moved here from the ⋯ menu. Same sheet,
               same rule: a playable song with at least one part. */}
           {canRenameParts(playable, sections.length) ? (
-            <button
-              type="button"
-              className={styles.asideButton}
-              data-testid="info-rename-parts"
-              onClick={() => {
-                setInfoOpen(false);
-                setRenameOpen(true);
-              }}
-            >
-              Rename parts
-            </button>
+            <div className={styles.infoActions}>
+              {/* One tap for the section being played, or a list for all of them. */}
+              <button
+                type="button"
+                className={styles.asideButton}
+                data-testid="name-part"
+                onClick={() => {
+                  setInfoOpen(false);
+                  setNamingPart(Math.max(0, shownSection));
+                }}
+              >
+                {`Rename ${names[Math.max(0, shownSection)].replace(/\?$/, '')}`}
+              </button>
+              <button
+                type="button"
+                className={styles.asideButton}
+                data-testid="info-rename-parts"
+                onClick={() => {
+                  setInfoOpen(false);
+                  setRenameOpen(true);
+                }}
+              >
+                Rename all sections
+              </button>
+            </div>
           ) : null}
         </div>
       </Sheet>

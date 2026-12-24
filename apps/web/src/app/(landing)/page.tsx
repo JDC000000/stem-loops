@@ -122,7 +122,7 @@ export default function HomePage() {
         </section>
 
         {/* 2. WHAT YOU GET: three one-line proof points (components/landing/what-you-get.ts),
-            the "In the player's ⋯ menu" line (QW-4), and the one line linking the plans. */}
+            the "In the player" line (QW-4), and the one line linking the plans. */}
         <section className="section" id="scope" aria-labelledby="scope-h">
           <div className="container">
             <div className="reading">

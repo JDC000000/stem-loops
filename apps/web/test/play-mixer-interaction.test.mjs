@@ -45,6 +45,7 @@ const put = (name, code) => {
 };
 
 const typesMod = put('play-types.mjs', toJs(read('src/lib/play/types.ts')));
+const partsMod = put('mix-parts.mjs', toJs(read('src/lib/play/mix-parts.ts')));
 const cssMod = put(
   'mixer-styles.mjs',
   'export default new Proxy({}, { get: (_t, k) => (typeof k === "string" ? k : undefined) });',
@@ -53,12 +54,14 @@ writeFileSync(
   join(dir, 'Mixer.mjs'),
   toJs(read('src/components/play/Mixer.tsx'), true)
     .replace(/from ['"]@\/lib\/play\/types['"]/g, `from '${typesMod}'`)
+  .replace(/from ['"]@\/lib\/play\/mix-parts['"]/g, `from '${partsMod}'`)
     .replace(/from ['"]\.\/Mixer\.module\.css['"]/g, `from '${cssMod}'`),
 );
 
 const React = (await import('react')).default;
 const Mixer = await import(pathToFileURL(join(dir, 'Mixer.mjs')).href);
 const { PLAYABLE_STEMS } = await import(pathToFileURL(join(dir, 'play-types.mjs')).href);
+const { MIX_ORDER } = await import(pathToFileURL(join(dir, 'mix-parts.mjs')).href);
 
 const { stemEnvelope, ENVELOPE_BARS, ENVELOPE_MIN_PCT, ENVELOPE_MAX_PCT } = Mixer;
 
@@ -115,7 +118,7 @@ test('a fader move reaches onGain, with the stem and the level the user chose', 
 
     assert.equal(calls.gain.length, 1, 'exactly one emit per stem per frame');
     const [name, gain] = calls.gain[0];
-    assert.equal(name, PLAYABLE_STEMS[0]);
+    assert.equal(name, MIX_ORDER[0]);
     // 30% of the 0..1 range the engine speaks, not the 0..100 the slider does
     assert.ok(Math.abs(gain - 0.3) < 1e-9, `expected 0.3, got ${gain}`);
   });
@@ -141,7 +144,7 @@ test('CANARY: a plain `el.value = x` drives nothing, setNativeValue drives the h
     await setFader(dom, fader, 66);
     await dom.nextFrame();
     assert.equal(calls.gain.length, 1, 'the native setter reached onChange');
-    assert.equal(calls.gain[0][0], PLAYABLE_STEMS[0]);
+    assert.equal(calls.gain[0][0], MIX_ORDER[0]);
     assert.ok(Math.abs(calls.gain[0][1] - 0.66) < 1e-9, `expected 0.66, got ${calls.gain[0][1]}`);
   });
 });
@@ -201,9 +204,9 @@ test('dragging one fader then muting ANOTHER does not reset the first', async ()
     await dom.act(async () => mutes[3].click()); // mute a DIFFERENT stem
 
     assert.equal(calls.gain.length, 1, 'the queued gain was flushed, not dropped');
-    assert.equal(calls.gain[0][0], PLAYABLE_STEMS[0]);
+    assert.equal(calls.gain[0][0], MIX_ORDER[0]);
     assert.ok(Math.abs(calls.gain[0][1] - 0.3) < 1e-9, 'at the level the user set');
-    assert.deepEqual(calls.mute, [[PLAYABLE_STEMS[3], true]]);
+    assert.deepEqual(calls.mute, [[MIX_ORDER[3], true]]);
     // and the fader the user was holding still shows their value
     assert.equal(faders[0].value, '30');
 
@@ -214,7 +217,7 @@ test('dragging one fader then muting ANOTHER does not reset the first', async ()
   });
 });
 
-test('M and S report the stem and the state they are moving TO', async () => {
+test('Mute and Solo report the stem and the state they are moving TO', async () => {
   await withDom(async (dom) => {
     const { calls } = await mounted(dom, { over: { bass: { muted: true } } });
     const byStem = (role, name) =>
@@ -248,7 +251,7 @@ test('an unavailable stem is inert: no fader, no mute, no solo reaches the engin
     assert.deepEqual(calls.gain, []);
     // …and it still SAYS WHY, in text, not only as a dimmed box
     const note = dom.findAll('[data-stem="keys"] p')[0];
-    assert.match(note.textContent, /failed to encode/i);
+    assert.match(note.textContent, /could not be prepared/);
   });
 });
 
@@ -260,8 +263,7 @@ test('the mixer has a real heading in the document outline', async () => {
     const h2 = dom.find('section h2');
     assert.ok(h2, 'a six-channel control surface is not an unlabelled section');
     assert.equal(h2.textContent.trim(), 'Mixer');
-    // the region keeps its own, more specific, accessible name
-    assert.equal(dom.find('section').getAttribute('aria-label'), 'Stem mixer');
+    assert.equal(dom.find('section').getAttribute('aria-label'), 'Mixer', 'one name for the region and its heading');
   });
 });
 

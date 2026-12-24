@@ -303,9 +303,16 @@ test('the end of a song: the next one is named, counted down from 5 and opened o
     assert.equal(t.q('set-next-stop'), null, 'no countdown while the song plays');
     await t.end();
     assert.equal(t.text(), 'Starts in 5');
-    const status = t.q('set-next-text');
-    assert.equal(status.getAttribute('role'), 'status');
-    assert.match(status.textContent, /^Next: Song 2 starts in 5 seconds\./);
+    const card = t.q('next-card');
+    assert.equal(card.querySelector('h2').textContent, 'Next: Song 2');
+    const status = card.querySelector('[role="status"]');
+    assert.equal(status.textContent.trim(), 'Next: Song 2, starts in 5 seconds.');
+    // The card has it all, so the row under the header only says where you are.
+    assert.equal(t.q('set-next-text').textContent, '1 of 3 · Friday gig');
+    assert.equal(t.dom.findAll('[data-testid="set-next"]').length, 1, 'one "Next song", not two');
+    assert.equal(t.dom.findAll('[data-testid="set-next-stop"]').length, 1);
+    assert.equal(t.q('end-card'), null, 'never both cards');
+    assert.equal(t.q('section-strip'), null);
     assert.equal(t.q('set-next-count').getAttribute('aria-hidden'), 'true', 'a screen reader does not hear every second');
     await t.wait(2000);
     assert.equal(t.text(), 'Starts in 3');
@@ -317,13 +324,14 @@ test('the end of a song: the next one is named, counted down from 5 and opened o
   });
 });
 
-test('Stop: it does not start, focus stays in the row, "Next song ›" is still there, and the next end counts again', async () => {
+test('Stay here: it does not start, focus goes to the green button, "Next song ›" is still there, and the next end counts again', async () => {
   await scene({ sets: [listOf(song(1), song(2))] }, async (t) => {
     await played(t);
     await t.end();
     await t.tap('set-next-stop');
     assert.equal(t.q('set-next-stop'), null);
-    assert.equal(document.activeElement, t.q('set-next'));
+    assert.equal(document.activeElement, t.q('transport-play'));
+    assert.equal(t.q('next-card'), null);
     assert.equal(t.text(), '1 of 2 · Friday gig');
     await t.wait(9000);
     assert.deepEqual(t.rig.went, []);
@@ -487,7 +495,8 @@ test('the open Mix sheet and Song info hold it too', async () => {
       await go(t);
       assert.equal(t.q('player-menu'), null);
       await t.end();
-      assert.equal(t.q('set-next-stop'), null, name);
+      if (name === 'mix') assert.equal(t.q('next-card'), null, 'not behind the sheet');
+      assert.doesNotMatch(document.body.textContent, /Starts in|Starting/, name);
       await t.wait(9000);
       assert.deepEqual(t.rig.went, [], name);
     });
@@ -499,7 +508,7 @@ test('an open menu holds it: 5 seconds again once it is closed', async () => {
     await played(t);
     await t.tap('player-more');
     await t.end();
-    assert.equal(t.q('set-next-stop'), null);
+    assert.equal(t.text().trim(), '', 'nothing counts');
     await t.wait(9000);
     assert.deepEqual(t.rig.went, []);
     await t.tap('player-more');
@@ -513,7 +522,7 @@ test('the set is read again at the end: a song that was still being made is the 
     await played(t);
     assert.equal(t.q('set-next').getAttribute('href'), '/jobs/job-3?set=demo');
     await t.end();
-    assert.match(t.q('set-next-text').textContent, /^Next: Song 2/);
+    assert.equal(t.dom.find('#next-title').textContent, 'Next: Song 2');
     await t.wait(5000);
     assert.deepEqual(t.rig.went, ['/jobs/job-2?set=demo']);
   });
@@ -538,14 +547,14 @@ test('songs that cannot play are skipped, and the countdown says how many', asyn
   await scene({ sets: [listOf(song(1), song(2, 'expired'), song(3))] }, async (t) => {
     await played(t);
     await t.end();
-    assert.equal(t.text(), 'Starts in 5 · skipped 1');
-    assert.match(t.q('set-next-text').textContent, /Skipped 1 song that can’t play now\./);
+    assert.equal(t.text(), 'Starts in 5');
+    assert.match(t.q('next-card').textContent, /Skipped 1 song that can’t play now\./);
   });
 });
 
 test('nothing starts by itself at the last song, or when only a chart comes next', async () => {
   for (const [items, text, href] of [
-    [[song(1)], 'Last song in Friday gig.', null],
+    [[song(1)], null, null],
     [[song(1), song(2, 'expired')], 'Skipped 1 song that can’t play now.', null],
     [[song(1), song(2, 'expired', { chart: true }), song(3)], 'Next: Song 2 (chords only)', '/sets/demo?song=item-2'],
   ]) {

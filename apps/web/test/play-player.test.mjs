@@ -209,7 +209,7 @@ test('the chord track stays mounted even with no loops and no stems', () => {
 
 // ═══ the page can be server-rendered ═════════════════════════════════════════
 
-test('Player server-renders without touching window, and shows no transport yet', () => {
+test('Player server-renders without touching window, and shows no working transport yet', () => {
   const html = render({ loops: null });
   assert.match(html, /data-testid="player"/);
   assert.equal(attr(html, 'data-phase'), 'idle');
@@ -217,10 +217,13 @@ test('Player server-renders without touching window, and shows no transport yet'
   // is gone); with no title passed it says so plainly rather than a UUID.
   assert.match(html, /<h1[^>]*>Your song<\/h1>/);
   assert.match(render({ loops: null, title: 'Lucky Ticket' }), /<h1[^>]*>Lucky Ticket<\/h1>/);
-  // Effects have not run, so no engine exists and no mix is shown. A transport
-  // rendered here would be a dead control.
-  assert.doesNotMatch(html, /data-testid="transport"/);
-  assert.doesNotMatch(html, /aria-label="Stem mixer"/);
+  // Effects have not run, so no engine exists and no mix is shown. The transport keeps its place, so
+  // nothing moves when the song is ready, but it is not drawn, and nothing in it can be reached.
+  assert.match(html, /<div class="main" data-coming="">[\s\S]*data-testid="transport"/);
+  assert.match(html, /<button[^>]*disabled[^>]*data-testid="transport-play"/);
+  const css = readFileSync(join(WEB, 'src/components/play/Player.module.css'), 'utf8');
+  assert.match(css, /\.main\[data-coming\] > fieldset,\s*\.main\[data-coming\] > \[data-testid='transport'\] \{ visibility: hidden; \}/);
+  assert.doesNotMatch(html, /aria-label="Mixer"/);
 });
 
 test('Player renders with a hostile loops payload rather than throwing', () => {
@@ -239,7 +242,7 @@ test('degradedMessage: nothing missing is no banner at all', () => {
 test('degradedMessage names the single missing stem, and says the rest still plays', () => {
   const m = degradedMessage(['bass']);
   assert.match(m, /^Bass is not available for this song\./);
-  assert.match(m, /Every other stem still plays\./);
+  assert.match(m, /Every other part still plays\./);
   // The point of Story 5.1 is that it is SPECIFIC. A message that does not
   // carry the stem's name fails the story.
   assert.ok(m.includes('Bass'));
@@ -988,7 +991,7 @@ test('a fresh job whose encoder failed does NOT get the "processed before" sente
   assert.equal(notice.message, ENCODE_FAILED_MESSAGE);
   assert.equal(notice.retryable, false, 'a reload does not re-encode: do not offer it as the cure');
   assert.doesNotMatch(notice.message, /processed before|aged|old|24 hours|no longer/i);
-  assert.match(notice.message, /could not prepare/i);
+  assert.match(notice.message, /could not get this song’s audio ready/);
   // #494 item 1: no `free_repaste` from the route → the re-paste is charged → no promise.
   assert.doesNotMatch(notice.message, /on us|free|does not use up/i);
 });
@@ -999,8 +1002,7 @@ test('#494-1: encode_failed + free_repaste true (charged job, debit unclaimed) �
   assert.equal(out.freeRepaste, true);
   assert.equal(notice.message, ENCODE_FAILED_FREE_RETRY_MESSAGE);
   assert.equal(notice.retryable, false);
-  assert.match(notice.message, /could not prepare/i);
-  assert.match(notice.message, /same stems and loop length/);
+  assert.match(notice.message, /could not get this song’s audio ready/);
   assert.match(notice.message, /does not use up another song/);
   assert.doesNotMatch(notice.message, /counts as a new track/i);
 });

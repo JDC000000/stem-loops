@@ -3,9 +3,10 @@
 // test/pick-up-pg.test.mjs (real Postgres).
 //
 // What must hold here:
-//   * a returning signed-in player sees the song, their part, this week's minutes and one Play
-//     link to that song (the player reads the same remembered part, lib/play/presets.ts);
-//   * minutes under 1 are not shown (never "0 minutes"); no part remembered: no part line;
+//   * a returning signed-in player sees the song (its artist small), where it opens, their part, and
+//     one link to that song (the player reads the same place and part: lib/play/resume.ts, presets.ts);
+//   * no place remembered: "Your last song" and "Play", never a promise to continue; no minutes;
+//   * no part remembered: no part line;
 //   * signed out, a first visit on this browser, a song that is gone, or any error: NOTHING is
 //     rendered, and for signed out / first visit no request is even made;
 //   * the static home page renders no card and reserves no space (no flash, no jump).
@@ -18,29 +19,31 @@ import { buildModuleGraph } from './helpers/module-graph.mjs';
 import { withDom } from './helpers/dom.mjs';
 import { renderPage } from './helpers/render-landing-page.mjs';
 
-const graph = buildModuleGraph({ name: 'pick-up', entries: ['components/landing/PickUpCard.tsx', 'lib/pick-up.ts', 'lib/library.ts'] });
+const graph = buildModuleGraph({ name: 'pick-up', entries: ['components/landing/PickUpCard.tsx', 'lib/pick-up.ts', 'lib/library.ts', 'lib/play/resume.ts'] });
 const React = (await import('react')).default;
 const { PickUpCard } = await import(graph.url('components/landing/PickUpCard.tsx'));
 const P = await import(graph.url('lib/pick-up.ts'));
 const { LAST_OPENED_KEY } = await import(graph.url('lib/library.ts'));
+const { RESUME_KEY } = await import(graph.url('lib/play/resume.ts'));
 
 const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const C = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const SIGNED_IN = 'sb-abc-auth-token=base64-xyz';
 
-const store = (map) => {
+const store = (map, resume) => {
   const m = new Map(map ? [[LAST_OPENED_KEY, JSON.stringify(map)]] : []);
+  if (resume) m.set(RESUME_KEY, JSON.stringify(resume));
   return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)) };
 };
 
-function deps({ cookie = SIGNED_IN, opened = { [A]: 300, [B]: 100, [C]: 200 }, part = 'bass', body, status = 200, throws = false } = {}) {
+function deps({ cookie = SIGNED_IN, opened = { [A]: 300, [B]: 100, [C]: 200 }, resume, part = 'bass', body, status = 200, throws = false } = {}) {
   const calls = [];
   return {
     calls,
     deps: {
       cookie: () => cookie,
-      storage: () => store(opened),
+      storage: () => store(opened, resume),
       part: () => part,
       now: () => new Date(2026, 11, 23, 15, 0), // Wednesday 23 Dec 2026, local time
       fetch: async (url, init) => {
@@ -60,21 +63,26 @@ async function mount(dom, d) {
   await settle(dom);
 }
 
-test('returning signed-in player: song, part, minutes and one Play link to that song', async () => {
+test('returning signed-in player: song, artist, place, part and one link that continues there', async () => {
   await withDom(async (dom) => {
-    const { deps: d, calls } = deps({ body: { song: { id: A, label: 'Lucky Ticket' }, minutes_this_week: 12 } });
+    const { deps: d, calls } = deps({
+      resume: { [A]: { at: 47.2, name: 'Chorus 1', saved: 1 }, [B]: { at: 9, name: 'Verse 1', saved: 2 } },
+      body: { song: { id: A, label: 'The Reds - Lucky Ticket (Official Audio)' }, minutes_this_week: 12 },
+    });
     await mount(dom, d);
     const card = q(dom, 'pick-up');
     assert.ok(card, 'card shown');
     assert.match(card.textContent, /^Pick up where you left off/);
     assert.equal(q(dom, 'pick-up-title').textContent, 'Lucky Ticket');
+    assert.equal(q(dom, 'pick-up-artist').textContent, 'The Reds');
+    assert.equal(q(dom, 'pick-up-place').textContent, 'Chorus 1 \u00b7 0:47', 'this song\'s place, not another one\'s');
     assert.equal(q(dom, 'pick-up-part').textContent, 'Your part: Bass');
-    assert.equal(q(dom, 'pick-up-minutes').textContent, '12 minutes played this week');
+    assert.doesNotMatch(card.textContent, /minute/);
     const play = q(dom, 'pick-up-play');
     assert.equal(play.tagName, 'A');
     assert.equal(play.getAttribute('href'), `/jobs/${A}`);
-    assert.equal(play.textContent, 'Play Lucky Ticket');
-    assert.equal(card.querySelectorAll('a').length, 1, 'one Play, nothing else to tap');
+    assert.equal(play.textContent, 'Continue Lucky Ticket');
+    assert.equal(card.querySelectorAll('a').length, 1, 'one link, nothing else to tap');
     // The request: newest-opened first, and this browser's Monday 00:00 local.
     assert.equal(calls.length, 1);
     const u = new URL(calls[0].url, 'https://x.test');
@@ -85,26 +93,25 @@ test('returning signed-in player: song, part, minutes and one Play link to that 
   });
 });
 
-test('minutes: 0 is never shown; 1 reads "1 minute"', async () => {
-  await withDom(async (dom) => {
-    await mount(dom, deps({ body: { song: { id: A, label: 'Song' }, minutes_this_week: 0 } }).deps);
-    assert.ok(q(dom, 'pick-up'));
-    assert.equal(q(dom, 'pick-up-minutes'), null);
-    assert.doesNotMatch(q(dom, 'pick-up').textContent, /\b0 minutes?\b|minute/);
-    assert.equal(q(dom, 'pick-up-part').textContent, 'Your part: Bass');
-  });
-  await withDom(async (dom) => {
-    await mount(dom, deps({ body: { song: { id: A, label: 'Song' }, minutes_this_week: 1 } }).deps);
-    assert.equal(q(dom, 'pick-up-minutes').textContent, '1 minute played this week');
-  });
+test('no place remembered for that song: "Your last song" and "Play", because it opens at its start', async () => {
+  for (const resume of [undefined, { [B]: { at: 9, name: 'Verse 1', saved: 2 } }]) {
+    await withDom(async (dom) => {
+      await mount(dom, deps({ resume, body: { song: { id: A, label: 'Lucky Ticket' }, minutes_this_week: 12 } }).deps);
+      assert.match(q(dom, 'pick-up').textContent, /^Your last song/);
+      assert.equal(q(dom, 'pick-up-place'), null);
+      assert.equal(q(dom, 'pick-up-artist').textContent, '', 'no artist in the title: the line keeps its room');
+      assert.equal(q(dom, 'pick-up-play').textContent, 'Play Lucky Ticket');
+      assert.doesNotMatch(q(dom, 'pick-up').textContent, /left off|Continue/);
+    });
+  }
 });
 
 test('no part remembered: the part line is left out, the rest stays', async () => {
   await withDom(async (dom) => {
-    await mount(dom, deps({ part: null, body: { song: { id: B, label: 'Song' }, minutes_this_week: 4 } }).deps);
+    await mount(dom, deps({ part: null, resume: { [B]: { at: 9, name: 'Verse 1', saved: 2 } }, body: { song: { id: B, label: 'Song' }, minutes_this_week: 4 } }).deps);
     assert.equal(q(dom, 'pick-up-part'), null);
     assert.doesNotMatch(q(dom, 'pick-up').textContent, /Your part/);
-    assert.equal(q(dom, 'pick-up-minutes').textContent, '4 minutes played this week');
+    assert.equal(q(dom, 'pick-up-place').textContent, 'Verse 1 \u00b7 0:09');
     assert.equal(q(dom, 'pick-up-play').getAttribute('href'), `/jobs/${B}`);
   });
   await withDom(async (dom) => {
@@ -186,11 +193,14 @@ test('pure: candidates newest first, ids parsed and capped, week start clamped',
   assert.equal(P.localWeekStartMs(new Date(2026, 11, 21, 0, 0)), new Date(2026, 11, 21).getTime());
 });
 
-test('pure: the view model — fallback title, part and minutes lines, Play href', () => {
+test('pure: the view model: fallback title, place, part, action and href', () => {
   const v = P.pickUpView({ song: { id: A, label: '  ' }, minutes_this_week: 2.9 }, 'keys');
-  assert.deepEqual(v, { title: 'Your last song', part: 'Your part: Keys', minutes: '2 minutes played this week', href: `/jobs/${A}` });
-  assert.equal(P.pickUpView({ song: { id: A, label: 'x' }, minutes_this_week: 0.5 }, null).minutes, null);
-  assert.equal(P.pickUpView({ song: { id: A, label: 'x' }, minutes_this_week: -3 }, 'other').part, null);
+  assert.deepEqual(v, { kicker: 'Your last song', title: 'Your last song', artist: null, place: null, action: 'Play', part: 'Your part: Keys', href: `/jobs/${A}` });
+  const asked = [];
+  const at = P.pickUpView({ song: { id: A, label: 'Reds - Hey' } }, null, (id) => { asked.push(id); return { atSec: 83.9, name: 'Bridge' }; });
+  assert.deepEqual(at, { kicker: 'Pick up where you left off', title: 'Hey', artist: 'Reds', place: 'Bridge \u00b7 1:23', action: 'Continue', part: null, href: `/jobs/${A}` });
+  assert.deepEqual(asked, [A]);
+  assert.equal(P.pickUpView({ song: { id: A, label: 'x' } }, 'other').part, null);
   assert.equal(P.pickUpView({ song: null }, 'guitar'), null);
   assert.equal(P.pickUpView(undefined, 'guitar'), null);
 });
@@ -435,7 +445,8 @@ test('R3 held space: an answer in time cancels the 3 s limit and keeps the space
 test('R3 CSS: the held-space rule, the one-line card and the shared form cell are in place', () => {
   const css = readFileSync(new URL('../src/styles/landing.css', import.meta.url), 'utf8');
   assert.match(css, /\.pick-up-expected \.pick-up-slot \{[^}]*min-height: var\(--pick-up-h, 186px\);/, 'the rule that holds the space');
-  assert.match(css, /\.pick-up-title \{ white-space: nowrap; overflow: hidden; text-overflow: ellipsis; \}/, 'a one-line title');
+  assert.match(css, /\.pick-up-title, \.pick-up-artist, \.pick-up-place \{ white-space: nowrap; overflow: hidden; text-overflow: ellipsis; \}/, 'one line each');
+  assert.match(css, /\.pick-up-artist \{[^}]*min-height: 1\.4em;/, 'the artist keeps its line when there is none');
   assert.match(css, /\.pick-up-facts \{[^}]*min-height: 2\.8em; \}/, 'room for two lines of facts, even when empty');
   assert.doesNotMatch(css, /\.pick-up-facts[^{]*\{[^}]*nowrap/, 'the facts are never cut');
   assert.doesNotMatch(css, /\.pick-up-title \{[^}]*overflow-wrap/, 'a long title must not wrap');

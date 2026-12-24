@@ -108,6 +108,9 @@ export function takeClicks(jobId: string): ClickSink | null {
   return c;
 }
 
+/** Is this job about to start by itself? Asking does not use the request up. */
+export const willStart = (jobId: string): boolean => request?.jobId === jobId && request.waiting;
+
 /** True once for the job that was asked for. */
 export function takeStart(jobId: string): boolean {
   if (request?.jobId !== jobId || !request.waiting) return false;

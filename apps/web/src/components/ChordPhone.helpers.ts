@@ -155,7 +155,7 @@ function fmtBeats(b: number): string {
 export interface PhoneSection {
   readonly startSec: number;
   readonly endSec: number;
-  /** "Part 3" by position, or "Chorus" when reliable (same rule as nameRegions: sectionNames in lib/play/sections.ts). */
+  /** "Section 3" by position, or "Chorus" when reliable (same rule as nameRegions: sectionNames in lib/play/sections.ts). */
   readonly name: string | null;
 }
 
@@ -176,7 +176,7 @@ export function phoneSections(
     if (prev && r.startSec < prev.endSec - 1e-6) continue; // overlap: keep the first
     out.push({ startSec: r.startSec, endSec: Math.min(r.endSec, durSec), label: r.label, name: r.name, confidence: r.confidence, detected: r.detected });
   }
-  // D2 (Jon 2026-11-21): "Part N" by position, matching the section strip; the
+  // D2 (Jon 2026-11-21): "Section N" by position, matching the section strip; the
   // worker's label only where it is sure of it (D16 phase B), numbered when it repeats (#886, sectionNames).
   // The player hands in the names its strip shows (`name`), so a corrected part reads the same here.
   const names = sectionNames(out);
@@ -682,8 +682,8 @@ export function beatInCell(cell: Pick<PhoneCell, 'startSec' | 'endSec'>, t: numb
 }
 
 /**
- * "Part 5 · bar 3/16" (4/4 bars), "Part 5 · bar 3" (triple time: no total,
- * see showsBarTotal), "Part 5" (sequence), "Bar 2/3" before the first section.
+ * "Section 5 · bar 3/16" (4/4 bars), "Section 5 · bar 3" (triple time: no total,
+ * see showsBarTotal), "Section 5" (sequence), "Bar 2/3" before the first section.
  *
  * Sequence mode names the section under `positionSec` when given, not the one
  * the current chord STARTED in: a chord held across a section boundary made
@@ -873,9 +873,9 @@ export const TALL_NOW_PX = 96;
 /** ...and above it, when there is room for that too. */
 export const TALLER_NOW_PX = 120;
 /** A one-row bar line may grow to this height (from the laid-out 62px). */
-export const GROWN_BAR_PX = 104;
+export const GROWN_BAR_PX = 150;
 /** A chord name in a grown bar may grow by up to this factor, never past its slot's width. */
-export const GROWN_NAME_MAX = 1.35;
+export const GROWN_NAME_MAX = 1.6;
 /** The chord name's font in a slot grown by `k`: as large as the slot's width allows, up to GROWN_NAME_MAX. */
 export function grownFontPx(text: string, fontPx: number, slotW: number, wrap: boolean, k: number): number {
   if (wrap || !(k > 1)) return fontPx;
@@ -907,12 +907,27 @@ export function stageChromePx(nowPx: number, beatRow = true): number {
  * pills on screen, 2026-11-21).
  */
 export const MIN_LINE_SCALE = 0.8;
+/** At most this many bar lines, the one being played first; a line after the second must leave them all at least this tall. */
+export const MAX_LINES = 4;
+export const MORE_LINES_MIN_PX = 80;
+/** How many of `boxes` (the lines coming up) to draw in `roomPx`, once two of them fit. */
+export function linesThatFit(boxes: readonly { readonly h: number }[], roomPx: number, gapPx: number): number {
+  let n = Math.min(2, boxes.length);
+  let h = boxes.slice(0, n).reduce((a, b) => a + b.h, 0);
+  while (n < Math.min(MAX_LINES, boxes.length)) {
+    h += boxes[n].h;
+    // 62px is a line of four bars as laid out: more lines only where they all still grow past MORE_LINES_MIN_PX.
+    if (h * (MORE_LINES_MIN_PX / 62) + n * gapPx > roomPx) break;
+    n++;
+  }
+  return n;
+}
 /**
  * How much the bar lines may grow into `spare` px: never shrink, never past
  * GROWN_BAR_PX per one-row bar (a two-row line grows by the same factor).
  */
-export function growScale(spare: number, cur: { h: number; rows: number } | null | undefined, next: { h: number; rows: number } | null | undefined): number {
-  const boxes = [cur, next].filter((b): b is { h: number; rows: number } => !!b && b.h > 0);
+export function growScale(spare: number, ...lines: readonly ({ readonly h: number; readonly rows: number } | null | undefined)[]): number {
+  const boxes = lines.filter((b): b is { h: number; rows: number } => !!b && b.h > 0);
   const total = boxes.reduce((a, b) => a + b.h, 0);
   if (!(spare > 0) || total <= 0) return 1;
   const cap = Math.min(...boxes.map((b) => (GROWN_BAR_PX * b.rows) / b.h));

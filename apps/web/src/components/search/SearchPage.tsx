@@ -77,7 +77,7 @@ export function searchPageContent(key: SearchPageKey, { chords = chordsLineShown
           ['Made for', 'Practicing one song at a time', 'Musicians'],
           ...(chords ? ([['Chords in time', 'Yes, with the next chord shown', 'Yes, chord detection']] as Row[]) : []),
           ['Loop a section', 'Hold a section to loop it', 'Yes, loops detected song sections'],
-          ['Turn your instrument down', 'Tap it: quieter, tap again: muted', 'Yes, separates many instruments'],
+          ['Turn your instrument down', 'Yes: mute it, or lower its volume', 'Yes, separates many instruments'],
         ],
       },
       whoFor: [
@@ -120,7 +120,7 @@ export function searchPageContent(key: SearchPageKey, { chords = chordsLineShown
       heading: 'A routine that works',
       items: [
         chords ? 'Mute the bass and listen once through, following the chords.' : 'Mute the bass and listen once through.',
-        'Hold the section you are learning to loop it. Slow it to 75% with Speed (Beta) in the ⋯ menu.',
+        'Hold the section you are learning to loop it. Slow it to 75% with the Speed button (Beta).',
         'Back to full speed when it sits right.',
         'Play the whole song, start to finish.',
       ],

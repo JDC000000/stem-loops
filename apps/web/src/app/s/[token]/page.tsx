@@ -6,6 +6,7 @@ import styles from '@/components/setlists/SetLists.module.css';
 import shareStyles from '@/components/set-share/SetShare.module.css';
 import { SHARED_KICKER, songCount } from '@/components/set-share/set-share-ui';
 import { anyChords, CHORDS_UNAVAILABLE, sharedSongPath } from '@/lib/set-share';
+import { songName } from '@/lib/song-title';
 
 export default async function SharedSetPage(props: {
   params: Promise<{ token: string }>;
@@ -28,13 +29,15 @@ export default async function SharedSetPage(props: {
       ) : (
         <ol className={styles.list}>
           {set.songs.map((song, i) => {
+            const name = songName(song.title);
             const body = (
               <>
                 <span className={styles.pos} aria-hidden="true">
                   {i + 1}
                 </span>
                 <span className={styles.rowText}>
-                  <span className={`${styles.rowTitle} ${song.available ? '' : styles.dim}`}>{song.title}</span>
+                  <span className={`${styles.rowTitle} ${song.available ? '' : styles.dim}`}>{name.song}</span>
+                  {name.artist ? <span className={styles.rowMeta}>{name.artist}</span> : null}
                   {song.available ? null : <span className={styles.rowMeta}>{CHORDS_UNAVAILABLE}</span>}
                 </span>
               </>

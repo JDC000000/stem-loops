@@ -100,7 +100,6 @@
 @container (min-width: 390px) {
   .part { flex-basis: 0; }
 }
-.part.main { flex-basis: 100%; min-height: 52px; font-size: min(18px, calc(28px / var(--text-scale, 1))); }
 .part[aria-disabled='true'] {
   background: none;
   border-color: var(--border-control);

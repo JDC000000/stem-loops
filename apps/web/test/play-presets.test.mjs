@@ -4,8 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  DEFAULT_PART, PARTS, PART_QUESTION, PART_STORAGE_KEY, PRESET_NAMES, PRESET_ORDER,
-  activePreset, mixStateLabel, parsePart, presetBlocked, presetOps, readPart, resetOps, writePart,
+  PARTS, PART_STORAGE_KEY,
+  activePreset, mixLine, parsePart, presetBlocked, presetOps, readPart, resetOps, writePart,
 } from '../src/lib/play/presets.ts';
 
 const NAMES = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
@@ -20,12 +20,8 @@ const apply = (st, ops) =>
     ...('soloed' in o ? { soloed: o.soloed } : {}),
   }), s));
 
-test('Phase A D5: three presets — Mute my part, Solo my part, Full song — with the spec copy', () => {
-  assert.deepEqual(PRESET_ORDER.map((id) => PRESET_NAMES[id]), ['Mute my part', 'Solo my part', 'Full song']);
-  assert.ok(!Object.values(PRESET_NAMES).some((n) => /No vocals|Drums \+ bass/.test(n)), '"No vocals" and "Drums + bass" are gone');
-  assert.equal(PART_QUESTION, 'Which part do you play?');
-  assert.deepEqual([...PARTS], ['guitar', 'bass', 'keys', 'drums', 'vocals'], 'Guitar first (pre-selected) · Bass · Keys · Drums · Vocals');
-  assert.equal(DEFAULT_PART, 'guitar');
+test('the parts a player can choose, in the order the question lists them', () => {
+  assert.deepEqual([...PARTS], ['guitar', 'bass', 'keys', 'drums', 'vocals']);
 });
 
 test('"Full song" resets every level to 100%, unmuted, unsoloed; "Mute my part" sets mutes only and leaves every level (P1.3, kept)', () => {
@@ -91,20 +87,23 @@ test('missing stems: presets act on the stems that exist; both part presets are 
   assert.equal(presetBlocked('mine', null, st), null, 'not asked yet: the question comes first');
 });
 
-test('D5: the Mix button state line names the change — "Full song", "Guitar 30%", "Guitar muted", "Guitar solo", or "Custom"', () => {
-  assert.equal(mixStateLabel(stems()), 'Full song');
-  assert.equal(mixStateLabel([]), 'Full song');
-  assert.equal(mixStateLabel(stems({ guitar: { gain: 0.3 } })), 'Guitar 30%');
-  assert.equal(mixStateLabel(stems({ guitar: { gain: 0.554 } })), 'Guitar 55%');
-  assert.equal(mixStateLabel(stems({ guitar: { muted: true } })), 'Guitar muted');
-  assert.equal(mixStateLabel(stems({ guitar: { muted: true, gain: 0.3 } })), 'Guitar muted', 'muted wins over the level');
-  assert.equal(mixStateLabel(stems({ bass: { muted: true } })), 'Bass muted');
-  assert.equal(mixStateLabel(stems({ guitar: { soloed: true } })), 'Guitar solo');
-  assert.equal(mixStateLabel(stems({ guitar: { soloed: true }, drums: { gain: 0.3 }, keys: { muted: true } })), 'Guitar solo', 'the silent stems do not matter under one solo');
-  assert.equal(mixStateLabel(stems({ guitar: { soloed: true }, bass: { soloed: true } })), 'Custom');
-  assert.equal(mixStateLabel(stems({ guitar: { soloed: true, muted: true } })), 'Custom', 'a muted solo is not "Guitar solo"');
-  assert.equal(mixStateLabel(stems({ guitar: { gain: 0.3 }, vocals: { muted: true } })), 'Custom');
-  assert.equal(mixStateLabel(stems({ keys: { availability: 'unavailable', gain: 0, muted: true } })), 'Full song', 'a missing stem is not a change');
+test('mixLine says who is playing: "Whole song", "Without guitar", "Only guitar", "Guitar 30%" or "Your own mix"', () => {
+  const line = (over, part = null, coming = null) => mixLine(stems(over), part, coming);
+  assert.equal(line({}), 'Whole song');
+  assert.equal(mixLine([], null), 'Whole song');
+  assert.equal(line({ guitar: { gain: 0.3 } }), 'Guitar 30%');
+  assert.equal(line({ guitar: { gain: 0.554 } }), 'Guitar 55%');
+  assert.equal(line({ guitar: { muted: true } }), 'Without guitar');
+  assert.equal(line({ guitar: { muted: true, gain: 0.3 } }), 'Without guitar', 'muted wins over the level');
+  assert.equal(line({ bass: { muted: true } }, 'guitar'), 'Without bass', 'also a part that is not yours');
+  assert.equal(line({ guitar: { muted: true }, bass: { gain: 0.3 } }, 'guitar'), 'Without guitar', 'your part is off: another level does not hide that');
+  assert.equal(line({ guitar: { soloed: true } }), 'Only guitar');
+  assert.equal(line({ guitar: { soloed: true }, drums: { gain: 0.3 }, keys: { muted: true } }), 'Only guitar', 'the silent parts do not matter under one solo');
+  assert.equal(line({ guitar: { soloed: true }, bass: { soloed: true } }), 'Your own mix');
+  assert.equal(line({ guitar: { soloed: true, muted: true } }), 'Your own mix', 'a muted solo is silence, not "Only guitar"');
+  assert.equal(line({ guitar: { gain: 0.3 }, vocals: { muted: true } }), 'Your own mix');
+  assert.equal(line({ keys: { availability: 'unavailable', gain: 0, muted: true } }), 'Whole song', 'a missing part is not a change');
+  assert.equal(line({}, 'bass', 'bass'), 'Without bass', 'what the next Play will do is said before it');
 });
 
 test('the part is remembered in localStorage, and storage failing never throws', () => {

@@ -455,7 +455,7 @@ test('#545 PR #562 R1 F3: affordanceFor shows "Tap to resume sound" only for rea
   assert.equal(affordanceFor('ready', 200, false).buttonLabel, 'Play');
   assert.equal(affordanceFor('ready', 200).buttonLabel, 'Play');
   assert.equal(affordanceFor('playing', 200, true).buttonLabel, 'Pause');
-  assert.equal(affordanceFor('ended', 200, true).buttonLabel, 'Replay');
+  assert.equal(affordanceFor('ended', 200, true).buttonLabel, 'Play again');
 });
 
 /** A run on a context whose resume stays pending: the watch is armed. */

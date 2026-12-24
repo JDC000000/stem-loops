@@ -85,6 +85,7 @@ import {
 } from '@/lib/set-lists';
 import { deleteCopyNote, shareCopyNote } from '@/lib/demo-sets';
 import { SHARE_COPY_NOTE } from '@/lib/set-share';
+import { songName } from '@/lib/song-title';
 import { ShareSet } from './ShareSet';
 import { BandmateSet } from '@/components/set-share/BandmateSet';
 import { readPart } from '@/lib/play/presets';
@@ -906,13 +907,15 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
             const chartReadable = list.from_share === true && it.chart === true && it.state !== 'ready' && it.state !== 'processing';
             const label = chartReadable ? CHART_NOW_CHIP : itemStateLabel(it.state);
             const playable = it.state === 'ready' && !!it.job_id;
+            const name = songName(it.title);
             const body = (
               <>
                 <span className={`${styles.pos} ${draggable ? styles.posInHandle : ''}`} aria-hidden="true">
                   {i + 1}
                 </span>
                 <span className={styles.rowText}>
-                  <span className={`${styles.rowTitle} ${playable || chartReadable ? '' : styles.dim}`}>{it.title}</span>
+                  <span className={`${styles.rowTitle} ${playable || chartReadable ? '' : styles.dim}`}>{name.song}</span>
+                  {name.artist ? <span className={styles.rowMeta}>{name.artist}</span> : null}
                   {label ? (
                     <span className={styles.chip} data-testid="set-item-state" data-state={it.state}>
                       <span className={styles.chipText}>{label}</span>

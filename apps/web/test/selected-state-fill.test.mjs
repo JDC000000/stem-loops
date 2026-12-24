@@ -66,7 +66,7 @@ test('A-07: no selected/pressed state in any stylesheet is a white fill', () => 
   assert.deepEqual(found, [], `white fills on a selected state (use --bg-selected with a 2px white edge):\n  ${found.join('\n  ')}`);
 });
 
-test('A-07: the "Full song" preset and the loop toggle use the brand selected state (#222 + 2px white edge)', () => {
+test('A-07: the chosen part and speed, and the loop toggle, use the brand selected state (#222 + 2px white edge)', () => {
   const css = (p) => uncomment(readFileSync(join(SRC, p), 'utf8'));
   const body = (sheet, sel) => {
     const r = rules(sheet).find((x) => x.selector.replace(/\s+/g, ' ') === sel);
@@ -74,7 +74,7 @@ test('A-07: the "Full song" preset and the loop toggle use the brand selected st
     return r.body;
   };
   for (const b of [
-    body(css('components/play/Presets.module.css'), ".preset[aria-pressed='true'], .part[aria-pressed='true']"),
+    body(css('components/play/PracticeSheets.module.css'), ".choice[aria-pressed='true']"),
     body(css('components/play/Transport.module.css'), ".loop[data-state='on']"),
   ]) {
     assert.match(b, /background:\s*var\(--bg-selected\)/);

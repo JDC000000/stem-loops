@@ -373,14 +373,14 @@ test('the landing states the device scope truthfully and phone first (Story 8; A
   for (const [where, text] of READ_AS) for (const re of banned) assert.doesNotMatch(text, re, `${where} says ${re}`);
 });
 
-test('the landing names where Speed and Capo / transpose are (the ⋯ menu), and overclaims neither', () => {
+test('the landing names where Speed and Capo / transpose are (in the player), and overclaims neither', () => {
   // QW-4 (QA 2026-11-26): Speed (Beta, 90% / 75%, pitch kept) and Capo / transpose shipped in the
   // player's ⋯ menu with no flag, so the old "Coming soon: slow a song down" line went false. It is
-  // now one "In the player's ⋯ menu" line, read from the RENDERED page so that a commented-out or
+  // now one "In the player" line, read from the RENDERED page so that a commented-out or
   // hidden line cannot satisfy it.
   const more = RENDER.html.match(/<p class="wyg-more"[^>]*>([\s\S]*?)<\/p>/);
-  assert.ok(more, 'the "In the player\u2019s \u22ef menu" line is not rendered');
-  assert.equal(flatten(more[1]), 'In the player\u2019s \u22ef menu: slow down to 90% or 75%, same pitch (Beta), or set a capo.');
+  assert.ok(more, 'the "In the player" line is not rendered');
+  assert.equal(flatten(more[1]), 'In the player: slow down to 90% or 75%, same pitch (Beta), or set a capo.');
   // The rates are the engine's, not typed from memory.
   const rates = readFileSync(join(WEB, 'src/lib/play/engine.ts'), 'utf8').match(/export const PLAYBACK_RATES = \[([^\]]*)\]/)[1];
   assert.equal(rates.replace(/\s/g, ''), '1,0.9,0.75', 'PLAYBACK_RATES changed: update the home line and the FAQ');

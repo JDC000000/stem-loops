@@ -1,0 +1,87 @@
+/* The end of a song: centred in the chord area it stands in (PlayerScreen .chords). No box of its own:
+   the screen is the box. Outlined, not lime: lime stays on the transport's Play. */
+.root {
+  position: absolute;
+  inset: 0;
+  visibility: visible; /* the chords around it are hidden */
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  animation: endIn 160ms ease-out;
+}
+@keyframes endIn { from { opacity: 0; } }
+/* margin auto centres it, and still lets a short screen scroll to its top. */
+.inner {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 480px;
+  margin: auto;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+.title {
+  margin: 0;
+  font-size: 32px;
+  line-height: 1.15;
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.sub { margin: 6px 0 0; font-size: 16px; line-height: 1.4; color: var(--text-secondary); overflow-wrap: anywhere; }
+.count { margin: 8px 0 0; font-size: 20px; line-height: 1.4; font-weight: var(--weight-medium); color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.heard { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.pair { margin-top: 28px; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.pill,
+.quiet {
+  box-sizing: border-box;
+  min-height: var(--touch-min, 44px);
+  min-width: 0;
+  padding: 4px 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 9999px;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 16px;
+  cursor: pointer;
+}
+.pill { text-decoration: none; border: 1.5px solid var(--border-control); background: transparent; font-weight: var(--weight-medium); }
+.inner > .pill { margin-top: 28px; }
+.quiet {
+  margin-top: 8px;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-decoration-color: var(--border-control);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+.sections { width: 100%; margin-top: 16px; display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 8px; }
+/* Room for "Pre-chorus 1" and its time at 320px. */
+.sections .pill { padding: 4px 8px; gap: 6px; }
+.name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.time { color: var(--text-muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+.pill:focus-visible,
+.quiet:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (hover: hover) {
+  .pill:hover { border-color: var(--text-secondary); }
+  .quiet:hover { color: var(--text-primary); }
+}
+@media (prefers-reduced-motion: reduce) { .root { animation: none; } }
+/* Text drawn larger than asked (lib/play/text-scale.ts): the card grows and the screen scrolls. */
+:global([data-large-text]) .root { position: relative; inset: auto; overflow: visible; }
+@media (min-width: 1024px) and (min-height: 500px) { .title { font-size: 40px; } }
+@media (max-height: 599px) {
+  .title { font-size: 24px; }
+  .inner > .pill, .pair { margin-top: 12px; }
+  .sections { margin-top: 8px; }
+  .quiet { margin-top: 2px; }
+}

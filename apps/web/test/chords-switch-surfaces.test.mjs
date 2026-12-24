@@ -222,14 +222,14 @@ test('C-14: no "about 1–3 minutes" (or any measured-looking duration) on /help
   assert.match(ON.help.textSpaced, /How long does it take\? Usually a few minutes\. It depends on how long the song is and how busy the queue is\./);
 });
 
-// ── QW-4: /help says where Speed and Capo / transpose are; Capo only with the switch ON ──────
-test('QW-4: /help answers the tempo question with the ⋯ menu; the Capo sentence leaves with the switch OFF', () => {
-  const speed = /Can I slow a song down, or change its key\? Slow it down, yes: in the player\u2019s \u22ef menu, Speed \(Beta\) plays the song at 90% or 75% without changing its pitch, in browsers that can do it\./;
+// ── QW-4: /help says where Speed (by Play) and Capo / transpose (the menu) are; Capo only with the switch ON ──────
+test('QW-4: /help answers the tempo question with the Speed button; the Capo sentence leaves with the switch OFF', () => {
+  const speed = /Can I slow a song down, or change its key\? Slow it down, yes: the Speed button \(Beta\), beside Play and Loop, plays the song at 90% or 75% without changing its pitch, in browsers that can do it\./;
   for (const r of [ON.help, OFF.help]) {
     assert.match(r.textSpaced, speed);
     assert.doesNotMatch(r.textSpaced, /Not yet\.|is next, and a capo/);
   }
-  assert.match(ON.help.textSpaced, /The same menu has Capo \/ transpose, which moves the chord names to a capo or another key; the audio itself stays in its own key\./);
+  assert.match(ON.help.textSpaced, /The player\u2019s \u22ef menu has Capo \/ transpose, which moves the chord names to a capo or another key; the audio itself stays in its own key\./);
   assert.doesNotMatch(OFF.help.textSpaced, /\bcapo\b|transpose/i);
   assert.match(OFF.help.textSpaced, /Changing the key is not offered: the song plays in its own key\./);
 });
@@ -367,7 +367,7 @@ const ALLOW = {
   'src/app/admin/kpi/KpiView.tsx': [2, 'Jon-only /admin/kpi: "Chord edits" count labels, admin copy, no promise to a user'],
   'src/lib/admin/kpi.ts': [4, 'Jon-only /admin/kpi aggregates: the chord_edits table name in SQL and field names, no copy'],
   // the player and its chord track: render THE JOB'S OWN chord data, or "No chords for this song."
-  'src/components/ChordOverlay.tsx': [31, 'player chord track: testids, aria-labels, pickers and the "tap a chord" / "click a chord" hint for the job\'s own chords'],
+  'src/components/ChordOverlay.tsx': [33, 'player chord track: testids, aria-labels, pickers, the kind "chord" of this job\'s own chords and the "tap a chord" / "click a chord" hint for the job\'s own chords'],
   'src/components/ChordOverlay.helpers.ts': [26, 'player chord track helpers: labels for the job\'s own chord runs ("No chord", "Unknown chord", kind === \'chord\'); +1 QW-9 not_attempted copy, shown only on a job with no chords'],
   'src/components/ChordPhone.helpers.ts': [3, 'player chord track helpers (phone)'],
   'src/lib/home-switch.ts': [0, 'comments only (the home switch\'s chord timeline data; the card that shows it reads the switch as a prop)'],
@@ -388,7 +388,7 @@ const ALLOW = {
   'src/lib/play/chord-mode.ts': [1, 'the stored Simple / Detailed chord-view choice (Phase A, D6): a storage key, no promise'],
   'src/components/play/MixSheet.tsx': [0, 'comments only'],
   'src/components/play/Player.tsx': [0, 'comments only'],
-  'src/components/play/Presets.tsx': [0, 'comments only'],
+  'src/components/play/EndCard.tsx': [0, 'comments only'],
   'src/components/play/Transport.tsx': [0, 'comments only'],
   'src/lib/play/background-audio.ts': [0, 'comments only'],
   'src/lib/read-rate-limit.ts': [0, 'comments only (names the /play-chords route it limits)'],

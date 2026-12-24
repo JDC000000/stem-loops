@@ -599,6 +599,7 @@ const ACCOUNT_LOCAL_934 = [
   ['sl.play.speed.v1.job-a', '0.75'],
   ['sl.play.transpose.v1.job-a', '2'],
   ['sl-last-opened', '{"job-a":1}'],
+  ['sl.play.resume.v1', '{"job-a":{"at":47,"name":"Verse","saved":1}}'],
   ['sl.play.partNames.v1:job-a', '{"0":"Verse"}'],
   ['stem-loops-history', '[{"id":"x","at":1}]'],
   ['stem-loops-chord-edit-buffer', '[]'],
@@ -606,7 +607,7 @@ const ACCOUNT_LOCAL_934 = [
 ];
 // #945: what an involuntary sign-out keeps (device-only), every edit bucket included.
 const DEVICE_ONLY_945 = ['sl.play.partNames.v1:job-a', 'stem-loops-chord-edit-buffer', 'stem-loops-chord-edit-buffer:u1'];
-const RESIDUE_934 = ['sl.linkStart:https://www.youtube.com/watch?v=aaaaaaaaaaa', 'sl.pendingLink.claim', 'sl.play.speed.v1.job-a', 'sl.play.transpose.v1.job-a', 'sl-last-opened', 'sl.play.partNames.v1:job-a', 'stem-loops-history', 'stem-loops-chord-edit-buffer'];
+const RESIDUE_934 = ['sl.linkStart:https://www.youtube.com/watch?v=aaaaaaaaaaa', 'sl.pendingLink.claim', 'sl.play.speed.v1.job-a', 'sl.play.transpose.v1.job-a', 'sl-last-opened', 'sl.play.resume.v1', 'sl.play.partNames.v1:job-a', 'stem-loops-history', 'stem-loops-chord-edit-buffer'];
 const MIXER_934 = [['sl.play.mixer.v1.job-a', '{}'], ['sl.play.mixer.v1.job-b', '{}']];
 
 test('/login (#934, #945): a SIGNED_OUT event clears saved link, residue, per-song settings, history, mixer memory; keeps part names and unsent edits; tells the other tabs', async () => {

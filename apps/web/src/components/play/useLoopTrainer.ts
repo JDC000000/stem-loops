@@ -25,7 +25,6 @@ import {
   type TrainerEvent,
   type TrainerState,
   trainerAnnouncement,
-  trainerLabel,
   sameTrainerRegion,
   trainerReduce,
 } from '@/lib/play/loop-trainer';
@@ -34,8 +33,6 @@ const nowMs = (): number => (typeof performance !== 'undefined' ? performance.no
 
 export interface LoopTrainer {
   readonly state: TrainerState;
-  /** The pill text while running ("75% · 1/3"); null otherwise. */
-  readonly label: string | null;
   /** The last step-up said aloud ("Up to 90%"); '' at each start, restart and off. */
   readonly announcement: string;
   readonly toggle: () => void;
@@ -102,7 +99,7 @@ export function useLoopTrainer(
   }, [dispatch, positionSec, status, pending, loop]);
 
   // The engine settled on a rate the trainer did not ask for (the stretch
-  // failed, or the rate was refused): stop, so the pill cannot read "75%"
+  // failed, or the rate was refused): stop, so the Speed button cannot read "75%"
   // while the song plays at 100%.
   const settledRate = pending ? null : (playbackRate ?? 1);
   const shownOn = state.on;
@@ -132,5 +129,5 @@ export function useLoopTrainer(
   const seek = useCallback(() => dispatch({ type: 'seek', nowMs: nowMs() }), [dispatch]);
   const manualSpeed = useCallback(() => dispatch({ type: 'manualSpeed' }), [dispatch]);
 
-  return { state, label: trainerLabel(state), announcement, toggle, seek, manualSpeed };
+  return { state, announcement, toggle, seek, manualSpeed };
 }

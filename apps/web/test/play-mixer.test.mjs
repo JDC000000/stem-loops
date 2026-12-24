@@ -53,6 +53,7 @@ const put = (name, code) => {
 };
 
 const typesMod = put('play-types.mjs', toJs(read('src/lib/play/types.ts')));
+const partsMod = put('mix-parts.mjs', toJs(read('src/lib/play/mix-parts.ts')));
 // The CSS module returns each class name unchanged, so markup assertions can
 // look for `isMuted` / `isDucked` directly.
 const cssMod = put(
@@ -62,6 +63,7 @@ const cssMod = put(
 
 const mixerJs = toJs(read(MIXER_TSX), true)
   .replace(/from ['"]@\/lib\/play\/types['"]/g, `from '${typesMod}'`)
+  .replace(/from ['"]@\/lib\/play\/mix-parts['"]/g, `from '${partsMod}'`)
   .replace(/from ['"]\.\/Mixer\.module\.css['"]/g, `from '${cssMod}'`);
 writeFileSync(join(dir, 'Mixer.mjs'), mixerJs);
 
@@ -69,6 +71,7 @@ const React = (await import('react')).default;
 const { renderToStaticMarkup } = await import('react-dom/server');
 const Mixer = await import(pathToFileURL(join(dir, 'Mixer.mjs')).href);
 const { PLAYABLE_STEMS } = await import(pathToFileURL(join(dir, 'play-types.mjs')).href);
+const { MIX_ORDER } = await import(pathToFileURL(join(dir, 'mix-parts.mjs')).href);
 
 const render = (props) => renderToStaticMarkup(React.createElement(Mixer.default, props));
 
@@ -118,27 +121,28 @@ const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 // ═══ Criterion 1 — six faders, fixed order ═══════════════════════════════════
 
-test('six faders, one per stem, in the fixed PLAYABLE_STEMS order', () => {
+test('six faders, one per stem, in the fixed MIX_ORDER', () => {
   const html = render({ stems: allReady(), ...handlers() });
   assert.equal(faders(html).length, 6);
-  assert.deepEqual(channelOrder(html), [...PLAYABLE_STEMS]);
-  assert.deepEqual([...PLAYABLE_STEMS], ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other']);
+  assert.deepEqual(channelOrder(html), [...MIX_ORDER]);
+  assert.deepEqual([...MIX_ORDER], ['guitar', 'bass', 'keys', 'drums', 'vocals', 'other']);
+  assert.deepEqual(channelOrder(render({ stems: allReady(), layout: 'rows', ...handlers() })), [...MIX_ORDER], 'the phone rows too');
 });
 
-test('a reversed snapshot still renders in PLAYABLE_STEMS order', () => {
+test('a reversed snapshot still renders in MIX_ORDER', () => {
   const html = render({ stems: [...allReady()].reverse(), ...handlers() });
-  assert.deepEqual(channelOrder(html), [...PLAYABLE_STEMS]);
+  assert.deepEqual(channelOrder(html), [...MIX_ORDER]);
 });
 
 test('mixerRows: out-of-order input is re-ordered, not re-labelled', () => {
   const shuffled = [stem('other'), stem('bass'), stem('vocals'), stem('drums'), stem('keys'), stem('guitar')];
   assert.deepEqual(
     Mixer.mixerRows(shuffled).map((r) => r.stem.name),
-    [...PLAYABLE_STEMS],
+    [...MIX_ORDER],
   );
   // the gain stayed with its own stem
   const rows = Mixer.mixerRows([stem('other', { gain: 0.1 }), stem('drums', { gain: 0.9 })]);
-  assert.equal(rows[0].stem.gain, 0.9); // drums
+  assert.equal(rows[3].stem.gain, 0.9); // drums
   assert.equal(rows[5].stem.gain, 0.1); // other
 });
 
@@ -146,7 +150,7 @@ test('mixerRows: an EMPTY snapshot still yields six channels, every one disabled
   for (const input of [[], null, undefined]) {
     const rows = Mixer.mixerRows(input);
     assert.equal(rows.length, 6, `six rows for ${JSON.stringify(input)}`);
-    assert.deepEqual(rows.map((r) => r.stem.name), [...PLAYABLE_STEMS]);
+    assert.deepEqual(rows.map((r) => r.stem.name), [...MIX_ORDER]);
     assert.ok(rows.every((r) => r.disabled));
     assert.ok(rows.every((r) => r.present === false));
     assert.ok(rows.every((r) => /unavailable/i.test(r.unavailableReason)));
@@ -169,7 +173,7 @@ test('mixerRows: duplicates collapse (first wins) and unknown stem names are dro
     null,
   ]);
   assert.equal(rows.length, 6);
-  assert.equal(rows[0].stem.gain, 0.25, 'the first drums entry won');
+  assert.equal(rows[3].stem.gain, 0.25, 'the first drums entry won');
   assert.ok(!rows.some((r) => r.stem.name === 'triangle' || r.stem.name === 'kazoo'));
 });
 
@@ -388,7 +392,7 @@ test('all six muted: six pressed mutes, and every channel wears the muted treatm
   for (const name of PLAYABLE_STEMS) {
     assert.equal(attr(buttonFor(html, cap(name), 'Mute'), 'aria-pressed'), 'true', name);
     assert.ok(channelTag(html, name).includes('isMuted'), name);
-    assert.equal(noteFor(html, name), 'Muted');
+    assert.equal(noteFor(html, name), '', 'the pressed Mute button says it, no second line');
   }
   // still six working faders — muting is not disabling
   assert.equal(faders(html).filter((f) => f.includes('disabled')).length, 0);
@@ -411,7 +415,7 @@ test('one stem soloed: the others look DUCKED, not muted — different state, di
     assert.ok(tag.includes('isDucked'), `${name} ducked`);
     assert.ok(!tag.includes('isMuted'), `${name} must NOT read as muted`);
     assert.equal(attr(buttonFor(html, cap(name), 'Mute'), 'aria-pressed'), 'false', name);
-    assert.match(noteFor(html, name), /another stem is soloed/i);
+    assert.equal(noteFor(html, name), 'Silent: another part is on solo');
   }
 });
 
@@ -432,8 +436,8 @@ test('muted and ducked are different markup AND different copy', () => {
   assert.ok(guitar.includes('isDucked'));
   assert.ok(!guitar.includes('isMuted'));
   assert.notEqual(noteFor(html, 'drums'), noteFor(html, 'guitar'));
-  assert.equal(noteFor(html, 'drums'), 'Muted');
-  assert.match(noteFor(html, 'guitar'), /soloed/i);
+  assert.equal(noteFor(html, 'drums'), '');
+  assert.match(noteFor(html, 'guitar'), /on solo/);
   // and the stylesheet really gives them different treatments. Ducking used to
   // be `opacity` on the whole channel; it is now on the fader column only, so
   // the words on a live ducked channel stay at full contrast.
@@ -633,12 +637,12 @@ test('an unavailable or encode_failed stem is disabled, labelled, and never look
     assert.ok(buttonFor(html, cap(name), 'Mute').includes('disabled'));
     assert.ok(buttonFor(html, cap(name), 'Solo').includes('disabled'));
     assert.ok(channelTag(html, name).includes('isDisabled'));
-    assert.match(noteFor(html, name), /^Unavailable — /);
+    assert.match(noteFor(html, name), /^Unavailable: /);
   }
   // the two reasons are not the same sentence: the player says WHICH failure
   assert.notEqual(noteFor(html, 'bass'), noteFor(html, 'guitar'));
-  assert.match(noteFor(html, 'guitar'), /failed to encode/i);
-  assert.match(noteFor(html, 'bass'), /not produced/i);
+  assert.match(noteFor(html, 'guitar'), /could not be prepared/);
+  assert.match(noteFor(html, 'bass'), /this song has no such part/);
   // and the available stems are untouched
   assert.ok(!faderFor(html, 'drums').includes('disabled'));
   assert.equal(noteFor(html, 'drums'), '');
@@ -658,10 +662,10 @@ test('EVERY stem unavailable: the mixer still renders six explained, inert chann
 
 test('unavailableText distinguishes every availability, including an unknown one', () => {
   assert.equal(Mixer.unavailableText('ready', true), null);
-  assert.match(Mixer.unavailableText('encode_failed', true), /encode/i);
-  assert.match(Mixer.unavailableText('unavailable', true), /not produced/i);
+  assert.match(Mixer.unavailableText('encode_failed', true), /could not be prepared/);
+  assert.match(Mixer.unavailableText('unavailable', true), /no such part/);
   assert.match(Mixer.unavailableText('unavailable', false), /no audio was loaded/i);
-  assert.match(Mixer.unavailableText('something_new', true), /not playable/i);
+  assert.match(Mixer.unavailableText('something_new', true), /can’t be played/);
   const a = Mixer.unavailableText('encode_failed', true);
   const b = Mixer.unavailableText('unavailable', true);
   assert.notEqual(a, b);
@@ -672,8 +676,9 @@ test('mixerRows: disabled is derived from availability, not from gain or silence
     stem('drums', { gain: 0, effectivelySilent: true, muted: true }), // silent but READY
     stem('bass', { availability: 'encode_failed', gain: 1 }), // loud-looking but DEAD
   ]);
-  assert.equal(rows[0].disabled, false);
-  assert.equal(rows[1].disabled, true);
+  const row = (name) => rows.find((x) => x.stem.name === name);
+  assert.equal(row('drums').disabled, false);
+  assert.equal(row('bass').disabled, true);
 });
 
 // ═══ Accessibility ═══════════════════════════════════════════════════════════
@@ -693,12 +698,14 @@ test('each fader is a named slider with valuenow/min/max, and a keyboard-steppab
 
 test('the mixer and each channel are labelled regions, and the legend is announced', () => {
   const html = render({ stems: allReady(), ...handlers() });
-  assert.match(html, /<section class="mixer" aria-label="Stem mixer">/);
+  assert.match(html, /<section class="mixer" aria-label="Mixer">/);
   for (const name of PLAYABLE_STEMS) {
     assert.match(html, new RegExp(`data-stem="${name}" role="group" aria-label="${cap(name)}"`));
   }
-  assert.match(html, /M mutes a stem; S solos it/);
-  assert.match(html, /several stems can be soloed at once/);
+  // The buttons say "Mute" and "Solo", so nothing has to explain an "M" and an "S".
+  assert.equal((html.match(/>Mute<\/button>/g) ?? []).length, 6);
+  assert.equal((html.match(/>Solo<\/button>/g) ?? []).length, 6);
+  assert.match(html, /Several parts can be on solo at once\./);
 });
 
 // ─── CSS geometry, resolved at the viewport that actually matters ────────────
@@ -2074,7 +2081,7 @@ test('a disabled channel is never ducked, so the sentence saying WHY stays reada
     assert.match(tag, /isDisabled/, `${name} should be disabled`);
     assert.ok(!/isDucked/.test(tag), `${name} is dimmed to 0.55 while explaining itself`);
   }
-  assert.match(noteFor(html, 'bass'), /failed to encode/);
+  assert.match(noteFor(html, 'bass'), /could not be prepared/);
   assert.match(noteFor(html, 'guitar'), /no audio was loaded/);
 });
 
@@ -2102,7 +2109,7 @@ test('ducking still happens where it SHOULD: live, quiet because another stem is
   });
   const bass = channelTag(html, 'bass');
   assert.match(bass, /isDucked/, 'the solo-elsewhere treatment was deleted, not narrowed');
-  assert.equal(noteFor(html, 'bass'), 'Silent — another stem is soloed');
+  assert.equal(noteFor(html, 'bass'), 'Silent: another part is on solo');
   const drums = channelTag(html, 'drums');
   assert.match(drums, /isSoloed/);
   assert.ok(!/isDucked/.test(drums));
@@ -2231,8 +2238,8 @@ test('memory: mute and solo are restored too, not just the fader', () => {
   const rows = rowsFor([stem('drums'), stem('bass')]);
   const { ops } = Mixer.planRestore(Mixer.beginRestore(memory), rows);
   assert.deepEqual(ops, [
-    { stem: 'drums', gain: 0.5, muted: true },
     { stem: 'bass', soloed: true },
+    { stem: 'drums', gain: 0.5, muted: true },
   ]);
 });
 
@@ -2319,4 +2326,15 @@ test('memory: beginRestore is the only constructor, and it starts the write cach
   const step = Mixer.planRestore(pushing, rows);
   assert.deepEqual(step.ops, [{ stem: 'drums', gain: 0.4 }]); // this step really does push
   assert.equal(step.next.written, 'sentinel', 'a restore step reset the write cache');
+});
+
+test('phone rows: why a part is silent is heard, not drawn (it moved the rows); why one is missing is drawn', () => {
+  const html = render({
+    layout: 'rows',
+    stems: withSilence([stem('guitar', { soloed: true }), stem('bass'), stem('keys', { availability: 'encode_failed' }), stem('drums'), stem('vocals'), stem('other')]),
+    ...handlers(),
+  });
+  assert.match(html, /<p class="rowsSr" id="mixer-note-bass">Silent: another part is on solo<\/p>/);
+  assert.match(html, /<p class="rowNote" id="mixer-note-keys">Unavailable: this part could not be prepared\.<\/p>/);
+  assert.doesNotMatch(html, /mixer-note-guitar/);
 });

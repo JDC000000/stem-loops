@@ -34,7 +34,7 @@ test('storage round-trip: save, read back, per section start time', () => {
   assert.equal(writePartNames('job-1', { [partNameSlot(REGIONS[1])]: 'Verse', [partNameSlot(REGIONS[3])]: 'Outro' }, st), true);
   const back = readPartNames('job-1', st);
   assert.deepEqual(back, { 23400: 'Verse', 110200: 'Outro' });
-  assert.deepEqual(applyPartNames(REGIONS, back), ['Part 1', 'Verse', 'Part 3', 'Outro']);
+  assert.deepEqual(applyPartNames(REGIONS, back), ['Section 1', 'Verse', 'Section 3', 'Outro']);
 });
 
 test('default fallback: nothing saved, bad JSON, wrong shapes, no storage, throwing storage', () => {
@@ -53,7 +53,7 @@ test('default fallback: nothing saved, bad JSON, wrong shapes, no storage, throw
   // an empty name returns that part to its default and an empty map removes the entry
   writePartNames('j', { 0: 'Intro' }, st);
   const names = readPartNames('j', st);
-  writePartNames('j', editPartNames(names, collectPartNames(['', 'Part 2', '  ', ''], REGIONS, DEFAULTS, names)), st);
+  writePartNames('j', editPartNames(names, collectPartNames(['', 'Section 2', '  ', ''], REGIONS, DEFAULTS, names)), st);
   assert.equal(st.m.has(partNamesKey('j')), false);
 });
 
@@ -67,7 +67,7 @@ test('max length 24 and trim: spaces trimmed, inner runs collapsed, long names c
   const st = fakeStorage();
   writePartNames('j', { 0: '  Solo  ', 23400: 'y'.repeat(60) }, st);
   assert.deepEqual(JSON.parse(st.m.get(partNamesKey('j'))), { 0: 'Solo', 23400: 'y'.repeat(24) });
-  assert.deepEqual(collectPartNames(['  Hook ', 'Part 2', '', 'z'.repeat(30)], REGIONS, DEFAULTS).map((e) => [e.slot, e.name]), [['0', 'Hook'], ['110200', 'z'.repeat(24)]]);
+  assert.deepEqual(collectPartNames(['  Hook ', 'Section 2', '', 'z'.repeat(30)], REGIONS, DEFAULTS).map((e) => [e.slot, e.name]), [['0', 'Hook'], ['110200', 'z'.repeat(24)]]);
   assert.equal(sanitizePartName('A\u0000B\u0007'), 'A B', 'control characters are not stored');
 });
 
@@ -105,15 +105,15 @@ async function loadStrip() {
 const noop = () => {};
 const flat = (html) => html.replace(/<[^>]+>/g, '|').replace(/\|+/g, '|');
 
-test('chip shows the custom name, keeps the start time and the colour; others keep "Part N"', async () => {
+test('chip shows the custom name, keeps the start time and the colour; others keep "Section N"', async () => {
   const { render } = await loadStrip();
   const names = applyPartNames(REGIONS, { [partNameSlot(REGIONS[1])]: 'Verse' });
   const html = render({ names, times: TIMES, tones: NAMED.map((n) => n.tone), state: NO_RUN, onTap: noop, onLongPress: noop });
   const text = flat(html);
   assert.match(text, /\|Verse\| · \|0:23\|/);
-  assert.match(text, /\|Part 1\| · \|0:00\|/);
-  assert.match(text, /\|Part 3\| · \|1:06\|/);
-  assert.doesNotMatch(text, /Part 2/);
+  assert.match(text, /\|Section 1\| · \|0:00\|/);
+  assert.match(text, /\|Section 3\| · \|1:06\|/);
+  assert.doesNotMatch(text, /Section 2/);
   assert.equal((html.match(/<button/g) || []).length, 4);
   assert.match(html, /Looping|Sections\./, 'legend still names the strip');
   const looping = render({ names, state: { run: { lo: 1, hi: 1 }, on: true }, onTap: noop, onLongPress: noop });
@@ -152,9 +152,9 @@ test('gestures unchanged with a custom name: tap = jump (onTap), 500 ms hold = l
 });
 
 // ── the player wiring (source-level: PlayerScreen needs effects + a browser) ──
-test('player: "Rename parts" is a Song info button (D6) that opens the sheet; chips get the custom names; saves go through part-names', () => {
+test('player: "Rename all sections" is a Song info button (D6) that opens the sheet; chips get the custom names; saves go through part-names', () => {
   const src = readFileSync(join(WEB, 'src/components/play/PlayerScreen.tsx'), 'utf8');
-  assert.match(src, /data-testid="info-rename-parts"[\s\S]{0,200}setRenameOpen\(true\)[\s\S]{0,80}Rename parts/);
+  assert.match(src, /data-testid="info-rename-parts"[\s\S]{0,200}setRenameOpen\(true\)[\s\S]{0,80}Rename all sections/);
   assert.doesNotMatch(src, /menu-rename-parts/, 'D6 (audit #2): not a ⋯ menu item any more');
   assert.match(src, /applyPartNames\(sections, customNames\)/);
   assert.match(src, /openPartNames\(\{\s+jobId,\s+account: parseAccountNames\(partFixes\),/);
@@ -175,23 +175,23 @@ test('a stored ARRAY is rejected (its indexes would land on real slots)', () => 
   const st = fakeStorage();
   st.m.set(partNamesKey('j'), JSON.stringify(['Intro', 'Verse']));
   assert.deepEqual(readPartNames('j', st), {});
-  assert.deepEqual(applyPartNames([{ startSec: 0, endSec: 1 }, { startSec: 0.001, endSec: 2 }], readPartNames('j', st)), ['Part 1', 'Part 2']);
+  assert.deepEqual(applyPartNames([{ startSec: 0, endSec: 1 }, { startSec: 0.001, endSec: 2 }], readPartNames('j', st)), ['Section 1', 'Section 2']);
 });
 
 test('two parts that start in the same second keep separate names (ms key)', () => {
   const two = [{ startSec: 10, endSec: 10.4 }, { startSec: 10.4, endSec: 20 }];
-  const d = ['Part 1', 'Part 2'];
+  const d = ['Section 1', 'Section 2'];
   const m = editPartNames({}, collectPartNames(['Hook', 'Bridge'], two, d));
   assert.equal(Object.keys(m).length, 2);
   assert.deepEqual(applyPartNames(two, m), ['Hook', 'Bridge']);
 });
 
-test('"Rename parts" is offered only for a playable song with at least one part', () => {
+test('renaming is offered only for a playable song with at least one part', () => {
   assert.equal(canRenameParts(true, 3), true);
   assert.equal(canRenameParts(true, 0), false);
   assert.equal(canRenameParts(false, 3), false);
   const src = readFileSync(join(WEB, 'src/components/play/PlayerScreen.tsx'), 'utf8');
-  assert.match(src, /canRenameParts\(playable, sections\.length\) \? \([\s\S]{0,200}info-rename-parts/);
+  assert.match(src, /canRenameParts\(playable, sections\.length\) \? \([\s\S]{0,900}name-part[\s\S]{0,900}info-rename-parts/);
 });
 
 const part = (startSec, label, confidence) => ({ startSec, endSec: startSec + 10, label, confidence, detected: true });
@@ -199,11 +199,11 @@ const SONG = [part(0, 'intro', 0.9), part(10, 'chorus', 0.9), part(20, 'verse', 
 
 test('a choice removes the "?" and is numbered with the other parts of that name; a typed name is shown as typed', () => {
   assert.deepEqual(applyPartNames(SONG, {}), nameRegions(SONG).map((n) => n.name));
-  assert.deepEqual(applyPartNames(SONG, {}), ['Intro', 'Chorus 1', 'Verse', 'Chorus 2?', 'Part 5']);
-  assert.deepEqual(applyPartNames(SONG, { 30000: 'Chorus' }), ['Intro', 'Chorus 1', 'Verse', 'Chorus 2', 'Part 5'], 'the guess confirmed');
-  assert.deepEqual(applyPartNames(SONG, { 20000: 'Chorus' }), ['Intro', 'Chorus 1', 'Chorus 2', 'Chorus 3?', 'Part 5']);
+  assert.deepEqual(applyPartNames(SONG, {}), ['Intro', 'Chorus 1', 'Verse', 'Chorus 2?', 'Section 5']);
+  assert.deepEqual(applyPartNames(SONG, { 30000: 'Chorus' }), ['Intro', 'Chorus 1', 'Verse', 'Chorus 2', 'Section 5'], 'the guess confirmed');
+  assert.deepEqual(applyPartNames(SONG, { 20000: 'Chorus' }), ['Intro', 'Chorus 1', 'Chorus 2', 'Chorus 3?', 'Section 5']);
   assert.deepEqual(applyPartNames(SONG, { 30000: 'Verse', 40000: 'Solo' }), ['Intro', 'Chorus', 'Verse 1', 'Verse 2', 'Solo']);
-  assert.deepEqual(applyPartNames(SONG, { 10000: 'Hook' }), ['Intro', 'Hook', 'Verse', 'Chorus 2?', 'Part 5'], 'the others keep their names');
+  assert.deepEqual(applyPartNames(SONG, { 10000: 'Hook' }), ['Intro', 'Hook', 'Verse', 'Chorus 2?', 'Section 5'], 'the others keep their names');
   for (const c of PART_CHOICES) assert.equal(applyPartNames([part(0, 'verse', 0.1)], { 0: c })[0], c);
 });
 
@@ -218,7 +218,7 @@ test('matching: nearest start within 1.5 s, closest pair first, each name used o
   assert.deepEqual(matchStarts([], [1]), []);
   // Bar lines corrected by one beat: every name follows its part.
   const moved = SONG.map((r) => ({ ...r, startSec: r.startSec + 0.47 }));
-  assert.deepEqual(applyPartNames(moved, { 0: 'Verse', 30000: 'Hook' }), ['Verse 1', 'Chorus 1', 'Verse 2', 'Hook', 'Part 5']);
+  assert.deepEqual(applyPartNames(moved, { 0: 'Verse', 30000: 'Hook' }), ['Verse 1', 'Chorus 1', 'Verse 2', 'Hook', 'Section 5']);
 });
 
 test('an edit reuses the key of the name the part already shows, so a moved start never leaves a second name behind', () => {
@@ -308,37 +308,6 @@ test('#422: the player toast passes taps through (pointer-events: none) and has 
   assert.doesNotMatch(body[1], /<(?:button|a|Link)\b|onClick/, 'the toast contains no interactive element');
 });
 
-// ── F1: the "+N more" cue is re-measured when a name changes ────────────────
-test('strip (DOM): renaming a part re-measures overflow, so the "+N more" cue appears without any scroll or resize', async () => {
-  const { mod, React } = await loadStrip();
-  await withDom(async (dom) => {
-    // Fake layout: a name over 10 chars makes its chip fill a whole row (one chip per row); short names all share row 0.
-    const proto = dom.window.Element.prototype;
-    const original = proto.getBoundingClientRect;
-    const rect = (top, bottom) => ({ top, bottom, left: 0, right: 10, width: 10, height: bottom - top, x: 0, y: top, toJSON() {} });
-    proto.getBoundingClientRect = function () {
-      if (this.hasAttribute?.('data-index')) {
-        const names = [...this.parentElement.querySelectorAll('button[data-index]')].map((b) => b.textContent);
-        const wide = names.some((t) => t.length > 12);
-        const i = Number(this.getAttribute('data-index'));
-        return wide ? rect(i * 52, i * 52 + 44) : rect(4, 48);
-      }
-      return rect(0, 52); // the list box
-    };
-    const props = (names) => ({ names, state: NO_RUN, onTap: noop, onLongPress: noop });
-    const host = await dom.mount(React.createElement(mod.SectionLoop, props(DEFAULTS)));
-    assert.equal(dom.find('[data-testid="section-more"]'), null, 'everything fits before the rename');
-    await dom.rerender(host, React.createElement(mod.SectionLoop, props(['Part 1', 'A very long chorus name', 'Part 3', 'Part 4'])));
-    const cue = dom.find('[data-testid="section-more"]');
-    assert.ok(cue, 'the cue must appear after a rename that pushes chips out of view');
-    assert.equal(cue.textContent, '+3 more \u2193');
-    await dom.rerender(host, React.createElement(mod.SectionLoop, props(DEFAULTS)));
-    assert.equal(dom.find('[data-testid="section-more"]'), null, 'and go away again when the names are short');
-    await dom.unmountAll();
-    proto.getBoundingClientRect = original;
-  });
-});
-
 // ── F3: the Rename sheet's behaviour ────────────────────────────────────────
 let sheetMod;
 async function loadSheet() {
@@ -353,7 +322,7 @@ test('rename sheet (DOM): pre-fills custom names only; edits do NOT save; Save p
   await withDom(async (dom) => {
     const saves = [];
     let closed = 0;
-    const current = ['Part 1', 'Verse', 'Part 3', 'Part 4'];
+    const current = ['Section 1', 'Verse', 'Section 3', 'Section 4'];
     const el = () => React.createElement(RenameParts, { open: true, onClose: () => closed++, defaults: DEFAULTS, current, times: TIMES, onSave: (d) => saves.push(d) });
     await dom.mount(el());
     const inputs = dom.findAll('input[type="text"]');
@@ -394,24 +363,35 @@ test('rename sheet (DOM): reopening starts from the saved names, not the discard
 
 test('the chord stage shows the name it is given, and names the part itself when it is given none', async () => {
   const { phoneSections } = await import('../src/components/ChordPhone.helpers.ts');
-  assert.deepEqual(phoneSections(SONG, 60).map((s) => s.name), ['Intro', 'Chorus 1', 'Verse', 'Chorus 2?', 'Part 5']);
+  assert.deepEqual(phoneSections(SONG, 60).map((s) => s.name), ['Intro', 'Chorus 1', 'Verse', 'Chorus 2?', 'Section 5']);
   const names = applyPartNames(SONG, { 30000: 'Hook' });
-  assert.deepEqual(phoneSections(SONG.map((r, i) => ({ ...r, name: names[i] })), 60).map((s) => s.name), ['Intro', 'Chorus 1', 'Verse', 'Hook', 'Part 5']);
+  assert.deepEqual(phoneSections(SONG.map((r, i) => ({ ...r, name: names[i] })), 60).map((s) => s.name), ['Intro', 'Chorus 1', 'Verse', 'Hook', 'Section 5']);
 });
 
-test('strip (DOM): a rename keeps the current part in view', async () => {
+test('strip (DOM): the song\'s section slides to the middle; a rename puts it back there at once', async () => {
   const { mod, React } = await loadStrip();
   await withDom(async (dom) => {
-    const host = await dom.mount(React.createElement(mod.SectionLoop, { names: DEFAULTS, current: 3, state: NO_RUN, onTap: noop, onLongPress: noop }));
+    const strip = (names, current) => React.createElement(mod.SectionLoop, { names, current, state: NO_RUN, onTap: noop, onLongPress: noop });
+    const host = await dom.mount(strip(DEFAULTS, 0));
     const chip = dom.find('button[data-index="3"]');
     const list = chip.parentElement;
-    Object.defineProperty(list, 'scrollHeight', { configurable: true, value: 208 });
-    Object.defineProperty(list, 'clientHeight', { configurable: true, value: 52 });
-    list.getBoundingClientRect = () => ({ top: 0, bottom: 52 });
-    chip.getBoundingClientRect = () => ({ top: 160, bottom: 204 });
-    await dom.rerender(host, React.createElement(mod.SectionLoop, { names: ['Part 1', 'Part 2', 'Part 3', 'Bridge'], current: 3, state: NO_RUN, onTap: noop, onLongPress: noop }));
+    const moves = [];
+    Object.defineProperty(list, 'scrollWidth', { configurable: true, value: 900 });
+    Object.defineProperty(list, 'clientWidth', { configurable: true, value: 360 });
+    list.scrollTo = (o) => moves.push(o.left);
+    list.getBoundingClientRect = () => ({ left: 0, top: 0, bottom: 52 });
+    let width = 100;
+    chip.getBoundingClientRect = () => ({ left: 400, width, top: 4, bottom: 48 });
+    await dom.rerender(host, strip(DEFAULTS, 3));
+    assert.deepEqual(moves, [270], 'the next section: its chip in the middle');
+    width = 60;
+    await dom.rerender(host, strip(['Section 1', 'Section 2', 'Section 3', 'Bridge'], 3));
     assert.equal(dom.find('button[data-index="3"]') === chip, true, 'the same button, so focus and scroll stay');
-    assert.equal(list.scrollTop, 152);
+    assert.deepEqual(moves, [270, 250], 'the chip got narrower: measured again');
+    await dom.act(() => dom.window.dispatchEvent(new dom.window.Event('resize')));
+    assert.equal(moves.length, 3, 'and after a resize');
+    await dom.rerender(host, strip(['Section 1', 'Section 2', 'Section 3', 'Bridge'], -1));
+    assert.equal(moves.length, 3, 'no section playing: nothing moves');
     await dom.unmountAll();
   });
 });

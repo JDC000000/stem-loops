@@ -16,8 +16,8 @@ import ts from 'typescript';
 
 import {
   deriveSections, sanitizeRegions, sameRegion, formatTime, nameRegions, normalizeLabel,
-  NO_RUN, tapChip, holdChip, loopHere, sectionAt, restartTarget, runRegion, runFromRegion, runName, runReadout,
-  stripLegend, placeInSong, partName, SECTION_TONES, STRIP_HINT, RUN_HINT,
+  NO_RUN, tapChip, holdChip, loopHere, sectionAt, restartTarget, runRegion, runFromRegion, runName,
+  stripLegend, placeInSong, partName, SECTION_TONES,
   maxPartSec, splitAtCuts, MAX_PART_BARS, PART_SLACK_BARS, MAX_PART_SEC_NO_BPM, RESTART_GRACE_SEC,
 } from '../src/lib/play/sections.ts';
 import { withDom } from './helpers/dom.mjs';
@@ -496,7 +496,7 @@ test('D4 the Loop button: on -> off (remembered); off -> the remembered run if t
   assert.deepEqual(loopHere(run(1, 3, false), -1), run(1, 3), 'no section: the remembered run comes back');
 });
 
-test('D4 a full sequence: tap Part 3 (jump), hold it (loop), hold Part 4 (extend), tap Part 4 (stop), Loop button (resume)', () => {
+test('D4 a full sequence: tap Section 3 (jump), hold it (loop), hold Section 4 (extend), tap Section 4 (stop), Loop button (resume)', () => {
   let s = NO_RUN;
   let t = tapChip(s, 2);
   assert.equal(t.jump, true);
@@ -521,7 +521,7 @@ test('D4 a bad index changes nothing', () => {
 test('sectionAt and restartTarget (⟲): the section under the playhead, or the loop start while looping', () => {
   const secs = deriveSections(DEMO_ROWS, { durationSec: DEMO_SEC });
   assert.equal(sectionAt(secs, 0), 0);
-  assert.equal(sectionAt(secs, 134), 3, '2:14 is in Part 4 (the old "Chorus 2")');
+  assert.equal(sectionAt(secs, 134), 3, '2:14 is in Section 4 (the old "Chorus 2")');
   assert.equal(sectionAt(secs, 153.239), 4, 'a boundary belongs to the section it starts');
   assert.equal(sectionAt(secs, DEMO_SEC), 5, 'the very end is still the last section');
   assert.equal(sectionAt(secs, null), 0);
@@ -536,10 +536,10 @@ test('sectionAt and restartTarget (⟲): the section under the playhead, or the 
 test('⟲ (review M3): within 1.5 s of a section start it goes to the PREVIOUS section, like "previous track"', () => {
   const secs = deriveSections(DEMO_ROWS, { durationSec: DEMO_SEC });
   assert.equal(RESTART_GRACE_SEC, 1.5);
-  assert.equal(restartTarget(secs, null, 110.885), 66.178, 'exactly at Part 4: back to Part 3');
-  assert.equal(restartTarget(secs, null, 110.885 + 1.4), 66.178, '1.4 s in: back to Part 3');
-  assert.equal(restartTarget(secs, null, 110.885 + 1.6), 110.885, '1.6 s in: the start of Part 4');
-  assert.equal(restartTarget(secs, null, 0.5), 0, 'in Part 1 there is nothing before it');
+  assert.equal(restartTarget(secs, null, 110.885), 66.178, 'exactly at Section 4: back to Section 3');
+  assert.equal(restartTarget(secs, null, 110.885 + 1.4), 66.178, '1.4 s in: back to Section 3');
+  assert.equal(restartTarget(secs, null, 110.885 + 1.6), 110.885, '1.6 s in: the start of Section 4');
+  assert.equal(restartTarget(secs, null, 0.5), 0, 'in Section 1 there is nothing before it');
 });
 
 test('sectionAt / ⟲ (review L1): past the last section while the duration is unknown, the last section still counts', () => {
@@ -563,19 +563,15 @@ test('P2.1 — a run is ONE continuous span for the engine, gaps between section
   assert.equal(runFromRegion(secs, null), null);
 });
 
-test('P2.1 — the readout, the strip legend and the run name say the state in words', () => {
-  const names = ['Part 1', 'Part 2', 'Part 3'];
-  const secs = [{ startSec: 0, endSec: 9 }, { startSec: 9, endSec: 47 }, { startSec: 47, endSec: 66 }];
-  assert.equal(runName(names, { lo: 1, hi: 2 }), 'Part 2 \u2192 Part 3');
-  assert.equal(runName(names, { lo: 1, hi: 2 }, true), 'Part 2 to Part 3');
-  assert.equal(runName(names, { lo: 2, hi: 2 }), 'Part 3');
-  assert.equal(runReadout(names, secs, run(1, 2)), 'Looping Part 2 \u2192 Part 3 \u00b7 0:09\u20131:06');
-  assert.equal(runReadout(names, secs, run(1, 2, false)), 'Loop off');
-  assert.equal(runReadout(names, secs, NO_RUN), '');
+test('P2.1 — the strip legend and the run name say the state in words', () => {
+  const names = ['Section 1', 'Section 2', 'Section 3'];
+  assert.equal(runName(names, { lo: 1, hi: 2 }), 'Section 2 \u2192 Section 3');
+  assert.equal(runName(names, { lo: 1, hi: 2 }, true), 'Section 2 to Section 3');
+  assert.equal(runName(names, { lo: 2, hi: 2 }), 'Section 3');
   // D4: the group label says how the strip works, then the state.
   assert.equal(stripLegend(names, NO_RUN), 'Sections. Tap to jump, hold or Shift+Enter to loop. No loop.');
-  assert.equal(stripLegend(names, run(1, 2)), 'Sections. Tap to jump, hold or Shift+Enter to loop. Looping Part 2 to Part 3.');
-  assert.equal(stripLegend(names, run(1, 2, false)), 'Sections. Tap to jump, hold or Shift+Enter to loop. Loop off, Part 2 to Part 3 remembered.');
+  assert.equal(stripLegend(names, run(1, 2)), 'Sections. Tap to jump, hold or Shift+Enter to loop. Looping Section 2 to Section 3.');
+  assert.equal(stripLegend(names, run(1, 2, false)), 'Sections. Tap to jump, hold or Shift+Enter to loop. Loop off, Section 2 to Section 3 remembered.');
   assert.equal(stripLegend(names, NO_RUN, true), 'Sections. Click to jump, hold or Shift+Enter to loop. No loop.');
 });
 
@@ -597,16 +593,16 @@ test('formatTime renders m:ss and survives bad input', () => {
   assert.equal(formatTime(-4), '0:00');
 });
 
-test('nameRegions (D2): neutral "Part N" + start time, never the heuristic label; colours cycle so neighbours differ', () => {
+test('nameRegions (D2): neutral "Section N" + start time, never the heuristic label; colours cycle so neighbours differ', () => {
   const named = nameRegions(deriveSections(DEMO_ROWS, { durationSec: DEMO_SEC }));
-  assert.deepEqual(named.map((n) => `${n.name} \u00b7 ${n.time}`), ['Part 1 \u00b7 0:00', 'Part 2 \u00b7 0:23', 'Part 3 \u00b7 1:06', 'Part 4 \u00b7 1:50', 'Part 5 \u00b7 2:33', 'Part 6 \u00b7 3:15']);
+  assert.deepEqual(named.map((n) => `${n.name} \u00b7 ${n.time}`), ['Section 1 \u00b7 0:00', 'Section 2 \u00b7 0:23', 'Section 3 \u00b7 1:06', 'Section 4 \u00b7 1:50', 'Section 5 \u00b7 2:33', 'Section 6 \u00b7 3:15']);
   assert.deepEqual(named.map((n) => n.tone), [0, 1, 2, 0, 1, 2]);
   const real = nameRegions(deriveSections(realJob())).map((n) => n.name);
-  assert.deepEqual(real, ['Part 1', 'Part 2', 'Part 3', 'Part 4', 'Part 5', 'Part 6', 'Part 7']);
+  assert.deepEqual(real, ['Section 1', 'Section 2', 'Section 3', 'Section 4', 'Section 5', 'Section 6', 'Section 7']);
   for (const n of [...named, ...nameRegions(deriveSections(realJob()))]) assert.doesNotMatch(n.name, /chorus|verse|intro|outro|bridge/i);
   for (let i = 1; i < 20; i++) assert.notEqual(i % SECTION_TONES, (i - 1) % SECTION_TONES);
-  assert.equal(partName(0), 'Part 1');
-  assert.deepEqual(nameRegions([{ startSec: 0, endSec: 1 }]).map((n) => n.name), ['Part 1']);
+  assert.equal(partName(0), 'Section 1');
+  assert.deepEqual(nameRegions([{ startSec: 0, endSec: 1 }]).map((n) => n.name), ['Section 1']);
 });
 
 // ─── the component: the section strip ───────────────────────────────────────
@@ -649,7 +645,7 @@ test('strip: one real <button> per section in a fieldset whose legend names the 
   assert.equal((html.match(/aria-pressed="false"/g) || []).length, NAMES.length);
   assert.equal((html.match(/aria-keyshortcuts="Shift\+Enter"/g) || []).length, NAMES.length);
   assert.ok(!html.includes('aria-pressed="true"'));
-  assert.ok(html.includes('Part 3') && !/Chorus|Verse/.test(html), 'neutral names only (D2)');
+  assert.ok(html.includes('Section 3') && !/Chorus|Verse/.test(html), 'neutral names only (D2)');
   assert.doesNotMatch(html, /aria-live/, 'no live region in the strip');
 });
 
@@ -657,47 +653,64 @@ test('strip: a looping run presses EVERY chip in it; a remembered run presses no
   const { render } = await loadComponent();
   const on = render({ names: NAMES, state: { run: { lo: 1, hi: 2 }, on: true }, onTap: noop, onLongPress: noop });
   assert.equal((on.match(/aria-pressed="true"/g) || []).length, 2);
-  assert.match(on, /Looping Part 2 to Part 3/);
+  assert.match(on, /Looping Section 2 to Section 3/);
   const off = render({ names: NAMES, state: { run: { lo: 1, hi: 2 }, on: false }, onTap: noop, onLongPress: noop });
   assert.equal((off.match(/aria-pressed="true"/g) || []).length, 0);
   assert.equal((off.match(/data-run="remembered"/g) || []).length, 2);
-  assert.match(off, /Loop off, Part 2 to Part 3 remembered/);
+  assert.match(off, /Loop off, Section 2 to Section 3 remembered/);
 });
 
-test('strip: the one-time hints are the D4 / P2.1 copy, shown only when asked', async () => {
+test('strip: no one-time hint is drawn; the hidden legend says how to use it, looping or not', async () => {
   const { render, mod } = await loadComponent();
-  assert.equal(mod.STRIP_HINT, 'Tap to jump \u00b7 hold to loop');
-  assert.equal(STRIP_HINT, mod.STRIP_HINT);
-  assert.equal(mod.RUN_HINT, 'Looping these \u00b7 hold one to loop it alone');
-  assert.equal(RUN_HINT, mod.RUN_HINT);
-  const st = { run: { lo: 1, hi: 2 }, on: true };
-  assert.ok(render({ names: NAMES, state: st, onTap: noop, onLongPress: noop, hint: mod.RUN_HINT }).includes('Looping these'));
-  assert.ok(render({ names: NAMES, state: NO_RUN, onTap: noop, onLongPress: noop, hint: mod.STRIP_HINT }).includes('Tap to jump'));
-  assert.doesNotMatch(render({ names: NAMES, state: st, onTap: noop, onLongPress: noop }), /section-hint/);
+  for (const state of [NO_RUN, { run: { lo: 1, hi: 2 }, on: true }]) {
+    const html = render({ names: NAMES, state, onTap: noop, onLongPress: noop, mouse: true });
+    assert.doesNotMatch(html, /section-hint/);
+    assert.match(html, /<legend class="srOnly">Sections\. Click to jump, hold or Shift\+Enter to loop\./);
+  }
+  assert.equal(mod.STRIP_HINT, undefined);
+  assert.equal(mod.RUN_HINT, undefined);
 });
 
-test('strip (D2): each chip shows "Part N · m:ss", carries its colour slot, and the current section is aria-current', async () => {
+test('strip (D2): each chip shows "Section N · m:ss", carries its colour slot, and the current section is aria-current', async () => {
   const { render } = await loadComponent();
   const html = render({ names: NAMES, times: TIMES, tones: TONES, current: 2, state: NO_RUN, onTap: noop, onLongPress: noop });
   const text = html.replace(/<[^>]+>/g, '|').replace(/\|+/g, '|');
-  assert.match(text, /\|Part 3\| · \|0:34\|/);
+  assert.match(text, /\|Section 3\| · \|0:34\|/);
   assert.deepEqual([...html.matchAll(/data-tone="(\d)"/g)].map((m) => Number(m[1])), TONES);
   assert.equal((html.match(/aria-current="true"/g) || []).length, 1);
   assert.match(html, /data-index="2"[^>]*aria-current="true"/);
 });
 
-test('strip: the "+N more" cue counts chips below AND above the visible box, and says which way to scroll', async () => {
+test('strip: a looping chip carries the loop sign, a playing or remembered one does not (they must not look alike)', async () => {
+  const { render } = await loadComponent();
+  const signs = (state, current) => render({ names: NAMES, state, current, onTap: noop, onLongPress: noop })
+    .split('<button').slice(1).map((b) => b.includes('<svg'));
+  assert.deepEqual(signs({ run: { lo: 1, hi: 2 }, on: true }, 2).map((v, i) => (v ? i : -1)).filter((i) => i >= 0), [1, 2]);
+  assert.ok(!signs({ run: { lo: 1, hi: 2 }, on: false }, 2).includes(true));
+});
+
+test('strip: centredScroll puts a chip in the middle of the sliding row and never past its ends', async () => {
   const { mod } = await loadComponent();
-  const box = (top, bottom) => ({ getBoundingClientRect: () => ({ top, bottom, left: 0, right: 10 }) });
-  const list = (chips) => ({ ...box(100, 200), querySelectorAll: () => chips.map(([t, b]) => box(t, b)) });
-  assert.deepEqual(mod.countOverflow(list([[104, 148], [156, 200], [208, 252], [260, 304]])), { above: 0, below: 2 });
-  assert.deepEqual(mod.countOverflow(list([[0, 44], [52, 96], [104, 148], [156, 200]])), { above: 2, below: 0 });
-  assert.deepEqual(mod.countOverflow(list([[50, 94], [104, 148], [210, 254]])), { above: 1, below: 1 });
-  assert.deepEqual(mod.countOverflow(list([[99.6, 148], [156, 200.4]])), { above: 0, below: 0 }, 'half a pixel of rounding is inside');
-  assert.equal(mod.overflowText({ above: 0, below: 3 }), '+3 more \u2193');
-  assert.equal(mod.overflowText({ above: 2, below: 0 }), '+2 more \u2191');
-  assert.equal(mod.overflowText({ above: 1, below: 1 }), '+2 more \u2193');
-  assert.equal(mod.overflowText({ above: 0, below: 0 }), '');
+  assert.equal(mod.centredScroll(500, 100, 360, 1200), 370);
+  assert.equal(mod.centredScroll(20, 100, 360, 1200), 0, 'the first chips stay at the start');
+  assert.equal(mod.centredScroll(1150, 50, 360, 1200), 840, 'the last ones at the end');
+  assert.equal(mod.centredScroll(10, 50, 360, 300), 0, 'everything fits');
+});
+
+test('strip: showChip slides the row sideways on a phone, scrolls wrapped rows only as far as needed, and leaves a visible chip alone', async () => {
+  const { mod } = await loadComponent();
+  const calls = [];
+  const el = (r, more = {}) => ({ getBoundingClientRect: () => r, scrollTo: (o) => calls.push(o), scrollLeft: 0, scrollTop: 0, ...more });
+  const row = { scrollWidth: 1200, clientWidth: 360, scrollHeight: 52, clientHeight: 52, scrollLeft: 200 };
+  mod.showChip(el({ left: 10, top: 0, bottom: 52 }, row), el({ left: 310, width: 100, top: 4, bottom: 48 }), true);
+  assert.deepEqual(calls.pop(), { left: 370, behavior: 'smooth' });
+  const rows = { scrollWidth: 800, clientWidth: 800, scrollHeight: 208, clientHeight: 104, scrollTop: 52 };
+  mod.showChip(el({ left: 0, top: 100, bottom: 204 }, rows), el({ left: 0, width: 90, top: 212, bottom: 256 }), false);
+  assert.deepEqual(calls.pop(), { top: 104, behavior: 'auto' });
+  mod.showChip(el({ left: 0, top: 100, bottom: 204 }, rows), el({ left: 0, width: 90, top: 60, bottom: 90 }), false);
+  assert.deepEqual(calls.pop(), { top: 12, behavior: 'auto' });
+  mod.showChip(el({ left: 0, top: 100, bottom: 204 }, rows), el({ left: 0, width: 90, top: 110, bottom: 154 }), true);
+  assert.equal(calls.length, 0);
 });
 
 test('strip: no sections renders nothing', async () => {
@@ -862,20 +875,38 @@ test('strip CSS: no iOS callout or text selection on a chip; 44px tall; selected
   assert.match(css.match(/\.chip\[aria-pressed='true'\]\s*\{([^}]*)\}/)[1], /background:\s*var\(--bg-selected\)[^}]*border:\s*2px solid var\(--text-primary\)/);
 });
 
-test('strip CSS (D4 item 4, review B1): chips WRAP; 2 rows, 3 at >= 800px tall, 1 below 600px; then the strip scrolls vertically', () => {
+test('strip CSS: a phone has ONE row that slides sideways; a computer wraps onto 2 rows, 3 when tall, then scrolls', () => {
   const css = readFileSync(join(WEB, 'src/components/play/SectionLoop.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   const list = css.match(/\.list\s*\{([^}]*)\}/)[1];
   assert.match(list, /flex-wrap:\s*wrap/);
   assert.match(list, /--rows:\s*2;/);
   assert.match(list, /max-height:\s*calc\(var\(--rows\) \* var\(--chip-h\) \+ \(var\(--rows\) - 1\) \* var\(--space-2, 8px\) \+ 8px\)/);
-  // The bands, exactly: a phone of 800-844px tall must get 3 rows, 600-799px 2, and only below 600px 1.
-  const media = [...css.matchAll(/@media\s*\(([^)]*)\)\s*\{\s*\.list\s*\{\s*--rows:\s*(\d)/g)].map((m) => `${m[1].replace(/\s+/g, '')}=${m[2]}`);
-  assert.deepEqual(media.sort(), ['max-height:599px=1', 'min-height:800px=3']);
-  // Phase A (PR #331): while the "my part" pills are on the play screen, ONE row (+ the cue).
-  assert.match(css, /:global\(\[data-testid='player'\]:has\(\[data-testid='part-pills'\]\)\) \.list \{ --rows: 1; \}/);
-  // Phones up to 430px wide stack the time under the name (4 chips a row at 360-430px).
-  assert.match(css, /@media\s*\(max-width:\s*430px\)\s*\{\s*\.label\s*\{[^}]*flex-direction:\s*column/);
   assert.match(list, /overflow-y:\s*auto/);
   assert.doesNotMatch(list, /overflow-x:\s*auto/);
-  assert.match(css.match(/\.chip\s*\{([^}]*)\}/)[1], /touch-action:\s*pan-y/);
+  const media = [...css.matchAll(/@media\s*\(([^)]*)\)\s*\{\s*\.list\s*\{\s*--rows:\s*(\d)/g)].map((m) => `${m[1].replace(/\s+/g, '')}=${m[2]}`);
+  assert.deepEqual(media, ['min-height:800px=3']);
+  // Phones upright, and phones on their side.
+  const phone = css.match(/@media \(max-width: 1023px\), \(max-height: 499px\) \{([\s\S]*?)\n\}/)[1];
+  const row = phone.match(/\.list\s*\{([^}]*)\}/)[1];
+  assert.match(row, /flex-wrap:\s*nowrap/);
+  assert.match(row, /overflow-x:\s*auto/);
+  assert.match(row, /max-height:\s*none/);
+  assert.match(phone, /\.list > \.chip \{ max-width: 75%; \}/, 'one long name never fills the row: the next chip shows there is more');
+  // Phones up to 430px wide stack the time under the name (4 chips in view at 360-430px).
+  assert.match(css, /@media\s*\(max-width:\s*430px\)\s*\{\s*\.label\s*\{[^}]*flex-direction:\s*column/);
+  // A finger may start on a chip and slide the row, or the page.
+  assert.match(css.match(/\.chip\s*\{([^}]*)\}/)[1], /touch-action:\s*pan-x pan-y/);
+});
+
+test('strip CSS: playing is a fill in the section colour with dark text; playing AND looping keeps the fill and adds the white edge', () => {
+  const css = readFileSync(join(WEB, 'src/components/play/SectionLoop.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rule = (sel) => css.split(`\n${sel} {`)[1].split('}')[0];
+  assert.match(rule(".chip[aria-current='true']"), /background:\s*var\(--sec\);[\s\S]*color:\s*var\(--bg-page\)/);
+  const both = rule(".chip[aria-current='true'][aria-pressed='true']");
+  assert.match(both, /background:\s*var\(--sec\)/);
+  assert.match(both, /color:\s*var\(--bg-page\)/);
+  assert.doesNotMatch(both, /border/, 'the looping edge stays');
+  // Neither state changes the chip's size: 10px + 1px edge = 9px + 2px edge.
+  assert.match(rule('.chip'), /padding:\s*0 10px;[\s\S]*border:\s*1px solid/);
+  assert.match(rule(".chip[aria-pressed='true']"), /padding:\s*0 9px;[\s\S]*border:\s*2px solid/);
 });

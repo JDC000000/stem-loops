@@ -8,6 +8,7 @@ import { JoinSet } from '@/components/set-share/JoinSet';
 import shareStyles from '@/components/set-share/SetShare.module.css';
 import styles from '@/components/setlists/SetLists.module.css';
 import { anyChords, CHORDS_UNAVAILABLE, sharePath, sharedSongPath } from '@/lib/set-share';
+import { songName } from '@/lib/song-title';
 
 export default async function SharedSongPage(props: { params: Promise<{ token: string; item: string }> }) {
   const { token, item } = await props.params;
@@ -16,6 +17,7 @@ export default async function SharedSongPage(props: { params: Promise<{ token: s
   const i = set.songs.findIndex((s) => s.item_id === item.toLowerCase());
   if (i < 0) notFound();
   const song = set.songs[i];
+  const name = songName(song.title);
   const prev = set.songs[i - 1];
   const next = set.songs[i + 1];
   return (
@@ -31,7 +33,8 @@ export default async function SharedSongPage(props: { params: Promise<{ token: s
           {i + 1} of {set.songs.length}
         </span>
       </p>
-      <h1 className={styles.title}>{song.title}</h1>
+      <h1 className={styles.title}>{name.song}</h1>
+      {name.artist ? <p className={styles.songArtist}>{name.artist}</p> : null}
       {/* The same one action as the set page (S1): get the whole set, or open the one they have.
           Jon 2026-12-23: above the chart, not under it, so it is seen without scrolling a long chart. */}
       <JoinSet token={token} setName={set.name} songCount={set.songs.length} chords={anyChords(set.songs)} {...await sharedViewer(token, set)} sticky={false} />

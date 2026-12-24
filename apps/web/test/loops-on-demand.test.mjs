@@ -302,7 +302,7 @@ test('D16 phase B: GET /api/jobs/:id hands back section_confidence, so reliable 
   const { deriveSections, nameRegions } = await loadSections();
   assert.deepEqual(
     nameRegions(deriveSections(res.body.loops, { durationSec: 40 })).map((n) => n.name),
-    ['Intro', 'Verse', 'Part 3'],
+    ['Intro', 'Verse', 'Section 3'],
   );
 });
 

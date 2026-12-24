@@ -10,7 +10,8 @@ import {
   STEPS,
   TRAINER_OFF,
   trainerAnnouncement,
-  trainerLabel,
+  trainerNote,
+  trainerPass,
   trainerRate,
   trainerReduce,
 } from '../src/lib/play/loop-trainer.ts';
@@ -29,9 +30,19 @@ test('constants: 75% -> 90% -> 100%, 3 passes each', () => {
   assert.equal(PASSES_PER_STEP, 3);
 });
 
-test('off by default: no rate, no label; frames do nothing', () => {
+/** What the Speed button shows while it climbs. */
+const shown = (s) => `${trainerRate(s) * 100}% · ${trainerPass(s)}`;
+
+test('the note says what the switch is doing, one step ahead', () => {
+  assert.equal(trainerNote(started()), '75% now, loop 1 of 3. Then 90%.');
+  assert.equal(trainerNote(pass(started())), '75% now, loop 2 of 3. Then 90%.');
+  assert.equal(trainerNote(pass(pass(pass(pass(started()))))), '90% now, loop 2 of 3. Then 100%.');
+});
+
+test('off by default: no rate, no count; frames do nothing', () => {
   assert.equal(trainerRate(TRAINER_OFF), null);
-  assert.equal(trainerLabel(TRAINER_OFF), null);
+  assert.equal(trainerPass(TRAINER_OFF), null);
+  assert.equal(trainerNote(TRAINER_OFF), 'Starts at 75%, faster every 3 loops.');
   assert.equal(trainerReduce(TRAINER_OFF, frame(19)), TRAINER_OFF);
 });
 
@@ -40,28 +51,29 @@ test('start needs a loop; it starts at 75%, pass 1 of 3', () => {
   const s = started();
   assert.equal(s.on, true);
   assert.equal(trainerRate(s), 0.75);
-  assert.equal(trainerLabel(s), '75% · 1/3');
+  assert.equal(shown(s), '75% · 1 of 3');
 });
 
-test('3 wraps at 75% step up to 90%, 3 more finish at 100% (no label, keeps the rate)', () => {
+test('3 wraps at 75% step up to 90%, 3 more finish at 100% (no count, keeps the rate)', () => {
   let s = started();
   s = pass(s);
-  assert.equal(trainerLabel(s), '75% · 2/3');
+  assert.equal(shown(s), '75% · 2 of 3');
   s = pass(s);
-  assert.equal(trainerLabel(s), '75% · 3/3');
+  assert.equal(shown(s), '75% · 3 of 3');
   const before = s;
   s = pass(s);
   assert.equal(trainerRate(s), 0.9);
-  assert.equal(trainerLabel(s), '90% · 1/3');
+  assert.equal(shown(s), '90% · 1 of 3');
   assert.equal(trainerAnnouncement(before, s), 'Up to 90%');
   s = pass(pass(s));
-  assert.equal(trainerLabel(s), '90% · 3/3');
+  assert.equal(shown(s), '90% · 3 of 3');
   const b2 = s;
   s = pass(s);
   assert.equal(s.finished, true);
   assert.equal(s.on, false);
   assert.equal(trainerRate(s), 1);
-  assert.equal(trainerLabel(s), null, 'finished: no label');
+  assert.equal(trainerPass(s), null, 'finished: no count');
+  assert.equal(trainerNote(s), 'Done, you are at 100%. Turn on to go again.');
   assert.equal(trainerAnnouncement(b2, s), 'Up to 100%');
   // Finished: more wraps change nothing.
   assert.equal(pass(s), s);
@@ -90,7 +102,7 @@ test('looping a different part restarts at 75%, pass 1', () => {
   s = trainerReduce(s, frame(30, { loop: OTHER }));
   assert.equal(s.on, true);
   assert.equal(trainerRate(s), 0.75);
-  assert.equal(trainerLabel(s), '75% · 1/3');
+  assert.equal(shown(s), '75% · 1 of 3');
   assert.deepEqual(s.region, OTHER);
   // The jump to the new part is not a pass.
   assert.equal(s.passes, 0);
@@ -99,17 +111,17 @@ test('looping a different part restarts at 75%, pass 1', () => {
 
 test('a user seek resets this step\'s passes but keeps the step; its jump back is not a pass', () => {
   let s = pass(pass(pass(pass(started())))); // 90%, 1 pass done
-  assert.equal(trainerLabel(s), '90% · 2/3');
+  assert.equal(shown(s), '90% · 2 of 3');
   s = run(s, frame(18));
   s = trainerReduce(s, { type: 'seek', nowMs: t });
-  assert.equal(trainerLabel(s), '90% · 1/3');
+  assert.equal(shown(s), '90% · 1 of 3');
   // The seek's landing (a stale frame, then the jump back) inside the grace window.
   s = run(s, frame(18.1), frame(10.2));
   assert.equal(s.passes, 0);
   // After the grace window a real wrap counts again.
   t += SEEK_GRACE_MS;
   s = pass(s);
-  assert.equal(trainerLabel(s), '90% · 2/3');
+  assert.equal(shown(s), '90% · 2 of 3');
 });
 
 test('no pass while a speed change is pending, or while paused', () => {

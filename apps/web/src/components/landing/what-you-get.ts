@@ -24,15 +24,15 @@ export function whatYouGet(chordsShown: boolean): readonly WhatYouGetLine[] {
 }
 
 /**
- * QW-4 (QA 2026-11-26): what the player's ⋯ (More) menu adds, TRUE TODAY. It replaced a
+ * QW-4 (QA 2026-11-26): what the player adds beside the three points, TRUE TODAY. It replaced a
  * "Coming soon: slow a song down" line that went false when both shipped with no flag:
  *   - Speed (Beta): PLAYBACK_RATES = 1, 0.9, 0.75 with the pitch kept (lib/play/engine.ts,
- *     lib/play/stretch.ts; the "Speed Beta" group in components/play/PlayerScreen.tsx);
+ *     lib/play/stretch.ts; the Speed button beside Play, components/play/SpeedSheet.tsx);
  *   - Capo / transpose: components/play/TransposeMenuItem.tsx. It moves the chord NAMES only
  *     (display, lib/play/transpose.ts) and shows only when the song has chords, so with the
  *     DB-17 chords switch off that half of the line is dropped.
  */
-export const IN_THE_PLAYER_LEAD = 'In the player\u2019s \u22ef menu:';
+export const IN_THE_PLAYER_LEAD = 'In the player:';
 export function inThePlayer(chordsShown: boolean): string {
   return chordsShown
     ? 'slow down to 90% or 75%, same pitch (Beta), or set a capo.'

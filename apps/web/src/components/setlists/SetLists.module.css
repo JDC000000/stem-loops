@@ -221,7 +221,8 @@
   align-items: center;
   gap: var(--space-2);
   padding: 0 var(--space-3);
-  min-height: var(--touch-min);
+  /* The button and the line under it: the same height when the end card holds the buttons. */
+  min-height: calc(var(--touch-min) + 1px);
 }
 .nextText {
   flex: 1 1 auto;
@@ -261,6 +262,11 @@
 :global([data-large-text]) .nextRow { flex-wrap: wrap; }
 :global([data-large-text]) .nextText { flex-basis: 40%; white-space: normal; overflow-wrap: anywhere; }
 :global([data-large-text]) .nextChart { display: block; white-space: normal; }
+/* The narrowest phones: "Starts in 5" stays readable beside "Stay here" and "Next song". */
+@media (max-width: 359px) {
+  .nextRow { gap: 6px; padding: 0 var(--space-2); }
+  .nextRow .nextBtn { padding: 0 9px; }
+}
 /* On a wide screen the button stands beside the text: the chord shape sheet opens at the right. */
 @media (min-width: 1024px) {
   :global([data-large-text]) .nextText { flex: 0 1 auto; max-width: 320px; }
@@ -423,6 +429,9 @@
 .sharePage {
   max-width: 580px;
 }
+/* The artist under a song's own heading (lib/song-title.ts). */
+.songArtist { margin: 0 0 var(--space-3); color: var(--text-label); font-size: var(--text-md); }
+.title:has(+ .songArtist) { margin-bottom: 0; }
 
 /* A heading that takes focus by script ("Edit this set" on a bandmate's copy): a ring for keyboard
    users, none after a tap or click. */
@@ -497,7 +506,7 @@
   color: var(--text-muted);
   font-size: 13px;
 }
-.surface .rowTitle.dim + .chip { color: #8f8f8f; font-size: 12px; }
+.surface .rowTitle.dim ~ .chip { color: #8f8f8f; font-size: 12px; }
 .rowCount {
   margin-left: auto;
   padding: 0 0 0 12px;

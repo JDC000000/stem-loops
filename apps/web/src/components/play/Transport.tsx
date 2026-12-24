@@ -20,7 +20,7 @@
  * harness: effects and real pointer events cannot run under node:test.
  */
 
-import { type Ref, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, type Ref, useCallback, useEffect, useRef, useState } from 'react';
 import type { TransportProps, TransportStatus } from '@/lib/play/types';
 import s from './Transport.module.css';
 
@@ -72,6 +72,11 @@ export function positionFromPointer(
   return clamp((clientX - left) / width, 0, 1) * dur;
 }
 
+/** Said on the green button when the song is over. */
+export const PLAY_AGAIN = 'Play again';
+/** The same words as the set's own page (SetListView). */
+export const PLAY_THE_SET = 'Play the set';
+
 export type TransportAction = 'play' | 'pause' | 'replay';
 
 export interface Affordance {
@@ -93,13 +98,13 @@ export function affordanceFor(status: TransportStatus, durationSec: number, audi
   }
   switch (status) {
     case 'loading':
-      return { action: null, buttonLabel: 'Play (loading)', seekable: false, hint: 'Loading stems…', tone: 'busy' };
+      return { action: null, buttonLabel: 'Play (loading)', seekable: false, hint: 'Loading the parts…', tone: 'busy' };
     case 'error':
       return { action: null, buttonLabel: 'Play (unavailable)', seekable: false, hint: 'Playback unavailable', tone: 'error' };
     case 'playing':
       return { action: 'pause', buttonLabel: 'Pause', seekable: hasDuration, hint: null, tone: 'normal' };
     case 'ended':
-      return { action: 'replay', buttonLabel: 'Replay', seekable: hasDuration, hint: null, tone: 'normal' };
+      return { action: 'replay', buttonLabel: PLAY_AGAIN, seekable: hasDuration, hint: null, tone: 'normal' };
     case 'ready':
       return { action: hasDuration ? 'play' : null, buttonLabel: 'Play', seekable: hasDuration, hint: null, tone: 'normal' };
     case 'idle':
@@ -228,14 +233,6 @@ export function describeTarget(el: EventTarget | null): TargetInfo | null {
 
 /** "⟲": back to the start of the section (or loop) being played (D4, Jon 2026-11-21). */
 export const RESTART_LABEL = 'Back to the start of this section';
-/** "⟲" once the song has ended and no loop is on: it goes to 0:00 (QA-09, #555). */
-export const RESTART_SONG_LABEL = 'Back to the start of the song';
-
-/** ⟲'s name: the song's start once it has ended (no loop band), else this section's. */
-export function restartLabel(status: TransportStatus, looping: boolean): string {
-  return status === 'ended' && !looping ? RESTART_SONG_LABEL : RESTART_LABEL;
-}
-
 /** The seek line's readout under the bar: "0:53" and "-2:41". */
 export function remainingText(positionSec: number, durationSec: number): string {
   const dur = sanitizeSec(durationSec);
@@ -261,24 +258,30 @@ export interface PlayerTransportProps extends TransportProps {
   readonly onRestart?: (() => void) | null;
   /** The span being looped, drawn as a band; null when the loop is off. */
   readonly loopBand?: { readonly startSec: number; readonly endSec: number } | null;
-  /** "Looping Verse 1 → Chorus 1 · 0:32–1:18", "Loop off" or "". */
-  readonly loopText?: string;
+  /** The line over the seek bar: who is playing (PartLine). */
+  readonly line?: ReactNode;
+  /** What is looping ("Verse 1"), said on the Loop button; it says "Off" without one. */
+  readonly loopName?: string | null;
   /** The loop button (P2.1): on, off (a run remembered) or disabled (nothing to loop). */
   readonly loopState?: LoopButtonState;
   readonly onToggleLoop?: () => void;
-  /** The Mix button (phones and tablets); absent where the mixer is always shown. */
-  readonly mix?: {
-    readonly label: string;
-    readonly open: boolean;
-    readonly onOpen: () => void;
-    readonly buttonRef?: (el: HTMLButtonElement | null) => void;
-  } | null;
   /** #814: receives the Play button, so the player can focus it without a document-wide query. */
   readonly playButtonRef?: Ref<HTMLButtonElement>;
   /** Play's name when pressing it does more than play ("Play without guitar"). */
   readonly playLabel?: string | null;
-  /** Phase C C1: "90%" / "75%" when slowed down; null or absent at 100% (no pill). */
-  readonly speedLabel?: string | null;
+  /** The Speed button; null where the engine offers no speed. */
+  readonly speed?: {
+    readonly rate: number;
+    /** "1 of 3": which loop at this speed, while "Speed up as I loop" is climbing. */
+    readonly climb?: string | null;
+    /** The song is still getting ready to play at `rate`. */
+    readonly pending: boolean;
+    readonly open: boolean;
+    readonly onOpen: () => void;
+    readonly buttonRef?: Ref<HTMLButtonElement>;
+  } | null;
+  /** The last song of a set has ended: the green button plays the set again, not the song. */
+  readonly onPlaySet?: (() => void) | null;
   /** UI audit 12-23 (29C): the computer's one-row transport puts the buttons before the seek line. */
   readonly buttonsFirst?: boolean;
 }
@@ -290,7 +293,7 @@ const SETTLE_MS = 500;
 /**
  * THE TRANSPORT (design v1.4, P1.1): the seek line — a REAL range input over a
  * drawn bar with section ticks, the loop band and a thumb that shows the focus
- * ring — then ⟲ (back to this section's start) · Play/Pause · Loop · Mix.
+ * ring — then ⟲ (back to this section's start) · Play/Pause · Loop · Speed.
  * The −5 s / +5 s skips are gone (D4, 2026-11-21): the section chips and ⟲
  * are the song's navigation, and the arrow keys on the seek line still step 5 s.
  *
@@ -313,13 +316,14 @@ export function Transport({
   tickTones,
   onRestart = null,
   loopBand = null,
-  loopText = '',
+  line = null,
+  loopName = null,
   loopState = 'disabled',
   onToggleLoop,
-  mix = null,
   playButtonRef,
   playLabel = null,
-  speedLabel = null,
+  speed = null,
+  onPlaySet = null,
   audioBlocked = false,
   buttonsFirst = false,
 }: PlayerTransportProps) {
@@ -331,8 +335,9 @@ export function Transport({
   const keyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const settleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const latest = useRef({ status, dur, onPlay, onPause, onSeek, aff, override });
-  latest.current = { status, dur, onPlay, onPause, onSeek, aff, override };
+  const replay = onPlaySet ?? (() => { onSeek(0); onPlay(); });
+  const latest = useRef({ status, dur, onPlay, onPause, onSeek, replay, aff, override });
+  latest.current = { status, dur, onPlay, onPause, onSeek, replay, aff, override };
 
   const clearTimers = () => {
     if (keyTimer.current) clearTimeout(keyTimer.current);
@@ -396,7 +401,7 @@ export function Transport({
     const onKey = (e: KeyboardEvent) => {
       // A modal sheet over the player keeps Space for its own buttons.
       const modal = (e.target as Element | null)?.closest?.('[aria-modal="true"]');
-      const { status: st, dur: d, onPlay: play, onPause: pause, onSeek: seek } = latest.current;
+      const { status: st, dur: d, onPlay: play, onPause: pause, replay: again } = latest.current;
       const action = spaceKeyAction(
         {
           key: e.key, code: e.code, repeat: e.repeat, isComposing: e.isComposing,
@@ -411,7 +416,7 @@ export function Transport({
       e.preventDefault(); // only when handled: stops the page scrolling
       handled = true;
       if (action === 'pause') pause();
-      else if (action === 'replay') { seek(0); play(); }
+      else if (action === 'replay') again();
       else play();
     };
     window.addEventListener('pointerdown', onPress, true);
@@ -430,18 +435,17 @@ export function Transport({
 
   const onButton = () => {
     if (aff.action === 'pause') onPause();
-    else if (aff.action === 'replay') { onSeek(0); onPlay(); }
+    else if (aff.action === 'replay') replay();
     else if (aff.action === 'play') onPlay();
   };
 
   const shown = resolveDisplayPosition(override, positionSec, dur);
   const pct = pctOf(shown, dur);
   const valueText = `${formatTime(shown)} of ${formatTime(dur)}`;
-  const loopLabel = loopState === 'disabled' ? 'Loop (no sections)' : loopState === 'on' ? 'Loop' : 'Loop this section';
 
   const seekRow = (
     <div key="seek" className={s.seek}>
-      <div className={s.loopText} data-testid="transport-loop-text">{loopText}</div>
+      {line}
       <div className={s.track}>
         <div className={s.rail} aria-hidden="true" />
         {loopBand && dur > 0 ? (
@@ -519,32 +523,21 @@ export function Transport({
         />
         <div className={s.thumb} aria-hidden="true" style={{ left: `${pct}%` }} />
       </div>
-      {speedLabel ? (
-        <div className={s.times} data-testid="transport-time">
-          <span aria-hidden="true">{formatTime(shown)}</span>
-          {/* Phase C C1: shown whenever the speed is not 100%. Neutral, never lime or amber. */}
-          <span className={s.speed} data-testid="transport-speed">
-            <span className={s.sr}>Speed </span>
-            {speedLabel}
-          </span>
-          <span aria-hidden="true">{remainingText(shown, dur)}</span>
-        </div>
-      ) : (
-        <div className={s.times} data-testid="transport-time" aria-hidden="true">
-          <span>{formatTime(shown)}</span>
-          <span>{remainingText(shown, dur)}</span>
-        </div>
-      )}
+      <div className={s.times} data-testid="transport-time" aria-hidden="true">
+        <span>{formatTime(shown)}</span>
+        <span>{remainingText(shown, dur)}</span>
+      </div>
     </div>
   );
   const buttonsRow = (
     <div key="buttons" className={s.buttons}>
-      {onRestart ? (
+      {/* At the end the green button says what it does and takes the arrow's room: one way to play again. */}
+      {onRestart && aff.action !== 'replay' ? (
         <button
           type="button"
           className={s.restart}
-          aria-label={restartLabel(status, loopBand !== null)}
-          title={restartLabel(status, loopBand !== null)}
+          aria-label={RESTART_LABEL}
+          title={RESTART_LABEL}
           disabled={!aff.seekable}
           onClick={onRestart}
           data-testid="transport-restart"
@@ -554,41 +547,56 @@ export function Transport({
       ) : null}
       <button
         type="button"
-        className={s.play}
+        className={aff.action === 'replay' ? `${s.play} ${s.again}` : s.play}
         ref={playButtonRef}
         onClick={onButton}
         disabled={aff.action === null}
-        aria-label={(aff.action === 'play' && !audioBlocked && playLabel) || aff.buttonLabel}
+        aria-label={(aff.action === 'play' && !audioBlocked && playLabel) || (aff.action === 'replay' && onPlaySet ? PLAY_THE_SET : aff.buttonLabel)}
         data-testid="transport-play"
       >
-        {aff.action === 'pause' ? <PauseIcon /> : aff.action === 'replay' ? <ReplayIcon /> : <PlayIcon />}
+        {aff.action === 'pause' ? <PauseIcon /> : aff.action === 'replay' ? (
+          <>
+            <ReplayIcon />
+            <span>{onPlaySet ? PLAY_THE_SET : PLAY_AGAIN}</span>
+          </>
+        ) : (
+          <PlayIcon />
+        )}
       </button>
-      <button
-        type="button"
-        className={s.loop}
-        data-state={loopState}
-        aria-label={loopLabel}
-        aria-pressed={loopState === 'on'}
-        aria-disabled={loopState === 'disabled' ? true : undefined}
-        data-testid="transport-loop"
-        onClick={() => {
-          if (loopState !== 'disabled') onToggleLoop?.();
-        }}
-      >
-        <LoopIcon />
-      </button>
-      {mix ? (
+      {/* No sections: nothing to loop, so no button that does nothing. */}
+      {loopState === 'disabled' ? null : (
         <button
           type="button"
-          className={s.mix}
-          aria-haspopup="dialog"
-          aria-expanded={mix.open}
-          ref={mix.buttonRef}
-          onClick={mix.onOpen}
-          data-testid="transport-mix"
+          className={`${s.tool} ${s.loop}`}
+          data-state={loopState}
+          aria-pressed={loopState === 'on'}
+          title={loopState === 'on' ? undefined : 'Loop this section'}
+          data-testid="transport-loop"
+          onClick={onToggleLoop}
         >
-          <span className={s.mixName}>Mix</span>
-          <span className={s.mixState}>{mix.label}</span>
+          <span className={s.toolName}>
+            <LoopIcon />
+            Loop
+          </span>{' '}
+          <span className={s.toolState}>{loopState === 'on' && loopName ? loopName : 'Off'}</span>
+        </button>
+      )}
+      {speed ? (
+        <button
+          type="button"
+          className={s.tool}
+          data-state={speed.rate === 1 ? 'off' : 'on'}
+          aria-haspopup="dialog"
+          aria-expanded={speed.open}
+          aria-busy={speed.pending ? true : undefined}
+          ref={speed.buttonRef}
+          onClick={speed.onOpen}
+          data-testid="transport-speed"
+        >
+          <span className={s.toolName}>Speed</span> <span className={s.toolState}>
+            {`${Math.round(speed.rate * 100)}%`}
+            {speed.climb ? <Climb pass={speed.climb} /> : null}
+          </span>
         </button>
       ) : null}
     </div>
@@ -616,6 +624,20 @@ export function Transport({
 
 export default Transport;
 
+/** " · 1 of 3", or " · 1/3" where the button is too narrow for the words (the CSS file picks one). */
+function Climb({ pass }: { pass: string }) {
+  const [n, of] = pass.split(' of ');
+  return (
+    <>
+      <span className={s.climbWords}>{` · ${n} of ${of}`}</span>
+      <span className={s.climbShort}>
+        <span className={s.climbDot}> ·</span>
+        {` ${n}/${of}`}
+      </span>
+    </>
+  );
+}
+
 function PlayIcon() {
   return (
     <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false">
@@ -642,7 +664,7 @@ function RestartIcon() {
 }
 function LoopIcon() {
   return (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
       <path d="M17 2l4 4-4 4" />
       <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
       <path d="M7 22l-4-4 4-4" />
@@ -652,7 +674,7 @@ function LoopIcon() {
 }
 function ReplayIcon() {
   return (
-    <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false">
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
       <path d="M12 5V2L7 6l5 4V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z" fill="currentColor" />
     </svg>
   );

@@ -428,18 +428,15 @@ export const RESTART_GRACE_SEC = 1.5;
  *   - while a loop is on: the loop's start (a run of several sections included);
  *   - else the start of the section under the playhead, or, within
  *     RESTART_GRACE_SEC of that start, the previous section's start;
- *   - the song has ENDED (no loop on): 0, the top of the song (QA-09, #555: at the end,
- *     testers expected ⟲ to start the song again, not the last section);
+ *   - (once the song has ended there is no ⟲: the green button plays it again, QA-09 / #555);
  *   - with no sections: 0.
  */
 export function restartTarget(
   sections: readonly LoopRegion[],
   loop: LoopRegion | null | undefined,
   positionSec: number | null | undefined,
-  ended = false,
 ): number {
   if (loop && isValidRegion(loop)) return loop.startSec;
-  if (ended) return 0;
   const i = sectionAt(sections, positionSec);
   if (i < 0) return 0;
   const t = typeof positionSec === 'number' && Number.isFinite(positionSec) ? Math.max(0, positionSec) : 0;
@@ -472,28 +469,12 @@ export function runFromRegion(sections: readonly LoopRegion[], region: LoopRegio
   return null;
 }
 
-/** "Part 2 → Part 3" (screen) / "Part 2 to Part 3" (spoken). */
+/** "Section 2 → Section 3" (screen) / "Section 2 to Section 3" (spoken). */
 export function runName(names: readonly string[], run: SectionRun, spoken = false): string {
   const a = names[run.lo] ?? '';
   if (run.hi === run.lo) return a;
   return `${a}${spoken ? ' to ' : ' \u2192 '}${names[run.hi] ?? ''}`;
 }
-
-/** The transport readout: "Looping Part 2 → Part 3 · 0:32–1:18", "Loop off", or "". */
-export function runReadout(names: readonly string[], sections: readonly LoopRegion[], state: RunState): string {
-  if (!state.run) return '';
-  if (!state.on) return 'Loop off';
-  const region = runRegion(sections, state.run);
-  if (!region) return '';
-  return `Looping ${runName(names, state.run)} \u00b7 ${formatTime(region.startSec)}\u2013${formatTime(region.endSec)}`;
-}
-
-/** The one-time hint the first time the strip is shown (D4, Jon 2026-11-21). */
-export const STRIP_HINT = 'Tap to jump \u00b7 hold to loop';
-/** The same hint where the pointer is a mouse. */
-export const STRIP_HINT_MOUSE = 'Click to jump \u00b7 hold to loop';
-/** The one-time hint after the first extend (P2.1 "signposting the change"). */
-export const RUN_HINT = 'Looping these \u00b7 hold one to loop it alone';
 
 /** How the strip is used, in its group label (a screen reader hears it with the group). */
 export const STRIP_HOWTO = 'Tap to jump, hold or Shift+Enter to loop';
@@ -516,25 +497,35 @@ export function formatTime(sec: number): string {
 
 export interface NamedRegion {
   readonly region: LoopRegion;
-  /** "Part 3" by position (D2), or "Chorus" / "Chorus 2" when the worker is sure of it (D16, #886: sectionNames). */
+  /** "Section 3" by position (D2), or "Chorus" / "Chorus 2" when the worker is sure of it (D16, #886: sectionNames). */
   readonly name: string;
   /** The section start, "1:50". */
   readonly time: string;
-  /** Colour slot, 0..SECTION_TONES-1, cycling so neighbours always differ. */
+  /** Colour slot, 0..SECTION_TONES-1 (sectionTone). */
   readonly tone: number;
 }
 
-/** Section colours cycle through this many tokens (SectionLoop.module.css, Transport ticks). */
+/** Section colours: this many tokens (SectionLoop.module.css, Transport ticks). */
 export const SECTION_TONES = 3;
 
-/** The display name for section `i` (0-based): "Part 1", "Part 2", ... */
-export const partName = (i: number) => `Part ${i + 1}`;
+/**
+ * Section `i`'s colour slot, from the name on screen: every verse has one colour, every chorus another,
+ * every other known kind the third. A name that says no kind ("Section 3", "Loud bit") cycles by position.
+ */
+export function sectionTone(name: string, i: number): number {
+  const kind = /^(verse|chorus|intro|bridge|outro|solo|breakdown|instrumental)\b/i.exec(name)?.[1].toLowerCase();
+  if (!kind) return i % SECTION_TONES;
+  return kind === 'verse' ? 1 : kind === 'chorus' ? 2 : 0;
+}
+
+/** The display name for section `i` (0-based): "Section 1", "Section 2", ... ("part" is an instrument.) */
+export const partName = (i: number) => `Section ${i + 1}`;
 
 // D16 phase B: when a detected section name is shown. The worker scores each
 // label 0..1 (section_labeler.py, loops.section_confidence). Verse, chorus and
 // bridge come from a loudness contrast and need SECTION_NAME_MIN_CONFIDENCE;
 // intro and outro come from position alone and need the higher
-// EDGE_SECTION_NAME_MIN_CONFIDENCE. Below the bar, or unscored: "Part N".
+// EDGE_SECTION_NAME_MIN_CONFIDENCE. Below the bar, or unscored: "Section N".
 export const SECTION_NAME_MIN_CONFIDENCE = 0.6;
 export const EDGE_SECTION_NAME_MIN_CONFIDENCE = 0.8;
 
@@ -574,7 +565,7 @@ function unsureSectionName(region: NamedLabel): string | null {
   return SECTION_LABEL_NAMES.get(normalizeLabel(region.label)) ?? null;
 }
 
-/** Section `i`'s (0-based) default name: the detected one ("Bridge?" when unsure), else "Part N". */
+/** Section `i`'s (0-based) default name: the detected one ("Bridge?" when unsure), else "Section N". */
 export function sectionName(region: NamedLabel, i: number): string {
   const unsure = unsureSectionName(region);
   return reliableSectionName(region) ?? (unsure === null ? partName(i) : `${unsure}?`);
@@ -587,7 +578,7 @@ export function sectionName(region: NamedLabel, i: number): string {
  * adjacent, so no two sections share a name ("Looping Chorus 1 to Chorus 2",
  * never "Chorus to Chorus"). A name that occurs once stays bare ("Bridge").
  * An unsure name counts too and keeps its mark: "Chorus 1", "Chorus 2?".
- * "Part N" (sectionName's fallback) is already unique and is never renumbered.
+ * "Section N" (sectionName's fallback) is already unique and is never renumbered.
  */
 export function sectionNames(regions: readonly NamedLabel[]): string[] {
   const unsure = regions.map(unsureSectionName);
@@ -606,14 +597,14 @@ export function sectionNames(regions: readonly NamedLabel[]): string[] {
 }
 
 /**
- * Default names: "Part 1", "Part 2"... by position (D2, Jon 2026-11-21) plus
+ * Default names: "Section 1", "Section 2"... by position (D2, Jon 2026-11-21) plus
  * the start time, except where the worker is sure of the section's label
  * (D16 phase B, sectionName), numbered when a name repeats (#886, sectionNames).
  * A custom name (part-names.ts) still replaces it.
  */
 export function nameRegions(regions: readonly LoopRegion[]): NamedRegion[] {
   const names = sectionNames(regions);
-  return regions.map((region, i) => ({ region, name: names[i], time: formatTime(region.startSec), tone: i % SECTION_TONES }));
+  return regions.map((region, i) => ({ region, name: names[i], time: formatTime(region.startSec), tone: sectionTone(names[i], i) }));
 }
 
 // ---------------------------------------------------------------------------
@@ -748,7 +739,7 @@ export interface SongPlace {
 
 /**
  * The section, bar and beat under the playhead, for a song with no chords:
- * "Part 3 · bar 3 / 8 · beat 2". Bars count 4/4 from the section's start
+ * "Section 3 · bar 3 / 8 · beat 2". Bars count 4/4 from the section's start
  * (every section but the first starts on a worker-snapped beat; the first
  * starts at 0 since R8, so its count is from the top of the track); without a
  * grid only the section is known.

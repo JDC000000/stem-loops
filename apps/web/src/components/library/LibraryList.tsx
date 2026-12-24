@@ -12,6 +12,7 @@
 import { kit } from '@/components/ui/PageKit';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Sheet } from '@/components/play/Sheet';
+import { songName } from '@/lib/song-title';
 import { StarterSongs } from '@/components/library/StarterSongs';
 import { noteStemRetention } from '@/lib/play/stem-cache';
 import {
@@ -312,8 +313,20 @@ export function LibraryList({
   );
 }
 
+/** "Creedence Clearw… · A major": one line. The artist gives way, the facts never do, and the dot stays with them. */
+function SongMeta({ artist, facts }: { artist: string | null; facts: string | null | undefined }) {
+  if (!artist && !facts) return null;
+  return (
+    <span data-testid="song-meta" style={{ display: 'flex', minWidth: 0, maxWidth: '100%', whiteSpace: 'nowrap' }}>
+      {artist ? <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{artist}</span> : null}
+      {facts ? <span style={{ flex: 'none', whiteSpace: 'pre' }}>{artist ? ` \u00b7 ${facts}` : facts}</span> : null}
+    </span>
+  );
+}
+
 function LiveRow({ s }: { s: ListedSong }) {
   const chip = stateChip(s.state);
+  const name = songName(s.label);
   return (
     <li>
       <a
@@ -332,16 +345,16 @@ function LiveRow({ s }: { s: ListedSong }) {
             and BPM · key under it. No deletion countdown (Jon, 2026-11-30). */}
         <span style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, flex: '1 1 auto' }}>
           <span className="jp-row-id" data-testid="song-title" style={{ fontSize: s.source === 'browser' ? 13 : 16 }}>
-            {s.label}
+            {name.song}
           </span>
-          {chip || s.meta ? (
+          {chip || name.artist || s.meta ? (
             <span style={metaLine}>
               {chip ? (
                 <span className="jp-chip" data-testid="song-status" data-state={s.state}>
                   {chip}
                 </span>
               ) : null}
-              {s.meta ? <span data-testid="song-meta">{s.meta}</span> : null}
+              <SongMeta artist={name.artist} facts={s.meta} />
             </span>
           ) : null}
         </span>
@@ -365,6 +378,7 @@ function ExpiredRow({
   onRemake: () => void;
   onRemove: (el: HTMLElement) => void;
 }) {
+  const name = songName(s.label);
   return (
     <li data-testid="library-entry" data-entry={s.entryId ?? undefined}>
       <div
@@ -377,13 +391,13 @@ function ExpiredRow({
           {s.thumbUrl ? <SongThumb url={s.thumbUrl} failed={false} dim /> : null}
           <span style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, flex: '1 1 auto' }}>
             <span className="jp-row-id" data-testid="song-title" style={{ fontSize: 16 }}>
-              {s.label}
+              {name.song}
             </span>
             <span style={metaLine}>
               <span className="jp-chip" data-testid="song-status" data-state="expired">
                 {AUDIO_EXPIRED}
               </span>
-              {s.meta ? <span data-testid="song-meta">{s.meta}</span> : null}
+              <SongMeta artist={name.artist} facts={s.meta} />
             </span>
           </span>
         </div>

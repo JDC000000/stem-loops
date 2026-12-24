@@ -4,13 +4,13 @@
 // migration 047). The player shows the detected name ("Chorus") only when that
 // score is at least SECTION_NAME_MIN_CONFIDENCE (0.6), or, for intro/outro,
 // EDGE_SECTION_NAME_MIN_CONFIDENCE (0.8). Below the bar or unscored (NULL), it
-// keeps today's neutral "Part N" (D2). sections.ts is pure and imported directly.
+// keeps today's neutral "Section N" (D2). sections.ts is pure and imported directly.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
   deriveSections, nameRegions, sanitizeRegions, sectionName, sectionNames, reliableSectionName, partName,
-  runReadout, stripLegend,
+  runName, sectionTone, stripLegend,
   SECTION_NAME_MIN_CONFIDENCE, EDGE_SECTION_NAME_MIN_CONFIDENCE,
 } from '../src/lib/play/sections.ts';
 import { phoneSections } from '../src/components/ChordPhone.helpers.ts';
@@ -58,15 +58,15 @@ test('only known labels are ever shown; the label is normalised first', () => {
   assert.equal(reliableSectionName(at(' Intro', 0.79)), null);
 });
 
-test('sectionName: the reliable name, else exactly today\'s "Part N"', () => {
+test('sectionName: the reliable name, else exactly today\'s "Section N"', () => {
   assert.equal(sectionName(at('chorus', 0.6), 2), 'Chorus');
-  assert.equal(sectionName(at('chorus', 0.59), 2), 'Part 3');
-  assert.equal(sectionName(at('intro', 0.79), 0), 'Part 1');
+  assert.equal(sectionName(at('chorus', 0.59), 2), 'Section 3');
+  assert.equal(sectionName(at('intro', 0.79), 0), 'Section 1');
   assert.equal(sectionName({ startSec: 0, endSec: 10, label: 'verse' }, 4), partName(4));
-  assert.equal(sectionName({ startSec: 0, endSec: 10 }, 0), 'Part 1');
+  assert.equal(sectionName({ startSec: 0, endSec: 10 }, 0), 'Section 1');
 });
 
-test('nameRegions: reliable sections named, the rest keep "Part N" by POSITION (not renumbered)', () => {
+test('nameRegions: reliable sections named, the rest keep "Section N" by POSITION (not renumbered)', () => {
   const regions = [
     { startSec: 0, endSec: 10, label: 'intro', confidence: 0.79 },
     { startSec: 10, endSec: 30, label: 'verse', confidence: 0.6 },
@@ -74,9 +74,9 @@ test('nameRegions: reliable sections named, the rest keep "Part N" by POSITION (
     { startSec: 50, endSec: 70, label: 'chorus' },
     { startSec: 70, endSec: 80, label: 'outro', confidence: 0.8 },
   ];
-  assert.deepEqual(nameRegions(regions).map((n) => n.name), ['Part 1', 'Verse', 'Part 3', 'Part 4', 'Outro']);
+  assert.deepEqual(nameRegions(regions).map((n) => n.name), ['Section 1', 'Verse', 'Section 3', 'Section 4', 'Outro']);
   assert.deepEqual(nameRegions(regions).map((n) => n.time), ['0:00', '0:10', '0:30', '0:50', '1:10']);
-  assert.deepEqual(nameRegions(regions).map((n) => n.tone), [0, 1, 2, 0, 1]);
+  assert.deepEqual(nameRegions(regions).map((n) => n.tone), [0, 1, 2, 0, 0], 'a verse has the verse colour, an outro the third; "Section N" goes by position');
 });
 
 test('unchanged fallback: regions with no confidence are named exactly as before D16', () => {
@@ -85,7 +85,7 @@ test('unchanged fallback: regions with no confidence are named exactly as before
     { startSec: 10, endSec: 30, label: 'chorus' },
     { startSec: 30, endSec: 50 },
   ];
-  assert.deepEqual(nameRegions(regions).map((n) => n.name), ['Part 1', 'Part 2', 'Part 3']);
+  assert.deepEqual(nameRegions(regions).map((n) => n.name), ['Section 1', 'Section 2', 'Section 3']);
 });
 
 test('phoneSections (phone chord view) names sections by the same rule as the strip', () => {
@@ -99,9 +99,9 @@ test('phoneSections (phone chord view) names sections by the same rule as the st
     100,
   );
   assert.deepEqual(s, [
-    { startSec: 0, endSec: 20, name: 'Part 1' },
+    { startSec: 0, endSec: 20, name: 'Section 1' },
     { startSec: 20, endSec: 40, name: 'Chorus' },
-    { startSec: 40, endSec: 60, name: 'Part 3' },
+    { startSec: 40, endSec: 60, name: 'Section 3' },
     { startSec: 60, endSec: 99, name: 'Outro' },
   ]);
 });
@@ -126,7 +126,7 @@ test('R11: six stems with one score -> the region carries it, and the strip show
     { startSec: 8, endSec: 24, label: 'verse', confidence: 0.7 },
     { startSec: 24, endSec: 40, label: 'chorus', confidence: 0.59 },
   ]);
-  assert.deepEqual(nameRegions(sanitizeRegions(out, 40)).map((n) => n.name), ['Intro', 'Verse', 'Part 3']);
+  assert.deepEqual(nameRegions(sanitizeRegions(out, 40)).map((n) => n.name), ['Intro', 'Verse', 'Section 3']);
 });
 
 test('R11: NULL (old rows) -> no confidence field at all, regions identical to before D16', () => {
@@ -137,7 +137,7 @@ test('R11: NULL (old rows) -> no confidence field at all, regions identical to b
   ];
   assert.deepEqual(deriveSections(rows([['intro', 0, 8, null], ['verse', 8, 24, null], ['chorus', 24, 40, null]]), { durationSec: 40 }), before);
   assert.deepEqual(deriveSections(rows([['intro', 0, 8], ['verse', 8, 24], ['chorus', 24, 40]]), { durationSec: 40 }), before);
-  assert.deepEqual(nameRegions(before).map((n) => n.name), ['Part 1', 'Part 2', 'Part 3']);
+  assert.deepEqual(nameRegions(before).map((n) => n.name), ['Section 1', 'Section 2', 'Section 3']);
 });
 
 test('R11: ONE unscored row among scored ones -> the region is unscored', () => {
@@ -194,7 +194,7 @@ test('R11 + R10: each split chunk takes the scores of ITS OWN samples, not its n
   ]);
 });
 
-test('R11: a split chunk with NO loop row under it (the lead-in before the first loop) is unscored -> "Part 1"', () => {
+test('R11: a split chunk with NO loop row under it (the lead-in before the first loop) is unscored -> "Section 1"', () => {
   // R8 runs the first region from 0; R10 then splits 0-60 at 30, and no row lies in 0-30.
   const r = [30, 40, 50].map((s) => ({ section_label: 'chorus', start_sec: s, end_sec: s + 8, bpm: 120, section_confidence: 0.9 }));
   const out = deriveSections(r, { durationSec: 60 });
@@ -202,10 +202,10 @@ test('R11: a split chunk with NO loop row under it (the lead-in before the first
     { startSec: 0, endSec: 30, label: 'chorus' },
     { startSec: 30, endSec: 60, label: 'chorus', confidence: 0.9 },
   ]);
-  assert.deepEqual(nameRegions(out).map((n) => n.name), ['Part 1', 'Chorus']);
+  assert.deepEqual(nameRegions(out).map((n) => n.name), ['Section 1', 'Chorus']);
 });
 
-test('R11: review #884 F1 song: the uncovered lead-in is "Part 1", never "Bridge"', () => {
+test('R11: review #884 F1 song: the uncovered lead-in is "Section 1", never "Bridge"', () => {
   const r = [
     { section_label: 'bridge', start_sec: 25.264, end_sec: 41.677, bpm: 120, section_confidence: 0.62 },
     { section_label: 'bridge', start_sec: 72.754, end_sec: 74.765, bpm: 120, section_confidence: 0.62 },
@@ -214,8 +214,8 @@ test('R11: review #884 F1 song: the uncovered lead-in is "Part 1", never "Bridge
   ];
   const out = deriveSections(r, { durationSec: 200 });
   assert.deepEqual(out[0], { startSec: 0, endSec: 25.264, label: 'bridge' });
-  // #886: the two reliable Bridges are numbered; the uncovered lead-in stays "Part 1".
-  assert.deepEqual(nameRegions(out).map((n) => n.name), ['Part 1', 'Bridge 1', 'Bridge 2', 'Verse', 'Intro']);
+  // #886: the two reliable Bridges are numbered; the uncovered lead-in stays "Section 1".
+  assert.deepEqual(nameRegions(out).map((n) => n.name), ['Section 1', 'Bridge 1', 'Bridge 2', 'Verse', 'Intro']);
 });
 
 test('R11: a row overlapping a region by SNAP_SEC (0.05 s) or less does not score it (R4 float noise)', () => {
@@ -240,14 +240,13 @@ test('sanitizeRegions keeps a region\'s confidence, also when it clamps the end'
 
 const sec = (startSec, label, confidence) => ({ startSec, endSec: startSec + 10, label, confidence });
 
-test('#886: adjacent chunks with the same name are numbered: "Looping Chorus 1 → Chorus 2", spoken "to"', () => {
+test('#886: adjacent chunks with the same name are numbered: "Chorus 1 → Chorus 2", spoken "to"', () => {
   const regions = [sec(0, 'verse', 0.9), sec(10, 'chorus', 0.7), sec(20, 'chorus', 0.7)];
   const names = nameRegions(regions).map((n) => n.name);
   assert.deepEqual(names, ['Verse', 'Chorus 1', 'Chorus 2']);
   const state = { run: { lo: 1, hi: 2 }, on: true };
-  assert.equal(runReadout(names, regions, state), 'Looping Chorus 1 \u2192 Chorus 2 \u00b7 0:10\u20130:30');
+  assert.equal(runName(names, state.run), 'Chorus 1 \u2192 Chorus 2');
   assert.match(stripLegend(names, state), /Looping Chorus 1 to Chorus 2\./);
-  assert.doesNotMatch(runReadout(names, regions, state), /Chorus \u2192 Chorus/);
 });
 
 test('#886: every occurrence of a repeated name is numbered, adjacent or not, in song order', () => {
@@ -260,18 +259,18 @@ test('#886: every occurrence of a repeated name is numbered, adjacent or not, in
 });
 
 test('#886: a name that occurs once stays bare; one reliable + one unreliable chorus is NOT numbered', () => {
-  // Only reliable names count: the second chorus is below the bar, so it is "Part 3" and the first stays "Chorus".
-  assert.deepEqual(sectionNames([sec(0, 'verse', 0.9), sec(10, 'chorus', 0.9), sec(20, 'chorus', 0.59)]), ['Verse', 'Chorus', 'Part 3']);
+  // Only reliable names count: the second chorus is below the bar, so it is "Section 3" and the first stays "Chorus".
+  assert.deepEqual(sectionNames([sec(0, 'verse', 0.9), sec(10, 'chorus', 0.9), sec(20, 'chorus', 0.59)]), ['Verse', 'Chorus', 'Section 3']);
   assert.deepEqual(sectionNames([sec(0, 'chorus', 0.9)]), ['Chorus']);
   assert.deepEqual(sectionNames([]), []);
 });
 
-test('#886: "Part N" is untouched by numbering (by position, never "Part 1 1"), and numbering skips it', () => {
+test('#886: "Section N" is untouched by numbering (by position, never "Section 1 1"), and numbering skips it', () => {
   const regions = [sec(0, 'chorus'), sec(10, 'chorus', 0.9), sec(20, 'chorus', 0.1), sec(30, 'chorus', 0.9), sec(40, 'verse')];
-  assert.deepEqual(sectionNames(regions), ['Part 1', 'Chorus 1', 'Part 3', 'Chorus 2', 'Part 5']);
+  assert.deepEqual(sectionNames(regions), ['Section 1', 'Chorus 1', 'Section 3', 'Chorus 2', 'Section 5']);
   // All unscored (pre-047 rows): exactly the D2 names.
   const old = [sec(0, 'chorus'), sec(10, 'chorus'), sec(20, 'chorus')];
-  assert.deepEqual(sectionNames(old), ['Part 1', 'Part 2', 'Part 3']);
+  assert.deepEqual(sectionNames(old), ['Section 1', 'Section 2', 'Section 3']);
   assert.deepEqual(sectionNames(old), old.map((r, i) => sectionName(r, i)));
 });
 
@@ -288,12 +287,12 @@ test('#886: different names are counted separately (two choruses and two verses,
 
 test('#886: nameRegions keeps time and tone when it numbers', () => {
   const n = nameRegions([sec(0, 'chorus', 0.9), sec(10, 'chorus', 0.9)]);
-  assert.deepEqual(n.map((x) => [x.name, x.time, x.tone]), [['Chorus 1', '0:00', 0], ['Chorus 2', '0:10', 1]]);
+  assert.deepEqual(n.map((x) => [x.name, x.time, x.tone]), [['Chorus 1', '0:00', 2], ['Chorus 2', '0:10', 2]]);
 });
 
 test('#886: phoneSections numbers repeats the same way as the strip', () => {
   const regions = [sec(0, 'verse', 0.9), sec(10, 'chorus', 0.7), sec(20, 'chorus', 0.7), sec(30, 'chorus')];
-  assert.deepEqual(phoneSections(regions, 100).map((s) => s.name), ['Verse', 'Chorus 1', 'Chorus 2', 'Part 4']);
+  assert.deepEqual(phoneSections(regions, 100).map((s) => s.name), ['Verse', 'Chorus 1', 'Chorus 2', 'Section 4']);
   assert.deepEqual(phoneSections(regions, 100).map((s) => s.name), nameRegions(regions).map((n) => n.name));
 });
 
@@ -315,4 +314,10 @@ test('#886: phoneSections numbers only the sections it keeps (a dropped overlap 
     { startSec: 200, endSec: 220, label: 'verse', confidence: 0.9 }, // starts after the end: dropped
   ];
   assert.deepEqual(phoneSections(regions, 100).map((s) => s.name), ['Verse', 'Chorus', 'Bridge']);
+});
+
+test('sectionTone: one colour per kind of section; a name that says no kind goes by position', () => {
+  assert.deepEqual(['Verse', 'Verse 2', 'verse 3?', 'Chorus 1', 'CHORUS'].map((n) => sectionTone(n, 0)), [1, 1, 1, 2, 2]);
+  for (const n of ['Intro', 'Bridge', 'Outro', 'Solo 2', 'Breakdown', 'Instrumental']) assert.equal(sectionTone(n, 1), 0, n);
+  assert.deepEqual(['Section 1', 'Section 2', 'Loud bit', 'Versed', 'My verse'].map((n, i) => sectionTone(n, i)), [0, 1, 2, 0, 1]);
 });

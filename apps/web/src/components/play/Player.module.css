@@ -56,6 +56,9 @@
   border-bottom: 1px solid var(--border-subtle);
 }
 
+/* Two lines with air above and below them. */
+@media (max-width: 1023px) and (min-height: 600px) { .head { min-height: 64px; } }
+
 .back {
   width: 44px;
   height: 44px;
@@ -79,12 +82,11 @@
 /* 27C PR-2 (R01 I1, V5 P04): the song title is THE header text: larger and heavier
    than everything else in the header, BPM · key included (which stays 20px, #fff:
    addendum v2.4 B3), one line, cut with an ellipsis (the h1 carries the full title in
-   `title`; Song info shows it whole, R6: Jon 12-13, one line at EVERY width, no clamp).
-   22px x 1.15 keeps the header no taller than before (title 17px + the 26px chip). */
+   `title`; Song info shows it whole, R6: Jon 12-13, one line at EVERY width, no clamp). */
 .title {
   margin: 0;
   font-size: 22px;
-  line-height: 1.15;
+  line-height: 26px;
   font-weight: var(--weight-bold);
   color: var(--text-primary);
   white-space: nowrap;
@@ -92,86 +94,30 @@
   text-overflow: ellipsis;
 }
 
-/* ONE secondary line under the title: "<BPM> BPM · <key> · <artist>" (and the capo /
-   transpose badge). BPM · key stay 20px white (B3, readable from a music stand); the
-   artist is small, in --text-label. Items sit 10px apart; the "·" before the
-   artist sits in that space. The line's box starts 10px left of where its text starts
-   (margin-left -10px) and every item keeps 10px on its left, so the first item of a line
-   lines up with the title. clip-path hides that leftmost 10px strip of .sub's OWN box, on
-   phones (.sub under the title) and on desktop (.sub beside the title) alike: the dot
-   before an artist that starts a line falls in that strip and is not painted (R1 B1: on
-   desktop, .titles' edge is left of the h1, so clipping at .titles left a stray "·"). */
+/* One line under the title: "<BPM> BPM · <key>" and the capo / transpose badge, never cut. On a phone it
+   is read from a music stand (addendum v2.4 B3): 20px, white. The artist is in the library and in Song
+   info; a computer has room for it here, small, and there it gives way first (ellipsis). */
 .sub {
-  margin: 0 0 0 -10px;
-  clip-path: inset(0 0 0 10px);
   min-width: 0;
   display: flex;
-  /* No artist and no badge: ONE line. QA-05 (#555): an artist that does not fit after
-     BPM · key takes a line of its own, in full (never squeezed to "T…"); with the badge,
-     .subWrap. */
-  flex-wrap: nowrap;
-  align-items: baseline;
-  gap: 0;
-  font-size: var(--text-base);
-  line-height: 1.25;
-  font-weight: var(--weight-normal);
-  color: var(--text-label);
-  white-space: nowrap;
-  overflow: hidden;
-}
-.sub > * { margin-left: 10px; }
-.sub:has(.artist) {
-  flex-wrap: wrap;
-}
-/* Badge present (PR #375 round 4, fixed in C1): items WRAP onto a second line
-   instead of shrinking, so the badge never squeezes the artist. Applied ONLY when the
-   badge is shown. */
-.subWrap {
-  flex-wrap: wrap;
-}
-/* BPM · key: 20px, #fff (addendum v2.4 B3: >= 20px is a 25 arcmin cap height at 70 cm,
-   readable from a music stand), tabular figures, medium weight: below the bold 22px
-   title. No chip (fill, edge) any more: the title, not the chip, leads the header.
-   Not a control. Never cut: the artist gives way first. */
-.facts {
-  flex: 0 0 auto;
-  min-width: 0;
+  align-items: center;
   font-size: 20px;
   line-height: 24px;
   font-weight: var(--weight-medium);
-  font-variant-numeric: tabular-nums;
   color: var(--text-primary);
+  white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
-.artist {
-  /* QA-05 (#555): the artist is never squeezed to "T…" beside BPM · key. It keeps its
-     full width (basis auto, no shrink) and, when that does not fit, takes a line of its
-     own (.sub wraps); only a name longer than the whole line is cut, with an ellipsis.
-     It does not grow either (27C PR-2), so the capo badge can share the artist's line;
-     max-width clamps a name longer than the line, which is then cut. */
-  flex: 0 0 auto;
-  max-width: 100%;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-/* The "·" between BPM · key and the artist: drawn in the artist's own 10px left
-   space (padding here, so the artist's overflow does not clip it); when the artist
-   starts a line that space is .sub's leftmost 10px, which .sub's clip-path does not
-   paint (phone and desktop). Not read aloud (empty alt text). */
-.facts + .artist {
-  margin-left: 0;
-  padding-left: 10px;
-  position: relative;
-}
-.facts + .artist::before {
+.artist { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.facts { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+@media (max-width: 1023px), (max-height: 499px) { .artist { display: none; } }
+/* The dot between them, not read aloud (empty alt text). */
+@media (min-width: 1024px) and (min-height: 500px) {
+.artist + .facts::before {
   content: '\00b7';
   content: '\00b7' / '';
-  position: absolute;
-  left: 0;
-  width: 10px;
-  text-align: center;
+  margin: 0 0.35em;
+}
 }
 
 .menuWrap { position: relative; flex-shrink: 0; }
@@ -194,7 +140,7 @@
   right: 4px;
   top: 48px;
   z-index: 20;
-  min-width: 200px;
+  min-width: 240px;
   padding: 6px;
   display: flex;
   flex-direction: column;
@@ -267,9 +213,6 @@
   font-size: 15px;
   cursor: pointer;
 }
-.segmented3 {
-  grid-template-columns: 1fr 1fr 1fr;
-}
 /* Speed (Phase C C1): a quiet text tag, not a fill. */
 .beta {
   margin-left: 6px;
@@ -310,8 +253,10 @@
 .capoBadge {
   display: inline-flex;
   align-items: center;
-  min-height: 24px;
-  padding: 0 8px;   /* 27C PR-2: 8px (was 10px), so "Capo 2" shares the artist's line at 320 */
+  height: 20px;
+  box-sizing: border-box;
+  margin-left: 8px;
+  padding: 0 8px;
   border: 1px solid var(--border-control);
   border-radius: 22px;
   font-size: 13px;
@@ -413,19 +358,6 @@
   position: relative; /* the count-in numbers sit over the stage */
 }
 
-/* QA-06 (#555): the strip's first-run hint and its "+N more" cue sit on the strip's
-   top edge, 18px above it (SectionLoop.module.css .first / .more), and used to cover
-   the bottom of the last chord line. While either is shown the stage keeps 20px under
-   the chord area. On phones it moves 10px of the stage's TOP padding there, so the
-   chord area keeps its height (the phone chord gate sizes Now and the next line to
-   it); desktop already has 20px below, short desktop gets it in its own block. */
-@media (max-width: 1023px) {
-  .main:has([data-testid='section-first-hint'], [data-testid='section-more']) .stage {
-    padding-top: 4px;
-    padding-bottom: 20px;
-  }
-}
-
 .chords {
   /* THE FLOOR: where you are, Now/Next (down to 28px), the countdown, the beat
      row and the current bar line (ChordPhone.helpers stageChromePx(28) + one
@@ -438,6 +370,36 @@
   flex-direction: column;
   overflow: hidden;
 }
+/* "Start from the beginning", when the song opened where it was left (lib/play/resume.ts): on the
+   section's own line, at its right end. It takes no room, so nothing moves when it goes. */
+.chords { position: relative; }
+/* The song has ended and its card is up (EndCard.tsx): nothing half-shown behind it. */
+.chords[data-ended] { visibility: hidden; }
+/* Behind the start card: there, but not something to read round its edges. */
+.chords[data-behind] { opacity: 0.3; }
+.fromStart {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  right: 0;
+  height: var(--touch-min, 44px);
+  padding: 0 0 0 12px;
+  display: flex;
+  align-items: flex-start;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  text-decoration: underline;
+  text-decoration-color: var(--border-control);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+@media (hover: hover) { .fromStart:hover { color: var(--text-primary); } }
+.fromStart:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-md); }
 /* Focus rests here after a click on a chord (tabindex -1, never a Tab stop): nothing to outline. */
 .chords:focus,
 .chords:focus-visible {
@@ -445,9 +407,9 @@
 }
 
 /* #386: the player's toast (set-list adds, "Names not saved") sits just under the 56px header, over the
-   top of the chord stage, never over the my-part pills or the transport at the bottom. The shared
-   set-list toast is bottom-anchored at 140px, which on 360x800 / 390x844 lands on the pills row.
-   The pills start below the stage's 14px padding and 200px chord floor (>= 270px from the top);
+   top of the chord stage, never over the section strip or the transport at the bottom. The shared
+   set-list toast is bottom-anchored at 140px, which on 360x800 / 390x844 lands on the transport.
+   The strip starts below the stage's 14px padding and 200px chord floor (>= 270px from the top);
    the toast ends at 64px + its height (14px text, 10px padding: about 43px for one line, 64px for two).
    #422: there it overlaps the error notice and its Retry button, so it lets taps through to them
    for the 3 s it shows (it has no controls of its own). */
@@ -533,6 +495,32 @@
   color: var(--text-primary);
 }
 .noticeText { flex: 1 1 auto; min-width: 0; margin: 0; }
+/* While the song loads: the controls keep their place unseen (visibility: hidden also takes them from the
+   keyboard and from screen readers), and the loading line stands where Play will be. */
+.main[data-coming] { position: relative; }
+.main[data-coming] > .stage { position: static; } /* .loading is placed in .main */
+.main[data-coming] > fieldset,
+.main[data-coming] > [data-testid='transport'] { visibility: hidden; }
+.loading {
+  position: absolute;
+  z-index: 1;
+  left: 20px;
+  right: 20px;
+  bottom: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 15px;
+  color: var(--text-secondary);
+}
+.loading .noticeText { flex: 0 1 auto; }
+@media (min-width: 1024px) and (min-height: 500px) {
+  .loading { top: 12px; bottom: auto; left: 40px; right: auto; min-height: 72px; }
+}
+@media (max-height: 499px) and (min-width: 560px) {
+  .loading { left: calc(55% + 12px); right: 12px; bottom: 24px; }
+}
 /* 27C PR-2: the stem count "(3 of 6)" sits on the notice's line at the bar's right edge (.noticeText grows), outside the live text (aria-hidden), never cut or wrapped. */
 .noticeCount { flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
@@ -702,12 +690,11 @@
   .titles { flex-direction: row; align-items: baseline; gap: 12px; margin-left: 16px; }
   /* 27C PR-2: the same hierarchy as the phone: the title first and largest, then the
      one quiet meta line beside it. */
-  .title { flex: 0 1 auto; min-width: 0; font-size: var(--text-2xl); font-weight: var(--weight-bold); }
-  /* BPM and key are never cut: an artist or the capo badge goes to a second line first
-     (250px holds the widest BPM and key), then the title is shortened. */
-  .sub { flex: 0 0 auto; margin-top: 0; font-size: var(--text-md); }
-  .sub:has(.artist),
-  .subWrap { flex-shrink: 100; min-width: 250px; }
+  .title { flex: 0 1 auto; min-width: 0; max-width: 60%; font-size: var(--text-2xl); font-weight: var(--weight-bold); }
+  /* BPM and key are never cut: the artist gives way first, then the title (250px holds the widest BPM and key). */
+  .sub { flex: 0 0 auto; font-size: 16px; font-weight: var(--weight-normal); color: var(--text-secondary); }
+  .sub:has(.artist) { flex-shrink: 100; min-width: 250px; }
+  .facts { color: var(--text-primary); }
   .stage { padding: 28px 40px 20px; gap: 20px; }
   .main { padding-bottom: 12px; }
   /* UI audit 12-23 (29C): the sign-up card is one slim outlined line in the flow under the
@@ -737,7 +724,7 @@
   /* UI audit 12-23 (29C): Play leads. The transport is the first row of the chords column,
      under the title bar, with a hairline under it (PlayerScreen renders it first there, so
      the Tab order is the order on screen; `order` only covers the first paint). */
-  .main > [data-testid='transport'] { order: -2; border-bottom: 1px solid var(--border-default); padding-top: 12px; padding-bottom: 12px; }
+  .main > [data-testid='transport'] { order: -2; border-bottom: 1px solid var(--border-default); padding-top: 9px; padding-bottom: 9px; }
 }
 
 /* Laptop windows (a 1366x768 laptop leaves about 620 to 660px): the same two columns with
@@ -745,8 +732,6 @@
 @media (min-width: 1024px) and (min-height: 500px) and (max-height: 760px) {
   .head { height: 56px; }
   .stage { padding: 6px 40px 6px; gap: 8px; }
-  /* QA-06: room under the chords for the strip's first-run hint / "+N more" cue. */
-  .main:has([data-testid='section-first-hint'], [data-testid='section-more']) .stage { padding-bottom: 20px; }
   .main { padding-bottom: 0; }
   .aside { padding: 16px 24px; gap: 10px; }
 }
@@ -775,18 +760,10 @@
      The 12px go to the chord area: Now reaches 72px in every sampled 568x320 cell. */
   .head { height: 44px; min-height: 44px; max-width: none; margin: 0; }
   .titles { flex-direction: row; align-items: center; gap: 12px; overflow: hidden; }
-  .title { flex: 0 1 auto; min-width: 0; }
-  /* ONE row, never taller than the header (review R1 of #1003: the capo badge or a long
-     artist wrapped the meta line past 44px). The meta line gives way before the title
-     (flex-shrink 100) but BPM · key and the capo badge never shrink; only the artist
-     does (ellipsis). Below 740px wide the artist is not shown at all (block below), so
-     it is never cut to "T…"; Song info names it. */
-  .sub,
-  .sub:has(.artist),
-  .subWrap { flex: 0 100 auto; min-width: min-content; flex-wrap: nowrap; margin-top: 0; }
-  .artist { flex: 0 1 auto; }
+  .sub { flex: 0 0 auto; font-size: 18px; }
+  .title { flex: 0 1 auto; }
   /* The sign-up card (29C PR-2) sits over the chord column only, under the 44px header,
-     so it never covers the part pills or the transport in the right column (review R1). */
+     so it never covers the section strip or the transport in the right column (review R1). */
   .signUp { top: calc(52px + env(safe-area-inset-top, 0px)); right: auto; width: calc(55% - 24px); max-width: calc(100% - 300px); margin: 0; }
   .body { flex-direction: row; max-width: none; }
   .main {
@@ -817,6 +794,7 @@
     overflow-y: auto;
     overscroll-behavior: contain;
   }
+  .fromStart { top: 6px; right: 16px; }
   .notice,
   .error { grid-column: 2; grid-row: 1; margin: 6px 16px 0; }
   .main > fieldset { grid-column: 2; grid-row: 2; align-self: end; }
@@ -824,25 +802,23 @@
 }
 
 /* #922 part 2 (Jon's option A', 28C): landscape under 640px wide (568x320 is a
-   320px phone on its side). At 45% the right column (255.6px at 568x320) is
-   narrower than the six 44px pills (6 x 44 + 5 x 2 = 274, PartPills.module.css),
-   so "Other" ran off the screen. The right column is fixed at those 274px, and
+   320px phone on its side). At 45% the right column (255.6px at 568x320) is too
+   narrow for the transport's buttons. The right column is fixed at 274px, and
    the chord area gets its width back from its own side padding (16 -> 4px), so
    its content is never narrower than before at any width from 560 to 639px
    (560: 560 - 274 - 8 = 278 >= 0.55 x 560 - 32 = 276) and Now is never smaller. */
 @media (max-height: 499px) and (min-width: 560px) and (max-width: 639px) {
   .main { grid-template-columns: minmax(0, 1fr) 274px; }
   .chords { padding-left: 4px; padding-right: 4px; }
+  .fromStart { right: 4px; }
 }
 
 /* #961 (28C PR-23): landscape phones WHILE A NOTICE SHOWS. The notice sits at the
-   top of the right column, and at two lines (53px) it pushed the pills row down
-   over the section strip's chips, its first-run hint and its "+N more" cue
-   (640x360, 740x360, and 568x320 with PartPills.module.css's #961 rule). As on
+   top of the right column, and at two lines (53px) it pushed what is under it down
+   over the section strip (640x360, 740x360, 568x320). As on
    short portrait phones (#951), the notice keeps to one line: its second sentence
-   ("Every other stem still plays.", PlayerScreen noticeParts) is visually hidden
-   but stays in the text, so role="status" reads it and the pills'
-   aria-describedby still includes it. The chord area (left column) does not
+   ("Every other part still plays.", PlayerScreen noticeParts) is visually hidden
+   but stays in the text, so role="status" reads it. The chord area (left column) does not
    change, so Now does not either. */
 @media (max-height: 499px) and (min-width: 560px) {
   .noticeMore {
@@ -903,7 +879,7 @@
 /* ── QA-03 (#555): the ⋯ menu on short phones (320x568 up to 360x740) ──────────
    Below 760px tall: the full menu, transposed, with a last-used set list, is ~660px
    under a ~63px header, so it would not fit.
-   Each group (Chords, Speed, Capo / transpose) puts its label BESIDE its 44px pills
+   Each group (Capo / transpose) puts its label BESIDE its 44px pills
    instead of above them, and the count-in note is read to screen readers only
    (aria-describedby still names it) unless the toggle is disabled, when it says
    why. Every target stays 44px tall; nothing is removed. */
@@ -943,35 +919,23 @@
   .resetShort { display: inline; }
   .beta { margin-left: 0; }
   .countInItem { padding-bottom: 0; }
-  .countInItem:not(:has(button:disabled)) > .menuLabel {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-  }
 }
 
 /* #951 (28C PR-18): short portrait phones (the 320x568 class) WHILE A NOTICE SHOWS.
    With a missing-stem notice, a long artist and "Capo 2" the stage pushed Play below
    the fold (Play bottom ~574 of 568, the player scrolled 16px). Only here, and only
    with a notice: the stage loses 8px top / 4px bottom padding and 6px of gap
-   (--space-3 is 12px); while the strip hint or "+N more" shows it keeps its 20px under
-   the chord area and gives up the top 4px instead. Without a notice nothing changes:
+   (--space-3 is 12px). Without a notice nothing changes:
    the chord stage prefers the next bar line at Now 72 to Now 96 alone, so extra
    height there would make Now smaller (e.g. "C" 96 -> 72 at 320x568, s3-player-polish
    R6). Landscape phones (width >= 560) and every taller phone keep their layout. */
 @media (max-width: 559px) and (max-height: 600px) {
-  .stage:has(> [data-testid='player-notice']) { padding-top: 6px; padding-bottom: 6px; gap: 6px; }
-  .main:has([data-testid='section-first-hint'], [data-testid='section-more']) .stage:has(> [data-testid='player-notice']) {
-    padding-top: 0;
-    padding-bottom: 20px;
-  }
-  /* The notice keeps to one line here: its second sentence ("Every other stem still
+  .stage:has(> [data-testid='player-notice']:not(.loading)) { padding-top: 6px; padding-bottom: 6px; gap: 6px; }
+  /* The row of buttons gives 8px too, so the chords stay as large (Transport.module.css). */
+  .root:not([data-large-text]):has(.stage > [data-testid='player-notice']:not(.loading)) { --buttons-h: 64px; }
+  /* The notice keeps to one line here: its second sentence ("Every other part still
      plays.", PlayerScreen noticeParts) is visually hidden but stays in the text, so
-     role="status" reads it and the pills' aria-describedby still includes it. */
+     role="status" reads it. */
   .noticeMore {
     position: absolute;
     width: 1px;
@@ -983,11 +947,8 @@
   }
 }
 
-/* #993 (29C): on a landscape phone narrower than 740px the one-row header has no room
-   for the artist beside the title, BPM · key and the capo badge (review R1 of #1003). */
-@media (max-height: 499px) and (min-width: 560px) and (max-width: 739px) {
-  .artist { display: none; }
-}
+/* A very narrow phone with a capo on: the facts and the badge share the line. */
+@media (max-width: 374px) { .sub:has(.capoBadge) { font-size: 16px; } }
 
 /* The hidden letter lib/play/text-scale.ts measures. */
 .textProbe { position: absolute; visibility: hidden; pointer-events: none; font-size: 20px; line-height: 1; }
@@ -999,8 +960,8 @@
 /* The two largest lines stop at 32px and 28px, so the header leaves room for the song. */
 .root[data-large-text] .title { font-size: min(22px, calc(32px / var(--text-scale))); }
 .root[data-large-text] .titles { flex-direction: column; align-items: stretch; gap: 0; }
-.root[data-large-text] .artist { flex-shrink: 1; white-space: normal; }
-.root[data-large-text] .facts { flex-shrink: 1; font-size: min(20px, calc(28px / var(--text-scale))); line-height: 1.2; white-space: normal; }
+.root[data-large-text] .sub { flex-wrap: wrap; line-height: 1.3; }
+.root[data-large-text] .facts { flex-shrink: 1; white-space: normal; }
 .root[data-large-text] .chords { min-height: calc(200px + 60px * (var(--text-scale) - 1)); }
 .root[data-large-text] .menu { width: auto; max-width: calc(100vw - 16px); max-height: calc(100svh - 136px); }
 .root[data-large-text] .menuGroup { flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
@@ -1020,7 +981,10 @@
   }
 }
 /* Not under the start card: there the controls stay below the chord area, where the card ends. */
-.root[data-large-text]:has([data-testid='start-card']) .main > [data-testid='transport'] { position: static; }
+.root[data-large-text]:has([data-testid='start-card'], [data-testid='end-card'], [data-testid='next-card']) .main > [data-testid='transport'] { position: static; }
+/* The card at the end of a song is as tall as its words; the chords it stands on make way. */
+.root[data-large-text] .chords[data-ended] { flex: none; overflow: visible; }
+.root[data-large-text] .chords[data-ended] > :not([data-testid='end-card'], [data-testid='next-card']) { display: none; }
 /* Two columns: the mixer is taller than the screen, so the chord column stays in view beside it. */
 @media (min-width: 1024px) and (min-height: 500px) {
   .root[data-large-text] .main { position: sticky; top: 0; align-self: flex-start; min-height: calc(100svh - 200px); }
@@ -1057,34 +1021,25 @@
   .signUpClose { position: static; flex: 0 0 auto; }
 }
 
-/* ── loop trainer (29C) ─────────────────────────────────────────────────────
-   Inside the Speed group, under the three speeds: the Count-in item's look
-   (neutral, #222 + 2px white when on) and one muted line. Its own row in the
-   short-phone menu, where the group lays out in a row; the line is then read
-   to screen readers only, like the count-in note. */
-.trainerNote {
-  padding: 0 6px;
-  font-size: 12px;
-  line-height: 1.3;
-  /* One line (the menu grows a little to fit it), but never wider than the
-     screen: at large text sizes it wraps instead of being cut off. */
-  width: max-content;
-  max-width: calc(100vw - 64px);
-  text-wrap: balance;
-  color: var(--text-secondary);
+/* ── the playing controls' own line and bar ───────────────────────────────── */
+/* Mix, on phones: beside the words that say who is playing. */
+.mixButton {
+  flex: none;
+  min-width: 72px;
+  height: var(--touch-min, 44px);
+  padding: 0 16px;
+  border: 1px solid var(--border-control);
+  border-radius: 22px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 15px;
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
 }
-.menuGroup > [data-testid='loop-trainer-item'] { padding-bottom: 0; }
-@media (max-height: 759px) {
-  .menuGroup > [data-testid='loop-trainer-item'] { flex: 1 0 100%; }
-  .trainerNote {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    padding: 0;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
-    border: 0;
-  }
-}
+@media (max-height: 499px) and (max-width: 739px) { .mixButton { min-width: 56px; padding: 0 12px; font-size: 14px; } }
+.mixButton:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.countInNote { padding: 0 12px; max-width: 240px; font-size: 13px; line-height: 1.35; color: var(--text-secondary); }
+.infoActions { display: flex; flex-wrap: wrap; gap: 8px; }
+.infoActions > .asideButton { flex: 1 1 140px; min-width: 0; padding: 0 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

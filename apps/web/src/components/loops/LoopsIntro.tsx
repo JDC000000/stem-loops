@@ -34,7 +34,7 @@ export default function LoopsIntro() {
         <header className="lp-head">
           <h1 className="lp-h1">Download loops</h1>
           <p className="lp-lede">
-            Choose the parts of a song you want and get one-bar WAV loops for your DAW.
+            Choose the parts of a song you want and get bar-length WAV loops for your DAW.
           </p>
           {/* 29C (ST-8): the primary action is the first thing after the promise, then a picture
               of the product, then the retention rule once, quietly. */}

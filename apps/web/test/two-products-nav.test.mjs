@@ -237,7 +237,7 @@ test('/loops intro: names the product, links sign-in with a return path to /loop
   const main = html.match(/<main[\s\S]*?<\/main>/)[0].replace(/<div class="lp-preview-rows"[\s\S]*?<\/figure>/, ' ').replace(/<[^>]*>/g, ' ').replace(/&gt;|&amp;/g, ' ').replace(/\s+/g, ' ').trim();
   const words = main.split(' ').filter((w) => /[A-Za-z0-9]/.test(w));
   assert.ok(words.length >= 30 && words.length <= 50, `intro is ${words.length} words: ${main}`);
-  assert.match(html, /<p class="lp-lede">\s*Choose the parts of a song you want and get one-bar WAV loops for your DAW\.\s*<\/p>/);
+  assert.match(html, /<p class="lp-lede">\s*Choose the parts of a song you want and get bar-length WAV loops for your DAW\.\s*<\/p>/);
   const when = html.match(/data-testid="loops-intro-retention"[^>]*>([\s\S]*?)<\/p>/)[1].replace(/\s+/g, ' ').trim();
   assert.equal(when, 'With a free account, songs you add are kept 7 days. Download what you want to keep.');
   assert.equal((flat.match(/Download what you want to keep\./g) ?? []).length, 1);

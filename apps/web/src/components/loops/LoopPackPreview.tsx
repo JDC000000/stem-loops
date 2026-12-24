@@ -1,4 +1,4 @@
-// A small, static picture of what a loop pack is: one-bar WAVs, one row per part.
+// A small, static picture of what a loop pack is: bar-length WAVs, one row per part.
 //
 // 29C loops redesign (inventory ST-7, ST-8): the empty state, the signed-out page and the
 // desktop "nothing picked yet" pane all showed text only, so a new visitor never saw the

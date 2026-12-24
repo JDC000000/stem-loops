@@ -51,6 +51,7 @@ async function loadLoopsModule() {
     .outputText.replace(/from ['"]@\/components\/LoopResults['"]/g, `from '${resultsUrl}'`)
     .replace(/from ['"]@\/lib\/history['"]/g, `from '${historyUrl}'`)
     .replace(/from ['"]@\/components\/loops\/LoopPackPreview['"]/g, `from '${previewUrl}'`)
+    .replace(/from ['"]@\/lib\/error-copy['"]/g, `from '${real('src/lib/error-copy.ts')}'`)
     .replace(/from ['"]@\/lib\/job-retry-info['"]/g, `from '${real('src/lib/job-retry-info.ts')}'`)
     .replace(/from ['"]@\/lib\/play\/notation['"]/g, `from '${real('src/lib/play/notation.ts')}'`)
     .replace(/from ['"]@\/lib\/retention['"]/g, `from '${real('src/lib/retention.ts')}'`)

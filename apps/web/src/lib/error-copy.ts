@@ -4,6 +4,8 @@
 // Copy rule (design v1.4, P7): `headline` is ONE sentence saying what happened; `action` is
 // ONE sentence saying what to do. Never empty, never two sentences (test/error-copy-shape).
 // Slice 1b brought the entries that broke it into line.
+import type { FailedSongOptions } from '@/lib/jobs/retry-policy';
+
 export const ERROR_COPY: Record<string, { headline: string; action: string }> = {
   // v1 pipeline codes
   DOWNLOAD_BLOCKED: { headline: 'YouTube is blocking us from getting this video right now.', action: 'Try again in a few minutes, or upload the file.' },
@@ -308,6 +310,34 @@ export function uploadUsesCreditMessage(credits: number, freeUploadAdded = false
   if (freeUploadAdded) return `A free upload is 1 credit. You have ${credits}.`;
   return credits === 1 ? 'An upload uses your 1 credit.' : `An upload uses 1 of your ${credits} credits.`;
 }
+// The button and the line of a failed link song, the same on its own page (JobView) and in Download loops.
+const canUpload = (o: FailedSongOptions): boolean => o.upload_helps && o.upload !== 'none';
+
+/** The ways on for a failed link song, in order. The first is the main one when it can't be retried. */
+export function otherWaysActions(o: FailedSongOptions, eligible: boolean): { href: string; label: string; testid: string }[] {
+  const actions: { href: string; label: string; testid: string }[] = [];
+  if (canUpload(o)) {
+    actions.push({ href: '/#tool', label: eligible ? UPLOAD_FILE_INSTEAD_LABEL : UPLOAD_FILE_LABEL, testid: 'job-upload-file' });
+  }
+  // One step: with "Try this song again" on screen, another link is not the way to this song.
+  if (o.links === 'ok' && !eligible) actions.push({ href: '/#tool', label: TRY_ANOTHER_LINK_LABEL, testid: 'job-another-link' });
+  if (!actions.length) actions.push({ href: '/history', label: GO_TO_SONGS_LABEL, testid: 'job-go-to-songs' });
+  return actions;
+}
+
+/** What that upload costs, or null where none is offered. */
+export function uploadCostNote(o: FailedSongOptions, freeUploadAdded = false): string | null {
+  if (!canUpload(o)) return null;
+  if (o.upload === 'credit') return uploadUsesCreditMessage(o.credits, freeUploadAdded);
+  return freeUploadAdded && !o.paid && o.credits > 0 ? UPLOAD_USES_PLAN_FIRST_MSG : UPLOAD_USES_PLAN_MSG;
+}
+
+/** Why the button says "Upload the file" for a song that came from a link, unless `message` says it already. */
+export function linksOffStep(message: string, options: FailedSongOptions | null | undefined): string {
+  if (options?.links !== 'off' || !canUpload(options)) return '';
+  return message.includes('YouTube link') ? '' : ` ${LINKS_OFF_STEP}`;
+}
+
 /** `timeZone` is for tests; the page uses the browser's own, as the Account page does. */
 export function songsUsedUpMessage(resetsAt: string | null, timeZone?: string): string {
   return withResetDay("You've used all your songs for this month.", resetsAt, timeZone);

@@ -36,7 +36,7 @@ export default function GlobalError({ error, reset }: { error: Error & { digest?
             href="/"
             style={{
               display: 'inline-flex', alignItems: 'center', alignSelf: 'flex-start', minHeight: 44,
-              color: '#a3e635', fontSize: 16, textDecoration: 'none',
+              color: '#a3e635', fontSize: 16, textDecoration: 'underline', textUnderlineOffset: 4,
             }}
           >
             Start a new song →

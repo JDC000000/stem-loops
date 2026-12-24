@@ -35,9 +35,7 @@ import { loadRetryInfo } from '@/lib/job-retry-info';
 import { ProcessingHeading } from '@/components/ProcessingHeading';
 import {
   failedJobMessage,
-  GO_TO_SONGS_LABEL,
   isFinalStartRefusal,
-  LINKS_OFF_STEP,
   RETRY_ALREADY_MSG,
   RETRY_BUTTON_LABEL,
   RETRY_COOLDOWN_MSG,
@@ -52,14 +50,11 @@ import {
   songsUsedUpMessage,
   trialLinksOnlyMessage,
   startRefusalMessage,
-  TRY_ANOTHER_LINK_LABEL,
   UPLOAD_AGAIN_LABEL,
-  UPLOAD_FILE_INSTEAD_LABEL,
-  UPLOAD_FILE_LABEL,
+  linksOffStep,
+  otherWaysActions,
+  uploadCostNote,
   UPLOAD_ADDED_SENTENCE,
-  UPLOAD_USES_PLAN_FIRST_MSG,
-  UPLOAD_USES_PLAN_MSG,
-  uploadUsesCreditMessage,
   WAIT_CLOSE_MSG,
   WAIT_MSG,
 } from '@/lib/error-copy';
@@ -175,14 +170,11 @@ export function stalledHeading(job: Job | null | undefined): string {
 /** Every small line on this page: 14 px, never less. */
 const NOTE_SIZE = 'var(--text-md)';
 
+/** A quiet way on still looks like a link: underlined, as home's "Or choose a file" is. */
+const quietLink: React.CSSProperties = { fontSize: NOTE_SIZE, color: 'var(--text-secondary)', textDecoration: 'underline', textUnderlineOffset: 4 };
+
 /** The failed page's quiet way back (29B, design jury round 1): beside its one next step, never instead. */
 export const BACK_TO_SONGS_LABEL = 'Back to your songs';
-
-/** Why the button below says "Upload the file" for a song that came from a link. */
-function linksOffStep(job: Job, options: FailedSongOptions | undefined): string {
-  if (options?.links !== 'off' || !options.upload_helps || options.upload === 'none') return '';
-  return failedJobMessage(job).includes('YouTube link') ? '' : ` ${LINKS_OFF_STEP}`;
-}
 
 /** A failed UPLOAD gets "Upload again", never a retry (Q-F: link songs only). */
 export const isUploadJob = (job: Job): boolean =>
@@ -573,7 +565,7 @@ export default function JobView({
 
   const back = (
     <div style={{ width: '100%', maxWidth: 560 }}>
-      <Link href="/" className="jp-back" style={{ fontSize: 'var(--text-md)', textDecoration: 'none' }}>
+      <Link href="/" className="jp-back" style={quietLink}>
         Start a new song →
       </Link>
     </div>
@@ -707,7 +699,7 @@ export default function JobView({
             <h1 style={{ margin: '0 0 8px', fontSize: 'var(--text-xl)' }}>{failedHeading(job)}</h1>
             <p style={{ margin: 0 }}>
               {failedJobMessage(job)}
-              {linksOffStep(job, retryInfo?.options)}
+              {linksOffStep(failedJobMessage(job), retryInfo?.options)}
             </p>
           </div>
           <RetryOfLine retryOf={retryInfo?.retry_of ?? null} />
@@ -778,7 +770,7 @@ export default function JobView({
       {job?.status === 'failed' ? (
         signedIn && !offersSongs(retryInfo, isUploadJob(job)) ? (
           <div style={{ width: '100%', maxWidth: 560 }}>
-            <Link href="/history" className="jp-back" data-testid="job-failed-songs" style={{ fontSize: 'var(--text-md)', textDecoration: 'none' }}>
+            <Link href="/history" className="jp-back" data-testid="job-failed-songs" style={quietLink}>
               {BACK_TO_SONGS_LABEL}
             </Link>
           </div>
@@ -932,19 +924,6 @@ const secondaryAction: React.CSSProperties = { marginTop: 16, display: 'inline-b
  * link, or, with neither, go to its songs. Says what an upload costs, and when songs come back.
  * Only actions that work are links; one of them is the primary fill when there is no retry.
  */
-/** The links OtherWays shows, in order. */
-export function otherWaysActions(o: FailedSongOptions, eligible: boolean): { href: string; label: string; testid: string }[] {
-  const canUpload = o.upload_helps && o.upload !== 'none';
-  const actions: { href: string; label: string; testid: string }[] = [];
-  if (canUpload) {
-    actions.push({ href: '/#tool', label: eligible ? UPLOAD_FILE_INSTEAD_LABEL : UPLOAD_FILE_LABEL, testid: 'job-upload-file' });
-  }
-  // One step: with "Try this song again" on screen, another link is not the way to this song.
-  if (o.links === 'ok' && !eligible) actions.push({ href: '/#tool', label: TRY_ANOTHER_LINK_LABEL, testid: 'job-another-link' });
-  if (!actions.length) actions.push({ href: '/history', label: GO_TO_SONGS_LABEL, testid: 'job-go-to-songs' });
-  return actions;
-}
-
 /** The failed box's own step is already "Go to your songs", so no second way to the library under it. */
 export function offersSongs(info: RetryInfo | null, upload: boolean): boolean {
   if (upload || !info?.options) return false;
@@ -952,7 +931,6 @@ export function offersSongs(info: RetryInfo | null, upload: boolean): boolean {
 }
 
 export function OtherWays({ options: o, eligible, freeUploadAdded }: { options: FailedSongOptions; eligible: boolean; freeUploadAdded: boolean }) {
-  const canUpload = o.upload_helps && o.upload !== 'none';
   const actions = otherWaysActions(o, eligible);
 
   const notes: string[] = [];
@@ -961,8 +939,8 @@ export function OtherWays({ options: o, eligible, freeUploadAdded }: { options: 
   if (usedUp) notes.push(songsUsedUpMessage(o.resets_at));
   // The month and credits are gone, yet a link still works: only a live trial does that.
   else if (o.upload_helps && !o.paid && o.upload === 'none') notes.push(trialLinksOnlyMessage(o.resets_at));
-  if (canUpload && o.upload === 'credit') notes.push(uploadUsesCreditMessage(o.credits, freeUploadAdded));
-  else if (canUpload) notes.push(freeUploadAdded && !o.paid && o.credits > 0 ? UPLOAD_USES_PLAN_FIRST_MSG : UPLOAD_USES_PLAN_MSG);
+  const cost = uploadCostNote(o, freeUploadAdded);
+  if (cost) notes.push(cost);
   const buy = o.can_buy && !o.paid && usedUp ? SEE_PRO_LABEL : null;
 
   return (

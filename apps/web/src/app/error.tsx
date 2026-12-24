@@ -27,7 +27,7 @@ export default function GlobalError({ error, reset }: { error: Error & { digest?
         Try again
       </button>
       {/* a way out if trying again fails too (the same back link as the job pages) */}
-      <a href="/" className="jp-back" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-md)', textDecoration: 'none' }}>
+      <a href="/" className="jp-back" style={{ alignSelf: 'flex-start', fontSize: 'var(--text-md)', color: 'var(--text-secondary)', textDecoration: 'underline', textUnderlineOffset: 4 }}>
         Start a new song →
       </a>
     </main>

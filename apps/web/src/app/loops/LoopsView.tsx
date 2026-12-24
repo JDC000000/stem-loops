@@ -58,7 +58,9 @@ import type { Job } from '@stem-loops/types';
 import { LoopResults } from '@/components/LoopResults';
 import { getStoredHistoryEntries } from '@/lib/history';
 import { jobLabel } from '@/lib/job-label';
+import { UPLOAD_AGAIN_LABEL, linksOffStep, otherWaysActions, uploadCostNote } from '@/lib/error-copy';
 import { loadRetryInfo } from '@/lib/job-retry-info';
+import type { FailedSongOptions } from '@/lib/jobs/retry-policy';
 import { spellKey } from '@/lib/play/notation';
 import { DID_NOT_FINISH } from '@/lib/song-state';
 import { songName } from '@/lib/song-title';
@@ -137,8 +139,8 @@ export interface LoopsViewDeps {
   back?(): void;
   /** Follow the browser's Back/Forward (popstate): `fn` gets the ?job= id. Returns an unsubscribe. */
   subscribeUrl?(fn: (id: string | null) => void): () => void;
-  /** What GET /api/jobs/:id/retry offers a failed song (`action`), or null. Optional: absent offers nothing. */
-  fetchRetryAction?(id: string, signal?: AbortSignal): Promise<string | null>;
+  /** What GET /api/jobs/:id/retry offers a failed song, or null. Optional: absent offers nothing. */
+  fetchRetryInfo?(id: string, signal?: AbortSignal): Promise<FailedInfo | null>;
   /** True at 1024px and wider (master/detail), where a song opens by itself. Optional: absent = never. */
   isWide?(): boolean;
   /** Set ?job= WITHOUT a history entry (the desktop auto-open). Optional: absent leaves the address bar. */
@@ -257,12 +259,50 @@ export const productionDeps: LoopsViewDeps = {
     window.addEventListener('popstate', on);
     return () => window.removeEventListener('popstate', on);
   },
-  fetchRetryAction: async (id, signal) => {
-    const info = await loadRetryInfo(id, { signal });
-    return info ? info.action : null;
-  },
+  fetchRetryInfo: async (id, signal) => (await loadRetryInfo(id, { signal })) as FailedInfo | null,
   now: () => Date.now(),
 };
+
+/** What this page reads of GET /api/jobs/:id/retry. */
+type FailedInfo = { readonly action: string; readonly options?: FailedSongOptions };
+
+/** An upload can only be uploaded again: there is no link to try once more. */
+const isUpload = (job: LoadedJob): boolean => !job.youtube_url && !!job.original_filename;
+
+/** A song that did not finish: the button and the line of its own page (lib/error-copy.ts). */
+function FailedSong({ job, info }: { job: LoadedJob; info: FailedInfo | null | undefined }) {
+  const upload = isUpload(job);
+  const why = songFailureLine(job.error_message_user) || 'This song didn’t finish splitting, so it has no loops.';
+  const options = info?.options ?? null;
+  const next = upload
+    ? { href: '/', label: UPLOAD_AGAIN_LABEL, testid: 'lp-new-song' }
+    : info === undefined
+      ? null
+      : info?.action === 'eligible'
+        ? // Round 2 (reviews M7): the label says what it does. The retry itself is not started from here:
+          // POST /api/jobs/:id/retry spends a song from the allowance, and the song page is where that is
+          // shown before the press.
+          { href: `/jobs/${job.id}`, label: 'Open song to retry', testid: 'lp-retry' }
+        : options
+          ? { ...otherWaysActions(options, false)[0], testid: 'lp-new-song' }
+          : { href: '/', label: 'Start a new song', testid: 'lp-new-song' };
+  const step = info?.action === 'eligible' ? '' : linksOffStep(why, options);
+  const cost = options && info?.action !== 'eligible' ? uploadCostNote(options) : null;
+  return (
+    <div className="lp-state" data-testid="lp-failed">
+      {next ? (
+        <a href={next.href} className="jp-primary lp-primary" data-testid={next.testid} aria-describedby="lp-failed-why">
+          {next.label}
+        </a>
+      ) : null}
+      <p id="lp-failed-why" className="lp-quiet" role="status">
+        {why}
+        {step}
+        {cost ? ` ${cost}` : ''}
+      </p>
+    </div>
+  );
+}
 
 /** The fields of GET /api/library's rows this page reads. */
 type LibrarySongWire = {
@@ -413,7 +453,8 @@ export default function LoopsView({
   const [listFails, setListFails] = useState(0);
   // Failed quiet re-reads of the open splitting song in a row (round 4, M2).
   const [quietFails, setQuietFails] = useState(0);
-  const [retryAction, setRetryAction] = useState<string | null>(null);
+  // Undefined until it is known: no button before that, or it would change under the finger.
+  const [failedInfo, setFailedInfo] = useState<FailedInfo | null | undefined>(undefined);
   const [announce, setAnnounce] = useState('');
   // Songs whose loops are being made right now (told by the open song's LoopResults).
   const [makingIds, setMakingIds] = useState<readonly string[]>([]);
@@ -535,7 +576,7 @@ export default function LoopsView({
     // next pick (round 5, Fable m6: it used to be read after the two returns below).
     const silent = silentRef.current;
     silentRef.current = false;
-    setRetryAction(null);
+    if (!silent) setFailedInfo(undefined);
     if (!jobId) {
       setView({ kind: 'none' });
       return;
@@ -578,10 +619,9 @@ export default function LoopsView({
       if (job.status === 'failed') {
         setFailedIds((ids) => (ids.includes(jobId) ? ids : [...ids, jobId]));
         setView({ kind: 'failed', job });
-        if (deps.fetchRetryAction) {
-          const action = await deps.fetchRetryAction(jobId, ac.signal);
-          if (live) setRetryAction(action);
-        }
+        // An upload can only be uploaded again, so nothing is asked.
+        const info = deps.fetchRetryInfo && !isUpload(job) ? await deps.fetchRetryInfo(jobId, ac.signal) : null;
+        if (live) setFailedInfo(info);
         return;
       }
       if (job.status !== 'done') return setView({ kind: 'processing', job });
@@ -916,23 +956,7 @@ export default function LoopsView({
               <p className="lp-quiet">We could not load this song just now. This is on our end.</p>
             </div>
           ) : view.kind === 'failed' ? (
-            <div className="lp-state" data-testid="lp-failed">
-              {retryAction === 'eligible' ? (
-                // Round 2 (reviews M7): the label says what it does. The retry itself is not started
-                // from here: POST /api/jobs/:id/retry spends a song from the allowance, and the song
-                // page is where that is shown before the press.
-                <a href={`/jobs/${jobId}`} className="jp-primary lp-primary" data-testid="lp-retry" aria-describedby="lp-failed-why">
-                  Open song to retry
-                </a>
-              ) : (
-                <a href="/" className="jp-primary lp-primary" data-testid="lp-new-song" aria-describedby="lp-failed-why">
-                  Paste a song
-                </a>
-              )}
-              <p id="lp-failed-why" className="lp-quiet" role="status">
-                {songFailureLine(view.job.error_message_user) || 'This song didn’t finish splitting, so it has no loops.'}
-              </p>
-            </div>
+            <FailedSong job={view.job} info={failedInfo} />
           ) : view.kind === 'processing' ? (
             <div className="lp-state" data-testid="lp-processing">
               <div className="lp-progress lp-progress-indet" aria-hidden="true">

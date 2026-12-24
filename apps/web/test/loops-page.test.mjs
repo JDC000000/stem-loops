@@ -67,6 +67,7 @@ async function loadLoopsModule() {
     .outputText.replace(/from ['"]@\/components\/LoopResults['"]/g, `from '${resultsUrl}'`)
     .replace(/from ['"]@\/lib\/history['"]/g, `from '${historyUrl}'`)
     .replace(/from ['"]@\/components\/loops\/LoopPackPreview['"]/g, `from '${previewUrl}'`)
+    .replace(/from ['"]@\/lib\/error-copy['"]/g, `from '${real('src/lib/error-copy.ts')}'`)
     .replace(/from ['"]@\/lib\/job-retry-info['"]/g, `from '${real('src/lib/job-retry-info.ts')}'`)
     .replace(/from ['"]@\/lib\/play\/notation['"]/g, `from '${real('src/lib/play/notation.ts')}'`)
     .replace(/from ['"]@\/lib\/retention['"]/g, `from '${real('src/lib/retention.ts')}'`)
@@ -1152,6 +1153,41 @@ test('round 4 (Fable m1): a failed song says "song", and keeps the worker\u2019s
     assert.equal(act.getAttribute('aria-describedby'), 'lp-failed-why');
     assert.equal(dom.find('#lp-failed-why').textContent, text.slice(act.textContent.length));
   });
+});
+
+test('a failed song offers the button and the line of its own page, never "Paste a song"', async () => {
+  const LoopsView = await loadLoopsView();
+  const link = { ...doneJob(FRESH, []), status: 'failed', original_filename: null, youtube_url: 'https://youtu.be/x', error_message_user: "YouTube links aren't available right now. Upload the audio file instead." };
+  const options = { upload_helps: true, upload: 'plan', credits: 0, links: 'off', monthly_left: true, resets_at: null, paid: false, can_buy: false };
+  const cases = [
+    [link, { action: 'none', options }, 'Upload the file', '/#tool', /aren't available right now\. Upload the audio file instead\. An upload counts as 1 of your monthly songs\.$/],
+    [{ ...link, error_message_user: 'Something broke on our end.' }, { action: 'none', options }, 'Upload the file', '/#tool', /^Something broke on our end\. YouTube links are off right now, so upload the file to try again\. An upload counts/],
+    [link, { action: 'none', options: { ...options, upload: 'none' } }, 'Go to your songs', '/history', /instead\.$/],
+    [link, { action: 'eligible', options }, 'Open song to retry', `/jobs/${FRESH}`, /instead\.$/],
+    [link, null, 'Start a new song', '/', /instead\.$/],
+    [{ ...link, youtube_url: null, original_filename: 'a.mp3' }, 'never asked', 'Upload again', '/', /instead\.$/],
+  ];
+  for (const [job, info, label, href, line] of cases) {
+    const { deps } = harness({ songs: SONGS, jobs: { [FRESH]: { kind: 'ok', job } } });
+    let answer;
+    deps.fetchRetryInfo = () => {
+      assert.notEqual(info, 'never asked');
+      return new Promise((r) => { answer = () => r(info); });
+    };
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(LoopsView, { deps, initialJobId: FRESH }));
+      await settle(dom);
+      if (answer) {
+        assert.equal(dom.find('[data-testid="lp-failed"] a'), null, 'no button that changes under the finger');
+        await dom.act(() => answer());
+        await settle(dom);
+      }
+      const act = dom.find('[data-testid="lp-failed"] a');
+      assert.equal(act.textContent, label);
+      assert.equal(act.getAttribute('href'), href);
+      assert.match(dom.find('#lp-failed-why').textContent, line);
+    });
+  }
 });
 
 test('round 3: the signed-in empty state has no example loop pack', async () => {

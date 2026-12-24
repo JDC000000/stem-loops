@@ -472,6 +472,7 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
       <ShareSet
         open={sharing}
         onClose={() => setSharing(false)}
+        onReopen={() => setSharing(true)}
         returnFocus={() => shareButton.current ?? title.current}
         listId={list.id}
         name={list.name}

@@ -438,6 +438,39 @@ test('#7 keyboard: ↓ and ↑ on a song\'s name move it (one PUT of the whole o
   });
 });
 
+test('an arrow key held down while a move is being saved: the repeats send nothing and say nothing', async () => {
+  await withDom(async (dom) => {
+    const g = gate();
+    const f = stubServer(items3(), { hold: { PUT: g.promise } });
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      const press = async (repeat) => {
+        const e = new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', repeat, bubbles: true, cancelable: true });
+        await dom.act(() => nameButton(dom, ID(0)).dispatchEvent(e));
+        return e;
+      };
+      const puts = () => f.calls.filter((c) => c.method === 'PUT').length;
+      const notice = () => dom.find('[data-testid="set-notice"]').textContent;
+      await press(false);
+      const before = notice();
+      assert.equal((await press(true)).defaultPrevented, true, 'the page does not scroll');
+      assert.deepEqual([puts(), notice()], [1, before]);
+      await press(false);
+      assert.deepEqual([puts(), notice()], [1, 'Still saving. Try again.'], 'a press of its own is answered');
+      await dom.act(async () => { g.open(); });
+      await dom.act();
+      await press(true);
+      await dom.act();
+      assert.equal(puts(), 2, 'saved: the next repeat moves it on');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
 test('#7 Move while a take-out is pending: DELETE first, then one PUT of the order without that song', async () => {
   await withDom(async (dom) => {
     const f = stubServer(items3());

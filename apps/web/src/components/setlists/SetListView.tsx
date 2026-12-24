@@ -212,8 +212,8 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const [deleting, setDeleting] = useState(false);
   const busy = songOps > 0; // a song write is in flight: × and drag wait, ↑ ↓ say so
   const [formError, setFormError] = useState<string | null>(null);
-  // Jon 2026-12-23: Share and Delete at the top of a long set. Now only there: Play the set, Share, Edit;
-  // Rename and Delete show in Edit mode, and Share opens its sheet over the page.
+  // One row at the top (Jon 2026-12-23): Play the set, Share, Edit. Share opens its sheet over the page;
+  // Rename and, under the list, Delete show in Edit mode.
   const [sharing, setSharing] = useState(false);
   const shareButton = useRef<HTMLButtonElement | null>(null);
   const [addOpen, setAddOpen] = useState(false);
@@ -1230,6 +1230,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         <ShareSet
           open={sharing}
           onClose={() => setSharing(false)}
+          onReopen={() => setSharing(true)}
           returnFocus={() => shareButton.current ?? editButton.current}
           listId={list.id}
           name={list.name}

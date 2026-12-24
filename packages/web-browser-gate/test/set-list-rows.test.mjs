@@ -288,7 +288,7 @@ test('#7 @ 320x568: the header buttons stay on screen at 200 % page zoom; a long
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  const items = [ITEMS[0], { ...ITEMS[2], item_id: 'a0000000-0000-4000-8000-000000000004', title: LONG_FILE }];
+  const items = [ITEMS[0], { ...ITEMS[2], item_id: 'a0000000-0000-4000-8000-000000000004', title: LONG_FILE }, { ...ITEMS[2], item_id: 'a0000000-0000-4000-8000-000000000005', title: 'gone.wav', state: 'unavailable', job_id: null }];
   await page.route('**/*', async (route) => {
     const u = new URL(route.request().url());
     if (u.hostname !== 'gate.test') return route.abort();
@@ -351,6 +351,13 @@ test('#7 @ 320x568: the header buttons stay on screen at 200 % page zoom; a long
     await page.waitForSelector('[data-testid="set-drag"]', { state: 'detached', timeout: 5000 });
     await page.evaluate(() => { document.documentElement.style.zoom = '2'; });
     await settle();
+    const word = await page.evaluate(() => {
+      const t = document.querySelector('[data-testid="set-item-state"]');
+      const range = document.createRange();
+      range.selectNodeContents(t);
+      return { text: t.textContent, right: range.getBoundingClientRect().right, row: t.closest('li').getBoundingClientRect().right };
+    });
+    if (word.text !== 'Unavailable' || word.right > word.row) f.push(`at 200 % zoom the state runs out of its row: ${JSON.stringify(word)}`);
     const header = () => page.evaluate(() => {
       // The header's one action row (components/ui/PageKit): Play the set, Share, Edit; in Edit
       // mode Done and Rename.

@@ -293,7 +293,7 @@ test('getSetList: not the caller\'s list -> null after ONE statement (no items r
 
 test('getSetList: items query is owner-scoped, carries the live-job predicate, params [list, owner, in-flight]', async () => {
   expect('db', LIST_LOOKUP_RE, [LIST, OWNER], res([{ id: LIST, name: 'Gig' }]));
-  expect('db', /^SELECT s\.item_id::text AS item_id, s\.position, s\.source, s\.title, r\.id AS live_id, r\.status AS live_status, r\.title AS live_title, CASE WHEN r\.id IS NULL AND n\.status = 'failed' THEN n\.id END AS failed_id, \(r\.status IS DISTINCT FROM 'done' AND s\.shared_job_id IS NOT NULL AND EXISTS \( SELECT 1 FROM jobs WHERE jobs\.id = s\.shared_job_id AND .+\)\) AS chart, s\.shared_job_id IS NOT NULL AS shared FROM public\.set_list_songs s LEFT JOIN LATERAL \(/, [LIST, OWNER, IN_FLIGHT_STATUSES], res([]));
+  expect('db', /^SELECT s\.item_id::text AS item_id, s\.position, s\.source, s\.title, r\.id AS live_id, r\.status AS live_status, r\.title AS live_title, CASE WHEN r\.id IS NULL AND n\.status = 'failed' AND n\.kept THEN n\.id END AS failed_id, \(r\.status IS DISTINCT FROM 'done' AND s\.shared_job_id IS NOT NULL AND EXISTS \( SELECT 1 FROM jobs WHERE jobs\.id = s\.shared_job_id AND .+\)\) AS chart, s\.shared_job_id IS NOT NULL AS shared FROM public\.set_list_songs s LEFT JOIN LATERAL \(/, [LIST, OWNER, IN_FLIGHT_STATUSES], res([]));
   const out = await lib.getSetList(OWNER, LIST);
   assert.deepEqual(out, { id: LIST, name: 'Gig', is_demo: false, items: [] });
   const sql = log[1].sql;
@@ -307,7 +307,7 @@ test('getSetList: items query is owner-scoped, carries the live-job predicate, p
   assert.ok(sql.includes(`AND ((jobs.status = 'done' AND ${norm(JOB_RETAINED_UNTIL_SQL)} > now()) OR jobs.status = ANY($3::text[]))`));
   assert.ok(sql.includes('ORDER BY jobs.created_at DESC LIMIT 1 ) r ON true LEFT JOIN LATERAL ('));
   // "did not finish" (30B): the newest try at the song, looked at only when nothing plays, and only the owner's own
-  assert.ok(sql.includes("LEFT JOIN LATERAL ( SELECT jobs.id::text AS id, jobs.status FROM jobs WHERE r.id IS NULL AND jobs.user_id = $2::uuid AND CASE s.source WHEN 'link' THEN jobs.youtube_url = s.youtube_url WHEN 'upload' THEN jobs.id = s.job_id ELSE false END ORDER BY jobs.created_at DESC LIMIT 1 ) n ON true WHERE s.set_list_id = $1::uuid ORDER BY s.position"));
+  assert.ok(sql.includes(`LEFT JOIN LATERAL ( SELECT jobs.id::text AS id, jobs.status, ${norm(JOB_RETAINED_UNTIL_SQL)} > now() AS kept FROM jobs WHERE r.id IS NULL AND jobs.user_id = $2::uuid AND CASE s.source WHEN 'link' THEN jobs.youtube_url = s.youtube_url WHEN 'upload' THEN jobs.id = s.job_id ELSE false END ORDER BY jobs.created_at DESC LIMIT 1 ) n ON true WHERE s.set_list_id = $1::uuid ORDER BY s.position`));
   done();
 });
 

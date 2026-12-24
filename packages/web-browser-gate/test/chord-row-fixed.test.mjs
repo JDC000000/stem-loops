@@ -170,6 +170,8 @@ for (const [what, bars, onFirstBeat] of [
         for (const at of bars[bar].length > 1 ? [0.3, 1.3, 2.3, 3.3] : [0.3]) {
           await moveTo(page, 0.5 + (bar * 4 + at) * beat);
           assert.ok(await page.$('[data-testid="playhead-now-name"]'), `no name at bar ${bar + 1}, beat ${at}`);
+          const px = await page.$eval('[data-testid="playhead-now-name"]', (n) => parseFloat(getComputedStyle(n).fontSize));
+          assert.ok(px >= 56, `${px} px at bar ${bar + 1}, beat ${at}`);
           if (!(await page.$('[data-testid="phone-line-current"]'))) without.push({ bar, at });
         }
       assert.deepEqual(errors, []);

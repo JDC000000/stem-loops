@@ -1376,8 +1376,13 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
       let best: Pick | null = null;
       let bestNeed = Infinity;
       const h = heights(false, kC < 1);
-      // Of every layout, not only those beside Next: each name has a plain one, so there is always a pick.
-      for (const z of sizedAll(nowText, nextText))
+      // Two wide names on a small phone: no plain layout beside Next. Then Next goes under the name and the bar
+      // lines give way, before the name does. Every name has a plain layout among all of them.
+      const beside = sized.some((z) => z.cands.some((c) => !c.raised));
+      const all = beside ? sized : sizedAll(nowText, nextText);
+      const big = beside ? null : noLines(all);
+      if (big) return big;
+      for (const z of all)
         for (const c of z.cands) {
           if (c.raised) continue;
           const n = z.need(c, h);

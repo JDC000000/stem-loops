@@ -641,7 +641,8 @@ test('a bandmate’s copy: "Edit" opens the controls in edit mode, copied charts
       await dom.mount(React.createElement(SetListView, { id }));
       await dom.act();
       // One line under the name, not a chip per row.
-      assert.equal(byId(dom, 'bandmate-hint').textContent, 'You can read the chords now. Open a song to get its audio.');
+      // QA R3 (12-24): one of the two readable songs is an upload, which can never get audio here.
+      assert.equal(byId(dom, 'bandmate-hint').textContent, 'You can read the chords now. Open a song from a link to get its audio.');
       assert.equal(byId(dom, 'bandmate-chip'), null);
       await dom.act(async () => { dom.find('[data-testid="bandmate-edit"]').click(); });
       assert.ok(dom.find('[data-testid="set-view"]'));

@@ -229,10 +229,12 @@ test('S3 refusals: the route’s plain sentence shows; 401 opens sign-up; a doub
       assert.match(q(dom, 'join-error').textContent, /already has 6 bandmates/);
       answer = [401, { error_code: 'AUTH_REQUIRED', message: 'Sign in to save this set to your account.' }];
       await tap(dom, q(dom, 'join-cta'));
-      assert.equal(q(dom, 'join-cta').getAttribute('href'), ui.signupWithJoin(TOKEN), 'an expired session goes to sign-up, not an error');
+      // QA R8 (12-24): an expired session says so and leads with Sign in (they have an account), not sign-up.
+      assert.equal(q(dom, 'join-signin-again').getAttribute('href'), ui.signinWithJoin(TOKEN), 'an expired session goes to sign-in, not an error');
+      assert.equal(q(dom, 'join-signed-out').textContent, 'You were signed out. Sign in to add this set to your set lists.');
       assert.equal(q(dom, 'join-error'), null);
-      assert.ok(q(dom, 'join-signin-link'));
-      assert.equal(dom.window.document.activeElement, q(dom, 'join-cta'), 'focus is on the way in');
+      assert.equal(q(dom, 'join-cta'), null, 'no sign-up button for someone who has an account');
+      assert.equal(dom.window.document.activeElement, q(dom, 'join-signin-again'), 'focus is on the way in');
     } finally { f.restore(); await dom.unmountAll(); }
   });
 });
@@ -386,6 +388,9 @@ test('S5 an uploaded song: its view says why up front, with no Play along and no
       assert.equal(q(dom, 'bandmate-no-chart').textContent, 'No chords here right now.');
       assert.equal(q(dom, 'bandmate-no-link').textContent, 'This song has no link, so we can’t make its audio here. To play it, upload the song yourself and add it to this set. It goes in as a new song at the end, so you can then take this one out with “Edit”.');
       assert.equal(dom.window.document.querySelector('[data-testid="bandmate-chart-play"]'), null);
+      // QA R3 (12-24): the line says to upload their own copy, so the way to do that is right under it.
+      assert.equal(q(dom, 'bandmate-upload-own').getAttribute('href'), '/#tool');
+      assert.equal(q(dom, 'bandmate-upload-own').textContent, 'Upload a song');
       assert.deepEqual(f.calls, []);
     } finally { f.restore(); await dom.unmountAll(); }
   });
@@ -1168,4 +1173,34 @@ catchUpTest('catch-up: a failed add after an earlier add drops the earlier "Adde
   await flush(dom, () => f.drop());
   assert.equal(q(dom, 'catch-up-status').textContent, '');
   assert.equal(active(dom), q(dom, 'catch-up-add'));
+});
+
+
+// ── QA R3 (29C, 2026-12-24): the line under the name promises audio only where a song can get it ──
+test('QA R3: copyHint names audio only for link songs; uploads are read-only', () => {
+  const song = (i, source, extra) => ({ item_id: `i${i}`, position: i, source, title: `S${i}`, job_id: null, state: 'unavailable', ...extra });
+  const chordsLink = (i) => song(i, 'link', { state: 'expired', chart: true });
+  const chordsUpload = (i) => song(i, 'upload', { chart: true });
+  const ready = (i) => song(i, 'link', { state: 'ready', job_id: `j${i}` });
+  assert.equal(ui.copyHint([chordsLink(0), chordsLink(1)]), 'You can read the chords now. Open a song to get its audio.');
+  assert.equal(ui.copyHint([ready(0), chordsLink(1)]), 'Songs marked ▶ play now. Open another to get its audio.');
+  assert.equal(ui.copyHint([chordsUpload(0), chordsUpload(1)]), 'You can read the chords now. These songs were uploaded, so their audio stays with the owner.');
+  assert.equal(ui.copyHint([ready(0), chordsUpload(1)]), 'Songs marked ▶ play now. You can read the chords of the others.');
+  assert.equal(ui.copyHint([chordsLink(0), chordsUpload(1)]), 'You can read the chords now. Open a song from a link to get its audio.');
+  assert.equal(ui.copyHint([ready(0), chordsLink(1), chordsUpload(2)]), 'Songs marked ▶ play now. Open a song from a link to get its audio.');
+  assert.equal(ui.copyHint([ready(0), ready(1)]), null, 'nothing to say when every song plays');
+  assert.equal(ui.copyHint([]), null);
+});
+
+test('QA R3: a copy of an all-upload set never says "Open a song to get its audio"', async () => {
+  await withDom(async (dom) => {
+    const list = { ...FIXTURE, items: [
+      { item_id: 'u1', position: 0, source: 'upload', title: 'Take 1', job_id: null, state: 'unavailable', chart: true },
+      { item_id: 'u2', position: 1, source: 'upload', title: 'Take 2', job_id: null, state: 'unavailable', chart: true },
+    ] };
+    await dom.mount(React.createElement(BandmateSet, { list, part: null, go: () => {} }));
+    assert.equal(q(dom, 'bandmate-hint').textContent, 'You can read the chords now. These songs were uploaded, so their audio stays with the owner.');
+    assert.doesNotMatch(q(dom, 'bandmate-set').textContent, /get its audio/);
+    await dom.unmountAll();
+  });
 });

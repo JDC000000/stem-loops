@@ -517,3 +517,102 @@ test('R1 1111: the set list surface keeps the focus ring, the dragged row and th
   const lib = read('src/styles/stem-color.css');
   assert.match(lib, /\.jp-list > li > a\.jp-row:focus-visible \{ outline-offset: -2px; \}/);
 });
+
+// ── QA R5 / R7 / R13 (29C, 2026-12-24): failures that "try again" can't fix say what to do instead ──
+const listGet = () => [200, { list: { id: LIST, name: 'JAMS', is_demo: false, items: items3() } }];
+const openDelete = async (dom) => {
+  await dom.act(() => dom.find('[data-testid="set-edit"]').click());
+  await dom.act(() => dom.find('[data-testid="set-delete"]').click());
+  await dom.act(() => dom.find('[data-testid="set-delete-confirm"]').click());
+  await dom.act();
+};
+
+test('QA R5: deleting a set that is already gone (404) goes to Set lists, not "Please try again"', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch((url, init) => (init.method === 'DELETE' ? [404, { error_code: 'NOT_FOUND', message: 'Not found.' }] : listGet()));
+    const nav = stubAssign(dom);
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST }));
+      await dom.act();
+      await openDelete(dom);
+      assert.deepEqual(nav.went, ['/sets']);
+      assert.doesNotMatch(dom.find('[data-testid="set-view"]').textContent, /Please try again/);
+    } finally { nav.restore(); f.restore(); await dom.unmountAll(); }
+  });
+});
+
+test('QA R5: deleting after the session ended (401) says so, with a Sign in link back to this set', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch((url, init) => (init.method === 'DELETE' ? [401, { error_code: 'AUTH_REQUIRED', message: 'Sign in to change your set lists.' }] : listGet()));
+    const nav = stubAssign(dom);
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST }));
+      await dom.act();
+      await openDelete(dom);
+      assert.deepEqual(nav.went, []);
+      const line = dom.find('[data-testid="set-signed-out"]');
+      assert.equal(line.getAttribute('role'), 'alert');
+      assert.match(line.textContent, /^You were signed out, so that change wasn’t saved\. Sign in$/);
+      assert.equal(line.querySelector('a').getAttribute('href'), `/login?return_to=/sets/${LIST}`);
+      assert.doesNotMatch(dom.find('[data-testid="set-notice"]').textContent, /Please try again/);
+    } finally { nav.restore(); f.restore(); await dom.unmountAll(); }
+  });
+});
+
+test('QA R7: renaming after the session ended (401) shows the Sign in line in the rename sheet', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch((url, init) => (init.method === 'PATCH' ? [401, { error_code: 'AUTH_REQUIRED', message: 'Sign in to change your set lists.' }] : listGet()));
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST }));
+      await dom.act();
+      await dom.act(() => dom.find('[data-testid="set-edit"]').click());
+      await dom.act(() => [...dom.findAll('button')].find((b) => b.textContent === 'Rename').click());
+      const form = dom.find('#rename-set-name').closest('form');
+      await dom.act(() => form.requestSubmit());
+      await dom.act();
+      const line = form.querySelector('[data-testid="set-signed-out"]');
+      assert.ok(line, 'the line is in the sheet, where they are looking');
+      assert.equal(line.querySelector('a').textContent, 'Sign in');
+      assert.equal(form.querySelector('[role="alert"]:not([data-testid])'), null, 'no bare "Sign in to change your set lists." line');
+    } finally { f.restore(); await dom.unmountAll(); }
+  });
+});
+
+test('QA R13: a move refused as STALE_ORDER says the set already shows the saved order (no "Reload it")', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch((url, init) => (init.method === 'PUT'
+      ? [409, { error_code: 'STALE_ORDER', message: 'This list changed in another tab. Reload it and try again.' }]
+      : listGet()));
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST }));
+      await dom.act();
+      await dom.act(() => dom.find('[data-testid="set-edit"]').click());
+      const row = dom.findAll('[data-testid="set-item"]')[0];
+      await dom.act(() => row.querySelector('[data-move-toggle]').click());
+      await dom.act(() => dom.findAll('[data-testid="set-item"]')[0].querySelector('[data-move="down"]').click());
+      await dom.act();
+      const notice = dom.find('[data-testid="set-notice"]').textContent;
+      assert.equal(notice, 'This set changed in another tab. It now shows the saved order, so move the song again.');
+      assert.doesNotMatch(notice, /Reload/);
+    } finally { f.restore(); await dom.unmountAll(); }
+  });
+});
+
+test('QA R7: turning a share link on or off after the session ended says so, with a Sign in link', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch((url, init) => (/\/share$/.test(url) && init.method === 'POST'
+      ? [401, { error_code: 'AUTH_REQUIRED', message: 'Sign in to change your set lists.' }]
+      : /\/share$/.test(url) ? [200, { url: null }] : listGet()));
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST }));
+      await dom.act();
+      await dom.act(() => dom.find('[data-testid="set-share-top"]').click());
+      await dom.act();
+      await dom.act(() => [...dom.findAll('button')].find((b) => b.textContent === 'Create link').click());
+      await dom.act();
+      const said = dom.find('[data-testid="set-share-message"]');
+      assert.match(said.textContent, /^You were signed out, so the link wasn’t changed\. Sign in$/);
+      assert.equal(said.querySelector('a').getAttribute('href'), `/login?return_to=/sets/${LIST}`);
+    } finally { f.restore(); await dom.unmountAll(); }
+  });
+});

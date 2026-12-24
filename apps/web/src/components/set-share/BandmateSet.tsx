@@ -39,8 +39,9 @@ import {
   CHART_BACK,
   CHART_GONE,
   CHART_PLAY,
-  COPY_HINT,
-  COPY_HINT_MIXED,
+  copyHint,
+  UPLOAD_OWN,
+  UPLOAD_OWN_HREF,
   DEMO_GONE,
   EDIT_SET,
   firstGettingReady,
@@ -305,9 +306,17 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, sta
         {/* One line above the chords, so they start on the first screen. Green means play: getting the
             audio is a quieter step. */}
         {blocked ? (
-          <p className={setStyles.status} data-testid="bandmate-no-link">
-            {blocked}
-          </p>
+          <>
+            <p className={setStyles.status} data-testid="bandmate-no-link">
+              {blocked}
+            </p>
+            {/* QA R3: the line says to upload their own copy, so give them the way there. */}
+            {song.source === 'upload' ? (
+              <a className={kit.secondary} href={UPLOAD_OWN_HREF} data-testid="bandmate-upload-own">
+                {UPLOAD_OWN}
+              </a>
+            ) : null}
+          </>
         ) : (
           <>
             <div className={styles.audioRow}>
@@ -355,7 +364,7 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, sta
   const primary = primaryAction(list.items);
   const kinds = new Set(list.items.map((s) => songStatus(s).kind));
   const mixed = kinds.has('ready') && kinds.has('chords');
-  const hint = mixed ? COPY_HINT_MIXED : kinds.has('chords') ? COPY_HINT : null;
+  const hint = copyHint(list.items);
   let addedLine = '';
   if (added) {
     if (added.length === 0) addedLine = NOTHING_TO_ADD;

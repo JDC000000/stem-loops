@@ -23,6 +23,8 @@ import styles from './SetLists.module.css';
 export const SHARE_REPEAT_GUARD_MS = 500;
 
 const FAILED = 'We could not reach stem-loops. Check your connection and try again.';
+/** QA R7: the link was not changed because the session ended. */
+export const SIGNED_OUT_SHARE = 'You were signed out, so the link wasn’t changed.';
 
 export interface ShareSetProps {
   readonly open: boolean;
@@ -47,6 +49,8 @@ export function ShareSet({ open, onClose, onReopen, returnFocus, listId, name, h
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [message, setMessage] = useState('');
+  /** QA R7 (12-24): a 401 means the session ended, so the line carries the way back in. */
+  const [signedOut, setSignedOut] = useState(false);
   const field = useRef<HTMLInputElement | null>(null);
   const root = useRef<HTMLElement | null>(null);
   /** What to focus after the next render (a button, or 'said': the message line), so focus never falls to <body>. */
@@ -100,9 +104,11 @@ export function ShareSet({ open, onClose, onReopen, returnFocus, listId, name, h
       const res = await fetch(api, { method });
       const b = (await res.json().catch(() => null)) as (ShareResponse & { message?: string }) | null;
       if (!res.ok) {
-        setMessage(b?.message ?? FAILED);
+        setSignedOut(res.status === 401);
+        setMessage(res.status === 401 ? SIGNED_OUT_SHARE : (b?.message ?? FAILED));
         return false;
       }
+      setSignedOut(false);
       setUrl(linkOf(b));
       setFull(b?.full === true);
       onLink?.(linkOf(b) !== null);
@@ -252,6 +258,14 @@ export function ShareSet({ open, onClose, onReopen, returnFocus, listId, name, h
         ) : null}
         <p className={`${styles.shareSaid} ${styles.focusTarget}`} role="status" tabIndex={-1} data-share="said" data-testid="set-share-message">
           {message}
+          {signedOut ? (
+            <>
+              {' '}
+              <a className={styles.textLink} href={`/login?return_to=/sets/${encodeURIComponent(listId)}`}>
+                Sign in
+              </a>
+            </>
+          ) : null}
         </p>
       </section>
     </Sheet>

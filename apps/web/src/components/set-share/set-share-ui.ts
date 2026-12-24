@@ -105,6 +105,32 @@ export function primaryAction(songs: readonly SetSong[]): { song: SetSong; label
 export const COPY_HINT = 'You can read the chords now. Open a song to get its audio.';
 /** With some songs ready as well: the play mark on a row is what tells them apart. */
 export const COPY_HINT_MIXED = 'Songs marked ▶ play now. Open another to get its audio.';
+/** QA R3 (12-24): an uploaded song has no link, so a bandmate can read its chords but never get its audio. */
+export const COPY_HINT_UPLOADS = 'You can read the chords now. These songs were uploaded, so their audio stays with the owner.';
+/** Some of the chords-only songs are links, some uploads. */
+export const COPY_HINT_SOME_UPLOADS = 'You can read the chords now. Open a song from a link to get its audio.';
+/** Some play now; the rest are uploads, which can only be read. */
+export const COPY_HINT_MIXED_UPLOADS = 'Songs marked ▶ play now. You can read the chords of the others.';
+/** Some play now; the rest are a mix of links and uploads. */
+export const COPY_HINT_MIXED_SOME = 'Songs marked ▶ play now. Open a song from a link to get its audio.';
+/** On an uploaded song's own view, under the line that says why: where to upload their own copy. */
+export const UPLOAD_OWN = 'Upload a song';
+export const UPLOAD_OWN_HREF = '/#tool';
+
+/**
+ * The line under the set's name (QA R3): it promises audio only for songs that can get it. A song
+ * whose chords can be read but that has no audio yet can get it only from a link; an uploaded one
+ * (or a demo one with nothing to play) never can, here.
+ */
+export function copyHint(songs: readonly SetSong[]): string | null {
+  const readable = songs.filter((s) => songStatus(s).kind === 'chords');
+  if (readable.length === 0) return null;
+  const gettable = readable.filter((s) => s.source === 'link').length;
+  const mixed = songs.some((s) => songStatus(s).kind === 'ready');
+  if (gettable === readable.length) return mixed ? COPY_HINT_MIXED : COPY_HINT;
+  if (gettable === 0) return mixed ? COPY_HINT_MIXED_UPLOADS : COPY_HINT_UPLOADS;
+  return mixed ? COPY_HINT_MIXED_SOME : COPY_HINT_SOME_UPLOADS;
+}
 export const OPENING = 'Getting this song ready…';
 /** Only on a song that opens the player with sound now. */
 export const CHART_PLAY = 'Play along';

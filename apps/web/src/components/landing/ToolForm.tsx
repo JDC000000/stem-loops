@@ -43,8 +43,7 @@ const MAX_TRACK_MIN = Math.floor(MAX_TRACK_SEC / 60);
 const STEM_ORDER: readonly string[] = PLAYABLE_STEMS;
 /** Below the landing's 760px breakpoint there is no stem picker: every stem is sent. */
 const PHONE_QUERY = '(max-width: 759px)';
-/** 29B walk row 2: a signed-out visitor is told BEFORE the pick that a file needs an account. */
-const FILE_ACCOUNT_NOTE = 'Free account needed to play your own file.';
+/** 29B walk row 2: signed out, the note's "Free account" (before the pick) links to sign-up, back to this form. */
 const FILE_SIGN_UP_HREF = signupHref('/#tool');
 
 /**
@@ -889,9 +888,6 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
           <span>Or choose a file</span>
         </button>
       )}
-      <p className="hint file-account" id="file-account" hidden={!signedOut || phase.kind === 'signin'}>
-        {FILE_ACCOUNT_NOTE} <a href={FILE_SIGN_UP_HREF} id="file-sign-up">Create a free account</a>
-      </p>
 
       {/* Wide screens only: below 760px the picker is not shown and every stem is sent (landing.css). */}
       <div className="options" id="options">
@@ -1011,7 +1007,12 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
             page's TrimNote) comes after the choice or after the spend. Wording is short on purpose.
             The rights sentence is legal and stays. A signed-out LINK signs in first
             (lib/pending-link.ts), and the demo songs need no account. */}
-        Free account to play your own songs. Long songs: we use the first {MAX_TRACK_MIN}&nbsp;minutes. Use audio you have the rights to.
+        {/* 29B walk row 2: signed out, "Free account" links to sign-up (no extra line, same height), and
+            describes the file button. Plain text while the after-submit sign-in prompt shows: one link, not two. */}
+        <span id="file-account">
+          {signedOut && phase.kind !== 'signin' ? <a href={FILE_SIGN_UP_HREF} id="file-sign-up">Free account</a> : 'Free account'} to play your own songs.
+        </span>{' '}
+        Long songs: we use the first {MAX_TRACK_MIN}&nbsp;minutes. Use audio you have the rights to.
       </p>
     </form>
   );

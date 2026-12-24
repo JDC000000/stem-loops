@@ -325,8 +325,6 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .btn-paste { padding-inline: var(--space-4); min-width: 44px; }
 .btn-file-alt { align-self: flex-start; margin-top: calc(-1 * var(--space-2)); padding-inline: var(--space-1); }
 .btn-file-alt .ic { width: 20px; height: 20px; }
-/* 29B walk row 2: the signed-out "free account" line sits right under the file button. */
-.file-account { margin-top: calc(-1 * var(--space-2)); }
 
 /* Search-only pages (components/search/SearchPage.tsx): a plain table and two link CTAs. */
 .search-page .sp-ctas { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-5); }

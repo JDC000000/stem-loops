@@ -295,27 +295,33 @@ for (const vp of SIZES) {
 
 // Review R1 of #1131 (M1): on a computer the card is never drawn in a place it then leaves. Every
 // painted frame from the first, through loading, the chords arriving and the song becoming ready:
-// one top and one height while the card shows.
-for (const vp of [[1024, 500], [1024, 625], [1280, 800], [1366, 625]])
-  test(`${vp.join('x')}: from the first frame to ready, the card shows in one place only`, async () => {
+// one top and one height while the card shows, and (R2 m5) one height of the covered block, so the
+// bar line below it does not shift a frame after the card shows (also with large text).
+for (const [w, h, percent = 100] of [[1024, 500], [1024, 625], [1280, 800], [1366, 625], [1024, 768, 130], [1280, 800, 130]])
+  test(`${w}x${h}${percent === 100 ? '' : `, text at ${percent} %`}: from the first frame to ready, the card shows in one place only`, async () => {
     const record = () => {
       window.__frames = [];
       const f = () => {
         const c = document.querySelector('[data-testid="start-card"]');
         if (c && getComputedStyle(c).visibility !== 'hidden') {
           const r = c.getBoundingClientRect();
-          window.__frames.push(`${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)}x${Math.round(r.height)}`);
+          const b = document.querySelector('[data-testid="phone-hero"]')?.getBoundingClientRect();
+          window.__frames.push(`${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)}x${Math.round(r.height)} block ${b ? Math.round(b.height) : '-'}`);
         }
         requestAnimationFrame(f);
       };
       requestAnimationFrame(f);
     };
-    const { ctx, page, errors, show } = await open(browser, built, vp, null, record);
+    const { ctx, page, errors, show } = await open(browser, built, [w, h], null, record, { percent });
     try {
+      const loading = await page.evaluate(() => window.__frames);
+      assert.ok(loading.length > 0, 'the card never showed');
+      assert.deepEqual([...new Set(loading)], [loading.at(-1)], 'while loading, the card or the block under it showed in more than one place or size');
       await show({ kind: 'ready' }, ready());
       await page.waitForTimeout(200);
-      const frames = await page.evaluate(() => window.__frames);
-      assert.ok(frames.length > 0, 'the card never showed');
+      // The card's box from the first frame to ready. With large text its height changes once the
+      // song is ready, as on f88253b (the sentence follows the parts there); its place does not.
+      const frames = (await page.evaluate(() => window.__frames)).map((f) => f.split(' ')[0]).map((f) => (percent === 100 ? f : f.split(',').slice(0, 2).join(',')));
       assert.deepEqual([...new Set(frames)], [frames.at(-1)], 'the card showed in more than one place or size');
       assert.deepEqual(errors, []);
     } finally {

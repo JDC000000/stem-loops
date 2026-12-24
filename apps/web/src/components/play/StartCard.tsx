@@ -139,9 +139,9 @@ export function StartCard({ part, pending, stems, canCount, progress, missing, m
         // is at its CSS place, where it was before 29C.
         card.style.removeProperty('top');
         if (hero && anchor) {
-          // The block moves up a little once covered (its style): the observer below places the
-          // card again then, before the frame is drawn.
-          block = hero.getBoundingClientRect().top;
+          // Not covered yet: where it will be once covered (`data-cover-pull` up), so neither the
+          // card nor the block's height changes a frame after the card shows (R2 m5).
+          block = hero.getBoundingClientRect().top - (hero.dataset.covered ? 0 : Number(hero.dataset.coverPull) || 0);
           // The current bar line at its least and the gap above it (the stage says).
           line = Number(area.querySelector<HTMLElement>('[data-testid="phone-bar-lines"]')?.dataset.lineMin) || 0;
           // The card's top is the block's, so the position line above the block stays in view.

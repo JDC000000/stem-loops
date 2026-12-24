@@ -2182,6 +2182,7 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
       <div
         data-testid="phone-hero"
         data-covered={cover > 0 ? 'true' : undefined}
+        data-cover-pull={COVER_PULL_PX}
         style={cover > 0 ? { ...heroStyle, flex: 'none', height: cover, marginTop: -COVER_PULL_PX, opacity: 0, pointerEvents: 'none' } : heroStyle}
         {...(cover > 0 ? { inert: true, 'aria-hidden': true } : {})}
       >

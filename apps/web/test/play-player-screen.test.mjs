@@ -704,8 +704,10 @@ test('P1.1: one 100svh screen (scrolling only when it cannot fit, see S1) padded
   const css = read('src/components/play/Player.module.css');
   const root = css.match(/\.root\s*\{([^}]*)\}/)[1];
   assert.match(root, /position:\s*fixed;/);
-  assert.match(root, /height:\s*100svh;/);
-  assert.match(root, /env\(safe-area-inset-top, 0px\) env\(safe-area-inset-right, 0px\) env\(safe-area-inset-bottom, 0px\) env\(safe-area-inset-left, 0px\)/);
+  // Under a bar (a demo on the waiting page) it starts below it and is that much shorter; elsewhere both are 0.
+  assert.match(root, /inset:\s*var\(--player-top, 0px\) 0 0;/);
+  assert.match(root, /height:\s*calc\(100svh - var\(--player-top, 0px\)\);/);
+  assert.match(root, /padding:\s*var\(--player-safe-top, env\(safe-area-inset-top, 0px\)\) env\(safe-area-inset-right, 0px\) env\(safe-area-inset-bottom, 0px\) env\(safe-area-inset-left, 0px\)/);
   assert.match(read('src/styles/signed-in-nav.css'), /body:has\(\[data-player-fullscreen\]\) \.sin-bar\s*\{\s*display:\s*none;/);
 });
 
@@ -1043,6 +1045,7 @@ test('P2.1: a loop handed in by the engine shows as the matching run', () => {
   const h = ssr({ snapshot: snap({ loop: { startSec: 9, endSec: 66 } }) });
   assert.equal((h.match(/aria-pressed="true"/g) || []).length >= 2, true);
   assert.match(h, /data-testid="transport-loop"[^>]*>(?:(?!<\/button>).)*Section 2 \u2192 Section 3/);
+  assert.match(h, /aria-label="Loop Section 2 to Section 3"[^>]*data-testid="transport-loop"/);
 });
 
 // ═══ P1.3 — the Mix sheet ═══════════════════════════════════════════════════

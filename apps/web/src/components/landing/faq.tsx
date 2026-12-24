@@ -61,7 +61,7 @@ export function faqEntries(chords: boolean = chordsLineShown()): Record<string, 
       // components/play/TransposeMenuItem.tsx, chord names only, shown when the song has chords
       // (so it leaves this answer with the DB-17 switch off).
       <p>
-        Slow it down, yes: the Speed button (Beta), beside Play and Loop, plays the song at 90% or 75% without
+        Slow it down, yes: the Speed button (Beta), beside Play, plays the song at 90% or 75% without
         changing its pitch, in browsers that can do it.
         {chords
           ? ' The player’s ⋯ menu has Capo / transpose, which moves the chord names to a capo or another key; the audio itself stays in its own key.'

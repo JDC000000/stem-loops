@@ -224,7 +224,7 @@ test('C-14: no "about 1–3 minutes" (or any measured-looking duration) on /help
 
 // ── QW-4: /help says where Speed (by Play) and Capo / transpose (the menu) are; Capo only with the switch ON ──────
 test('QW-4: /help answers the tempo question with the Speed button; the Capo sentence leaves with the switch OFF', () => {
-  const speed = /Can I slow a song down, or change its key\? Slow it down, yes: the Speed button \(Beta\), beside Play and Loop, plays the song at 90% or 75% without changing its pitch, in browsers that can do it\./;
+  const speed = /Can I slow a song down, or change its key\? Slow it down, yes: the Speed button \(Beta\), beside Play, plays the song at 90% or 75% without changing its pitch, in browsers that can do it\./;
   for (const r of [ON.help, OFF.help]) {
     assert.match(r.textSpaced, speed);
     assert.doesNotMatch(r.textSpaced, /Not yet\.|is next, and a capo/);

@@ -543,6 +543,22 @@ test('the open Mix sheet and Song info hold it too', async () => {
   }
 });
 
+test('the part sheet and the Speed sheet hold it: 5 seconds again once they are closed', async () => {
+  for (const [button, sheet] of [['part-change', 'part-sheet'], ['transport-speed', 'speed-sheet']])
+    await scene({ sets: [listOf(song(1), song(2))] }, async (t) => {
+      await played(t);
+      await t.tap(button);
+      assert.ok(t.q(sheet), sheet);
+      await t.end();
+      assert.doesNotMatch(document.body.textContent, /Starts in|Starting/, sheet);
+      await t.wait(9000);
+      assert.deepEqual(t.rig.went, [], sheet);
+      await t.dom.act(() => t.q(sheet).querySelector('.sheetClose').click());
+      await t.settle();
+      assert.match(document.body.textContent, /Starts in 5/, `${sheet}: closed, it counts from the start`);
+    });
+});
+
 test('an open menu holds it: 5 seconds again once it is closed', async () => {
   await scene({ sets: [listOf(song(1), song(2))] }, async (t) => {
     await played(t);

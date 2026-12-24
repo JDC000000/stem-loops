@@ -32,7 +32,7 @@
 //     whether a ~36 px-wide chord cell is an acceptable tap target on a phone — is a
 //     design decision (docs/design/screens-2026-11-15/chords-mobile/DECISION.md), and
 //     this journey records the measurement rather than passing a verdict on it.
-import { Journey, mintUser, newContext, sleep, uploadViaLanding } from './lib.mjs';
+import { Journey, closeStartCard, mintUser, newContext, sleep, uploadViaLanding } from './lib.mjs';
 
 export const id = 'j7-mobile';
 
@@ -90,7 +90,7 @@ const MEASURE = () => {
 // Phones (Slice 1a): the stems live in the Mix sheet. Open it and measure its
 // controls (Reset, M, S, the level sliders, Close) like everything else.
 async function openMix(page) {
-  await page.locator('[data-testid="transport-mix"]').click().catch(() => {});
+  await page.locator('[data-testid="transport-mix"]').click({ timeout: 10_000 });
   await page.locator('[data-testid="mix-sheet-backdrop"]:not([hidden])').waitFor({ timeout: 10_000 }).catch(() => {});
   await sleep(300);
 }
@@ -155,6 +155,9 @@ export default async function run() {
     await page.locator('[data-testid="playhead-now-name"]').first().waitFor({ timeout: 30_000 }).catch(() => {});
     await sleep(500);
     await checkView(j, page, '390-player');
+    // The start card is up on a first open, and Mix is away until it is answered or closed.
+    j.check('390: the start card closes', await closeStartCard(page));
+    await checkView(j, page, '390-player-stage');
     await openMix(page);
     const mix390 = await page.locator('[data-testid="mix-sheet"] button[aria-label^="Mute "]').count();
     j.check('390: the Mix sheet opens with a Mute button per stem', mix390 === 6, `${mix390} Mute buttons`);
@@ -175,6 +178,8 @@ export default async function run() {
     await page.locator('[data-testid="playhead-now-name"]').first().waitFor({ timeout: 30_000 }).catch(() => {});
     await sleep(500);
     await checkView(j, page, '360-player');
+    j.check('360: the start card closes', await closeStartCard(page));
+    await checkView(j, page, '360-player-stage');
     await openMix(page);
     const mix360 = await page.locator('[data-testid="mix-sheet"] button[aria-label^="Mute "]').count();
     j.check('360: the Mix sheet opens with a Mute button per stem', mix360 === 6, `${mix360} Mute buttons`);

@@ -264,6 +264,8 @@ export interface PlayerTransportProps extends TransportProps {
   readonly line?: ReactNode;
   /** What is looping ("Verse 1"), said on the Loop button; it says "Off" without one. */
   readonly loopName?: string | null;
+  /** The same for a screen reader: "Section 2 to Section 3". */
+  readonly loopSpoken?: string | null;
   /** The loop button (P2.1): on, off (a run remembered) or disabled (nothing to loop). */
   readonly loopState?: LoopButtonState;
   readonly onToggleLoop?: () => void;
@@ -324,6 +326,7 @@ export function Transport({
   loopBand = null,
   line = null,
   loopName = null,
+  loopSpoken = null,
   loopState = 'disabled',
   onToggleLoop,
   playButtonRef,
@@ -581,6 +584,7 @@ export function Transport({
           className={`${s.tool} ${s.loop}`}
           data-state={loopState}
           aria-pressed={loopState === 'on'}
+          aria-label={loopState === 'on' && loopName ? `Loop ${loopSpoken ?? loopName}` : undefined}
           title={loopState === 'on' ? undefined : 'Loop this section'}
           data-testid="transport-loop"
           onClick={onToggleLoop}
@@ -589,7 +593,8 @@ export function Transport({
             <LoopIcon />
             Loop
           </span>{' '}
-          <span className={s.toolState}>{loopState === 'on' && loopName ? loopName : 'Off'}</span>
+          {/* aria-pressed already says that it is off. */}
+          {loopState === 'on' && loopName ? <span className={s.toolState}>{loopName}</span> : <span className={s.toolState} aria-hidden="true">Off</span>}
         </button>
       )}
       {speed ? (

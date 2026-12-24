@@ -11,12 +11,13 @@
 
 .root {
   position: fixed;
-  inset: 0;
+  /* --player-top: a bar above the player (components/landing/DemoPlayerLayer.module.css); 0 elsewhere. */
+  inset: var(--player-top, 0px) 0 0;
   z-index: var(--z-modal, 200);
-  height: 100vh;
-  height: 100svh;
+  height: calc(100vh - var(--player-top, 0px));
+  height: calc(100svh - var(--player-top, 0px));
   box-sizing: border-box;
-  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  padding: var(--player-safe-top, env(safe-area-inset-top, 0px)) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
   display: flex;
   flex-direction: column;
   /* WCAG 1.4.10 (review S1): the screen does not scroll WHEN IT FITS — the body
@@ -155,7 +156,7 @@
    bottom; the compact layout below makes it fit, and this is the backstop for
    anything shorter still (the menu then scrolls inside itself, not the screen). */
 .menu {
-  max-height: calc(100svh - 56px - 8px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  max-height: calc(100svh - var(--player-top, 0px) - 56px - 8px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -644,15 +645,13 @@
 .info { margin: 0 0 10px; font-size: 14px; line-height: 1.45; color: var(--text-secondary); }
 /* 27C PR-2 R6: the full song title in Song info (the one-line header may cut it): whole, wrapped, never cut. */
 .infoSongTitle { color: var(--text-primary); font-weight: var(--weight-semibold); overflow-wrap: anywhere; }
-.link { color: var(--text-primary); }
 
 .back:focus-visible,
 .more:focus-visible,
 .menuItem:focus-visible,
 .retry:focus-visible,
 .asideButton:focus-visible,
-.sheetClose:focus-visible,
-.link:focus-visible {
+.sheetClose:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }

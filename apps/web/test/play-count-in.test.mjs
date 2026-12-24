@@ -440,11 +440,11 @@ const meta = (log) => {
   return log.meta;
 };
 /** Records every engine call, in order. Playing/paused follows pause()/play(). */
-function Rig({ log, bpm = BPM, status0 = 'ready', loop0 = null }) {
+function Rig({ log, jobId = 'job-1', bpm = BPM, status0 = 'ready', loop0 = null }) {
   const [loop, setLoop] = React.useState(loop0);
   const [status, setStatus] = React.useState(status0);
   return React.createElement(Player.PlayerView, {
-    jobId: 'job-1', phase: { kind: 'ready' }, snapshot: snap({ loop, status }), sections: SECTIONS,
+    jobId, phase: { kind: 'ready' }, snapshot: snap({ loop, status }), sections: SECTIONS,
     onPlay: () => { log.push('play'); meta(log).order.push('play'); setStatus('playing'); },
     onPause: () => { log.push('pause'); setStatus('ready'); },
     onPrime: () => { meta(log).extra.push('prime'); meta(log).order.push('prime'); },
@@ -534,19 +534,40 @@ test('ON: a chip tap seeks, shows 4-3-2-1 (neutral, no animation), and plays onl
   await withDom(async (dom) => {
     setMedia(); fresh();
     const log = [];
-    await dom.mount(React.createElement(Rig, { log }));
+    // Real timers: a slow count (600 ms a beat), read in the middle of each beat, so a busy machine is not a failure.
+    await dom.mount(React.createElement(Rig, { log, bpm: 100 }));
     await turnOn(dom);
     await tap(dom, chip(dom, 2));
     assert.deepEqual(log, ['seek 47'], 'the playhead moves now, playback waits');
     assert.equal(countNum(dom), '4');
     assert.equal(dom.find('[data-testid="count-in"]').getAttribute('role'), 'status');
-    await dom.advance(250); assert.equal(countNum(dom), '3');
-    await dom.advance(200); assert.equal(countNum(dom), '2');
-    await dom.advance(200); assert.equal(countNum(dom), '1');
+    await dom.advance(900); assert.equal(countNum(dom), '3');
+    await dom.advance(600); assert.equal(countNum(dom), '2');
+    await dom.advance(600); assert.equal(countNum(dom), '1');
     assert.deepEqual(log, ['seek 47']);
-    await dom.advance(250);
+    await dom.advance(600);
     assert.deepEqual(log, ['seek 47', 'play'], 'play after 4 beats');
     assert.equal(countNum(dom), null);
+  });
+});
+
+test('ON: the song changes during a count: the count ends with its song and never starts the next one', async () => {
+  await withDom(async (dom) => {
+    setMedia(); fresh();
+    const log = [];
+    const host = await dom.mount(React.createElement(Rig, { log }));
+    await turnOn(dom);
+    await dom.act(() => dom.find('[data-testid="transport-play"]').click());
+    assert.equal(countNum(dom), '4');
+    await dom.rerender(host, React.createElement(Rig, { log, jobId: 'job-2' })); // the same tempo: only the song is new
+    assert.equal(countNum(dom), null, 'the numbers go with the song');
+    await dom.advance(WAIT);
+    assert.ok(!log.includes('play'), `the count was for the other song: ${log}`);
+    // The next song's own count works.
+    await dom.act(() => dom.find('[data-testid="transport-play"]').click());
+    assert.equal(countNum(dom), '4');
+    await dom.advance(WAIT);
+    assert.equal(log.filter((c) => c === 'play').length, 1);
   });
 });
 

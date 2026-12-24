@@ -961,7 +961,7 @@ export interface PlayerViewProps {
   readonly onLoop: (region: LoopRegion | null) => void;
   /**
    * Phase C C1 (Beta): set the speed (1, 0.9 or 0.75; pitch kept). Absent where
-   * the browser cannot slow down: the ⋯ menu then shows no Speed control.
+   * the browser cannot slow down: the row by Play then has no Speed button.
    */
   readonly onSpeed?: (rate: number) => void;
   /** 29C: the loop trainer's speed path: sets the rate like `onSpeed` but is not remembered for the song. Absent with `onSpeed`. */

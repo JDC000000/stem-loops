@@ -19,6 +19,9 @@
 //   * the page never scrolls sideways;
 //   * (separate case, 320x568) the action row stays on screen at 200 % page zoom, and a long title
 //     with no spaces in the "Removed …" row breaks inside its column, never under Undo.
+//   * (separate case, 390x844 and 320x568, with a phone share sheet) a double tap anywhere on the
+//     way through the Share sheet never answers the next question: a link is turned off only by a
+//     tap of its own on "Turn off link", and that tap never makes a new one. A held Enter neither.
 // It FAILS (never skips) when Chromium or the page is missing.
 
 import { test } from 'node:test';
@@ -456,6 +459,113 @@ test('#7 @ 390x844: a focused row shows its whole ring inside the list; the drag
   }
   assert.deepEqual(f, []);
 });
+
+// The Share sheet stands at the bottom of the screen, so one step's button takes the place of the
+// last one's: the second tap of a double tap lands on it (review R1 of #1140: a double tap on "Turn
+// off link" made a new public link). Real taps at one spot, 120 and 300 ms apart.
+for (const [w, h] of [[390, 844], [320, 568]]) {
+  test(`Share sheet @ ${w}x${h}: a double tap or a held Enter never makes or kills a link by itself`, async () => {
+    assert.ok(browser && built, 'setup test did not run or failed');
+    const f = [];
+    for (const gap of [120, 300]) {
+      const ctx = await browser.newContext({ viewport: { width: w, height: h }, isMobile: true, hasTouch: true });
+      await ctx.addInitScript(() => {
+        window.shared = 0;
+        Object.defineProperty(navigator, 'share', { value: async () => { window.shared += 1; }, configurable: true });
+      });
+      const page = await ctx.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
+      let on = false;
+      let writes = [];
+      await page.route('**/*', async (route) => {
+        const u = new URL(route.request().url());
+        const method = route.request().method();
+        const json = (o) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(o) });
+        if (u.hostname !== 'gate.test') return route.abort();
+        if (u.pathname === '/')
+          return route.fulfill({ contentType: 'text/html', body:
+            '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+            '<link rel="stylesheet" href="/out.css"></head><body><div id="root"></div><script src="/out.js"></script></body></html>' });
+        if (u.pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
+        if (u.pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
+        if (u.pathname === `/api/set-lists/${LIST}/share`) {
+          if (method !== 'GET') { writes.push(method); on = method === 'POST'; }
+          return json({ share: on ? { path: '/s/abc' } : null, full: false });
+        }
+        if (u.pathname === `/api/set-lists/${LIST}`) return json({ list: { id: LIST, name: 'JAMS', is_demo: false, items: ITEMS } });
+        return route.fulfill({ status: 404, body: '' });
+      });
+      const tag = `${w}x${h} gap ${gap}`;
+      const later = () => page.waitForTimeout(650); // past the guard: the next tap is one of its own
+      const at = async (sel) => {
+        const b = await page.locator(sel).boundingBox();
+        return [b.x + b.width / 2, b.y + b.height / 2];
+      };
+      const twice = async (sel) => {
+        const [x, y] = await at(sel);
+        await page.touchscreen.tap(x, y);
+        await page.waitForTimeout(gap);
+        const under = await page.evaluate(([px, py]) => document.elementFromPoint(px, py)?.closest('[data-share]')?.dataset.share ?? null, [x, y]);
+        await page.touchscreen.tap(x, y);
+        await later();
+        return under;
+      };
+      const seen = () => page.evaluate(() => [...document.querySelectorAll('[data-testid="set-share"] button[data-share]')].map((b) => b.dataset.share).join(' '));
+      try {
+        await page.goto('http://gate.test/');
+        await page.waitForSelector('[data-testid="set-item"]', { timeout: 30000 });
+        await page.evaluate(() => document.fonts.ready);
+        await twice('[data-testid="set-share-top"]');
+        if (writes.length) f.push(`${tag}: a double tap on Share sent ${writes}`);
+        if (!(await page.locator('[data-testid="set-share"]').isVisible())) f.push(`${tag}: a double tap on Share left the sheet closed`);
+        await page.locator('[data-share="share"]').tap();
+        await page.waitForSelector('[data-share="off"]', { timeout: 5000 });
+        await later();
+        if (writes.join() !== 'POST') f.push(`${tag}: "Create link" sent ${writes}`);
+
+        writes = [];
+        await twice('[data-share="off"]');
+        if (writes.length || !on) f.push(`${tag}: a double tap on "Turn off" sent ${writes}`);
+        if ((await seen()) !== 'confirm keep') f.push(`${tag}: after a double tap on "Turn off" the sheet shows "${await seen()}"`);
+        await twice('[data-share="keep"]');
+        if (await page.evaluate(() => window.shared)) f.push(`${tag}: a double tap on "Keep it on" opened the phone's share sheet`);
+        await page.locator('[data-share="off"]').tap();
+        await later();
+        const under = await twice('[data-share="confirm"]');
+        // The check means something only while "Create link" does take that place.
+        if (under !== 'share') f.push(`${tag}: the second tap on "Turn off link" lands on ${under}, not "Create link" (this check is vacuous, update it)`);
+        if (writes.join() !== 'DELETE' || on) f.push(`${tag}: a double tap on "Turn off link" sent ${writes}, want one DELETE`);
+        const said = await page.locator('[data-testid="set-share-message"]').textContent();
+        if (!said.startsWith('Link turned off.')) f.push(`${tag}: after it the sheet says "${said}"`);
+
+        // The keyboard: Enter held down on Share, then on "Turn off".
+        const hold = async (sel) => {
+          await page.focus(sel);
+          for (let i = 0; i < 4; i += 1) await page.keyboard.down('Enter');
+          await page.keyboard.up('Enter');
+          await later();
+        };
+        writes = [];
+        await page.locator('[data-testid="set-share"] [aria-label="Close"]').tap();
+        await hold('[data-testid="set-share-top"]');
+        if (writes.length) f.push(`${tag}: Enter held on Share sent ${writes}`);
+        await page.locator('[data-share="share"]').tap();
+        await page.waitForSelector('[data-share="off"]', { timeout: 5000 });
+        await later();
+        writes = [];
+        await page.locator('[data-share="off"]').tap();
+        await later();
+        await hold('[data-share="confirm"]');
+        if (writes.join() !== 'DELETE') f.push(`${tag}: Enter held on "Turn off link" sent ${writes}, want one DELETE`);
+        if (errors.length) f.push(`${tag}: page errors: ${errors.join(' | ')}`);
+      } finally {
+        await ctx.close();
+      }
+    }
+    assert.deepEqual(f, []);
+  });
+}
 
 test('close Chromium', async () => {
   await browser?.close();

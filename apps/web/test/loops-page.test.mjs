@@ -1128,15 +1128,16 @@ test('round 3: the open song title is the h1 on phone and tablet (list hidden), 
   }
 });
 
-test('round 3: a failed song never says "video": the worker line is mapped to plain words', async () => {
+test('round 4 (Fable m1): a failed song says "song", and keeps the worker\u2019s cause and advice', async () => {
   const LoopsView = await loadLoopsView();
-  const job = { ...doneJob(FRESH, []), status: 'failed', error_message_user: 'We couldn’t download this video. It may be private or blocked in some countries.' };
+  // verbatim from apps/worker/src/worker/errors.py (VideoTooLongError.user_message)
+  const job = { ...doneJob(FRESH, []), status: 'failed', error_message_user: 'That video is too long. Pick a shorter one, or trim the audio and upload the file instead.' };
   const { deps } = harness({ songs: SONGS, jobs: { [FRESH]: { kind: 'ok', job } } });
   await withDom(async (dom) => {
     await dom.mount(React.createElement(LoopsView, { deps, initialJobId: FRESH }));
     await settle(dom);
     const text = dom.find('[data-testid="lp-failed"]').textContent;
-    assert.match(text, /We couldn’t get this song\. It may be private or blocked in some countries\./);
+    assert.match(text, /That song is too long\. Pick a shorter one, or trim the audio and upload the file instead\./);
     assert.doesNotMatch(text, /video/i);
   });
 });
@@ -1250,8 +1251,11 @@ test('round 4 (M3): a switch away from a song while it makes loops clears its ro
     const b = globalThis.__loopResultsMounts.filter((p) => p.job.id === SOON_ID).at(-1);
     await dom.act(() => b.onMakingChange(true));
     assert.equal(row(SOON_ID).getAttribute('data-state'), 'making', "B's view reports as B");
-    // A's view, as it unmounts, reports as A (bound to the song it shows, not the picked id).
-    await dom.act(() => a.onMakingChange(false));
+    // A's view, rendered once more with B already picked and then unmounted, reports as A (bound to
+    // the song it shows, not to the picked id).
+    const aLate = globalThis.__loopResultsMounts.filter((p) => p.job.id === FRESH).at(-1);
+    assert.notEqual(aLate, a, 'A was rendered again after the pick');
+    await dom.act(() => aLate.onMakingChange(false));
     assert.equal(row(FRESH).getAttribute('data-state'), 'make', 'row A no longer says "Making loops…"');
     assert.equal(row(SOON_ID).getAttribute('data-state'), 'making');
     // the server knows B is all cut: that wins over a stale "making"

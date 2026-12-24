@@ -38,7 +38,7 @@
 
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Job, Loop } from '@stem-loops/types';
-import { LoopCard } from '@/components/LoopCard';
+import { LoopCard, sectionTitles } from '@/components/LoopCard';
 import { downloadLoopPack } from '@/lib/zipLoops';
 import {
   LOOPS_CLOSED_SHORT,
@@ -634,8 +634,11 @@ export function LoopResults({
       )}
 
       {shownStems.map((s) => {
-        const rows = loops.filter((l) => l.stem === s);
+        const rows = loops.filter((l) => l.stem === s).sort((a, b) => Number(a.start_sec) - Number(b.start_sec));
         const cut = rows.filter(isCut);
+        // Round 4 (Sonnet M1): numbered over the part's whole song order, so "Verse 2" is the same
+        // loop whether or not "Verse 1" is cut yet.
+        const titles = sectionTitles(rows);
         if (!cut.length) return null;
         return (
           <section key={s} className="lp-group" data-stem={s} aria-labelledby={`lp-g-${s}`} data-testid="lp-group">
@@ -645,7 +648,7 @@ export function LoopResults({
               <span className="lp-group-n">{plural(cut.length, 'loop', 'loops')}</span>
             </h3>
             <ul className="loop-grid">
-              {rows.map((loop, i) => (isCut(loop) ? <LoopCard key={loop.id} loop={loop} n={i + 1} /> : null))}
+              {rows.map((loop, i) => (isCut(loop) ? <LoopCard key={loop.id} loop={loop} n={i + 1} title={titles[i]} /> : null))}
             </ul>
           </section>
         );

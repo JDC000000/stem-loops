@@ -11,15 +11,37 @@ type LoopWithUrl = Loop & { signed_url?: string | null };
 /** The waveform's height: every loop is a compact ~72px row at every width (loop-card.css, 29C round 2). */
 export const WAVE_PX = 24;
 
-/** "Intro", "Verse 1": the section name as the loop's visible title. */
-const sectionOf = (loop: Pick<Loop, 'section_label'>): string => (loop.section_label || '').trim() || 'Loop';
+/** "Intro", "Verse": the section name, capitalised. The DB allows only intro|verse|chorus|bridge|outro
+ *  (migration 003 CHECK), lowercase and without a number. */
+const sectionOf = (loop: Pick<Loop, 'section_label'>): string => {
+  const t = (loop.section_label || '').trim();
+  return t ? `${t.charAt(0).toUpperCase()}${t.slice(1)}` : 'Loop';
+};
+
+/**
+ * Round 4 (code review Sonnet M1): the visible titles of ONE part's loops, in order. A section that
+ * repeats is numbered by its place among its kind ("Verse 1", "Verse 2", "Verse 3"); a section that
+ * occurs once keeps its plain name ("Intro"). Built from `section_label` and the row order (start
+ * time) only, so repeated sections never read the same and every WAV name differs.
+ */
+export function sectionTitles(rows: readonly Pick<Loop, 'section_label'>[]): string[] {
+  const total = new Map<string, number>();
+  for (const r of rows) total.set(sectionOf(r), (total.get(sectionOf(r)) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  return rows.map((r) => {
+    const s = sectionOf(r);
+    const k = (seen.get(s) ?? 0) + 1;
+    seen.set(s, k);
+    return (total.get(s) ?? 0) > 1 ? `${s} ${k}` : s;
+  });
+}
 
 /**
  * The loop's accessible name stem: "bass loop 3, Intro". `n` is its 1-based place within its
  * part, so 48 cards never share a name (inventory A-4). No glyphs: the icons are aria-hidden.
  */
-export function loopName(loop: Pick<Loop, 'stem' | 'section_label'>, n: number): string {
-  return `${loop.stem} loop ${n}, ${sectionOf(loop)}`;
+export function loopName(loop: Pick<Loop, 'stem' | 'section_label'>, n: number, title: string = sectionOf(loop)): string {
+  return `${loop.stem} loop ${n}, ${title}`;
 }
 
 function PlayGlyph({ playing }: { playing: boolean }) {
@@ -46,16 +68,18 @@ const PART_NAME: Readonly<Record<string, string>> = {
   drums: 'drums', bass: 'bass', guitar: 'guitar', keys: 'keys', vocals: 'vocals', other: 'other',
 };
 
-/** Round 3 (29C lane, R2 M2): the per-loop WAV icon button's name, "Download Verse 1 bass WAV". */
-export function wavName(loop: Pick<Loop, 'stem' | 'section_label'>): string {
-  return `Download ${sectionOf(loop)} ${PART_NAME[loop.stem] ?? loop.stem} WAV`;
+/** Round 3 (29C lane, R2 M2): the per-loop WAV icon button's name, "Download Verse 2 bass WAV".
+ *  Round 4: `title` is the numbered section (sectionTitles), so no two WAV names are the same. */
+export function wavName(loop: Pick<Loop, 'stem' | 'section_label'>, title: string = sectionOf(loop)): string {
+  return `Download ${title} ${PART_NAME[loop.stem] ?? loop.stem} WAV`;
 }
 
-export function LoopCard({ loop, n = 1 }: { loop: LoopWithUrl; n?: number }) {
+export function LoopCard({ loop, n = 1, title }: { loop: LoopWithUrl; n?: number; /** "Verse 2" (sectionTitles). */ title?: string }) {
+  const shown = title || sectionOf(loop);
   const waveRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<{ destroy: () => void } | null>(null);
   const { playing, loading, error, toggle } = useAudition(loop.signed_url);
-  const name = loopName(loop, n);
+  const name = loopName(loop, n, shown);
 
   // Render the waveform from precomputed peaks — never fetch the full WAV just to draw.
   useEffect(() => {
@@ -110,21 +134,21 @@ export function LoopCard({ loop, n = 1 }: { loop: LoopWithUrl; n?: number }) {
 
       <div className="lc-body">
         <p className="lc-title">
-          {/* round 2 (reviews): no loop number digit; the section name is what tells loops apart,
-              and the number stays in the controls' names ("Play bass loop 2, Verse 1"). */}
-          <span className="lc-section">{sectionOf(loop)}</span>
+          {/* round 4 (Sonnet M1): the section, numbered when it repeats ("Verse 2"), tells loops apart;
+              the place in the part stays in the controls' names ("Play bass loop 4, Verse 2"). */}
+          <span className="lc-section">{shown}</span>
         </p>
         <div ref={waveRef} className="loop-card-waveform" aria-hidden="true" />
       </div>
 
       {loop.signed_url ? (
         // Round 3 (R2 M2): a borderless 44px icon button; quiet until hover or focus.
-        <a className="btn-download-wav" href={loop.signed_url} download={loop.filename} aria-label={wavName(loop)}>
+        <a className="btn-download-wav" href={loop.signed_url} download={loop.filename} aria-label={wavName(loop, shown)}>
           <DownGlyph />
         </a>
       ) : (
         // No file to give (demo song for a non-owner, or signing failed): not a link, not focusable.
-        <span className="btn-download-wav" role="link" aria-disabled="true" aria-label={`${wavName(loop)}, not available`}>
+        <span className="btn-download-wav" role="link" aria-disabled="true" aria-label={`${wavName(loop, shown)}, not available`}>
           <DownGlyph />
         </span>
       )}

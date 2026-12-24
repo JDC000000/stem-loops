@@ -109,13 +109,26 @@ test('expiredOnLabel: the day a closed song expired, or nothing', () => {
   assert.equal(expiredOnLabel(null), null);
 });
 
-test('round 3: the worker\u2019s "video" failure line becomes plain words; other lines are kept', () => {
-  assert.equal(
-    songFailureLine('We couldn’t download this video. It may be private or blocked in some countries.'),
-    'We couldn’t get this song. It may be private or blocked in some countries.',
-  );
-  assert.equal(songFailureLine('This video is private or unavailable.'), 'We couldn’t get this song.');
-  assert.equal(songFailureLine('The file could not be read. Try another one.'), 'The file could not be read. Try another one.');
+test('round 4 (Fable m1): the worker\u2019s real failure lines keep their cause; only "video" becomes "song"', () => {
+  // Verbatim user_message strings from apps/worker/src/worker/errors.py.
+  const cases = [
+    ['That video is too long. Pick a shorter one, or trim the audio and upload the file instead.',
+      'That song is too long. Pick a shorter one, or trim the audio and upload the file instead.'],
+    ['That video is too long. The maximum length is 15 minutes. Pick a shorter one, or trim the audio and upload the file instead.',
+      'That song is too long. The maximum length is 15 minutes. Pick a shorter one, or trim the audio and upload the file instead.'],
+    ["This video is age-restricted, so we can't use it.", "This song is age-restricted, so we can't use it."],
+    ['This video is private or unavailable.', 'This song is private or unavailable.'],
+    ["This video isn't available here. You can upload your own audio file instead.", "This song isn't available here. You can upload your own audio file instead."],
+    ['YouTube is temporarily blocking automated access for this video. Try again in a few minutes.',
+      'YouTube is temporarily blocking automated access for this song. Try again in a few minutes.'],
+    ["We couldn't read that file. Upload an audio or video file, such as mp3, wav, m4a, flac or mp4.",
+      "We couldn't read that file. Upload an audio or video file, such as mp3, wav, m4a, flac or mp4."],
+    ["We couldn't read the audio in that video, so we didn't process it. Try another link, or upload the audio file instead.",
+      "We couldn't read the audio in that song, so we didn't process it. Try another link, or upload the audio file instead."],
+    ['Stem separation failed for this song. Try a different song.', 'Stem separation failed for this song. Try a different song.'],
+    ["Something went wrong on our end. We've logged it — please try again.", "Something went wrong on our end. We've logged it — please try again."],
+  ];
+  for (const [worker, want] of cases) assert.equal(songFailureLine(worker), want);
   assert.equal(songFailureLine('  '), null);
   assert.equal(songFailureLine(null), null);
 });

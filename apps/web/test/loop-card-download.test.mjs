@@ -121,7 +121,7 @@ test('29C: BPM and key are said once in the song header, not on every card (CP-5
     await dom.mount(el);
     const text = dom.find('.loop-card').textContent;
     assert.doesNotMatch(text, /BPM|minor|major/);
-    assert.equal(dom.find('.lc-section').textContent, 'verse');
+    assert.equal(dom.find('.lc-section').textContent, 'Verse', 'round 4: the section, capitalised');
     await dom.unmountAll();
   });
 });
@@ -144,9 +144,9 @@ test('29C: the WAV link is named for its loop, with no glyph in the name (A-4)',
   const el = await render(loop());
   await withDom(async (dom) => {
     await dom.mount(el);
-    assert.equal(wav(dom).getAttribute('aria-label'), 'Download verse drums WAV', 'round 3: "Download <section> <part> WAV"');
+    assert.equal(wav(dom).getAttribute('aria-label'), 'Download Verse drums WAV', 'round 3: "Download <section> <part> WAV"');
     assert.equal(wav(dom).textContent, '', 'round 3: an icon button, the name carries the words');
-    assert.equal(dom.find('.play-btn').getAttribute('aria-label'), 'Play drums loop 3, verse');
+    assert.equal(dom.find('.play-btn').getAttribute('aria-label'), 'Play drums loop 3, Verse');
     await dom.unmountAll();
   });
 });
@@ -197,7 +197,7 @@ test('loading: Play has an accessible name and is disabled', async () => {
   await withDom(async (dom) => {
     await dom.mount(el);
     const play = dom.find('.play-btn');
-    assert.equal(play.getAttribute('aria-label'), 'Loading drums loop 3, verse', 'the loading button needs a name');
+    assert.equal(play.getAttribute('aria-label'), 'Loading drums loop 3, Verse', 'the loading button needs a name');
     assert.equal(play.disabled, true);
     await dom.unmountAll();
   });
@@ -213,7 +213,7 @@ test('not loading: the name says which loop, the visible text says Play or Stop'
     await withDom(async (dom) => {
       await dom.mount(el);
       const play = dom.find('.play-btn');
-      assert.equal(play.getAttribute('aria-label'), 'Play drums loop 3, verse');
+      assert.equal(play.getAttribute('aria-label'), 'Play drums loop 3, Verse');
       assert.equal(play.textContent.trim(), text);
       assert.equal(play.disabled, false);
       assert.equal(play.getAttribute('aria-pressed'), String(playing));
@@ -239,4 +239,19 @@ test('CSS: the 44px touch-target rule covers the .btn-download-wav class, not on
   assert.match(m[1], /(^|,)\s*\.btn-download-wav\s*(,|$)/, 'the span needs the class selector');
   assert.match(m[2], /min-width:\s*44px/);
   assert.match(css, /\.btn-download-wav\[aria-disabled="true"\]\s*\{[^}]*cursor:\s*not-allowed/);
+});
+
+// Round 4 (code review Sonnet M1): the DB allows only intro|verse|chorus|bridge|outro, lowercase and
+// unnumbered, so a part with three verses must not show three "verse" rows with three identical WAV
+// names. A repeated section is numbered by its place among its kind; a single one is not.
+test('round 4: repeated sections are numbered ("Verse 2"), and every WAV name in a part differs', async () => {
+  const { sectionTitles, wavName, loopName } = await loadLoopCard();
+  const rows = ['intro', 'verse', 'chorus', 'verse', 'bridge', 'chorus', 'verse', 'outro'].map((section_label) => ({ section_label, stem: 'bass' }));
+  const titles = sectionTitles(rows);
+  assert.deepEqual(titles, ['Intro', 'Verse 1', 'Chorus 1', 'Verse 2', 'Bridge', 'Chorus 2', 'Verse 3', 'Outro']);
+  const names = rows.map((r, i) => wavName(r, titles[i]));
+  assert.equal(new Set(names).size, names.length, 'unique WAV names');
+  assert.equal(names[3], 'Download Verse 2 bass WAV');
+  assert.equal(loopName(rows[3], 4, titles[3]), 'bass loop 4, Verse 2');
+  assert.deepEqual(sectionTitles([{ section_label: '' }]), ['Loop']);
 });

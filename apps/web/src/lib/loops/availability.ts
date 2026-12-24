@@ -124,18 +124,16 @@ export const LOOPS_RETENTION_NOTE =
   `Songs you add on Free are kept ${retentionWords(FREE_RETENTION_HOURS)}; on Pro and Studio, while you subscribe plus ${PAID_RETENTION_GRACE_DAYS} days. Download what you want to keep.`;
 
 /**
- * Round 3 (R2 minor 10 / m4): the worker's failure line says "video"; this page says "song". A first
- * sentence that names a video becomes "We couldn't get this song."; later sentences that name a
- * video are dropped; anything else is kept as the worker wrote it. The worker is not changed.
+ * Round 4 (code review Fable m1): the worker's failure line (apps/worker/src/worker/errors.py
+ * user_message) says "video"; this page says "song". ONLY that word is swapped, case kept, so the
+ * cause and the advice survive ("That song is too long. Pick a shorter one, …"). "video file" is
+ * the file type an upload may be ("Upload an audio or video file"), so it is left as written.
+ * The worker is not changed.
  */
 export function songFailureLine(msg: string | null | undefined): string | null {
   const t = (msg ?? '').trim();
   if (!t) return null;
-  if (!/\bvideos?\b/i.test(t)) return t;
-  const sentences = t.match(/[^.!?]+[.!?]*/g) ?? [t];
-  const rest = sentences.slice(1).map((x) => x.trim()).filter((x) => x && !/\bvideos?\b/i.test(x));
-  const first = /\bvideos?\b/i.test(sentences[0]) ? 'We couldn’t get this song.' : sentences[0].trim();
-  return [first, ...rest].join(' ');
+  return t.replace(/\b([Vv])ideo(s?)\b(?!\s+files?\b)/g, (_m, v: string, pl: string) => `${v === 'V' ? 'S' : 's'}ong${pl}`);
 }
 
 /** "Dec 23": the day a song expired (the expired state's one line). Null when unknown. */

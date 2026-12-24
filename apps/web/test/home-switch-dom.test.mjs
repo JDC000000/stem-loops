@@ -21,7 +21,7 @@ const React = (await import('react')).default;
 const { HomeSwitch } = await import(graph.url('components/landing/HomeSwitch.tsx'));
 const { HomeDemo } = await import(graph.url('components/landing/HomeDemo.tsx'));
 const { SignedInHint } = await import(graph.url('components/landing/SignedInHint.tsx'));
-const { DEMO_OPEN_EVENT, SWITCH_CHORDS } = await import('../src/lib/home-switch.ts');
+const { DEMO_OPEN_EVENT, SWITCH_FACTS } = await import('../src/lib/home-switch.ts');
 
 /** A fake Web Audio graph that records what the component asks of it. */
 function fakeAudio(win) {
@@ -80,7 +80,7 @@ async function setup(dom) {
   const ctxs = fakeAudio(dom.window);
   const f = fakeFetch();
   dom.window.navigator.audioSession = { type: 'auto' };
-  await dom.mount(React.createElement(HomeSwitch, { chordsShown: true }));
+  await dom.mount(React.createElement(HomeSwitch));
   return { ctxs, f };
 }
 
@@ -102,7 +102,7 @@ test('Play: marks the audio session as playback in the tap, loads both clips, th
       assert.equal(a.loop && b.loop, true);
       assert.deepEqual([a.loopStart, b.loopStart], [0.25, 0.25]);
       assert.equal(q(dom, 'home-switch-play').getAttribute('aria-label'), 'Pause');
-      assert.match(line(dom), /^Vocals on: the whole band\./);
+      assert.equal(line(dom), SWITCH_FACTS);
     } finally { f.restore(); await dom.unmountAll(); }
   });
 });
@@ -122,23 +122,7 @@ test('the switch moves the sound between the clips, before Play and while playin
       assert.deepEqual(level(), [1, 0]);
       assert.equal(ctxs[0].gains[0].gain.events.at(-1)[0], 'ramp', 'a short ramp, never a hard cut');
       assert.equal(q(dom, 'home-switch-vocals-on').getAttribute('aria-pressed'), 'true');
-      assert.match(line(dom), /^Vocals on/);
-    } finally { f.restore(); await dom.unmountAll(); }
-  });
-});
-
-test('no chord is amber at the start: a clock just before the loop starts shows the first chord, not the last', async () => {
-  await withDom(async (dom) => {
-    const { ctxs, f } = await setup(dom);
-    try {
-      await tap(dom, 'home-switch-play');
-      await f.settle(dom);
-      const cur = dom.find('[data-testid="home-switch-chords"] li[aria-current="true"]');
-      assert.equal(cur.textContent, 'A', `first chord, not ${SWITCH_CHORDS.at(-1)[1]}`);
-      ctxs[0].currentTime = 0.05 + 2.6; // into the second chord
-      await dom.nextFrame();
-      assert.equal(dom.find('[data-testid="home-switch-chords"] li[aria-current="true"]').textContent, 'Em7');
-      assert.equal(dom.findAll('[data-testid="home-switch-chords"] li[aria-current="true"]').length, 1);
+      assert.equal(line(dom), SWITCH_FACTS);
     } finally { f.restore(); await dom.unmountAll(); }
   });
 });

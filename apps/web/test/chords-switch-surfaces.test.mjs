@@ -371,7 +371,7 @@ const ALLOW = {
   'src/components/ChordSheet.tsx': [2, 'the chord sheet of a song that has chords: a test id, and "Chord 3" as a cell\'s name when there are no bars'],
   'src/components/ChordOverlay.helpers.ts': [25, 'player chord track helpers: labels for the job\'s own chord runs ("No chord", "Unknown chord", kind === \'chord\'); +1 QW-9 not_attempted copy, shown only on a job with no chords'],
   'src/components/ChordPhone.helpers.ts': [3, 'player chord track helpers (phone)'],
-  'src/lib/home-switch.ts': [0, 'comments only (the home switch\'s chord timeline data; the card that shows it reads the switch as a prop)'],
+  'src/components/landing/HomeDemo.tsx': [0, 'comments only (what the demo host does not carry)'],
   'src/components/now-fit.ts': [0, 'comments only (the phone stage\'s Now fit math, #993 PR-26)'],
   'src/components/tapTarget.ts': [0, 'comments only (the shared tap floor, QA-73)'],
   'src/components/play/DemoEnd.tsx': [0, 'the end of a demo: "chord" is only in its comments; play-signup-card.test.mjs checks that its words promise none'],
@@ -491,13 +491,8 @@ const SWITCHED = {
 };
 const IMPORT_RE = /import \{[^}]*\bchordsLineShown\b[^}]*\} from '(?:@\/lib\/chords-claim|\.\.\/chords-claim\.ts|\.\/chords-claim)'/;
 // Client components cannot read the server environment, so they take the switch as a prop. Each
-// is pinned at its exact copy count, and each has an OFF render elsewhere: HomeDemo in
-// test/p7-copy.test.mjs (the home page with CHORDS_CLAIMS=off), LoopsView in test/loops-page.test.mjs.
+// is pinned at its exact copy count, and each has an OFF render elsewhere: LoopsView in test/loops-page.test.mjs.
 const PROP_SWITCHED = {
-  'src/components/landing/HomeDemo.tsx': 0, // hands the switch to HomeSwitch; no chord word of its own
-  // 29C home switch: the chord strip (its "Chords" list label), ON branch only; the OFF home render in
-  // test/home-switch.test.mjs proves no chord word or chord name is left.
-  'src/components/landing/HomeSwitch.tsx': 3,
   'src/app/loops/LoopsView.tsx': 1, // "The stems and chords are still in the player.", ON branch only
   'src/components/landing/what-you-get.ts': 2, // the Chords proof point; whatYouGet(chordsShown) is called by the home page
 };

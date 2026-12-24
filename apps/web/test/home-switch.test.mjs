@@ -9,7 +9,6 @@ import { landingPage, renderPage } from './helpers/render-landing-page.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const lib = await import('../src/lib/home-switch.ts');
-const { chordAscii } = await import('../src/lib/play/notation.ts');
 const SRC = readFileSync(join(WEB, 'src/components/landing/HomeSwitch.tsx'), 'utf8');
 const page = await landingPage();
 const html = page.html;
@@ -40,7 +39,8 @@ test('the card: kicker, song, what it is, and the switch with vocals ON first', 
   assert.match(c, /aria-pressed="false" data-testid="home-switch-vocals-off"[^>]*>Vocals off</);
   assert.doesNotMatch(c, /role="radio/, 'two pressed buttons, not a radiogroup without arrow keys');
   assert.match(c, /aria-label="Play the chorus"/);
-  assert.match(c, /<span aria-live="polite">Press play, then flip the switch\.<\/span>/);
+  assert.match(c, /aria-live="polite">The Royal Sundowners/, 'one line under the name, and it is the one that is read aloud');
+  assert.doesNotMatch(html, /Press play, then flip the switch|switch-chords/, 'no chords and no hint in the card');
   assert.doesNotMatch(c, /<a\b/, 'no link: the button for the full song is right under it');
 });
 
@@ -55,51 +55,32 @@ test('nothing loads until Play: no audio element, no clip URL in the page, the c
   assert.doesNotMatch(c, /aria-busy/);
 });
 
-test('brand: lime stays with the paste button, amber only on the sounding chord (none before Play)', () => {
+test('brand: lime stays with the paste button, and no amber', () => {
   const c = card(html);
   assert.doesNotMatch(c, /btn-primary|accent/);
-  assert.doesNotMatch(c, /aria-current/, 'no chord is "now" before Play');
   const css = readFileSync(join(WEB, 'src/styles/landing.css'), 'utf8');
   const block = css.slice(css.indexOf('/* 29C home switch'));
   for (const [, sel, body] of block.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     if (/--accent\b(?!-)/.test(body)) assert.match(sel, /focus-visible/, `${sel.trim()} uses lime`);
-    if (/--chord-now/.test(body)) assert.equal(sel.trim(), '.switch-chords li[aria-current="true"]');
+    assert.doesNotMatch(body, /--chord-now/, 'amber is a sounding chord, and there is none here');
   }
   assert.doesNotMatch(block.replace(/\/\*[\s\S]*?\*\//g, ''), /transition|animation/, 'no motion');
 });
 
-test('chords ON: the strip shows the first four chords of the loop; chords OFF: no strip and no chord word', () => {
-  assert.match(card(html), /data-testid="home-switch-chords"[^>]*>\s*<li>A<\/li><li>Em7<\/li><li>A<\/li><li>Em7<\/li>/);
-  const c = card(off.html);
-  assert.doesNotMatch(c, /home-switch-chords|chord/i);
-  assert.doesNotMatch(c, /Em7|Gmaj7|Dmaj7/);
+test('no chord stands in the card, whatever the chords switch says', () => {
+  for (const h of [html, off.html]) assert.doesNotMatch(card(h), /home-switch-chords|chord|Em7|Gmaj7|Dmaj7/i);
 });
 
-test('the loop is eight bars at 102 bpm, and the chord timeline is the demo song\'s own', () => {
+test('the loop is eight bars at 102 bpm', () => {
   assert.ok(Math.abs(lib.SWITCH_LOOP_SEC - 18.8235) < 0.001);
-  const seq = lib.SWITCH_CHORDS;
-  assert.equal(seq[0][0], 0);
-  for (let i = 1; i < seq.length; i++) assert.ok(seq[i][0] > seq[i - 1][0] && seq[i][0] < lib.SWITCH_LOOP_SEC);
-  for (const [, h] of seq) assert.ok(chordAscii(h), `${h} spells`);
-  // Each chord matches the demo's chord track at that point of the chorus (110.885 s on).
-  const fx = JSON.parse(readFileSync(join(WEB, 'test/fixtures/demo-chords/lucky-ticket.json'), 'utf8'));
-  const at = (t) => fx.segments.find((s) => s.start_sec <= t && t < s.end_sec)?.label;
-  for (const [t, h] of seq.slice(1)) assert.equal(at(110.885229433112 + t + 0.1), h, `chord at ${t}s`);
 });
 
-test('chordIndexAt follows the loop and wraps', () => {
-  assert.equal(lib.chordIndexAt(0), 0);
-  assert.equal(lib.chordIndexAt(2.5), 1);
-  assert.equal(lib.chordIndexAt(18), lib.SWITCH_CHORDS.length - 1);
-  assert.equal(lib.chordIndexAt(lib.SWITCH_LOOP_SEC + 2.5), 1);
-  assert.equal(lib.chordIndexAt(-0.01), lib.SWITCH_CHORDS.length - 1);
-});
-
-test('the line under the switch says what you hear, in plain words, with no banned phrase', () => {
-  assert.equal(lib.switchLine('idle', 'off'), 'Press play, then flip the switch.');
-  assert.equal(lib.switchLine('paused', 'on'), 'Press play, then flip the switch.');
-  assert.match(lib.switchLine('playing', 'off'), /^Vocals off: that’s the band without the singer\. Sing along with them\./);
-  assert.match(lib.switchLine('playing', 'on'), /^Vocals on: the whole band\./);
+test('the line under the name says what it is and what you hear, never longer than the first', () => {
+  for (const [phase, vocals] of [['idle', 'on'], ['idle', 'off'], ['paused', 'on'], ['playing', 'on']]) assert.equal(lib.switchLine(phase, vocals), lib.SWITCH_FACTS);
+  assert.equal(lib.switchLine('playing', 'off'), 'Vocals off: sing along with the band.');
+  assert.equal(lib.switchLine('loading', 'on'), 'Getting the band ready…');
+  assert.equal(lib.switchLine('error', 'on'), lib.SWITCH_ERROR);
+  for (const [p, v] of [['playing', 'off'], ['loading', 'on']]) assert.ok(lib.switchLine(p, v).length <= lib.SWITCH_FACTS.length, 'the card keeps its height');
   const all = [lib.SWITCH_KICKER, lib.SWITCH_KICKER_SIGNED_IN, lib.SWITCH_FACTS, lib.SWITCH_ERROR, ...['idle', 'playing'].flatMap((p) => ['on', 'off'].map((g) => lib.switchLine(p, g)))].join(' ');
   assert.doesNotMatch(all, /downloader|stem separator|\brip\b|unlimited|stem loops|Stem Loops/i);
 });

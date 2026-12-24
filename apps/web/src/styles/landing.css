@@ -294,7 +294,6 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
    The top of the demo card (.demo-card): an eight-bar chorus on repeat and a two-way switch, vocals
    on / vocals off.
    - Lime stays with the paste form's button (brand v2.3 A3): this Play is outlined, like the demo's.
-   - Amber only on the chord that is sounding (aria-current, set only while playing).
    - The switch is a group of two 44px aria-pressed buttons (54px track, 4px padding, 1px edge); the chosen one is the light fill, so the state
      is shown by fill and name, never colour alone. No transitions. */
 /* Words that are only true for one of the two (the page is static; the hint is set before paint). */
@@ -303,10 +302,8 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .home-switch { display: flex; flex-direction: column; gap: 10px; }
 .switch-kicker { font-size: var(--text-12); color: var(--text-label); text-transform: uppercase; letter-spacing: 0.04em; }
 .switch-title { font-size: var(--text-xl); line-height: 1.2; }
-.switch-facts { margin-top: calc(-1 * var(--space-2)); font-size: var(--text-md); color: var(--text-muted); }
-.switch-chords { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-2); list-style: none; margin: 0; padding: 0; }
-.switch-chords li { height: 36px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); font-size: var(--text-md); color: var(--text-secondary); }
-.switch-chords li[aria-current="true"] { border-color: var(--chord-now); color: var(--chord-now); font-weight: 700; }
+.switch-facts { margin-top: calc(-1 * var(--space-2)); font-size: var(--text-md); line-height: 1.45; color: var(--text-muted); }
+@media (max-width: 359px) { .switch-facts { min-height: 2.9em; } } /* two lines there, so the card never jumps */
 .switch-controls { display: flex; align-items: center; gap: var(--space-4); }
 .switch-play { flex-shrink: 0; width: 52px; height: 52px; border-radius: var(--radius-full); border: 1.5px solid var(--text-secondary); background: transparent; color: var(--text-primary); display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .switch-play .ic { width: 24px; height: 24px; }
@@ -315,4 +312,3 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .switch-toggle button { flex: 1; min-width: 0; border: 0; border-radius: var(--radius-full); background: transparent; color: var(--text-muted); font: inherit; font-size: var(--text-md); font-weight: 600; cursor: pointer; }
 .switch-toggle button[aria-pressed="true"] { background: var(--text-secondary); color: var(--text-inverse); }
 .switch-play:focus-visible, .switch-toggle button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.switch-line { font-size: var(--text-md); line-height: 1.45; color: var(--text-muted); min-height: 2.9em; } /* two lines, so the card never jumps */

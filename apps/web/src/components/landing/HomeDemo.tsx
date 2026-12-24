@@ -67,11 +67,7 @@ function backTo(from: HTMLButtonElement | null, card: HTMLElement | null): HTMLB
   return card?.querySelector<HTMLButtonElement>('.demo-play') ?? null;
 }
 
-/**
- * `chordsShown` is the DB-17 chord-claim switch (lib/chords-claim.ts), read by the server page and
- * passed down: this is a client component and cannot read the server environment.
- */
-export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {}) {
+export function HomeDemo() {
   const [state, setState] = useState<State>({ kind: 'poster' });
   const [Layer, setLayer] = useState<DemoLayerComponent | null>(null);
   const restoreFocus = useRef(false);
@@ -168,7 +164,7 @@ export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {})
   return (
     <section ref={cardRef} className="hero-demo" id="demo" aria-label="Demo song" data-testid="home-demo" data-demo-state={state.kind}>
       <div className="demo-card">
-        <HomeSwitch chordsShown={chordsShown} />
+        <HomeSwitch />
         <button {...opens(MAIN_SONG)} className="btn btn-secondary btn-play demo-play" data-testid="home-demo-play" aria-busy={busy || undefined}>
           {/* 27C PR-13 (Jon, 12-12): the form's submit button is the page's only "Play along". This
               one's accessible name starts with its visible label and names the song (WCAG 2.5.3).

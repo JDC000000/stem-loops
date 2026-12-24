@@ -112,7 +112,7 @@ export default function HomePage() {
               <PickUpCard place="below" />
             </div>
             {/* The one demo card: under the paste box on a phone, beside it on a computer (HomeDemo.tsx). */}
-            <HomeDemo chordsShown={chords} />
+            <HomeDemo />
           </div>
         </section>
 

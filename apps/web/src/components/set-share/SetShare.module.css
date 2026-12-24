@@ -30,7 +30,7 @@
 /* On the set page, a link that takes focus scrolls clear of the bar. */
 :global(html):has(.bar:not(.flat)) { scroll-padding-bottom: 140px; }
 /* With the line about songs the copy lacks, the bar is taller. */
-:global(html):has(.bar:not(.flat) > .missing) { scroll-padding-bottom: 200px; }
+:global(html):has(.bar:not(.flat) > .missing) { scroll-padding-bottom: 240px; }
 .primary {
   display: flex;
   align-items: center;
@@ -182,3 +182,6 @@
 
 /* The one line above the join button: what they get, before any tap. */
 .lead { margin: 0; font-size: 14px; line-height: 1.4; color: var(--text-primary); text-align: center; }
+/* Two lines of names at most, so long ones can't fill the screen from a bar that stays put (the list above has them whole). */
+.missing > p { margin: 0; }
+.missingNames { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; color: var(--text-secondary); }

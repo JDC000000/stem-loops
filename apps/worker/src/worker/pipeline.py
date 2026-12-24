@@ -72,6 +72,7 @@ from .extractor.loop_extractor import NoReliableBeatError, extract_loops
 from .fetch_alerts import report_proxy_failure
 from .job_failure import OUR_FAULT_CODES, JobNoLongerActive, fail_job
 from .logger import log_structured
+from .media_tool import run_media_tool
 from .replicate_client import SeparationTimeout, poll_until_done, submit_or_reattach
 from .shutdown import abandoned as _drain_abandoned
 from .storage.r2_uploader import (
@@ -172,6 +173,13 @@ FFMPEG_INPUT_GUARD = ("-protocol_whitelist", "file,pipe")
 # the user wrote.
 FFMPEG_AUDIO_DEMUXERS = "mp3,wav,mov,aac,flac,ogg,aiff,matroska"
 FFMPEG_UPLOAD_GUARD = (*FFMPEG_INPUT_GUARD, "-format_whitelist", FFMPEG_AUDIO_DEMUXERS)
+# Most tracks one upload may hold. ffmpeg stops opening the file at the next one, so the file ends
+# as UPLOAD_INVALID. ffmpeg counts every embedded picture and attachment as a track, so this is well
+# above the ~20 (video, spatial audio, timed metadata, one track per microphone) that phone, camera
+# and editor files hold. Memory is held by MEDIA_TOOL_MEMORY_MB whatever the count.
+UPLOAD_MAX_TRACKS = 128
+FFMPEG_RAW_UPLOAD_GUARD = (*FFMPEG_UPLOAD_GUARD, "-max_streams", str(UPLOAD_MAX_TRACKS))
+UPLOAD_PROBE_TIMEOUT_SEC = 30.0
 
 
 def _ffmpeg_bin() -> str:
@@ -386,17 +394,17 @@ def _prepare_upload_source(job_id: str, upload_r2_key: str) -> tuple[str, dict |
     wav = os.path.join(tmpdir, "input.wav")
     download_object(upload_r2_key, raw)
 
-    declared = _probe_duration_sec(raw)
+    declared = _probe_raw_upload_sec(raw)
 
     try:
-        proc = subprocess.run(
+        proc = run_media_tool(
             [
                 _ffmpeg_bin(),
                 "-hide_banner",
                 "-loglevel",
                 "error",
                 "-y",
-                *FFMPEG_UPLOAD_GUARD,
+                *FFMPEG_RAW_UPLOAD_GUARD,
                 "-i",
                 raw,
                 "-ac",
@@ -410,9 +418,7 @@ def _prepare_upload_source(job_id: str, upload_r2_key: str) -> tuple[str, dict |
                 f"{max_sec:.3f}",
                 wav,
             ],
-            capture_output=True,
-            text=True,
-            timeout=_ffmpeg_decode_timeout_sec(),
+            timeout_s=_ffmpeg_decode_timeout_sec(),
         )
     except subprocess.TimeoutExpired as exc:
         raise UploadInvalidError(
@@ -422,13 +428,20 @@ def _prepare_upload_source(job_id: str, upload_r2_key: str) -> tuple[str, dict |
         # A file that ffmpeg can't decode is a bad/unsupported upload, not our fault.
         raise UploadInvalidError(f"ffmpeg decode failed: {proc.stderr[:200]}")
     decoded = _probe_duration_sec(wav)
+    if decoded is not None and decoded <= 0:
+        # ffmpeg can end with status 0 after it gave up on the file's index (a refused allocation
+        # included) and leave an empty WAV: the file could not be read, it is not a short song.
+        raise UploadInvalidError("ffmpeg decoded no audio")
     if decoded is not None and decoded > max_sec + TRIM_TOLERANCE_SEC:
         # `-t` did not hold. Never hand Replicate more than the cap: fail closed.
         raise InternalError(f"decoded upload is {decoded}s, past the {max_sec:g}s trim")
     _reject_unusable_upload(job_id, wav, decoded)
 
     trim: dict | None = None
-    if declared is not None and declared > max_sec:
+    reached_cap = decoded is None or decoded >= max_sec - TRIM_TOLERANCE_SEC
+    if declared is not None and declared > max_sec and reached_cap:
+        # `reached_cap`: ffprobe ESTIMATES the length of an MP3 or AAC with no length header. A
+        # song that decoded to less than the cap was not cut, whatever the estimate said.
         trim = _trim_detail(job_id, "upload", declared, decoded, max_sec)
     elif (
         decoded is not None
@@ -1233,7 +1246,8 @@ def _chords_max_audio_sec() -> float:
 
 
 def _probe_duration_sec(path: str) -> float | None:
-    """Local duration probe (soundfile, then ffprobe). None if it cannot be measured."""
+    """Local duration probe (soundfile, then ffprobe). None if it cannot be measured. Not for a
+    raw upload: see ``_probe_raw_upload_sec``."""
     try:
         import soundfile as sf  # noqa: PLC0415 — heavy native dep, keep import lazy
 
@@ -1254,6 +1268,26 @@ def _probe_duration_sec(path: str) -> float | None:
         return float(proc.stdout.strip()) if proc.returncode == 0 else None
     except Exception:  # noqa: BLE001
         return None
+
+
+def _probe_raw_upload_sec(path: str) -> float | None:
+    """The length a RAW upload declares, or None. ffprobe only, under the media-tool limits: the
+    raw file is never opened by a library inside this process (``_probe_duration_sec`` reads it
+    with libsndfile first, so it is only for files our own ffmpeg wrote). None is not a refusal:
+    the decode that follows runs under the same limits and decides."""
+    exe = shutil.which("ffprobe")
+    if not exe:
+        return None
+    try:
+        proc = run_media_tool(
+            [exe, "-v", "error", *FFMPEG_RAW_UPLOAD_GUARD, "-show_entries", "format=duration"]
+            + ["-of", "csv=p=0", path],
+            timeout_s=UPLOAD_PROBE_TIMEOUT_SEC,
+        )
+        value = float(proc.stdout.strip()) if proc.returncode == 0 else 0.0
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    return value if 0 < value < float("inf") else None
 
 
 def _write_chords_tombstone(job_id: str, reason: str, **detail) -> None:

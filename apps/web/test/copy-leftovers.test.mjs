@@ -242,8 +242,8 @@ for (const [rel, now, was] of SAYS_554) {
 
 test('#554: the chord-unavailable lines say "song", with the minute cap unchanged', async () => {
   const src = read('components/ChordOverlay.helpers.ts');
-  const body = src.slice(src.indexOf('export function unavailableMessage'), src.indexOf('export function completedJobStatus') + 1200);
-  assert.ok(body.length > 1200, 'unavailableMessage / completedJobStatus not found');
+  const body = src.slice(src.indexOf('export function unavailableMessage'), src.indexOf('export function completedJobMessage') + 500);
+  assert.ok(body.length > 1200, 'unavailableMessage / completedJobMessage not found');
   const strings = [...body.matchAll(/(['`])((?:\\.|(?!\1)[^\\\n])*)\1/g)].map((m) => m[2]);
   assert.ok(strings.some((x) => x === 'Chords aren\\u2019t available for this song: chord detection supports songs up to ${MAX_TRACK_MIN} minutes. Your stems and loops are unaffected.'));
   assert.ok(strings.some((x) => x === 'Chords aren\\u2019t available for this song: it\\u2019s too short for chord detection. Your stems and loops are unaffected.'));
@@ -404,10 +404,8 @@ test('#561: the loops-closed explanations are whole sentences', async () => {
   );
 });
 
-test('#561: the chord timeline hint says "Whole song", and the browser journey asserts the same noun', () => {
-  const src = read('components/ChordOverlay.tsx');
-  assert.ok(src.includes('`Whole song (${formatTime(dur)}) shown · zoom in for detail`'));
-  assert.ok(!src.includes('Whole track'));
+test('#561: the chords never say "track", and the browser journey asserts the same noun', () => {
+  for (const f of ['ChordOverlay.tsx', 'ChordSheet.tsx']) assert.ok(!read(`components/${f}`).includes('Whole track'), f);
   const j3 = readFileSync(join(WEB, '..', '..', 'packages', 'web-browser-gate', 'journeys', 'j3-job-states.mjs'), 'utf8');
   assert.ok(j3.includes('/not available for this song/.test(degraded)'), 'j3 degraded-stem journey pins the new sentence');
   assert.ok(!j3.includes('not available for this track'));

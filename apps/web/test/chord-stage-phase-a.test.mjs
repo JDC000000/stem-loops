@@ -1,12 +1,12 @@
 // Phase A (2026-11-21), the chord stage, on the REAL <ChordOverlay /> in happy-dom:
 //   J4  the dead "Change chord" editor is hidden: with no edit handler, no
-//       chord cell or chip is a button and nothing opens a picker; with one,
+//       chord cell is a button and nothing opens a picker; with one,
 //       cells open it only while PAUSED (never under a strumming hand).
 //   J5  the countdown under Now: "N beats" (20px) and four segments, in EVERY
 //       mode with a beat grid (the dense demo's plain-list mode included); a
 //       time bar with no grid; discrete steps under reduced motion; Next grows
 //       32 -> 64px on the last beat.
-//   D6  Simple chords on the demo data: 201 -> 109 chips in the chart.
+//   D6  Simple chords on the demo data: 201 -> 87 chords in the chord sheet.
 // happy-dom has no layout: the stage's size is injected through
 // getBoundingClientRect (what the component's ResizeObserver effect reads).
 // The real-Chromium gates (packages/web-browser-gate) check geometry.
@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 
 import { withDom } from './helpers/dom.mjs';
 import { loadChordOverlay } from './helpers/load-chord-overlay.mjs';
+import { classIndexOrNull, displayText } from '../src/components/ChordOverlay.helpers.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const LUCKY = JSON.parse(readFileSync(join(HERE, 'fixtures/demo-chords/lucky-ticket.json'), 'utf8'));
@@ -36,7 +37,7 @@ async function mount(dom, props, { w = 358, h = 520, reduce = false } = {}) {
   proto.getBoundingClientRect = function patched() {
     const v = this.dataset?.view;
     const tid = this.dataset?.testid;
-    if ((tid === 'chord-overlay' && v === 'stage') || tid === 'chord-timeline') {
+    if (tid === 'chord-overlay' && v === 'stage') {
       const box = { x: 0, y: 0, top: 0, left: 0, right: w, bottom: h, width: w, height: h };
       return { ...box, toJSON: () => box };
     }
@@ -71,6 +72,10 @@ async function mount(dom, props, { w = 358, h = 520, reduce = false } = {}) {
 }
 
 const stageButtons = (dom) => dom.findAll('[data-testid="phone-chords"] button');
+/** Every chord drawn in the chord sheet, in order. */
+const sheetNames = (dom) => dom.findAll('[data-testid^="sheet-bar-"]').flatMap((b) => [...b.children]).map((c) => c.textContent);
+/** The same, a chord that goes on over the next bar line counted once (Simple never has the same chord twice in a row). */
+const sheetChords = (dom) => sheetNames(dom).filter((n, i, all) => n !== all[i - 1]);
 const slots = (dom) => dom.findAll('[data-testid^="phone-slot-"]');
 
 test('J4: no edit handler -> chord cells are not buttons, carry no "edit", and a tap opens nothing (playing or paused)', async () => {
@@ -104,6 +109,57 @@ test('J4: with an edit handler, cells open the editor only while paused', async 
       assert.ok(stageButtons(dom).length > 0, 'paused: the cells are buttons');
       await dom.act(() => stageButtons(dom)[0].click());
       assert.ok(dom.find('[data-testid="chord-popover"]'), 'paused: the editor opens');
+    } finally {
+      m.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('the chord editor: painted in guitarist notation, spoken in words, and a pick sends the Harte label', async () => {
+  const seg = (a, b, label) => ({ start_sec: a, end_sec: b, label, confidence: 1 });
+  const payload = { ...PAYLOAD, duration_sec: 32, segments: [seg(0, 8, 'A:maj'), seg(8, 16, 'F#:min7'), seg(16, 24, 'D:maj'), seg(24, 32, 'E:7')] };
+  const labelEdits = [];
+  const classEdits = [];
+  const harteLike = /^[A-G](#|b)?:(maj|min|7|maj7|min7)(\/|$)/;
+  await withDom(async (dom) => {
+    const m = await mount(dom, { payload, positionSec: 10, playing: false, simplify: false, onChordLabelEdit: (e) => labelEdits.push(e), onChordEdit: (e) => classEdits.push(e) });
+    try {
+      const cell = stageButtons(dom).find((b) => b.textContent === 'F\u266fm7');
+      assert.ok(cell, 'no F\u266fm7 cell');
+      assert.match(cell.getAttribute('aria-label'), /F sharp minor 7/);
+      await dom.act(() => cell.click());
+      const pop = dom.find('[data-testid="chord-popover"]');
+      assert.ok(pop, 'the chord editor did not open');
+      const header = pop.querySelector('[data-testid="chord-popover-header"]');
+      assert.equal(header.textContent, 'Change F\u266fm7');
+      assert.equal(header.getAttribute('aria-label'), 'Change F sharp minor 7');
+      assert.equal(header.getAttribute('role'), 'heading', 'a name on a generic div is ignored by ARIA');
+      const alts = [...pop.querySelectorAll('[data-testid^="alt-"]')];
+      assert.ok(alts.length >= 4, `only ${alts.length} alternatives`);
+      for (const b of alts) {
+        const harte = b.dataset.testid.slice('alt-'.length); // the data label an edit sends
+        if (harte === 'N' || harte === 'X') continue;
+        assert.match(harte, /^[A-G](#|b)?/, 'the alternative testid is no longer the Harte data label');
+        assert.equal(b.textContent, displayText({ kind: 'chord', label: harte }), `alternative ${harte} painted`);
+        assert.doesNotMatch(b.textContent, harteLike, `alternative ${harte} painted as Harte`);
+        assert.doesNotMatch(b.getAttribute('aria-label'), /[\u266d\u266f#]|:(maj|min)/, `alternative ${harte} accessible name`);
+      }
+      // The server and the DB reject anything that is not a Harte label: a painted "Am7" would 400 every edit.
+      const pick = alts.find((b) => {
+        const l = b.dataset.testid.slice('alt-'.length);
+        return l !== 'N' && l !== 'X' && displayText({ kind: 'chord', label: l }) !== l && classIndexOrNull(l) !== null;
+      });
+      assert.ok(pick, 'no alternative whose painted name differs from its Harte label');
+      const picked = pick.dataset.testid.slice('alt-'.length);
+      await dom.act(() => pick.click());
+      assert.equal(labelEdits.length, 1);
+      assert.equal(labelEdits[0].newLabel, picked, 'the edit sent the painted name, not the Harte label');
+      assert.equal(labelEdits[0].originalLabel, 'F#:min7');
+      assert.equal(classEdits.length, 1, 'the class-path edit did not fire for a flat-60 chord');
+      assert.equal(classEdits[0].newCls, classIndexOrNull(picked));
+      assert.equal(classEdits[0].originalCls, classIndexOrNull('F#:min7'));
+      assert.equal(dom.find('[data-testid="chord-popover"]'), null, 'the editor did not close after a pick');
     } finally {
       m.restore();
       await dom.unmountAll();
@@ -187,60 +243,22 @@ test('J5 + design audit #14: no beat grid -> a time bar to the change and no sec
   });
 });
 
-test('design audit #13: the All chords sheet shows no "Ready" pill once the chart is there; "Loading" still shows while it loads', async () => {
-  await withDom(async (dom) => {
-    const m = await mount(dom, { view: 'chart', positionSec: null, simplify: true }, { w: 1200, h: 400 });
-    try {
-      assert.ok(dom.find('[data-testid="chord-timeline"]'), 'the chart is there');
-      assert.equal(dom.find('[data-testid="completed-job-pill"]'), null);
-      assert.doesNotMatch(dom.find('[data-testid="chord-overlay"]').textContent, /\bReady\b/);
-    } finally {
-      m.restore();
-      await dom.unmountAll();
-    }
-  });
-  await withDom(async (dom) => {
-    const React = (await import('react')).default;
-    const { ChordOverlay } = await loadChordOverlay();
-    const hadFetch = Object.prototype.hasOwnProperty.call(globalThis, 'fetch');
-    const realFetch = globalThis.fetch;
-    globalThis.fetch = () => new Promise(() => {}); // never answers: the chords stay loading
-    try {
-      await dom.mount(React.createElement(ChordOverlay, { jobId: 'demo', view: 'chart', beatGrid: GRID, sections: SECTIONS, positionSec: null }));
-      await dom.act();
-      const pill = dom.find('[data-testid="completed-job-pill"]');
-      assert.ok(pill, 'the loading pill stays');
-      assert.equal(pill.textContent, 'Loading');
-    } finally {
-      if (hadFetch) globalThis.fetch = realFetch;
-      else delete globalThis.fetch;
-      await dom.unmountAll();
-    }
-  });
-});
-
-test('design audit #13: the status pill on the All chords sheet is shown for Unavailable and Loading, and only Ready hides it', async () => {
+test('design audit #13: All chords shows the sheet and nothing about its state once the chords are there; Loading and Unavailable are said in words, as a status', async () => {
   const React = (await import('react')).default;
   const { ChordOverlay } = await loadChordOverlay();
   // One mount per chord result; `fetchImpl` decides which result the loader reaches.
-  const pillFor = async (fetchImpl) => {
+  const shown = async (fetchImpl) => {
     let out;
     await withDom(async (dom) => {
       const hadFetch = Object.prototype.hasOwnProperty.call(globalThis, 'fetch');
       const realFetch = globalThis.fetch;
       globalThis.fetch = fetchImpl;
       try {
-        await dom.mount(React.createElement(ChordOverlay, { jobId: 'demo', view: 'chart', beatGrid: GRID, sections: SECTIONS, positionSec: null }));
+        const host = await dom.mount(React.createElement(ChordOverlay, { jobId: 'demo', view: 'chart', beatGrid: GRID, sections: SECTIONS, positionSec: null }));
         await dom.act();
         await dom.act();
-        const pill = dom.find('[data-testid="completed-job-pill"]');
         const message = dom.find('[data-testid="completed-job-message"]');
-        out = {
-          pill: pill ? pill.textContent : null,
-          aria: pill ? pill.getAttribute('aria-label') : null,
-          state: message ? message.dataset.state : null,
-          timeline: dom.find('[data-testid="chord-timeline"]') !== null,
-        };
+        out = { message: message?.textContent ?? null, role: message?.getAttribute('role') ?? null, sheet: dom.find('[data-testid="chord-sheet"]') !== null, all: host.textContent ?? '' };
       } finally {
         if (hadFetch) globalThis.fetch = realFetch;
         else delete globalThis.fetch;
@@ -249,28 +267,35 @@ test('design audit #13: the status pill on the All chords sheet is shown for Una
     });
     return out;
   };
-
-  // Unavailable: the envelope API answers 404 with a recorded reason (the loader's "never" state).
-  const unavailable = await pillFor(async () => ({ ok: false, status: 404, json: async () => ({ reason: 'too_short' }) }));
-  assert.equal(unavailable.state, 'unavailable', 'the loader reached the unavailable state');
-  assert.equal(unavailable.pill, 'Unavailable', 'the Unavailable pill stays: it is the error indicator on this sheet');
-  assert.equal(unavailable.aria, 'Chord data status: unavailable');
-  assert.equal(unavailable.timeline, false);
-
-  // Ready with chords: no pill at all.
-  const ready = await pillFor(async (url) =>
+  const answer = (payload) => async (url) =>
     String(url).includes('/play-chords')
       ? { ok: true, status: 200, json: async () => ({ signed_url: '/signed', expires_in_sec: 60 }) }
-      : { ok: true, status: 200, json: async () => PAYLOAD },
-  );
-  assert.equal(ready.timeline, true, 'the chart is there');
-  assert.equal(ready.pill, null, 'Ready shows no pill');
+      : { ok: true, status: 200, json: async () => payload };
 
-  // Loading: a fetch that never answers keeps the Loading pill.
-  const loading = await pillFor(() => new Promise(() => {}));
-  assert.equal(loading.state, 'loading');
-  assert.equal(loading.pill, 'Loading');
-  assert.equal(loading.aria, 'Chord data status: loading');
+  // Unavailable: the envelope API answers 404 with a recorded reason (the loader's "never" state).
+  const unavailable = await shown(async () => ({ ok: false, status: 404, json: async () => ({ reason: 'too_short' }) }));
+  assert.match(unavailable.message, /too short for chord detection/);
+  assert.equal(unavailable.role, 'status');
+  assert.equal(unavailable.sheet, false);
+
+  const ready = await shown(answer(PAYLOAD));
+  assert.equal(ready.sheet, true, 'the sheet is there');
+  assert.equal(ready.message, null);
+  assert.doesNotMatch(ready.all, /\b(Ready|Loading|Unavailable)\b/);
+
+  // Loading: a fetch that never answers.
+  const loading = await shown(() => new Promise(() => {}));
+  assert.equal(loading.message, 'Loading chords\u2026');
+  assert.equal(loading.role, 'status');
+  assert.equal(loading.sheet, false);
+
+  // No chords, and chords that last no time (no bar to draw): said, never an empty sheet.
+  const seg = (a, b) => ({ start_sec: a, end_sec: b, label: 'C:maj', confidence: 1 });
+  for (const segments of [[], [seg(0, 0)]]) {
+    const none = await shown(answer({ ...PAYLOAD, segments }));
+    assert.equal(none.message, 'No chords were detected in this song.', JSON.stringify(segments));
+    assert.equal(none.sheet, false);
+  }
 });
 
 test('the duplicate "Now" label is gone: the stage names no "Now" above the chord', async () => {
@@ -288,15 +313,14 @@ test('the duplicate "Now" label is gone: the stage names no "Now" above the chor
   });
 });
 
-test('D6: Simple on Lucky Ticket draws 87 chords in the chart where Detailed draws all 201', async () => {
+test('D6: Simple on Lucky Ticket draws 87 chords in the sheet where Detailed draws all 201', async () => {
   await withDom(async (dom) => {
+    // Detailed is too dense for bars, so the sheet lists every chord once; Simple is in bars.
     for (const [simplify, want] of [[false, 201], [true, 87]]) {
-      const m = await mount(dom, { view: 'chart', positionSec: null, simplify }, { w: 1200, h: 400 });
+      const m = await mount(dom, { view: 'chart', positionSec: null, simplify });
       try {
-        const prim = dom.findAll('[data-testid^="chord-chip-"]').filter((c) => /^chord-chip-\d+$/.test(c.dataset.testid));
-        assert.equal(prim.length, want, `simplify=${simplify}`);
-        // No editor handler: chips are pictures of chords, not buttons.
-        assert.ok(prim.every((c) => c.tagName === 'SPAN' && c.getAttribute('role') === 'img'));
+        assert.equal((simplify ? sheetChords : sheetNames)(dom).length, want, `simplify=${simplify}`);
+        assert.equal(dom.findAll('[data-testid="chord-sheet"] button').length, 0, 'nothing to tap without onJump');
       } finally {
         m.restore();
         await dom.unmountAll();
@@ -304,7 +328,6 @@ test('D6: Simple on Lucky Ticket draws 87 chords in the chart where Detailed dra
     }
   });
 });
-
 
 test('C4: Capo / transpose on the REAL overlay: stage chip, Now / Next and the aria-label show the shifted name; the chart too', async () => {
   const seg = (a, b, label) => ({ start_sec: a, end_sec: b, label, confidence: 1 });
@@ -341,15 +364,17 @@ test('C4: Capo / transpose on the REAL overlay: stage chip, Now / Next and the a
       m.restore();
       await dom.unmountAll();
     }
-    // the "See all chords" chart
-    const c = await mount(dom, { payload, view: 'chart', positionSec: null, simplify: false, transpose: -2, musicalKey: 'A major' }, { w: 1200, h: 400 });
+    // the chord sheet, drawn and spoken
+    const c = await mount(dom, { payload, view: 'chart', positionSec: null, simplify: false, transpose: -2, musicalKey: 'A major' });
     try {
-      const chips = dom.findAll('[data-testid^="chord-chip-"]').filter((x) => /^chord-chip-\d+$/.test(x.dataset.testid));
-      const label = (x) => x.getAttribute('aria-label') ?? '';
-      const joined = chips.map((x) => `${x.textContent}~${label(x)}`).join('|');
-      assert.match(joined, /Gm7/);
-      assert.match(joined, /C\/E/);
-      assert.doesNotMatch(joined, /Am7/);
+      const spoken = dom.findAll('[data-testid^="sheet-bar-"]').map((x) => x.getAttribute('aria-label')).join('|');
+      const drawn = sheetChords(dom).join('|');
+      assert.match(drawn, /Gm7/);
+      assert.match(drawn, /C\/E/);
+      assert.doesNotMatch(drawn, /Am7/);
+      assert.match(spoken, /G minor 7/);
+      assert.match(spoken, /C over E/);
+      assert.doesNotMatch(spoken, /A minor 7/);
     } finally {
       c.restore();
       await dom.unmountAll();
@@ -357,28 +382,23 @@ test('C4: Capo / transpose on the REAL overlay: stage chip, Now / Next and the a
   });
 });
 
-test('C4: Simple stays on when a capo is set: Lucky Ticket draws 87 chips in the chart at Capo 2, with shifted names', async () => {
+test('C4: Simple stays on when a capo is set: Lucky Ticket draws 87 chords in the sheet at Capo 2, with shifted names', async () => {
   await withDom(async (dom) => {
-    const chipsOf = () => dom.findAll('[data-testid^="chord-chip-"]').filter((c) => /^chord-chip-\d+$/.test(c.dataset.testid));
-    const m0 = await mount(dom, { view: 'chart', positionSec: null, simplify: true, transpose: 0 }, { w: 1200, h: 400 });
-    let plain;
-    try {
-      plain = chipsOf().map((c) => c.textContent);
-      assert.equal(plain.length, 87);
-    } finally {
-      m0.restore();
-      await dom.unmountAll();
-    }
-    const m = await mount(dom, { view: 'chart', positionSec: null, simplify: true, transpose: -2, musicalKey: 'A major' }, { w: 1200, h: 400 });
-    try {
-      const shifted = chipsOf().map((c) => c.textContent);
-      assert.equal(shifted.length, 87, 'Simple (87), not Detailed (201), when transposed');
-      assert.notDeepEqual(shifted, plain, 'the names moved');
-      assert.ok(shifted.some((t) => /^G/.test(t)) && plain.some((t) => /^A/.test(t)), 'A shapes show as G');
-    } finally {
-      m.restore();
-      await dom.unmountAll();
-    }
+    const drawn = async (props) => {
+      const m = await mount(dom, { view: 'chart', positionSec: null, simplify: true, ...props });
+      try {
+        return sheetChords(dom);
+      } finally {
+        m.restore();
+        await dom.unmountAll();
+      }
+    };
+    const plain = await drawn({ transpose: 0 });
+    assert.equal(plain.length, 87);
+    const shifted = await drawn({ transpose: -2, musicalKey: 'A major' });
+    assert.equal(shifted.length, 87, 'Simple (87), not Detailed (201), when transposed');
+    assert.notDeepEqual(shifted, plain, 'the names moved');
+    assert.ok(shifted.some((t) => /^G/.test(t)) && plain.some((t) => /^A/.test(t)), 'A shapes show as G');
   });
 });
 

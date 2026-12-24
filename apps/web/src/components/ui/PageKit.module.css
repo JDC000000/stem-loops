@@ -79,8 +79,6 @@
   gap: 12px 8px;
   margin: 20px 0 24px;
 }
-/* A column of one action and its notes (the bandmate's "Play along" over the chart). */
-.actions.stack { flex-direction: column; align-items: stretch; gap: 6px; }
 
 .primary,
 .secondary,
@@ -132,7 +130,6 @@
 /* Desktop: the lime action stands a little apart from the ghost pills beside it. */
 @media (min-width: 521px) {
   .actions > .primary { margin-right: 16px; }
-  .actions.stack > .primary { margin-right: 0; }
 }
 
 /* Phone: the primary takes the whole first row; the other actions keep their natural width on

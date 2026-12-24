@@ -635,7 +635,6 @@
   padding: 0 0 8px;
   flex-shrink: 0;
 }
-.chartMode > .menuLabel { padding: 0; }
 .chartMode > .segmented { flex: 0 1 240px; }
 .chartMode .segment { min-height: var(--touch-min, 44px); padding: 0 10px; }
 /* Song info is neutral text only. The expiry orange (--status-expiry) is never
@@ -1043,3 +1042,12 @@
 .countInNote { padding: 0 12px; max-width: 240px; font-size: 13px; line-height: 1.35; color: var(--text-secondary); }
 .infoActions { display: flex; flex-wrap: wrap; gap: 8px; }
 .infoActions > .asideButton { flex: 1 1 140px; min-width: 0; padding: 0 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* All chords: under the whole header of a phone, never across its last line; on a computer wide
+   enough for eight bars across. */
+@media (max-width: 1023px) and (min-height: 600px) {
+  .wideSheet > [role='dialog'] { max-height: calc(100% - 88px); }
+}
+@media (min-width: 1024px) and (min-height: 500px) {
+  .wideSheet > [role='dialog'] { width: min(1120px, calc(100% - 64px)); }
+}

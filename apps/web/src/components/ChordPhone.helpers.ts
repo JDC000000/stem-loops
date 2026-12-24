@@ -747,7 +747,7 @@ export const nameWidth = (text: string, px: number) => estimateStageLabelPx(text
  * cannot give every chord 24px side by side it falls through to the same
  * two-row / stacked layouts a crowded bar already uses.
  */
-// The floor itself lives in tapTarget.ts, shared with the chart's chips (QA-73).
+// The floor itself lives in tapTarget.ts (QA-73).
 const slotNeed = (text: string) => Math.max(nameWidth(text, NAME_MIN_PX), MIN_TAP_PX);
 
 export interface SlotBox { runIndex: number; text: string; x: number; y: number; w: number; h: number; fontPx: number; wrap: boolean }

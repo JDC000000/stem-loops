@@ -744,9 +744,10 @@ test('/s/<token>/<item>: previous and next song by name; unavailable song; ends 
   // 29C S2: the set on the left, "2 of 3" on the right, and the same one action as the set page.
   assert.match(mid, /‹\u00a0Friday gig<\/a><span class="position"><span class="srOnly">Song <\/span>2 of 3<\/span>/);
   assert.match(mid, /data-testid="join-cta"[^>]*>Get this set, free</);
-  // Jon 12-23: the join comes right after the title, before the chart and the song nav.
+  // The chords come right after the title; the join action is the bar at the bottom of the screen, last on the page.
   const at = (k) => mid.indexOf(k);
-  assert.ok(at('</h1>') < at('join-cta') && at('join-cta') < at('Chords aren’t available') && at('join-cta') < at('Previous song'), 'join above the chart');
+  assert.ok(at('</h1>') < at('Chords aren’t available') && at('Chords aren’t available') < at('Previous song') && at('Previous song') < at('join-bar'), 'title, chords, other songs, join bar');
+  assert.match(mid, /<div class="bar" data-testid="join-bar">/);
   assert.ok(!mid.includes('/signup'), 'the old footer is gone');
   const first = await render(SongPage, { token: TOKEN, item: ITEM(1) });
   assert.ok(!first.includes('Previous song') && first.includes('Next song'));
@@ -906,17 +907,26 @@ test('the chart: chords through the share link only; transpose and Simple/Detail
     try {
       await dom.mount(React.createElement(SharedChart, { token: TOKEN, itemId: ITEM(1) }));
       await dom.act();
-      const text = () => dom.find('[data-testid="chord-overlay"]').textContent;
+      const text = () => dom.find('[data-testid="chord-sheet"]').textContent;
+      // One line above the chords, closed, that says what is on.
+      const line = dom.find('[data-testid="chord-options"]');
+      assert.equal(line.hasAttribute('open'), false);
+      const now = () => line.querySelector('summary').textContent;
+      assert.equal(now(), 'Chord optionsSimple');
+      assert.ok(line.compareDocumentPosition(dom.find('[data-testid="chord-sheet"]')) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING);
+      assert.equal(dom.findAll('[data-testid="chord-sheet"] button').length, 0, 'no sound here, so no bar to tap');
       assert.match(text(), /Am/);
       assert.equal(dom.findAll('[data-shape-tap], [data-testid="now-shape"]').length, 0, 'the chords are read here, not tapped');
       await dom.act(() => dom.find('[data-testid="transpose-up"]').click());
       await dom.act(() => dom.find('[data-testid="transpose-up"]').click());
       assert.match(text(), /Bm/);
       assert.doesNotMatch(text(), /Am/);
+      assert.equal(now(), 'Chord optionsSimple \u00b7 +2');
       // Easiest capo, here too: Am and F become Em and C.
       await dom.act(() => dom.find('[data-testid="easiest-capo"]').click());
       assert.match(text(), /Em/);
       assert.equal(dom.find('[data-testid="transpose-value"]').textContent, 'Capo 5');
+      assert.equal(now(), 'Chord optionsSimple \u00b7 Capo 5');
       // Not for someone who plays keys: a capo is no use to them.
       globalThis.localStorage.setItem('sl.play.part.v1', 'keys');
       const other = await dom.mount(React.createElement(SharedChart, { token: TOKEN, itemId: ITEM(2) }));
@@ -927,6 +937,7 @@ test('the chart: chords through the share link only; transpose and Simple/Detail
       const detailed = [...dom.findAll('button')].find((b) => b.textContent === 'Detailed');
       await dom.act(() => detailed.click());
       assert.equal(detailed.getAttribute('aria-pressed'), 'true');
+      assert.equal(now(), 'Chord optionsDetailed \u00b7 Capo 5');
       assert.deepEqual(f.calls, [1, 2].map((n) => `GET /api/s/${TOKEN}/songs/${ITEM(n)}/chords`));
     } finally {
       f.restore();
@@ -1120,16 +1131,11 @@ test('Done tapped twice, or after Undo ran out, while a take-out is slow and the
   }
 });
 
-test('the join bar: not sticky on the song page or at very large text; the set page keeps focus clear of it; overflow-x: clip keeps sticky working (#1069 R2)', () => {
+test('the join bar: at the end of the page, not over it, on a phone on its side and at very large text; the set page keeps focus clear of it; overflow-x: clip keeps sticky working (#1069 R2)', () => {
   const css = readFileSync(join(WEB, 'src/components/set-share/SetShare.module.css'), 'utf8');
-  assert.match(css, /\.flat \{ position: static; \}/);
-  assert.match(css, /@media \(max-width: 20em\), \(max-height: 20em\) \{ \.bar \{ position: static; \} \}/);
-  assert.match(css, /:global\(html\):has\(\.bar:not\(\.flat\)\) \{ scroll-padding-bottom: 140px; \}/);
-  assert.match(css, /:has\(\.bar:not\(\.flat\) > \.missing\) \{ scroll-padding-bottom: 240px; \}/, 'the taller bar of an earlier joiner');
-  const song = readFileSync(join(WEB, 'src/app/s/[token]/[item]/page.tsx'), 'utf8');
-  assert.match(song, /<JoinSet[^>]*sticky=\{false\}/);
-  const set = readFileSync(join(WEB, 'src/app/s/[token]/page.tsx'), 'utf8');
-  assert.doesNotMatch(set, /sticky=\{false\}/);
+  assert.match(css, /@media \(max-width: 20em\), \(max-height: 25em\) \{ \.bar \{ position: static; \} \}/);
+  assert.match(css, /:global\(html\):has\(\.bar\) \{ scroll-padding-bottom: 140px; \}/);
+  assert.match(css, /:has\(\.bar > \.missing\) \{ scroll-padding-bottom: 240px; \}/, 'the taller bar of an earlier joiner');
   // overflow: hidden on html/body would make the page's scroller the body and break sticky.
   const g = readFileSync(join(WEB, 'src/app/globals.css'), 'utf8');
   const rule = g.match(/html,\s*body\s*\{[^}]*\}/)?.[0] ?? '';

@@ -115,14 +115,20 @@ for (const vp of [[390, 844], [360, 800]]) {
         checkedSlots += m.slots.length;
         multi = Math.max(multi, m.cellsMulti);
       }
-      // #212: the full chart ("See all chords", the ⋯ menu's sheet since Slice 1a)
-      // keeps one primary chip per segment.
+      // #212: "See all chords" loses no chord. Its names in reading order, a chord held over a bar
+      // line counted once, are the song's detected chords in order (compared by their root).
       await page.click('[data-testid="player-more"]');
       await page.click('#player-menu button:has-text("See all chords")');
-      await page.waitForSelector('[data-testid="chart-sheet"] [data-testid^="chord-chip-"]', { timeout: 30000 });
+      await page.waitForSelector('[data-testid="chart-sheet"] [data-testid^="sheet-bar-"]', { timeout: 30000 });
       await settle(page);
-      const prim = await page.evaluate(() => [...document.querySelectorAll('[data-testid="chart-sheet"] [data-testid^="chord-chip-"]')].filter((c) => /^chord-chip-\d+$/.test(c.dataset.testid)).length);
-      if (prim !== FIX.segments.length) f.push(`${prim} primary chips in All chords for ${FIX.segments.length} segments`);
+      const once = (xs) => xs.filter((x, i) => x !== xs[i - 1]);
+      const sheetNames = await page.evaluate(() => [...document.querySelectorAll('[data-testid="chart-sheet"] [data-testid^="sheet-bar-"] > span')].map((c) => c.textContent));
+      const inSheet = once(sheetNames).map((n) => /^[A-G][♯♭]?|^N\.C\./.exec(n)?.[0]);
+      const heard = FIX.segments.map((s) => s.label);
+      while (heard[0] === 'N') heard.shift(); // the silence around the song is not a bar
+      while (heard.at(-1) === 'N') heard.pop();
+      const inSong = once(heard).map((l) => (l === 'N' ? 'N.C.' : l.replace(/^([A-G])#/, '$1♯').replace(/^([A-G])b/, '$1♭').match(/^[A-G][♯♭]?/)?.[0]));
+      if (inSheet.join(' ') !== inSong.join(' ')) f.push(`All chords shows ${inSheet.length} chords, the song has ${inSong.length}: ${inSheet.join(' ')} / ${inSong.join(' ')}`);
       if (checkedSlots < F.bars * 6) f.push(`only ${checkedSlots} slots checked across the sweep`);
       if (multi === 0) f.push('no split bar was ever on screen');
       assert.deepEqual(errors, [], 'the page threw');

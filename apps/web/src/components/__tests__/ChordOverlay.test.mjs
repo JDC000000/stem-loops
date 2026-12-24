@@ -13,8 +13,7 @@ import assert from 'node:assert/strict';
 
 import {
   buildChordEdit,
-  chipBox,
-  completedJobStatus,
+  completedJobMessage,
   unavailableMessage,
   classifyLabel,
   displayText,
@@ -23,25 +22,8 @@ import {
   alternativeSpoken,
   observationsToRuns,
   popoverAlternatives,
-  runAriaLabel,
-  timelineWidthPx,
-  PX_PER_SEC,
-  MAX_PX_PER_SEC,
   chordAlternatives,
   buildChordLabelEdit,
-  durationSec,
-  fitPxPerSec,
-  clampPxPerSec,
-  ppsToSlider,
-  sliderToPps,
-  rulerTicks,
-  layoutRows,
-  chipDensity,
-  formatTime,
-  estimateLabelPx,
-  CHIP_FONT_PX,
-  CHIP_TIGHT_FONT_PX,
-  CHIP_FULL_PAD_PX,
 } from '../ChordOverlay.helpers.ts';
 import { chordLabel } from '../../chord/alphabet.ts';
 
@@ -124,23 +106,14 @@ test('observationsToRuns: out-of-vocabulary labels keep the string, chordClass i
 
 test('timing: a mid-sequence N or X does not shift later chords', () => {
   const runs = observationsToRuns(MIXED);
-  // Bare C follows N (8-10) and X (10-12): it must start at its true 12s.
-  const last = chipBox(runs[6]);
-  assert.equal(runs[6].startSec, 12);
-  assert.equal(last.leftPx, 12 * PX_PER_SEC); // 960
-  assert.equal(last.leftPx, 960);
-  assert.equal(last.widthPx, 160);
-  // N and X occupy their real durations.
-  assert.equal(chipBox(runs[4]).leftPx, 640);
-  assert.equal(chipBox(runs[4]).widthPx, 160);
-  assert.equal(chipBox(runs[5]).leftPx, 800);
-  assert.equal(chipBox(runs[5]).widthPx, 160);
+  // Bare C follows N (8-10) and X (10-12): it must start at its true 12s, and N and X keep their
+  // real durations.
+  assert.deepEqual(runs.map((r) => [r.startSec, r.endSec]), [[0, 2], [2, 4], [4, 6], [6, 8], [8, 10], [10, 12], [12, 14]]);
 });
 
 test('timing: a gap between observations is preserved, not packed', () => {
   const runs = observationsToRuns([obs('C:maj', 0, 1), obs('G:maj', 5, 6)]);
-  assert.equal(chipBox(runs[1]).leftPx, 400);
-  assert.equal(timelineWidthPx(runs), 480);
+  assert.deepEqual(runs.map((r) => [r.startSec, r.endSec]), [[0, 1], [5, 6]]);
 });
 
 test('N and X are distinguishable from each other and from real chords', () => {
@@ -154,9 +127,9 @@ test('N and X are distinguishable from each other and from real chords', () => {
   // Painted in guitarist notation (lib/play/notation.ts), not Harte.
   assert.ok(texts.has('G7/D'));
   assert.ok(!texts.has('G:7/5'));
-  assert.equal(runAriaLabel(runs[4]), 'No chord');
-  assert.equal(runAriaLabel(runs[5]), 'Unknown chord');
-  assert.notEqual(runAriaLabel(runs[0]), runAriaLabel(runs[4]));
+  assert.equal(spokenText(runs[4]), 'No chord');
+  assert.equal(spokenText(runs[5]), 'Unknown chord');
+  assert.notEqual(spokenText(runs[0]), spokenText(runs[4]));
   assert.equal(classifyLabel(''), 'unknown');
 });
 
@@ -180,13 +153,12 @@ test('the chart paints guitarist notation and speaks it in words; the data stays
   for (const [harte, text, spoken] of cases) {
     assert.equal(displayText(chord(harte)), text, `${harte} painted`);
     assert.equal(spokenText(chord(harte)), spoken, `${harte} spoken`);
-    assert.equal(runAriaLabel(chord(harte)), `${spoken} \u2014 edit`, `${harte} accessible name`);
     // The editor's alternatives use the same formatter.
     assert.equal(alternativeText({ label: harte, reason: 'quality' }), text, `${harte} alternative`);
     assert.equal(alternativeSpoken({ label: harte, reason: 'quality' }), spoken, `${harte} alternative spoken`);
   }
   // No accessible name carries a glyph or a Harte colon for a spellable chord.
-  for (const [harte] of cases.slice(0, -1)) assert.doesNotMatch(runAriaLabel(chord(harte)), /[\u266d\u266f#:]/);
+  for (const [harte] of cases.slice(0, -1)) assert.doesNotMatch(spokenText(chord(harte)), /[\u266d\u266f#:]/);
   assert.equal(alternativeText({ label: 'N', reason: 'none' }), 'N.C.');
   assert.equal(alternativeText({ label: 'X', reason: 'unknown' }), '?');
   assert.equal(alternativeSpoken({ label: 'N', reason: 'none' }), 'No chord');
@@ -222,39 +194,26 @@ test('buildChordEdit: tolerates a run with no class index', () => {
 });
 
 // ---- completed-job tri-state rendering (what the user sees) -----------------
-test('completedJobStatus loading: LOADING pill + loading message, no timeline', () => {
-  const s = completedJobStatus({ status: 'loading' });
-  assert.equal(s.pill, 'Loading');
-  assert.match(s.message, /Loading chords/);
-  assert.equal(s.showTimeline, false);
+test('completedJobMessage: loading says so', () => {
+  assert.equal(completedJobMessage({ status: 'loading' }), 'Loading chords\u2026');
 });
 
-test('completedJobStatus ready with chords: JOB pill, timeline, no message', () => {
-  const s = completedJobStatus({
-    status: 'ready',
-    observations: [{ startSec: 0, endSec: 2, label: 'C:maj', confidence: 1 }],
-  });
-  assert.deepEqual(s, { pill: 'Ready', message: null, showTimeline: true });
+test('completedJobMessage: with chords there is nothing to say, the sheet shows', () => {
+  assert.equal(completedJobMessage({ status: 'ready', observations: [{ startSec: 0, endSec: 2, label: 'C:maj', confidence: 1 }] }), null);
 });
 
-test('completedJobStatus ready with zero chords: says so instead of an empty box', () => {
-  const s = completedJobStatus({ status: 'ready', observations: [] });
-  assert.equal(s.pill, 'Ready');
-  assert.match(s.message, /No chords were detected/);
-  assert.equal(s.showTimeline, false);
+test('completedJobMessage: ready with zero chords says so instead of an empty box', () => {
+  assert.match(completedJobMessage({ status: 'ready', observations: [] }), /No chords were detected/);
 });
 
-test('completedJobStatus unavailable-too-long: tells the user the 5 minute limit', () => {
-  const s = completedJobStatus({ status: 'unavailable', reason: 'too_long' });
-  assert.equal(s.pill, 'Unavailable');
-  assert.match(s.message, /up to 5 minutes/);
-  assert.equal(s.showTimeline, false);
+test('completedJobMessage: too long tells the user the 5 minute limit', () => {
+  assert.match(completedJobMessage({ status: 'unavailable', reason: 'too_long' }), /up to 5 minutes/);
 });
 
-test('completedJobStatus unavailable-provider-failed: says detection did not return, never LOADING', () => {
-  const s = completedJobStatus({ status: 'unavailable', reason: 'provider_failed' });
-  assert.equal(s.pill, 'Unavailable');
-  assert.match(s.message, /didn\u2019t return a result/);
+test('completedJobMessage: provider_failed says detection did not return, never that it is loading', () => {
+  const m = completedJobMessage({ status: 'unavailable', reason: 'provider_failed' });
+  assert.match(m, /didn\u2019t return a result/);
+  assert.doesNotMatch(m, /Loading/);
 });
 
 // W4 overnight browser journey j3 (2026-11-12): with KLANGIO_MONTHLY_CAP reached, the
@@ -357,110 +316,4 @@ test('buildChordEdit persisted shape is unchanged; label edit is a separate addi
     startFrame: 3, endFrame: 9, startSec: 0.3, endSec: 0.9,
     originalLabel: 'G:7/5', newLabel: 'G:7', timestampMs: 5,
   });
-});
-
-// ---------------- FIX 2: zoom, ruler, wrapped layout ----------------
-test('zoom: positions scale proportionally with px/sec', () => {
-  const runs = observationsToRuns(MIXED);
-  const a = chipBox(runs[3], 10);
-  const b = chipBox(runs[3], 40);
-  assert.equal(b.leftPx / a.leftPx, 4);
-  assert.equal(b.widthPx / a.widthPx, 4);
-  assert.equal(timelineWidthPx(runs, 40), 4 * timelineWidthPx(runs, 10));
-});
-
-test('timing: mid-sequence N/X does not shift later chords at two zoom levels (left = startSec x pxPerSec)', () => {
-  const runs = observationsToRuns(MIXED);
-  for (const pps of [7.5, 33, MAX_PX_PER_SEC]) {
-    assert.equal(chipBox(runs[6], pps).leftPx, 12 * pps);
-    assert.equal(chipBox(runs[6], pps).widthPx, 2 * pps);
-    assert.equal(chipBox(runs[4], pps).leftPx, 8 * pps);
-    assert.equal(chipBox(runs[5], pps).leftPx, 10 * pps);
-  }
-});
-
-test('zoom: fit-to-width fills the width, is capped at 80, and is the minimum', () => {
-  assert.equal(fitPxPerSec(240, 888), 3.7);
-  assert.equal(fitPxPerSec(6, 888), MAX_PX_PER_SEC); // short/live: never above max
-  assert.equal(fitPxPerSec(0, 888), MAX_PX_PER_SEC);
-  assert.equal(fitPxPerSec(240, 0), MAX_PX_PER_SEC);
-  assert.equal(clampPxPerSec(1, 3.7), 3.7);
-  assert.equal(clampPxPerSec(500, 3.7), 80);
-  assert.equal(clampPxPerSec(NaN, 3.7), 3.7);
-  assert.equal(clampPxPerSec(10, 100), 80); // min above max collapses to max
-  assert.equal(timelineWidthPx([{ endSec: 240 }], fitPxPerSec(240, 888)), 888);
-});
-
-test('zoom slider mapping round-trips and hits both ends', () => {
-  assert.equal(ppsToSlider(3.7, 3.7), 0);
-  assert.ok(Math.abs(ppsToSlider(80, 3.7) - 1) < 1e-9);
-  for (const t of [0, 0.25, 0.5, 1]) assert.ok(Math.abs(ppsToSlider(sliderToPps(t, 3.7), 3.7) - t) < 1e-9);
-  assert.equal(sliderToPps(5, 3.7), 80);
-  assert.equal(ppsToSlider(10, 80, 80), 0);
-});
-
-test('ruler: marks are never closer than the minimum spacing at any zoom, start at 0:00, labelled m:ss', () => {
-  for (const pps of [1.3, 3.7, 10, 40, 80]) {
-    const ticks = rulerTicks(240, pps);
-    assert.equal(ticks[0].label, '0:00');
-    for (let i = 1; i < ticks.length; i++) assert.ok(ticks[i].leftPx - ticks[i - 1].leftPx >= 64 - 1e-9, `pps ${pps}`);
-    assert.ok(ticks.length <= 240 / 1 + 1);
-  }
-  assert.equal(rulerTicks(240, 3.7)[1].label, '0:30');
-  assert.equal(rulerTicks(240, 80)[1].label, '0:01');
-  assert.deepEqual(rulerTicks(0, 10), []);
-  assert.equal(formatTime(125.9), '2:05');
-});
-
-test('wrapped layout: time-proportional per row, splits runs across rows, nothing lost or shifted', () => {
-  const runs = observationsToRuns(MIXED); // 0..14s
-  const rows = layoutRows(runs, 8, 40);
-  assert.equal(rows.length, 2);
-  // C bare at 12-14s lands in row 1 at (12-8)*40.
-  const seg = rows[1].segments.find((s) => s.runIndex === 6);
-  assert.equal(seg.leftPx, 160);
-  assert.equal(seg.widthPx, 80);
-  assert.equal(seg.continued, false);
-  // F:maj9 (6-8) stays in row 0; N (8-10) starts row 1 at 0.
-  assert.ok(rows[0].segments.some((s) => s.runIndex === 3));
-  assert.equal(rows[1].segments.find((s) => s.runIndex === 4).leftPx, 0);
-  // A run crossing a boundary is split, and total width is conserved.
-  const split = layoutRows([{ startSec: 6, endSec: 10 }], 8, 10);
-  assert.equal(split[0].segments[0].widthPx, 20);
-  assert.equal(split[1].segments[0].widthPx, 20);
-  assert.equal(split[1].segments[0].continued, true);
-  assert.deepEqual(layoutRows([], 8, 10), []);
-  assert.deepEqual(layoutRows(runs, 0, 10), []);
-  assert.equal(durationSec(runs), 14);
-});
-
-test('chipDensity: judged against the MEASURED label, not against a constant', () => {
-  // The thresholds used to be hardcoded (34 / 14) and had nothing to do with
-  // the text being gated: at the 16px chips render at, "F#:min7" is 61.6px, so
-  // a 34px chip was called `full` and could show barely half its own name.
-  // The density now answers the only question that matters: does THIS label fit?
-  const short = estimateLabelPx('G:7', CHIP_FONT_PX);   // 26.6px in Chromium
-  const long = estimateLabelPx('F#:min7', CHIP_FONT_PX); // 61.6px in Chromium
-
-  assert.equal(chipDensity(long + CHIP_FULL_PAD_PX, long), 'full');
-  assert.equal(chipDensity(long + CHIP_FULL_PAD_PX - 1, long), 'tight');
-  // The tight threshold: the label scaled to the tight size, plus its 2px pad.
-  // The scale is read from the constants (it was a literal 0.625 = 10/16 until
-  // the tight size became 11px under brand book A15).
-  const tightScale = CHIP_TIGHT_FONT_PX / CHIP_FONT_PX;
-  assert.equal(chipDensity(long * tightScale + 2, long), 'tight');
-  assert.equal(chipDensity(long * tightScale + 1, long), 'tick');
-
-  // Same chip width, different label: the short name fits where the long one does not.
-  const w = short + CHIP_FULL_PAD_PX;
-  assert.equal(chipDensity(w, short), 'full');
-  // Not full. Which smaller density it gets depends on the tight size: with an
-  // 11px tight size (A15) "F#:min7" needs 44.4px and this 42.6px chip is a tick;
-  // at the old 10px it was tight. Either way it is decided by the label.
-  assert.notEqual(chipDensity(w, long), 'full');
-  assert.equal(chipDensity(w, long), w >= long * tightScale + 2 ? 'tight' : 'tick');
-
-  // The old constants, held against a real label, were wrong in both directions.
-  assert.notEqual(chipDensity(34, long), 'full');
-  assert.equal(chipDensity(20, long), 'tick');
 });

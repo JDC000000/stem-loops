@@ -6,10 +6,8 @@
 //        text box, and the height of the INK actually painted (two screenshots,
 //        text paint on and off). At 1280 / 1024 / 390 px viewports, and for the
 //        longest chord name in the song (it must not be clipped either). It must
-//        name the chord the chart's playhead ring is on, at the default zoom and
-//        at the zoom ceiling of the "All chords" chart (the ⋯ menu's sheet).
-//        Upcoming chords (the chips after the current one) may be smaller but
-//        not below the A15 floor.
+//        name the chord marked in the "All chords" sheet (the ⋯ menu), and the
+//        sheet's own names may be smaller but not below the A15 floor.
 //   A15  No visible text in the player is below the floor: 11px for readable
 //        text, 12px for monospace labels and tags. The ONE exemption the brand
 //        book grants inside the player is the mixer's level readout ("80%"),
@@ -18,9 +16,6 @@
 //   A16  Song-section chips: at least 44px tall, the name not clipped inside the
 //        chip, and fully rounded pill corners (22px). A16 AMENDED, approved by
 //        Jon 2026-11-17: pills replace the row's original 4px corners.
-//   Kept  Chord-root hues on the chord chips (Jon: "I like the colour
-//        separations"): every chord root maps to ONE background, and different
-//        roots to different backgrounds.
 //   Kept  Mixer channel order drums, bass, guitar, keys, vocals, other (Story 2.1).
 //   1024  The page does not scroll sideways at 1024px or 1280px.
 //
@@ -35,7 +30,7 @@
 // HOW IT IS KEPT HONEST. It FAILS (does not skip) when Chromium or the page is
 // missing; it asserts it measured a non-trivial number of text nodes and every
 // section chip; it asserts the "Now" readout is visible and names the chord the
-// playhead ring is on. It is not a contrast check and not a layout review.
+// sheet marks. It is not a contrast check and not a layout review.
 //
 // ENVIRONMENT (optional)
 //   CHORD_GATE_SRC      path of an apps/web checkout to bundle (default: this one).
@@ -94,8 +89,6 @@ const MIX_ORDER = ['guitar', 'bass', 'keys', 'drums', 'vocals', 'other'];
 const EPS = 0.02;
 
 const VIEWPORTS = [1280, 1024, 390];
-// null = default zoom (what a user first sees); 1000 = the zoom ceiling.
-const SLIDER_STOPS = [null, 1000];
 
 // Same pinned face as chord-chip-fit.test.mjs, scoped to the chord overlay
 // only (that is where the chip measurer reads its font). The rest of the player
@@ -267,34 +260,12 @@ async function openChart(page, width) {
     await page.click('[data-testid="player-more"]');
     await page.click('#player-menu button:has-text("See all chords")');
   }
-  await page.waitForSelector('[data-testid="chart-sheet"] [data-testid^="chord-chip-"]', { timeout: 30000 });
-  await page.waitForFunction(() => {
-    const s = document.querySelector('[data-testid="chart-sheet"] [data-testid="zoom-slider"]');
-    return s && !s.disabled;
-  }, null, { timeout: 30000 });
+  await page.waitForSelector('[data-testid="chart-sheet"] [data-testid^="sheet-bar-"]', { timeout: 30000 });
   await settle(page);
 }
 
 const settle = (page) =>
   page.evaluate(() => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res))));
-
-async function setSlider(page, thousandths) {
-  const before = await page.evaluate(() => document.querySelector('[data-testid="chart-sheet"] [data-testid="chord-timeline"]').dataset.pxPerSec);
-  const sliderBefore = await page.evaluate(() => document.querySelector('[data-testid="chart-sheet"] [data-testid="zoom-slider"]').value);
-  await page.evaluate((v) => {
-    const el = document.querySelector('[data-testid="chart-sheet"] [data-testid="zoom-slider"]');
-    // React 18 installs its own `value` setter; the prototype's fires onChange.
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, String(v));
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-  }, thousandths);
-  if (String(thousandths) !== sliderBefore)
-    await page.waitForFunction(
-      (b) => document.querySelector('[data-testid="chart-sheet"] [data-testid="chord-timeline"]').dataset.pxPerSec !== b,
-      before,
-      { timeout: 10000 },
-    );
-  await settle(page);
-}
 
 // ---------------------------------------------------------------------------
 // MEASURE, in the page.
@@ -302,7 +273,7 @@ async function setSlider(page, thousandths) {
 function measurePlayer() {
   const px = (v) => parseFloat(v) || 0;
   const root = document.querySelector('[data-testid="player"]');
-  const out = { texts: [], sections: [], current: null, upcoming: [], hues: [], stems: [], overflow: null };
+  const out = { texts: [], sections: [], current: null, sheetNames: [], stems: [], overflow: null };
 
   // Is this element's text actually on screen? Not display:none, not
   // visibility:hidden, not a 1px visually-hidden span, not clipped to nothing.
@@ -373,7 +344,7 @@ function measurePlayer() {
   const stage = root.querySelector('[data-testid="phone-chords"]') ?? root;
   const now = stage.querySelector('[data-testid="playhead-now"]');
   const name = stage.querySelector('[data-testid="playhead-now-name"]');
-  const ring = root.querySelector('[data-testid="chord-playhead-ring"]');
+  const marked = [...root.querySelectorAll('[data-testid="chart-sheet"] [data-testid^="sheet-bar-"][aria-current="true"]')];
   if (now) {
     const target = name ?? now;
     const cs = getComputedStyle(target);
@@ -407,27 +378,14 @@ function measurePlayer() {
       inViewport: t.left >= -0.02 && t.right <= innerWidth + 0.02,
       clippedBy,
       runIndex: now.dataset.runIndex,
-      ringRunIndex: ring ? ring.dataset.runIndex : null,
+      // The one chord drawn bold in the one marked bar.
+      markedBars: marked.length,
+      markedName: marked.flatMap((b) => [...b.children]).filter((c) => Number(getComputedStyle(c).fontWeight) >= 700).map((c) => c.textContent).join(' + '),
     };
-    // Upcoming chords: the next few chips after the current run.
-    const idx = Number(now.dataset.runIndex);
-    for (let i = idx + 1; i <= idx + 4; i++) {
-      const c = root.querySelector(`[data-testid="chord-chip-${i}"]`);
-      if (!c) continue;
-      out.upcoming.push({ id: c.dataset.testid, density: c.dataset.density, text: c.textContent, fontPx: px(getComputedStyle(c).fontSize) });
-    }
   }
 
-  // Chord-root hues.
-  for (const c of root.querySelectorAll('[data-testid^="chord-chip-"][data-kind="chord"]')) {
-    // The chip's name is guitarist notation ("F♯m7", "B♭", "G7/D"), or Harte
-    // ("Bb:add9") where the formatter cannot spell a label exactly. The root is
-    // the leading letter and accidental either way; ♯ / ♭ are folded to # / b so
-    // "B♭" and "Bb:add9" count as the one root they are.
-    const label = c.getAttribute('title') || '';
-    const rootName = (/^[A-G](?:#|b|\u266f|\u266d)?/.exec(label)?.[0] ?? label).replace('\u266f', '#').replace('\u266d', 'b');
-    out.hues.push({ root: rootName, bg: getComputedStyle(c).backgroundColor });
-  }
+  // Every chord name in the sheet.
+  for (const c of root.querySelectorAll('[data-testid="chart-sheet"] [data-testid^="sheet-bar-"] > span')) out.sheetNames.push({ bar: c.parentElement.dataset.testid, text: c.textContent, fontPx: px(getComputedStyle(c).fontSize) });
 
   // Mixer order.
   out.stems = [...root.querySelectorAll('[role="group"][data-stem]')].map((g) => g.dataset.stem);
@@ -520,10 +478,8 @@ for (const chordMode of ['simple', 'detailed']) for (const width of VIEWPORTS) {
         // A11's ink is measured on the stage BEFORE the chart sheet covers it.
         const ink0 = await inkHeight(page, helper);
         await openChart(page, width);
-        for (const stop of SLIDER_STOPS) {
-          if (stop !== null) await setSlider(page, stop);
-          const zoom = stop === null ? 'default zoom' : `slider ${stop}/1000`;
-          const ctx = `${width}px, ${pos.name}, ${zoom}, ${chordMode}`;
+        {
+          const ctx = `${width}px, ${pos.name}, ${chordMode}`;
           const m = await page.evaluate(measurePlayer);
 
           // ---- A11: the current chord --------------------------------------
@@ -533,7 +489,7 @@ for (const chordMode of ['simple', 'detailed']) for (const width of VIEWPORTS) {
             if (!c.hasNameEl) findings.push(`A11 the "Now" readout has no separate name element (data-testid=playhead-now-name) @ ${ctx}`);
             if (c.visibility !== 'visible' || c.alpha < 0.4) findings.push(`A11 the current chord is not shown (visibility ${c.visibility}, alpha ${c.alpha}) @ ${ctx}`);
             if (!c.text || c.text === '—') findings.push(`A11 the current chord readout names no chord ("${c.text}") @ ${ctx}`);
-            if (c.runIndex !== c.ringRunIndex) findings.push(`A11 the readout is on run ${c.runIndex} but the playhead ring is on ${c.ringRunIndex} @ ${ctx}`);
+            if (c.markedBars !== 1 || c.markedName !== c.text) findings.push(`A11 the readout says "${c.text}" but the sheet marks "${c.markedName}" in ${c.markedBars} bar(s) @ ${ctx}`);
             if (c.fontPx < CURRENT_MIN_PX) findings.push(`A11 current chord "${c.text}" font-size ${c.fontPx}px < ${CURRENT_MIN_PX}px @ ${ctx}`);
             if (c.weight < CURRENT_MIN_WEIGHT) findings.push(`A11 current chord "${c.text}" weight ${c.weight} < ${CURRENT_MIN_WEIGHT} @ ${ctx}`);
             if (c.box.h < CURRENT_MIN_PX) findings.push(`A11 current chord "${c.text}" rendered text box ${c.box.h.toFixed(2)}px tall < ${CURRENT_MIN_PX}px @ ${ctx}`);
@@ -545,9 +501,10 @@ for (const chordMode of ['simple', 'detailed']) for (const width of VIEWPORTS) {
             else if (ink.height < CURRENT_MIN_INK_RATIO * CURRENT_MIN_PX)
               findings.push(`A11 current chord "${c.text}" ink is ${ink.height}px tall < ${CURRENT_MIN_INK_RATIO} x ${CURRENT_MIN_PX}px (renders smaller than it declares) @ ${ctx}`);
           }
-          // Upcoming chords: smaller is fine, below the A15 floor is not.
-          for (const u of m.upcoming)
-            if (u.text && u.fontPx < MIN_TEXT_PX) findings.push(`A11/A15 upcoming chord ${u.id} "${u.text}" [${u.density}] is ${u.fontPx}px < ${MIN_TEXT_PX}px @ ${ctx}`);
+          // The sheet's names: smaller is fine, below the A15 floor is not.
+          if (m.sheetNames.length < 40) findings.push(`A15 only ${m.sheetNames.length} chord names in the sheet @ ${ctx}`);
+          for (const u of m.sheetNames)
+            if (!u.text || u.fontPx < MIN_TEXT_PX) findings.push(`A15 "${u.text}" in ${u.bar} is ${u.fontPx}px < ${MIN_TEXT_PX}px @ ${ctx}`);
 
           // ---- A15: every visible text node --------------------------------
           if (m.texts.length < 40) findings.push(`A15 only ${m.texts.length} text nodes measured (the player renders far more): the gate looked at nothing @ ${ctx}`);
@@ -572,19 +529,6 @@ for (const chordMode of ['simple', 'detailed']) for (const width of VIEWPORTS) {
             if (s.nameFontPx < MIN_TEXT_PX) findings.push(`A16 section chip "${s.text}" label is ${s.nameFontPx}px @ ${ctx}`);
           }
 
-          // ---- kept: chord-root hues ---------------------------------------
-          const byRoot = new Map();
-          const byBg = new Map();
-          for (const h of m.hues) {
-            if (!byRoot.has(h.root)) byRoot.set(h.root, new Set());
-            byRoot.get(h.root).add(h.bg);
-            if (!byBg.has(h.bg)) byBg.set(h.bg, new Set());
-            byBg.get(h.bg).add(h.root);
-          }
-          if (byRoot.size < 2) findings.push(`hues: only ${byRoot.size} chord root(s) on the page @ ${ctx}`);
-          for (const [r, bgs] of byRoot) if (bgs.size !== 1) findings.push(`hues: root ${r} has ${bgs.size} backgrounds (${[...bgs].join(' | ')}) @ ${ctx}`);
-          for (const [bg, roots] of byBg) if (roots.size !== 1) findings.push(`hues: roots ${[...roots].join(', ')} share one background ${bg} (colour separation lost) @ ${ctx}`);
-
           // ---- kept: mixer order -------------------------------------------
           if (m.stems.join(',') !== MIX_ORDER.join(',')) findings.push(`mixer order is ${m.stems.join(',')}, want ${MIX_ORDER.join(',')} @ ${ctx}`);
 
@@ -595,13 +539,12 @@ for (const chordMode of ['simple', 'detailed']) for (const width of VIEWPORTS) {
           summary.push(
             `${ctx}: current "${c?.text}" ${c?.fontPx}px/${c?.weight} box ${c?.box.h.toFixed(1)}px ink ${c?.ink?.height}px; ` +
               `texts ${m.texts.length} (min ${Math.min(...m.texts.filter((t) => !t.isReadout).map((t) => t.fontPx))}px excl. readout); ` +
-              `sections ${m.sections.length} min-h ${Math.min(...m.sections.map((s) => s.h)).toFixed(1)}px; roots ${byRoot.size}`,
+              `sections ${m.sections.length} min-h ${Math.min(...m.sections.map((s) => s.h)).toFixed(1)}px`,
           );
         }
         if (SHOTS && pos.name === 'ordinary') {
           mkdirSync(SHOTS, { recursive: true });
-          await setSlider(page, 0).catch(() => {});
-          // Back to the default zoom for the picture: reload is the honest reset.
+          // The picture is of the player without the sheet.
           const fresh = await openPlayer(browser, built, width, pos.sec);
           const png = await fresh.page.locator('[data-testid="player"]').screenshot();
           writeFileSync(join(SHOTS, `player-${width}.png`), png);

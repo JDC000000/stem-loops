@@ -367,8 +367,9 @@ const ALLOW = {
   'src/app/admin/kpi/KpiView.tsx': [2, 'Jon-only /admin/kpi: "Chord edits" count labels, admin copy, no promise to a user'],
   'src/lib/admin/kpi.ts': [4, 'Jon-only /admin/kpi aggregates: the chord_edits table name in SQL and field names, no copy'],
   // the player and its chord track: render THE JOB'S OWN chord data, or "No chords for this song."
-  'src/components/ChordOverlay.tsx': [33, 'player chord track: testids, aria-labels, pickers, the kind "chord" of this job\'s own chords and the "tap a chord" / "click a chord" hint for the job\'s own chords'],
-  'src/components/ChordOverlay.helpers.ts': [26, 'player chord track helpers: labels for the job\'s own chord runs ("No chord", "Unknown chord", kind === \'chord\'); +1 QW-9 not_attempted copy, shown only on a job with no chords'],
+  'src/components/ChordOverlay.tsx': [17, 'player chord track: testids, aria-labels, pickers and the "tap a chord" / "click a chord" hint for the job\'s own chords'],
+  'src/components/ChordSheet.tsx': [2, 'the chord sheet of a song that has chords: a test id, and "Chord 3" as a cell\'s name when there are no bars'],
+  'src/components/ChordOverlay.helpers.ts': [25, 'player chord track helpers: labels for the job\'s own chord runs ("No chord", "Unknown chord", kind === \'chord\'); +1 QW-9 not_attempted copy, shown only on a job with no chords'],
   'src/components/ChordPhone.helpers.ts': [3, 'player chord track helpers (phone)'],
   'src/lib/home-switch.ts': [0, 'comments only (the home switch\'s chord timeline data; the card that shows it reads the switch as a prop)'],
   'src/components/now-fit.ts': [0, 'comments only (the phone stage\'s Now fit math, #993 PR-26)'],
@@ -428,7 +429,7 @@ const ALLOW = {
   'src/app/api/s/[token]/songs/[item]/chords/route.ts': [2, 'API: the log line and the "could not load these chords" error'],
   'src/app/s/[token]/page.tsx': [0, 'comments and the CHORDS_UNAVAILABLE import only'],
   'src/app/s/[token]/[item]/page.tsx': [0, 'comments and the CHORDS_UNAVAILABLE import only'],
-  'src/components/share/SharedChart.tsx': [5, 'the chart of a song that has chords: loading, error and view-toggle labels, test ids'],
+  'src/components/share/SharedChart.tsx': [7, 'the chart of a song that has chords: loading, error, "Chord options" and view-toggle labels, test ids'],
   'src/lib/set-share-server.ts': [0, 'comments and code names only'],
   'src/lib/set-share.ts': [5, 'the share DISCLOSURE (what a link shows, and for a copy which chords it does NOT pass on), "Chords aren’t available", and the API path'],
   // A copied set (step 2): chords the shared songs already have, no promise to a new song.

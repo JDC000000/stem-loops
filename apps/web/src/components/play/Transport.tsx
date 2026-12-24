@@ -5,9 +5,7 @@
  * space = play/pause.
  *
  * Takes a snapshot slice plus callbacks (`TransportProps`) and never touches
- * the engine. This is NOT the Timeline zoom slider in ChordOverlay.tsx
- * (`aria-label="Timeline zoom"`), which scales the chord chart. The seek bar
- * here is its own REAL <input type="range"> labelled "Song position" (design
+ * the engine. The seek bar is a REAL <input type="range"> labelled "Song position" (design
  * v1.4, P1.1), laid over a drawn bar so the section ticks and the loop band
  * can sit on it; the drawn thumb carries the focus ring.
  *

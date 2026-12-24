@@ -5,10 +5,10 @@
 // (its audio is being made). One line under the name says what a tap on the others does. A progress line names the first song getting ready. One lime action
 // at the bottom: play or open the first song.
 //
-// A song that has no audio yet opens its own view first: the chart if there is one, and "Get the
-// audio", which makes the audio (POST itemAudioApi, 30B's route); a song they don't already have
+// A song that has no audio yet opens its own view first: "Get the audio" and the chords if there are
+// any. The button makes the audio (POST itemAudioApi, 30B's route); a song they don't already have
 // uses one of their songs. An uploaded song (or a demo song with nothing to play) has no link, so
-// its view says so and offers no Play along.
+// its view says so and offers no button.
 //
 // /sets/<id>?song=<item> opens that song's view straight away (the player's "Next song ›"). That view
 // is the page's own history entry, so Back goes to where the person came from.
@@ -26,6 +26,7 @@ import type { Part } from '@/lib/play/presets';
 import { useBackToClose } from '@/lib/ui/back-to-close';
 import { SetNextRow } from '@/components/setlists/SetListNext';
 import { SharedChart } from '@/components/share/SharedChart';
+import songStyles from '@/components/share/SharedSong.module.css';
 import setStyles from '@/components/setlists/SetLists.module.css';
 import styles from './SetShare.module.css';
 import { PlayIcon, kit } from '@/components/ui/PageKit';
@@ -38,13 +39,13 @@ import {
   CHART_BACK,
   CHART_GONE,
   CHART_PLAY,
-  CHART_PLAY_NOTE,
   COPY_HINT,
   COPY_HINT_MIXED,
   DEMO_GONE,
   EDIT_SET,
   firstGettingReady,
   GET_AUDIO,
+  GET_AUDIO_NOTE,
   goneLine,
   gettingReadyLine,
   NEW_LABEL,
@@ -90,7 +91,7 @@ const cameBack = (): boolean =>
 /** Its own audio is on its way and its chart can be read meanwhile: a tap reads, it does not wait. */
 const readsWhileMaking = (song: SetSong): boolean => songStatus(song).kind === 'getting-ready' && song.chart === true;
 
-/** Why a song with no audio can't get any here, or null when Play along can make it. */
+/** Why a song with no audio can't get any here, or null when it can be made. */
 function cannotPlay(song: SetSong): string | null {
   if (song.job_id) return null;
   if (song.source === 'upload') return NO_LINK_MSG;
@@ -107,11 +108,11 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const busy = useRef(false);
-  // Which Play along request is current. Back or another song makes any request in flight stale:
+  // Which request for audio is current. Back or another song makes any request in flight stale:
   // its answer then opens nothing and leaves no busy state behind (30B testing, #1039 H33).
   const req = useRef(0);
   // Audio a stale request made anyway (they had gone back): opening that song again plays it,
-  // instead of offering Play along as if nothing had happened.
+  // instead of offering to make it as if nothing had happened.
   const made = useRef(new Map<string, string>());
   const song = openId ? (list.items.find((s) => s.item_id === openId) ?? null) : null;
 
@@ -135,7 +136,7 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
   }, [openId]);
   useEffect(() => {
     if (openId && !song) {
-      // Removed from the set meanwhile (a reload): a Play along in flight no longer counts either.
+      // Removed from the set meanwhile (a reload): a request in flight no longer counts either.
       close();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- settle and close only touch refs, setters and the address
@@ -193,7 +194,7 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
     }
   };
 
-  /** Leave the open song: a Play along still in flight no longer counts. */
+  /** Leave the open song: a request still in flight no longer counts. */
   const settle = () => {
     req.current += 1;
     busy.current = false;
@@ -226,7 +227,7 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
     close();
   };
   // The phone's Back closes a song opened from the list. Mounted all the time, so an entry left
-  // behind (Play along from an open song, a reload) is stepped over when this page shows again.
+  // behind (the player opened from an open song, a reload) is stepped over when this page shows again.
   useBackToClose(openId !== null && !byAddress, back);
 
   // Share opens its sheet over the page (ShareSet).
@@ -291,7 +292,7 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
     const playable = (st.kind === 'ready' || st.kind === 'getting-ready') && !!song.job_id;
     const blocked = cannotPlay(song);
     return (
-      <main className={setStyles.page} data-testid="bandmate-chart">
+      <main className={`${setStyles.page} ${songStyles.songPage}`} data-testid="bandmate-chart">
         <button type="button" className={`${setStyles.textLink} ${styles.linkBtn}`} onClick={back} data-testid="bandmate-back">
           {CHART_BACK}
         </button>
@@ -299,39 +300,41 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
           {songName(song.title).song}
         </h1>
         {songName(song.title).artist ? <p className={setStyles.songArtist}>{songName(song.title).artist}</p> : null}
-        {/* After the heading, which takes focus: a screen reader going on from there reads this row too. */}
-        <SetNextRow list={list} at={list.items.indexOf(song)} />
-        {/* UI audit 12-23: Play along sits above the chart, not under it. */}
+        {/* One line above the chords, so they start on the first screen. Green means play: getting the
+            audio is a quieter step. */}
         {blocked ? (
           <p className={setStyles.status} data-testid="bandmate-no-link">
             {blocked}
           </p>
         ) : (
-          <div className={`${kit.actions} ${kit.stack}`}>
-            <button
-              type="button"
-              className={kit.primary}
-              // Became ready while this view was open: it plays, and spends nothing.
-              onClick={() => (playable ? go(playHref(song.job_id as string, list.id)) : void makeAndPlay(song))}
-              aria-disabled={opening || undefined}
-              data-testid="bandmate-chart-play"
-            >
-              {st.kind === 'ready' ? <PlayIcon /> : null}
-              {st.kind === 'ready' ? CHART_PLAY : playable ? SEE_PROGRESS : GET_AUDIO}
-            </button>
-            <p className={styles.note} role="status" data-testid="bandmate-status">
-              {opening ? OPENING : ''}
-            </p>
+          <>
+            <div className={styles.audioRow}>
+              <button
+                type="button"
+                className={st.kind === 'ready' ? kit.primary : kit.secondary}
+                // Became ready while this view was open: it plays, and spends nothing.
+                onClick={() => (playable ? go(playHref(song.job_id as string, list.id)) : void makeAndPlay(song))}
+                aria-disabled={opening || undefined}
+                data-testid="bandmate-chart-play"
+              >
+                {st.kind === 'ready' ? <PlayIcon /> : null}
+                {st.kind === 'ready' ? CHART_PLAY : playable ? SEE_PROGRESS : GET_AUDIO}
+              </button>
+              {playable ? (
+                readsWhileMaking(song) && <p className={styles.note}>{gettingReadyLine(song)}</p>
+              ) : opening ? null : (
+                <p className={styles.note}>{isDemoSetSongTitle(song.title) ? DEMO_PLAY_NOTE : GET_AUDIO_NOTE}</p>
+              )}
+              <p className={styles.note} role="status" data-testid="bandmate-status">
+                {opening ? OPENING : ''}
+              </p>
+            </div>
             {error ? (
               <p className={setStyles.error} role="alert" data-testid="bandmate-error">
                 {error}
               </p>
-            ) : playable ? (
-              readsWhileMaking(song) && <p className={styles.note}>{gettingReadyLine(song)}</p>
-            ) : (
-              <p className={styles.note}>{isDemoSetSongTitle(song.title) ? DEMO_PLAY_NOTE : CHART_PLAY_NOTE}</p>
-            )}
-          </div>
+            ) : null}
+          </>
         )}
         {st.kind === 'chords' || readsWhileMaking(song) ? (
           <SharedChart token="" itemId={song.item_id} api={itemChordsApi(list.id, song.item_id)} goneText={CHART_GONE} />
@@ -340,6 +343,8 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
             {goneLine(song)}
           </p>
         )}
+        {/* Under the chords, as on the shared song page: read this one first, then go on. */}
+        <SetNextRow list={list} at={list.items.indexOf(song)} chartPage />
       </main>
     );
   }

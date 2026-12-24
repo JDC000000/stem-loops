@@ -97,7 +97,7 @@ export const SHARE_DEMO_COPY_NOTE =
 
 /** 429 from Play along: the song was made for this account as often as we make it for free. */
 export const DEMO_SONG_LIMIT_MSG = 'You’ve already had this demo song made 3 times in the last 30 days. Please try again later.';
-/** Under "Play along" on a demo set's song. */
+/** Beside "Get the audio" on a demo set's song. */
 export const DEMO_PLAY_NOTE = 'Takes a few minutes. Demo songs don’t count toward your monthly songs.';
 
 /** On /history: the set they picked signed out, when sign-up or sign-in brings them back. */

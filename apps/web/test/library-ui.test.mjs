@@ -50,6 +50,13 @@ const LIBRARY = {
   ],
   truncated: false,
 };
+/** Eight songs: search and sort are shown from here up (LibraryList TOOLS_FROM_SONGS). */
+const LIBRARY_8 = {
+  ...LIBRARY,
+  entries: [...LIBRARY.entries, ...['Echo', 'Delta', 'Charlie', 'Bravo', 'Alpha'].map((title, i) => ({
+    ...LIBRARY.entries[0], entry_id: `33333333-0000-4000-8000-00000000000${i}`, title, video_id: null, created_at: iso(NOW - (5 + i) * D),
+  }))],
+};
 
 function stubFetch(handler) {
   const real = globalThis.fetch;
@@ -289,7 +296,7 @@ test('AC 11: Remove asks first; confirming deletes the entry and the row goes', 
 
 test('AC 10: search narrows the list; no match says so', async () => {
   await withDom(async (dom) => {
-    const f = stubFetch(() => [200, LIBRARY]);
+    const f = stubFetch(() => [200, LIBRARY_8]);
     try {
       await mountPage(dom);
       const box = dom.find('[data-testid="library-search"]');
@@ -325,7 +332,7 @@ function assertShown(el, what) {
 // label; the placeholder says it and aria-label keeps its accessible name.
 test('audit #1 #11: one-line retention note; search box named "Search your songs" with no visible label', async () => {
   await withDom(async (dom) => {
-    const f = stubFetch(() => [200, LIBRARY]);
+    const f = stubFetch(() => [200, LIBRARY_8]);
     try {
       await mountPage(dom);
       const note = dom.find('[data-testid="history-retention-note"]');
@@ -478,8 +485,8 @@ const PRO = [200, { plan_code: 'pro' }];
 const STUDIO = [200, { plan_code: 'studio' }];
 const ENT_503 = [503, { error: 'Entitlements unavailable.' }];
 const THROWS = 'throws';
-// LibraryList's search/sort tools and its (empty) removed-note live region sit above its <ul>.
-const TOOLS = 'library-tools > library-removed-note';
+// LibraryList's (empty) removed-note live region sits above its <ul>; three songs show no search or sort.
+const TOOLS = 'library-removed-note';
 /** UI audit round 3: the retention note is a footnote after the song list, never above the rows. */
 function assertNoteUnderList(dom) {
   const main = dom.find('main');
@@ -765,7 +772,7 @@ test('PR-20: first render (before any read is asked) has no retention note, cook
 
 test('AC 10 / audit #11: the sort control has Recent (default) / A–Z only, one selected, named "Sort songs"', async () => {
   await withDom(async (dom) => {
-    const f = stubFetch(() => [200, LIBRARY]);
+    const f = stubFetch(() => [200, LIBRARY_8]);
     try {
       await mountPage(dom);
       // UI audit round 5: a quiet <select> menu, not pressed buttons, so it is not mistaken for the
@@ -790,11 +797,11 @@ test('AC 10 / audit #11: the sort control has Recent (default) / A–Z only, one
       });
       await pick('az');
       const titles = [...dom.window.document.querySelectorAll('[data-testid="song-title"]')].map((t) => t.textContent);
-      assert.deepEqual(titles, ['band take', 'Never Gonna', 'Offline cover']);
+      assert.deepEqual(titles, ['Alpha', 'band take', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Never Gonna', 'Offline cover']);
       assert.equal(select.value, 'az');
       await pick('recent');
       assert.equal(select.value, 'recent');
-      assert.deepEqual([...dom.window.document.querySelectorAll('[data-testid="song-title"]')].map((t) => t.textContent), ['Offline cover', 'Never Gonna', 'band take']);
+      assert.deepEqual([...dom.window.document.querySelectorAll('[data-testid="song-title"]')].map((t) => t.textContent), ['Offline cover', 'Never Gonna', 'band take', 'Echo', 'Delta', 'Charlie', 'Bravo', 'Alpha']);
     } finally {
       f.restore();
     }

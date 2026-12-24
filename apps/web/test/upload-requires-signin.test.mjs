@@ -139,7 +139,6 @@ async function submitFile({ cookie, me = 200, uploads = 'hold' }) {
       upHref: up ? up.getAttribute('href') : null,
       upText: up ? up.textContent.trim() : null,
       focused: w.document.activeElement?.id ?? null,
-      stagesHidden: dom.find('#job-stages').hidden,
       picked: dom.find('#picked-name').textContent,
     };
   }, { url: 'http://localhost:3000/' });
@@ -157,7 +156,6 @@ test('signed out (no session cookie): nothing is sent; the create-account prompt
   assert.equal(r.href, auth.UPLOAD_SIGN_IN_HREF, 'returning visitors keep a one-tap Sign in');
   assert.equal(r.signInText, 'Sign in');
   assert.equal(r.focused, 'upload-sign-up', 'focus moves to the Create a free account link (F19)');
-  assert.equal(r.stagesHidden, true, 'no progress steps for an upload that never started');
   assert.equal(r.cta, 'Play along');
   assert.equal(r.picked, 'song.mp3', 'the pick stays on screen');
 });

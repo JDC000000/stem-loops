@@ -227,7 +227,7 @@ const SAYS_554 = [
   ['lib/job-label.ts', "return { text: 'Your song', isSource: false };", 'Your track'],
   ['components/play/Mixer.tsx', "'Unavailable — this stem was not produced for this song.'", 'not produced for this track'],
   ['components/play/Transport.tsx', "hint: 'No song loaded'", 'No track loaded'],
-  ['components/play/Player.tsx', "'Play along is not available for this song — no play-along audio was kept for it.'", 'not available for this track —'],
+  ['components/play/Player.tsx', "'Play along is not available for this song: we have no play-along audio for it.'", 'not available for this track'],
 ];
 
 for (const [rel, now, was] of SAYS_554) {
@@ -245,8 +245,8 @@ test('#554: the chord-unavailable lines say "song", with the minute cap unchange
   const body = src.slice(src.indexOf('export function unavailableMessage'), src.indexOf('export function completedJobStatus') + 1200);
   assert.ok(body.length > 1200, 'unavailableMessage / completedJobStatus not found');
   const strings = [...body.matchAll(/(['`])((?:\\.|(?!\1)[^\\\n])*)\1/g)].map((m) => m[2]);
-  assert.ok(strings.some((x) => x === 'Chords aren\\u2019t available for this song: chord detection supports songs up to ${MAX_TRACK_MIN} minutes. Your stems and loops are unaffected.'));
-  assert.ok(strings.some((x) => x === 'Chords aren\\u2019t available for this song: it\\u2019s too short for chord detection. Your stems and loops are unaffected.'));
+  assert.ok(strings.some((x) => x === 'Chords aren\\u2019t available for this song: chord detection supports songs up to ${MAX_TRACK_MIN} minutes. The parts still play.'));
+  assert.ok(strings.some((x) => x === 'Chords aren\\u2019t available for this song: it\\u2019s too short for chord detection. The parts still play.'));
   assert.ok(strings.some((x) => x.startsWith('Chord detection didn\\u2019t return a result for this song. This is usually on our end rather than your song,')));
   assert.ok(strings.some((x) => x.startsWith('Chord detection wasn\\u2019t run for this song.')));
   assert.ok(strings.some((x) => x.startsWith('No chords are available for this song. Chord detection works on songs up to ${MAX_TRACK_MIN} minutes')));
@@ -259,7 +259,7 @@ test('#554: the chord-unavailable lines say "song", with the minute cap unchange
 
 const SAYS_561 = [
   ['components/play/Player.tsx', "'This browser could not decode this song’s audio. '", 'decode this track'],
-  ['components/play/Player.tsx', "'We separated this song but could not prepare its audio for play along. ' +\n  'To retry, add the song again on the home page with the same stems and loop length. '", 'add the track again on the home page with'],
+  ['components/play/Player.tsx', "'We could not get this song\\u2019s audio ready to play. ' +\n  'To retry, add the song again on the home page. It may count as a new song.'", 'with the same stems and loop length'],
   ['components/play/Player.tsx', "'To retry, add the song again on the home page. It counts as a new song.'", 'It counts as a new track'],
   ['components/play/Player.tsx', "holds this song’s audio, so play along ", 'holds this track'],
   ['components/play/Player.tsx', "'Our storage would not hand over this song’s audio files, so play along cannot start. '", 'hand over this track'],
@@ -267,7 +267,7 @@ const SAYS_561 = [
   ['components/play/Player.tsx', "'We could not load the audio for this song. Reload the page to try again.'", 'audio for this track'],
   ['components/play/Player.tsx', "'Our server could not start play along for this song. This is on our end, not your connection. '", 'start play along for this track'],
   ['components/play/Player.tsx', "NOT_FOUND: 'This song is no longer available. On Free, files are deleted after 24 hours.'", 'This track is no longer'],
-  ['components/play/Player.tsx', '${list} ${verb} not available for this song. Every other stem still plays.', 'not available for this track. Every'],
+  ['components/play/Player.tsx', '${list} ${verb} not available for this song. Every other part still plays.', 'not available for this track. Every'],
   ['components/play/Player.tsx', "MEDIA_FALLBACK_TITLE = 'Your song';", "'Your track'"],
   ['app/jobs/[id]/JobView.tsx', "so we don't know where your song is. \"", 'know where your track is'],
   ['app/jobs/[id]/JobView.tsx', "'song is. It may well be fine, and this is our fault, not your connection. '", "'track is. It may well"],
@@ -341,11 +341,11 @@ const constText = (rel, name) => {
 
 const PLAYER_MESSAGES_561 = {
   UNDECODABLE_MESSAGE: 'This browser could not decode this song’s audio. Update it to the latest version, or open this page in Chrome.',
-  NO_STEMS_MESSAGE: 'Play along is not available for this song — no play-along audio was kept for it.',
+  NO_STEMS_MESSAGE: 'Play along is not available for this song: we have no play-along audio for it.',
   ENCODE_FAILED_MESSAGE:
-    'We separated this song but could not prepare its audio for play along. To retry, add the song again on the home page. It counts as a new song.',
-  ENCODE_FAILED_FREE_RETRY_MESSAGE:
-    'We separated this song but could not prepare its audio for play along. To retry, add the song again on the home page with the same stems and loop length. That retry is on us: it does not use up another song.',
+    'We could not get this song’s audio ready to play. To retry, add the song again on the home page. It counts as a new song.',
+  ENCODE_FAILED_MAY_COUNT_MESSAGE:
+    'We could not get this song’s audio ready to play. To retry, add the song again on the home page. It may count as a new song.',
   FETCH_NETWORK_MESSAGE:
     'Your browser could not reach the storage that holds this song’s audio, so play along cannot start. Check your connection and try again. If it keeps happening on a working connection, the fault is on our end.',
   FETCH_HTTP_MESSAGE: 'Our storage would not hand over this song’s audio files, so play along cannot start. Try again in a moment.',
@@ -365,7 +365,7 @@ for (const [name, text] of Object.entries(PLAYER_MESSAGES_561)) {
 test('#561: Player.tsx NOT_FOUND and the degraded-stem line are whole sentences', () => {
   const src = read('components/play/Player.tsx');
   assert.ok(src.includes("NOT_FOUND: 'This song is no longer available. On Free, files are deleted after 24 hours.',"));
-  assert.ok(src.includes('return `${list} ${verb} not available for this song. Every other stem still plays.`;'));
+  assert.ok(src.includes('return `${list} ${verb} not available for this song. Every other part still plays.`;'));
   assert.ok(src.includes(`: \`\${pretty.slice(0, -1).join(', ')} and \${pretty[pretty.length - 1]}\`;`), 'the plural joiner');
   assert.ok(src.includes('"You\'re sending requests too fast. Wait a minute and reload.",'));
 });

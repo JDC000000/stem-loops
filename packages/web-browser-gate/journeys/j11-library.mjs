@@ -7,6 +7,8 @@
 //   songs" (>= 44 px), the upload "Upload again" → search narrows / "No songs match" → sort
 //   control (Recent / A–Z) → Remove asks first and removes → Re-make is ONE tap to the
 //   job page (360×800; the POST is checked and answered by the journey, as j10 does).
+//   The search and the sort show from eight songs (LibraryList TOOLS_FROM_SONGS), so the user also
+//   has six other expired songs; with two songs the journey checks there are no tools.
 //   signed out: /history says "Sign in to see your library."
 //
 // Writes nothing outside its own user's rows.
@@ -33,6 +35,14 @@ function seedEntries(userId, tag, width) {
   // psql -At prints the RETURNING row and then the command tag ("INSERT 0 1"): keep the id.
   const first = (out) => out.split('\n')[0].trim();
   return { link: first(link), upload: first(upload) };
+}
+
+/** Six more expired songs: with the two above that makes eight, from where search and sort show. */
+function seedSix(userId) {
+  sql(
+    `INSERT INTO library_entries (user_id, input_kind, original_filename, title)
+     SELECT '${userId}', 'upload', 'practice take ' || n || '.wav', 'practice take ' || n FROM generate_series(1, 6) AS n`,
+  );
 }
 
 async function walk(j, vp, user) {
@@ -74,6 +84,12 @@ async function walk(j, vp, user) {
     j.check(`${tag}: the upload offers "Upload again", not Re-make`, (await up.locator('[data-testid="library-upload-again"]').count()) === 1 && (await up.locator('[data-testid="library-remake"]').count()) === 0);
     await j.shot(page, `${tag}-01-library-expired`, { fullPage: false });
 
+    if (vp === VIEWPORTS[0]) {
+      j.check(`${tag}: two songs, so no search box and no sort`, (await page.locator('[data-testid="library-tools"]').count()) === 0);
+      seedSix(user.user_id);
+      await page.reload();
+      await row.waitFor({ timeout: 20_000 });
+    }
     await page.locator('[data-testid="library-search"]').fill(`lucky ${vp.width}`);
     j.check(`${tag}: search "lucky ${vp.width}" leaves the one match`, (await page.locator('[data-testid="library-entry"]').count()) === 1);
     await j.shot(page, `${tag}-02-search-hit`, { fullPage: false });

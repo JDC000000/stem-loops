@@ -26,8 +26,8 @@ test('A4: the paste box comes first, then the demo — both in the hero, after t
   assert.equal((html.match(/data-testid="home-demo"/g) ?? []).length, 1, 'the demo is shown once');
 });
 
-test('the poster says no account is needed and names the first demo song with its BPM and key', () => {
-  assert.match(html, /<p class="demo-kicker">No account needed<\/p>/);
+test('the poster says no account is needed ("Demo songs" to someone signed in) and names the first demo song with its BPM and key', () => {
+  assert.match(html, /<p class="demo-kicker"><span class="signed-out-only">No account needed<\/span><span class="signed-in-only">Demo songs<\/span><\/p>/);
   assert.match(html, /data-testid="home-demo-title"[^>]*>Play a full song</);
   assert.match(page.textSpaced, /The Royal Sundowners · 102 BPM · A major/);
   for (const s of ['Lucky Ticket', 'I’m Asking You', 'Offline']) assert.ok(page.textSpaced.includes(s), s);

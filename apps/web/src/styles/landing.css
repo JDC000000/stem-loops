@@ -49,9 +49,6 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   .tool-cell { grid-column: 1; grid-row: 2 / span 2; }
   /* Design P4.1 desktop: the live demo to the right of the H1 and the input. */
   .hero-demo { grid-column: 2; grid-row: 1 / span 2; align-self: start; }
-  /* 28C PR-19: no "Try the demo" link here: the demo card already sits beside the form, so the link
-     would only repeat it. display:none also takes it out of the tab order and the a11y tree. */
-  .demo-jump { display: none; }
 }
 
 /* live play-along demo (Slice 2a, design P4.1 item 2; mockup Home.dc.html). A static poster
@@ -92,10 +89,6 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .demo-error { font-size: var(--text-md); color: var(--status-failed); }
 /* The layer the demo opens: portalled to <body>, above the page. The player inside is its
    own fixed 100svh screen; this only covers the page while the job is first fetched. */
-/* "Try the demo" (28C PR-19, components/landing/DemoLink.tsx): a plain text link under the form. Its
-   look and 44px height come from .more-link (white, underlined, never lime); the focus ring is the
-   global :focus-visible one. Pulled up by half the hero gap so it reads with the form it follows. */
-.demo-jump { margin-top: calc(-1 * var(--space-3)); }
 .demo-layer { position: fixed; inset: 0; z-index: var(--z-modal, 200); overflow-y: auto; background: var(--bg-page); padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); box-sizing: border-box; }
 
 /* form */
@@ -154,16 +147,8 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   .btn-field .ic { display: none; }
 }
 
-/* job states (real backend stage names) */
+/* job states */
 .job { display: flex; flex-direction: column; gap: var(--space-2); }
-.job-stages { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); color: var(--text-label); }
-.job-stages li { display: inline-flex; align-items: center; gap: var(--space-1); }
-.job-stages li::before { content: ''; width: 8px; height: 8px; border-radius: var(--radius-full); border: 1.5px solid currentColor; }
-.job-stages li.is-done { color: var(--text-muted); }
-.job-stages li.is-done::before { background: currentColor; }
-.job-stages li.is-now { color: var(--text-primary); }
-.job-stages li.is-now::before { border-color: var(--status-processing); background: var(--status-processing); animation: sl-pulse 1.2s var(--sl-ease) infinite alternate; }
-@keyframes sl-pulse { from { opacity: 1; } to { opacity: .35; } }
 .job-msg { font-size: var(--text-md); color: var(--text-secondary); display: flex; gap: var(--space-2); align-items: flex-start; }
 .job-msg .ic { width: 20px; height: 20px; }
 .job-msg.is-done .ic { color: var(--status-done); }
@@ -309,10 +294,12 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
    - Amber only on the chord that is sounding (aria-current, set only while playing).
    - The switch is a group of two 44px aria-pressed buttons (54px track, 4px padding, 1px edge); the chosen one is the light fill, so the state
      is shown by fill and name, never colour alone. No transitions. */
-/* A phone that holds a session cookie (html.signed-in-hint, set before paint by the landing's boot
-   script) is a returning player: the home switch card would push the paste box below
-   the first screen, so it is left out there. A wide screen keeps it beside the H1. */
-@media (max-width: 1039px) { .signed-in-hint .home-switch { display: none; } }
+/* A browser that holds a session cookie (html.signed-in-hint, set before paint by the landing's boot
+   script) is a returning player: one demo card is enough, and it is the one that opens the player. */
+.signed-in-hint .home-switch { display: none; }
+/* Words that are only true for one of the two (the page is static; the hint is set before paint). */
+.signed-in-only, .signed-in-hint .signed-out-only { display: none; }
+.signed-in-hint .signed-in-only { display: inline; }
 .home-switch { display: flex; flex-direction: column; gap: 10px; padding: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--bg-card); }
 .switch-kicker { font-size: var(--text-12); color: var(--text-label); text-transform: uppercase; letter-spacing: 0.04em; }
 .switch-title { font-size: var(--text-xl); line-height: 1.2; }
@@ -331,7 +318,11 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .switch-line { font-size: var(--text-md); line-height: 1.45; color: var(--text-muted); min-height: 2.9em; } /* two lines, so the card never jumps */
 .switch-line a { color: var(--text-secondary); text-underline-offset: 3px; white-space: nowrap; }
 @media (min-width: 1040px) {
-  /* Right column: the switch beside the H1, the demo card beside the form. */
-  .home-switch { grid-column: 2; grid-row: 1; align-self: start; }
-  .hero-grid:has(> .home-switch) > .hero-demo { grid-row: 2 / span 2; }
+  /* Right column: the switch, then the demo card. The switch spans the H1's row and the flexible one
+     under it, so the form follows the lead straight away, however tall the card is. */
+  .hero-grid:has(> .home-switch) { grid-template-rows: auto 1fr auto; }
+  .home-switch { grid-column: 2; grid-row: 1 / span 2; align-self: start; }
+  .hero-grid:has(> .home-switch) > .hero-demo { grid-row: 3; }
+  /* Signed in: no switch card, so the demo card starts beside the H1. */
+  .signed-in-hint .hero-grid:has(> .home-switch) > .hero-demo { grid-row: 1 / span 3; }
 }

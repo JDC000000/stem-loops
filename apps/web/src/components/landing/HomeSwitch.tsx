@@ -69,10 +69,6 @@ export function HomeSwitch({ chordsShown = true }: { chordsShown?: boolean } = {
   // The full demo player is open on this page (the "Open the full song" link leads to it).
   const demoOpen = useRef(false);
   const vocalsRef = useRef<Vocals>('on');
-  const card = useRef<HTMLElement | null>(null);
-  // The card is hidden by CSS (signed in, under 1040px: landing.css .signed-in-hint): an iPad
-  // turned upright, a window made narrow. Nobody can see its Pause button then.
-  const cardHidden = () => card.current !== null && getComputedStyle(card.current).display === 'none';
   const raf = useRef<number | null>(null);
 
   const stopClock = () => {
@@ -181,7 +177,7 @@ export function HomeSwitch({ chordsShown = true }: { chordsShown?: boolean } = {
       engine.current = { ctx: c, gains, sources, startedAt: startAt };
       applyGain(vocalsRef.current, true);
       // The tab went to the background (or the full player opened) while loading: come up paused.
-      if (document.visibilityState === 'hidden' || demoOpen.current || cardHidden()) {
+      if (document.visibilityState === 'hidden' || demoOpen.current) {
         await pause();
         return;
       }
@@ -219,17 +215,9 @@ export function HomeSwitch({ chordsShown = true }: { chordsShown?: boolean } = {
       demoOpen.current = true;
       void pause();
     };
-    // The width that hides the card for a signed-in visitor (landing.css): pause when it is crossed
-    // and the card is gone, so the chorus never plays on with no Pause on screen.
-    const narrow = typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 1039px)') : null;
-    const onWidth = () => {
-      if (cardHidden()) void pause();
-    };
     document.addEventListener('visibilitychange', onHide);
     window.addEventListener(DEMO_OPEN_EVENT, onDemo);
-    narrow?.addEventListener('change', onWidth);
     return () => {
-      narrow?.removeEventListener('change', onWidth);
       disposed.current = true;
       document.removeEventListener('visibilitychange', onHide);
       window.removeEventListener(DEMO_OPEN_EVENT, onDemo);
@@ -246,7 +234,7 @@ export function HomeSwitch({ chordsShown = true }: { chordsShown?: boolean } = {
   const strip = stripFrom(chord);
 
   return (
-    <section ref={card} className="home-switch" aria-labelledby="switch-h" data-testid="home-switch">
+    <section className="home-switch" aria-labelledby="switch-h" data-testid="home-switch">
       <p className="switch-kicker mono">{SWITCH_KICKER}</p>
       <h2 id="switch-h" className="switch-title">
         Lucky Ticket

@@ -18,7 +18,7 @@ const graph = buildModuleGraph({
   overrides: { 'lib/history.ts': 'export const getHistoryEntries = () => [];' },
 });
 const React = (await import('react')).default;
-const { DemoSets } = await import(graph.url('components/library/DemoSets.tsx'));
+const { DemoSets, DEMO_SETS_FOLD_FROM } = await import(graph.url('components/library/DemoSets.tsx'));
 const { SetListsIndex } = await import(graph.url('components/setlists/SetListsIndex.tsx'));
 const HistoryPage = (await import(graph.url('app/history/page.tsx'))).default;
 
@@ -161,12 +161,52 @@ test('/history: under the three demo songs when the library is empty, and under 
   }
 });
 
+test('/history: from five songs of your own the demo sets are one line; a tap shows them, another folds them', async () => {
+  assert.equal(DEMO_SETS_FOLD_FROM, 5);
+  const songs = (n) => Array.from({ length: n }, (_, i) => ({ ...SONG, id: `cccccccc-0000-4000-8000-00000000000${i}`, title: `Mine ${i}` }));
+  for (const [n, folded] of [[4, false], [5, true]]) {
+    await withDom(async (dom) => {
+      await withFetch((u) => (u === '/api/library' ? [200, { songs: songs(n), entries: [], truncated: false }] : [200, { plan_code: 'free' }]), async (calls) => {
+        await page(dom, {});
+        const body = dom.find('#demo-sets-body');
+        const line = dom.find('[data-testid="demo-sets-fold"]');
+        assert.deepEqual([body.hidden, line !== null], [folded, folded], `${n} songs`);
+        if (!folded) return;
+        assert.equal(line.closest('h2')?.id, 'demo-sets-title', 'the line is still the section\'s heading');
+        assert.match(line.textContent, new RegExp(`^Try a demo set${DEMO_SETS.map((x) => x.genre).join(', ')}$`));
+        assert.deepEqual([line.getAttribute('aria-expanded'), line.getAttribute('aria-controls')], ['false', 'demo-sets-body']);
+        await dom.act(() => line.click());
+        assert.deepEqual([body.hidden, line.getAttribute('aria-expanded')], [false, 'true']);
+        assert.equal(dom.findAll('[data-demo-set]').length, 4);
+        await dom.act(() => line.click());
+        assert.deepEqual([body.hidden, line.getAttribute('aria-expanded')], [true, 'false']);
+        assert.deepEqual(calls.filter((c) => /demo-sets/.test(c)), [], 'folding opens nothing');
+      });
+    });
+  }
+});
+
+test('folded, but back from sign-up with a set picked (?open=): the cards are shown, and the picked one has the focus', async () => {
+  await withDom(async (dom) => {
+    dom.window.history.replaceState(null, '', '/history?open=rock');
+    await withFetch(() => [500, {}], async () => {
+      await dom.mount(React.createElement(DemoSets, { signedIn: true, folded: true, go: () => {} }));
+      await tick(dom);
+      assert.equal(dom.find('#demo-sets-body').hidden, false);
+      assert.equal(dom.find('[data-testid="demo-sets-fold"]').getAttribute('aria-expanded'), 'true');
+      assert.equal(dom.document.activeElement, card(dom, 'rock'));
+    });
+  });
+});
+
 test('/history signed out: each card is a link to sign up that comes back for that set, with no request', async () => {
   await withDom(async (dom) => {
     await withFetch(() => [500, {}], async (calls) => {
       const p = await page(dom, { cookie: false });
       assert.deepEqual(p.sets.map((a) => [a.tagName, a.getAttribute('href')]), DEMO_SETS.map((s) => ['A', `/signup?return_to=%2Fhistory%3Fopen%3D${s.slug}`]));
       assert.match(dom.document.body.textContent, /Open one with a free account\. Chords open right away\. These songs don’t count toward your monthly songs\./);
+      assert.equal(dom.find('[data-testid="demo-sets-fold"]') === null, true, 'a visitor sees the cards, not the folded line');
+      assert.equal(dom.find('#demo-sets-body').hidden, false);
       assert.deepEqual(calls.filter((c) => /library|demo-sets/.test(c)), []);
     });
   });

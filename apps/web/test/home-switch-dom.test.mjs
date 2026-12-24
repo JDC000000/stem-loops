@@ -391,46 +391,6 @@ test('"Open the full song" (round 1): scrolls to the card first, so "Opening the
   });
 });
 
-test('signed in, the window goes under 1040px and CSS hides the card: the chorus pauses (no Pause button left on screen)', async () => {
-  await withDom(async (dom) => {
-    const listeners = new Set();
-    const real = dom.window.matchMedia?.bind(dom.window);
-    dom.window.matchMedia = (query) => (query === '(max-width: 1039px)'
-      ? { matches: false, media: query, addEventListener: (_t, fn) => listeners.add(fn), removeEventListener: (_t, fn) => listeners.delete(fn) }
-      : real(query));
-    const { ctxs, f } = await setup(dom);
-    const cross = () => dom.act(async () => { for (const fn of [...listeners]) fn(); await Promise.resolve(); });
-    try {
-      await tap(dom, 'home-switch-play');
-      await f.settle(dom);
-      assert.equal(q(dom, 'home-switch-play').getAttribute('aria-label'), 'Pause');
-      // Crossing the width with the card still shown (signed out) keeps it playing.
-      await cross();
-      assert.equal(q(dom, 'home-switch-play').getAttribute('aria-label'), 'Pause');
-      // Signed in: landing.css hides the card under 1040px.
-      q(dom, 'home-switch').style.display = 'none';
-      await cross();
-      assert.equal(ctxs[0].state, 'suspended');
-      assert.equal(q(dom, 'home-switch-play').getAttribute('aria-label'), 'Play the chorus');
-    } finally { f.restore(); await dom.unmountAll(); }
-    assert.equal(listeners.size, 0, 'the listener goes with the card');
-  });
-});
-
-test('hidden while the clips load: it comes up paused; and a browser with no matchMedia still mounts', async () => {
-  await withDom(async (dom) => {
-    dom.window.matchMedia = undefined;
-    const { ctxs, f } = await setup(dom);
-    try {
-      await tap(dom, 'home-switch-play');
-      q(dom, 'home-switch').style.display = 'none';
-      await f.settle(dom);
-      assert.equal(ctxs[0].state, 'suspended');
-      assert.equal(q(dom, 'home-switch-play').getAttribute('aria-label'), 'Play the chorus');
-    } finally { f.restore(); await dom.unmountAll(); }
-  });
-});
-
 test('home demo: the player code and the demo ids are fetched once the card is on screen and the page is idle; never with data saving on', async () => {
   await withDom(async (dom) => {
     const prev = { fetch: globalThis.fetch, IO: globalThis.IntersectionObserver };

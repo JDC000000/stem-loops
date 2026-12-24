@@ -4,8 +4,8 @@
 // the chorus on repeat) and the demo card ("Try it now · no account needed"). The demo card now
 // says it is the FULL song in its big heading (no second big "Lucky Ticket"), matching the switch card's "Open the full song" link that leads to it.
 //
-// Row 13: on a computer the product tag beside the wordmark ("Play along") was an outlined pill,
-// the same shape as the nav buttons beside it, so it read as a button. It is now a plain label.
+// Row 13: on a computer the product tag beside the wordmark was an outlined pill, the same
+// shape as the nav buttons beside it, so it read as a button. It is now a plain label, on /loops only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -21,7 +21,7 @@ test('row 6: the demo card says it is the full song, and no longer repeats the s
   const card = html.match(/<section\b[^>]*data-testid="home-demo"[\s\S]*?<\/section>/)?.[0] ?? '';
   assert.ok(card, 'the demo card renders');
   const kicker = card.match(/<p class="demo-kicker">([\s\S]*?)<\/p>/)?.[1];
-  assert.equal(kicker, 'No account needed');
+  assert.equal(kicker, '<span class="signed-out-only">No account needed</span><span class="signed-in-only">Demo songs</span>');
   // Jon 12-24 "Lucky Ticket twice": the big heading is no longer the song title, so the first
   // screen shows ONE big "Lucky Ticket" (the switch card); this card names its songs on buttons.
   const heading = card.match(/data-testid="home-demo-title"[^>]*>([\s\S]*?)<\/h2>/)?.[1];
@@ -67,4 +67,14 @@ test('row 13: the product tag beside the wordmark is styled as a label, not a bu
   // No button padding on the base rule: only the 10px gap after the divider.
   assert.match(rule, /padding:\s*0 0 0 10px;/, 'the tag has button padding again');
   // The tag itself still renders on / (Story 7.4): pinned by test/signed-in-nav.test.mjs.
+});
+
+// Audit clean-up (2026-12-24): what is only for visitors carries .signed-out-only, which landing.css
+// hides before first paint in a browser with a session cookie (phone-test2-fixes.test.mjs).
+test('signed in, home is the form, your last song and one demo: the visitor-only parts are marked, the rest is not', () => {
+  for (const id of ['scope', 'faq']) assert.match(html, new RegExp(`<section class="section signed-out-only" id="${id}"`), id);
+  const marked = [...html.matchAll(/class="[^"]*\bsigned-out-only\b[^"]*"/g)].length;
+  assert.equal(marked, 4, 'What you get, Questions, the demo kicker and the free-account line; nothing else');
+  assert.match(html, /<span id="file-account" class="signed-out-only">Free account to play your own songs\. <\/span>Long songs:/);
+  assert.doesNotMatch(html.match(/<footer[\s\S]*<\/footer>/)[0], /signed-out-only/, 'Pricing and Help stay in the footer');
 });

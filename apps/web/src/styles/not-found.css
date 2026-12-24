@@ -4,4 +4,3 @@
 .nf-code { color: var(--text-label); }
 .nf h1 { margin-top: var(--space-2); font-size: var(--text-h2); line-height: 1.15; letter-spacing: -0.01em; }
 .nf-home { margin-top: var(--space-8); height: var(--h-field); font-weight: 600; text-decoration: none; }
-.nf-back { transform: rotate(-90deg); }

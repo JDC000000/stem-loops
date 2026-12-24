@@ -9,7 +9,5 @@
 .sl-root .sin-bar { position: relative; }
 .sl-root:has(#tool) .sin-bar::after { content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--sl-stem-strip); opacity: .7; pointer-events: none; }
 
-/* ── job stages on the form (it only reaches "sending" before handing off to /jobs/[id]):
-   monochrome status; the stage name and the pulse carry it, not a hue ── */
-.job-stages li.is-now::before { border-color: var(--text-primary); background: var(--text-primary); }
+/* ── job status on the form: monochrome; the words carry it, not a hue ── */
 .job-msg.is-done .ic, .job-h .ic { color: var(--text-primary); }

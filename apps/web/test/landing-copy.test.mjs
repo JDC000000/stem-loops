@@ -287,7 +287,7 @@ test('the landing states the account rule as it is now: a link and a file both s
   assert.doesNotMatch(faq, /on the sign-in page/i);
   // the tool's own note and the demo poster
   assert.match(ctaNote(), /Free account to play your own songs\./);
-  assert.match(RENDER.textSpaced, /No account needed Play a full song/);
+  assert.match(RENDER.textSpaced, /No account needed Demo songs Play a full song/);
   // the old unscoped claims must not come back
   for (const [where, text] of [['tool note', ctaNote()], ['FAQ', faq]]) {
     assert.doesNotMatch(text, /Starting a job needs no account|Not to start one\./, `${where} still says starting needs no account`);
@@ -351,7 +351,7 @@ test('the landing links to /pricing from its teaser line and its footer, plus th
   assert.equal(inSource, 2, 'the landing source carries two /pricing links: the teaser line and the footer');
   // P6 (Jon, 2026-11-17): the shared top nav adds one more on every page (desktop; A4).
   assert.equal((RENDER.html.match(/href="\/pricing/g) ?? []).length, 3, 'the rendered page: the teaser line, the footer and the nav item');
-  assert.match(RENDER.html, /<a href="\/pricing">See the monthly song limits →<\/a>/, 'the pricing teaser line');
+  assert.match(RENDER.html, /<a href="\/pricing">See plans →<\/a>/, 'the pricing teaser line');
   const header = RENDER.html.match(/<header\b[^>]*class="sin-bar"[\s\S]*?<\/header>/)?.[0] ?? '';
   assert.equal((header.match(/href="\/pricing/g) ?? []).length, 1, 'exactly one of them is in the nav');
 });
@@ -462,7 +462,7 @@ test('the page itself names the player, the faders, mute, solo, the chords and t
   // comment, or the words surviving in one component). A4: the words now live in the three
   // proof points and the demo note, so the gate reads the RENDERED page, which no comment or
   // dead literal can satisfy.
-  for (const re of [/\bplayer\b/i, /\bfaders?\b/i, /\bmute\b/i, /\bsolo\b/i, /\bchords?\b/i, /\bsection\b/i, /6 stems/i]) {
+  for (const re of [/\bplayer\b/i, /\bfaders?\b/i, /\bmute\b/i, /\bsolo\b/i, /\bchords?\b/i, /\bsection\b/i, /every part on its own fader: drums, bass, guitar, keys, vocals/i]) {
     assert.match(RENDER.textSpaced, re, `the rendered landing page never says ${re}`);
   }
 });

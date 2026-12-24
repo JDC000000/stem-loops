@@ -15,7 +15,7 @@ const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const graph = buildModuleGraph({ name: 'library-empty-focus', entries: ['components/library/LibraryList.tsx'] });
 const React = (await import('react')).default;
-const { LibraryList } = await import(graph.url('components/library/LibraryList.tsx'));
+const { LibraryList, TOOLS_FROM_SONGS } = await import(graph.url('components/library/LibraryList.tsx'));
 
 const song = (n, label) => ({
   key: `entry:e${n}`, id: null, entryId: `e${n}`, label, meta: null, createdAtMs: 1000 - n, expiresAtMs: null,
@@ -23,6 +23,8 @@ const song = (n, label) => ({
 });
 const ONE = [song(1, 'Never Gonna')];
 const TWO = [song(1, 'Never Gonna'), song(2, 'Other Tune')];
+// The search box is there from TOOLS_FROM_SONGS songs up.
+const fill = (songs) => [...songs, ...Array.from({ length: TOOLS_FROM_SONGS - songs.length }, (_, i) => song(20 + i, `Filler ${i}`))];
 
 const tick = (dom) => dom.act(() => new Promise((r) => setTimeout(r, 0)));
 const deps = (remove) => ({ remake: async () => ({ ok: false, message: 'x' }), remove, go: () => {}, lastOpened: () => ({}) });
@@ -82,18 +84,18 @@ test('the history page tells the list whether its header has "+ New song" (signe
 
 test('a search that matches nothing while songs remain still says no match (not empty library)', async () => {
   await withDom(async (dom) => {
-    await mount(dom, TWO, deps(async () => true));
+    await mount(dom, fill(TWO), deps(async () => true));
     await dom.act(() => setNativeValue(q(dom, 'library-search'), 'zzz'));
     assert.match(q(dom, 'library-no-match').textContent, /No songs match “zzz”\./);
     assert.equal(q(dom, 'library-empty') === null, true);
   });
 });
 
-test('after removing one of two rows and searching for nothing, it is still the no-match text', async () => {
+test('after removing one row and searching for nothing, it is still the no-match text', async () => {
   await withDom(async (dom) => {
-    await mount(dom, TWO, deps(async () => true));
+    await mount(dom, fill(TWO), deps(async () => true));
     await openAndConfirm(dom, 1);
-    assert.equal(q(dom, 'library-empty') === null, true, 'one song is left');
+    assert.equal(q(dom, 'library-empty') === null, true, 'songs are left');
     await dom.act(() => setNativeValue(q(dom, 'library-search'), 'zzz'));
     assert.match(q(dom, 'library-no-match').textContent, /No songs match “zzz”\./);
     assert.equal(q(dom, 'library-empty') === null, true);
@@ -133,9 +135,13 @@ test('successful remove of the last row: focus is on the note beside the empty-l
   });
 });
 
-test('removing the last row while a search that matches it is typed: empty-library text, not no-match; focus on the note', async () => {
+test('removing the last row while a search that matches it is typed: the box stays to the end, then the empty-library text, not no-match; focus on the note', async () => {
   await withDom(async (dom) => {
-    await mount(dom, ONE, deps(async () => true));
+    const songs = fill(ONE);
+    await mount(dom, songs, deps(async () => true));
+    // Down to one song: a search box that is on the page is not taken away.
+    for (const x of songs.slice(1)) await openAndConfirm(dom, x.entryId.slice(1));
+    assert.equal(dom.findAll('[data-testid="library-entry"]').length, 1);
     await dom.act(() => setNativeValue(q(dom, 'library-search'), 'never'));
     assert.ok(rowRemove(dom, 1), 'row matches the search and is listed');
     await openAndConfirm(dom, 1);
@@ -222,12 +228,24 @@ test('production default deps (fetch stubbed): remove the only row -> DELETE, em
   }
 });
 
-test('a library with only a live (unremovable) row and a search with no match says no match, not empty library', async () => {
+test('a library with a live (unremovable) row and a search with no match says no match, not empty library', async () => {
   const live = { ...song(9, 'Live Tune'), key: 'job-9', id: 'job-9', entryId: null, source: 'library', state: 'ready' };
   await withDom(async (dom) => {
-    await mount(dom, [live], deps(async () => true));
+    await mount(dom, fill([live]), deps(async () => true));
     await dom.act(() => setNativeValue(q(dom, 'library-search'), 'zzz'));
     assert.match(q(dom, 'library-no-match').textContent, /No songs match “zzz”\./);
     assert.equal(q(dom, 'library-empty') === null, true);
   });
+});
+
+test('search and sort are there from 8 songs; under that the list starts right away', async () => {
+  assert.equal(TOOLS_FROM_SONGS, 8);
+  for (const [n, there] of [[1, false], [7, false], [8, true], [9, true]]) {
+    await withDom(async (dom) => {
+      await mount(dom, Array.from({ length: n }, (_, i) => song(i + 1, `Song ${i + 1}`)), deps(async () => true));
+      for (const id of ['library-tools', 'library-search', 'library-sort']) assert.equal(q(dom, id) !== null, there, `${id} with ${n} songs`);
+      assert.equal(dom.findAll('[data-testid="library-entry"]').length, n, 'every song is listed either way');
+      assert.ok(q(dom, 'library-removed-note'), 'the live region is there either way');
+    });
+  }
 });

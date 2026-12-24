@@ -491,8 +491,8 @@ test('P1.1: the notice bar sits at the top of the stage; error > degraded > load
 test('#951 noticeParts: only the missing-stem notice splits, at its first ". "', async () => {
   const { noticeParts } = await import(graph.url('components/play/PlayerScreen.tsx'));
   const deg = { tone: 'notice', testId: 'player-degraded', text: Player.degradedMessage(['other']) };
-  assert.deepEqual(noticeParts(deg), ['Other is not available for this song.', 'Every other stem still plays.']);
-  assert.deepEqual(noticeParts({ ...deg, text: Player.degradedMessage(['keys', 'other']) }), ['Keys and Other are not available for this song.', 'Every other stem still plays.']);
+  assert.deepEqual(noticeParts(deg), ['Other is not available for this song.', 'Every other part still plays.']);
+  assert.deepEqual(noticeParts({ ...deg, text: Player.degradedMessage(['keys', 'other']) }), ['Keys and Other are not available for this song.', 'Every other part still plays.']);
   // every other notice is drawn whole: the unsupported-browser text's second sentence is the instruction
   assert.equal(noticeParts({ tone: 'notice', text: Player.UNSUPPORTED_BROWSER_MESSAGE }), null);
   assert.equal(noticeParts({ tone: 'notice', testId: 'player-loading', text: 'A. B.' }), null);
@@ -506,7 +506,7 @@ test('#951 noticeParts: only the missing-stem notice splits, at its first ". "',
 
 test('#951: the degraded notice renders its second sentence in .noticeMore, same text; every other notice has no span', () => {
   const deg = ssr({ snapshot: snap({ degraded: { missing: ['other'] } }) });
-  assert.match(deg, /id="player-notice-text">Other is not available for this song\. <span class="noticeMore" data-testid="player-notice-more">Every other stem still plays\.<\/span><\/p>/);
+  assert.match(deg, /id="player-notice-text">Other is not available for this song\. <span class="noticeMore" data-testid="player-notice-more">Every other part still plays\.<\/span><\/p>/);
   const text = deg.match(/id="player-notice-text">(.*?)<\/p>/)[1].replace(/<[^>]+>/g, '');
   assert.equal(text, Player.degradedMessage(['other']), 'the text (the status read-out, the pills\' description) is unchanged');
   const unsupported = decode(ssr({ phase: { kind: 'unsupported', message: Player.UNSUPPORTED_BROWSER_MESSAGE } }));

@@ -314,7 +314,6 @@ test('while waiting to retry the form says so in plain words, then shows progres
     c.puts().script = async (a) => { hooks = a.hooks; hooks.onProgress(40); hooks.onRetrying(); await new Promise((r) => { go = r; }); return a.first; };
     await c.submit();
     assert.equal(c.cta(), 'Trying again\u2026');
-    assert.equal(document.querySelector('[data-stage="sending"]').className, 'is-now', 'sending is still the step shown');
     assert.equal(c.msg(), 'The upload was interrupted. We\u2019re trying again. Keep this tab open.');
     await c.act(async () => hooks.onProgress(7));
     assert.equal(c.cta(), 'Sending file\u2026 7%');

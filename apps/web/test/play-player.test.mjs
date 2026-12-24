@@ -132,7 +132,7 @@ const {
   UNDECODABLE_MESSAGE,
   NO_STEMS_MESSAGE,
   ENCODE_FAILED_MESSAGE,
-  ENCODE_FAILED_FREE_RETRY_MESSAGE,
+  ENCODE_FAILED_MAY_COUNT_MESSAGE,
   FETCH_NETWORK_MESSAGE,
   FETCH_HTTP_MESSAGE,
   FETCH_BODY_MESSAGE,
@@ -239,7 +239,7 @@ test('degradedMessage: nothing missing is no banner at all', () => {
 test('degradedMessage names the single missing stem, and says the rest still plays', () => {
   const m = degradedMessage(['bass']);
   assert.match(m, /^Bass is not available for this song\./);
-  assert.match(m, /Every other stem still plays\./);
+  assert.match(m, /Every other part still plays\./);
   // The point of Story 5.1 is that it is SPECIFIC. A message that does not
   // carry the stem's name fails the story.
   assert.ok(m.includes('Bass'));
@@ -988,20 +988,20 @@ test('a fresh job whose encoder failed does NOT get the "processed before" sente
   assert.equal(notice.message, ENCODE_FAILED_MESSAGE);
   assert.equal(notice.retryable, false, 'a reload does not re-encode: do not offer it as the cure');
   assert.doesNotMatch(notice.message, /processed before|aged|old|24 hours|no longer/i);
-  assert.match(notice.message, /could not prepare/i);
+  assert.match(notice.message, /could not get this song\u2019s audio ready/i);
   // #494 item 1: no `free_repaste` from the route → the re-paste is charged → no promise.
   assert.doesNotMatch(notice.message, /on us|free|does not use up/i);
 });
 
-test('#494-1: encode_failed + free_repaste true (charged job, debit unclaimed) → the free-retry promise', async () => {
+test('#494-1: encode_failed + free_repaste true (charged job, debit unclaimed) → "may count", no free promise (stems and length are not chosen any more)', async () => {
   const { out, reason, notice } = await noticeFor({ manifest: { stems: [], state: 'encode_failed', free_repaste: true } });
   assert.equal(reason, 'ENCODE_FAILED');
   assert.equal(out.freeRepaste, true);
-  assert.equal(notice.message, ENCODE_FAILED_FREE_RETRY_MESSAGE);
+  assert.equal(notice.message, ENCODE_FAILED_MAY_COUNT_MESSAGE);
   assert.equal(notice.retryable, false);
-  assert.match(notice.message, /could not prepare/i);
-  assert.match(notice.message, /same stems and loop length/);
-  assert.match(notice.message, /does not use up another song/);
+  assert.match(notice.message, /could not get this song\u2019s audio ready/i);
+  assert.doesNotMatch(notice.message, /same stems|loop length|on us|free|does not use up/i);
+  assert.match(notice.message, /It may count as a new song\.$/);
   assert.doesNotMatch(notice.message, /counts as a new track/i);
 });
 

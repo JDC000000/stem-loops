@@ -74,6 +74,8 @@ type State =
 // that, and the chosen song is shown by its pressed button below (the facts line under it gives the
 // artist, BPM and key, not the title), not by a second big "Lucky Ticket". The switch card's "Open the full song" link lands here.
 export const DEMO_KICKER = 'No account needed';
+/** The same line for someone who has an account (landing.css .signed-in-only, decided before first paint). */
+export const DEMO_KICKER_SIGNED_IN = 'Demo songs';
 export const DEMO_HEADING = 'Play a full song';
 export const DEMO_ERROR = 'The demo song didn’t load. Check your connection and try again.';
 
@@ -165,14 +167,10 @@ export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {})
   useEffect(() => {
     if (state.kind === 'poster' && restoreFocus.current) {
       restoreFocus.current = false;
-      // Back to where the visitor was: the link that opened the player while it is still on
-      // the page and shown, else this card's Play button.
+      // Back to where the visitor was: the link that opened the player, else this card's Play button.
       const back = opener.current;
       opener.current = null;
-      // getClientRects is empty when the link or any card around it is not rendered (display:none:
-      // the switch card hides for a signed-in visitor under 1040px, e.g. an iPad turned upright).
-      const shown = back !== null && back.isConnected && back.getClientRects().length > 0;
-      (shown ? back : playRef.current)?.focus();
+      (back ?? playRef.current)?.focus();
     }
     // A failed load: Play was disabled while it held focus, which drops focus to the body. Give it
     // back, so a keyboard or screen-reader user is on the button that tries again.
@@ -185,7 +183,10 @@ export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {})
   const busy = state.kind === 'opening';
   return (
     <section ref={cardRef} className="hero-demo" id="demo" aria-labelledby="demo-h" data-testid="home-demo" data-demo-state={state.kind}>
-      <p className="demo-kicker">{DEMO_KICKER}</p>
+      <p className="demo-kicker">
+        <span className="signed-out-only">{DEMO_KICKER}</span>
+        <span className="signed-in-only">{DEMO_KICKER_SIGNED_IN}</span>
+      </p>
       <h2 id="demo-h" className="demo-title" data-testid="home-demo-title">
         {DEMO_HEADING}
       </h2>

@@ -90,11 +90,11 @@ function chordHits(r, strip = []) {
 // ── 1. /help ───────────────────────────────────────────────────────────────────────────────
 test('C-12 /help: the switch OFF leaves no chord claim in text, markup or metadata', () => {
   assert.ok(/chord/i.test(ON.help.textSpaced), 'sanity: with the switch on, /help talks about chords');
-  assert.match(ON.help.textSpaced, /a chord track running above them/);
+  assert.match(ON.help.textSpaced, /every part of the song on its own fader and the chords moving above them\./);
   assert.match(ON.help.textSpaced, /How good are the chords\?/);
   assert.deepEqual(chordHits(OFF.help), []);
   // The rest of /help is intact.
-  assert.match(OFF.help.textSpaced, /What do I actually get\? A player, in your browser, with the song’s six stems on their own faders\. Mute the guitar/);
+  assert.match(OFF.help.textSpaced, /What do I actually get\? A player, in your browser, with every part of the song on its own fader\. Mute the guitar/);
   assert.match(OFF.help.textSpaced, /How long does it take\?/);
   assert.match(OFF.help.textSpaced, /What happens to my files\?/);
   assert.doesNotMatch(OFF.help.metaSpaced, /og-image-v4/);

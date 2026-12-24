@@ -39,8 +39,8 @@ export default function LandingLayout({ children }: { children: React.ReactNode 
 }
 
 /** (3) html.signed-in-hint when this browser holds a session cookie (lib/session-hint.ts
- *  hasSessionCookie): a returning player's phone skips the home switch card (landing.css),
- *  decided before first paint so nothing moves. A hint only: no auth decision rests on it. */
+ *  hasSessionCookie): a returning player gets the home page without the switch card, "What you
+ *  get" and the questions (landing.css), decided before first paint so nothing moves. A hint only: no auth decision rests on it. */
 function signedInHint(): string {
   return `try{if(/(?:^|;\\s*)sb-[^=;]+-auth-token(?:\\.\\d+)?=[^;]/.test(document.cookie))document.documentElement.classList.add('signed-in-hint')}catch(e){}`;
 }

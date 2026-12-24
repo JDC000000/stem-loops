@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { getHistoryEntries } from '@/lib/history';
 import {
+  freeClockShown,
   historyRetentionNote,
   listedSongs,
   type LibraryEntryRow,
@@ -153,7 +154,7 @@ export default function HistoryPage() {
       ) : songs.length === 0 && lib.kind === 'error' ? null : songs.length === 0 ? (
         <StarterSongs newSongInHeader={signedIn} />
       ) : (
-        <LibraryList songs={songs} newSongInHeader={signedIn} />
+        <LibraryList songs={songs} freeClock={freeClockShown(lib.kind, plan)} newSongInHeader={signedIn} />
       )}
       {lib.kind === 'ok' && lib.truncated && (
         <p style={{ color: 'var(--text-muted)' }}>Showing your newest 500 songs.</p>

@@ -260,3 +260,88 @@ test('last opened: round-trips through storage, ignores junk, keeps the newest 2
   assert.deepEqual(readLastOpened(store), {});
   assert.deepEqual(readLastOpened(null), {});
 });
+
+// ── 29B walk FINDINGS row 14: an own ready row's kept-until date and Download loops link ──
+import { keptUntilLine, loopsHref, freeClockShown, DOWNLOAD_LOOPS_LABEL } from './library.ts';
+
+const own = (over = {}) =>
+  listedSongs([{ id: A, title: 'Mine', status: 'done', created_at: iso(NOW - H), expires_at: '2026-11-22T12:00:00Z', ...over }], [], NOW)[0];
+
+test('row 14: an own ready song on Free reads "Audio kept until Nov 22" and links /loops?job=<id>', () => {
+  assert.equal(keptUntilLine(own(), true, 'UTC'), 'Audio kept until Nov 22');
+  assert.equal(loopsHref(own()), `/loops?job=${A}`);
+  assert.equal(DOWNLOAD_LOOPS_LABEL, 'Download loops');
+});
+
+test('row 14: the date is the server deadline in the viewer\'s zone (late UTC is the next day east)', () => {
+  const s = own({ expires_at: '2026-11-22T20:00:00Z' });
+  assert.equal(keptUntilLine(s, true, 'UTC'), 'Audio kept until Nov 22');
+  assert.equal(keptUntilLine(s, true, 'Asia/Tokyo'), 'Audio kept until Nov 23');
+});
+
+test('row 14: no kept-until line on a paid plan, a demo, a processing or failed song, or a browser-only id', () => {
+  assert.equal(keptUntilLine(own(), false, 'UTC'), null, 'paid: no date');
+  assert.equal(keptUntilLine(own({ is_demo: true }), true, 'UTC'), null, 'demo');
+  assert.equal(keptUntilLine(own({ status: 'running' }), true, 'UTC'), null, 'processing');
+  assert.equal(keptUntilLine(own({ status: 'failed' }), true, 'UTC'), null, 'failed');
+  assert.equal(keptUntilLine(own({ status: undefined }), true, 'UTC'), null, 'unknown state');
+  const browserOnly = listedSongs([], [{ id: B, at: NOW - H }], NOW)[0];
+  assert.equal(keptUntilLine(browserOnly, true, 'UTC'), null, 'browser-only');
+  assert.equal(keptUntilLine({ ...own(), expiresAtMs: null }, true, 'UTC'), null, 'no deadline');
+});
+
+test('row 14: Download loops only for an own ready song with a job id', () => {
+  assert.equal(loopsHref(own({ is_demo: true })), null, 'demo');
+  assert.equal(loopsHref(own({ status: 'queued' })), null, 'processing');
+  assert.equal(loopsHref(own({ status: 'failed' })), null, 'failed');
+  assert.equal(loopsHref(listedSongs([], [{ id: B, at: NOW - H }], NOW)[0]), null, 'browser-only');
+  const expired = listedSongs([], [], NOW, [{ entry_id: C, youtube_url: 'https://youtu.be/x', created_at: iso(NOW - D) }])[0];
+  assert.equal(loopsHref(expired), null, 'expired entry: no audio');
+  assert.equal(keptUntilLine(expired, true, 'UTC'), null, 'expired entry: no date');
+  assert.equal(loopsHref({ ...own(), id: 'not-a-uuid' }), null, 'not a job id');
+});
+
+test('row 14: freeClockShown follows the Free note exactly', () => {
+  assert.equal(freeClockShown('ok', { kind: 'known', code: 'free' }), true);
+  assert.equal(freeClockShown('ok', { kind: 'failed' }), true, 'unknown plan: the safe Free copy');
+  assert.equal(freeClockShown('ok', { kind: 'known', code: 'pro' }), false);
+  assert.equal(freeClockShown('ok', { kind: 'known', code: 'studio' }), false);
+  assert.equal(freeClockShown('ok', { kind: 'pending' }), false);
+  assert.equal(freeClockShown('signed_out', { kind: 'known', code: 'free' }), false);
+  assert.equal(freeClockShown('loading', { kind: 'known', code: 'free' }), false);
+});
+
+test('row 14: with no zone given the date is in the browser\'s own zone, not UTC', () => {
+  const prev = process.env.TZ;
+  process.env.TZ = 'America/Vancouver';
+  try {
+    assert.equal(keptUntilLine(own({ expires_at: '2026-11-22T05:00:00Z' }), true), 'Audio kept until Nov 21');
+  } finally {
+    if (prev === undefined) delete process.env.TZ;
+    else process.env.TZ = prev;
+  }
+});
+
+// GET /api/library selects jobs.bpm, a NUMERIC column, which `pg` returns as text ("102").
+test('bpmKey: a numeric string from the database shows its BPM; junk shows none', () => {
+  assert.equal(bpmKey('102', null), '102 BPM');
+  assert.equal(bpmKey('102', 'A major'), '102 BPM · A major');
+  assert.equal(bpmKey('119.6', null), '120 BPM');
+  assert.equal(bpmKey('', null), null);
+  assert.equal(bpmKey('abc', null), null);
+  assert.equal(bpmKey(null, null), null);
+  assert.equal(bpmKey('abc', 'G minor'), 'G minor');
+  assert.equal(bpmKey('0', null), null);
+  assert.equal(bpmKey('-90', null), null);
+  assert.equal(bpmKey('Infinity', null), null);
+  assert.equal(bpmKey('1e3', null), null);
+  assert.equal(bpmKey('0.4', null), null);
+  assert.equal(bpmKey(0.4, null), null);
+  assert.equal(bpmKey(Infinity, null), null);
+  assert.equal(bpmKey(' 102 ', null), '102 BPM');
+});
+
+test('a finished song row from /api/library (bpm as text) shows "102 BPM · key"', () => {
+  assert.equal(own({ bpm: '102', musical_key: 'A major' }).meta, '102 BPM · A major');
+  assert.equal(own({ bpm: null, musical_key: null }).meta, null);
+});

@@ -917,3 +917,82 @@ test('library fetch error (500): the set lists link is hidden', async () => {
     }
   });
 });
+
+// 29B walk FINDINGS row 14: an own ready row said only "A minor" under a note telling Free users to
+// download what they keep. Now: BPM · key (when known), "Audio kept until <date>" on Free, and a
+// "Download loops" link to /loops?job=<id> beside (not inside) the row's job link.
+const ROW14_DEMO = 'dddddddd-0000-4000-8000-0000000000d1';
+const ROW14_NOBPM = 'aaaaaaaa-0000-4000-8000-0000000000b2';
+const ROW14_BUSY = 'aaaaaaaa-0000-4000-8000-0000000000b3';
+const ROW14 = {
+  ...LIBRARY,
+  songs: [
+    ...LIBRARY.songs,
+    { id: ROW14_NOBPM, title: 'my-band-practice', youtube_url: null, video_id: null, bpm: null, musical_key: 'A minor', status: 'done', created_at: iso(NOW - D), expires_at: iso(NOW + 6 * D), is_demo: false },
+    { id: ROW14_BUSY, title: 'Still cooking', youtube_url: null, video_id: null, bpm: null, musical_key: null, status: 'running', created_at: iso(NOW - 60e3), expires_at: iso(NOW + 7 * D), is_demo: false },
+    { id: ROW14_DEMO, title: 'Lucky Ticket', youtube_url: null, video_id: null, bpm: 120, musical_key: 'A minor', status: 'done', created_at: iso(NOW - 2 * D), expires_at: '2099-12-31T00:00:00Z', is_demo: true },
+  ],
+};
+const liOf = (dom, id) => dom.find(`a[href="/jobs/${id}"]`).closest('li');
+const keptText = (ms) => `Audio kept until ${new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(ms)}`;
+
+test('row 14: on Free an own ready row shows BPM · key, "Audio kept until <date>" and a Download loops link', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch((url) => (url === '/api/entitlements' ? [200, { plan_code: 'free' }] : [200, ROW14]));
+    try {
+      await mountPage(dom);
+      const li = liOf(dom, LIVE);
+      const job = li.querySelector(`a[href="/jobs/${LIVE}"]`);
+      assert.equal(job.querySelector('[data-testid="song-meta"]').textContent, '95 BPM · G major');
+      assert.equal(li.querySelector('[data-testid="song-kept"]').textContent, keptText(NOW + D / 2));
+      const dl = li.querySelector('[data-testid="song-download-loops"]');
+      assert.equal(dl.tagName, 'A');
+      assert.equal(dl.getAttribute('href'), `/loops?job=${LIVE}`);
+      assert.equal(dl.textContent, 'Download loops');
+      assert.equal(dl.style.minHeight, '44px');
+      assert.equal(dl.getAttribute('aria-label'), 'Download loops: Offline cover', 'the link names its song');
+      assert.equal(job.contains(dl), false, 'the download link is not nested in the job link');
+      // BPM unknown: only the key, and still the date and the link.
+      const nb = liOf(dom, ROW14_NOBPM);
+      assert.equal(nb.querySelector('[data-testid="song-meta"]').textContent, 'A minor');
+      assert.equal(nb.querySelector('[data-testid="song-kept"]').textContent, keptText(NOW + 6 * D));
+      assert.equal(nb.querySelector('[data-testid="song-download-loops"]').getAttribute('href'), `/loops?job=${ROW14_NOBPM}`);
+    } finally {
+      f.restore();
+    }
+  });
+});
+
+test('row 14: hidden when the data is missing: processing and demo rows get no date and no link; no BPM/key, no meta', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch((url) => (url === '/api/entitlements' ? [200, { plan_code: 'free' }] : [200, ROW14]));
+    try {
+      await mountPage(dom);
+      for (const id of [ROW14_BUSY, ROW14_DEMO]) {
+        const li = liOf(dom, id);
+        assert.equal(li.querySelector('[data-testid="song-kept"]'), null, `${id}: no kept-until`);
+        assert.equal(li.querySelector('[data-testid="song-download-loops"]'), null, `${id}: no download link`);
+      }
+      assert.equal(liOf(dom, ROW14_BUSY).querySelector('[data-testid="song-meta"]'), null, 'no BPM or key: no meta text');
+      assert.equal(entryRow(dom, LINK).querySelector('[data-testid="song-download-loops"]'), null, 'an expired row has no audio to download');
+    } finally {
+      f.restore();
+    }
+  });
+});
+
+for (const plan of ['pro', 'studio']) {
+  test(`row 14: on ${plan} the row keeps Download loops but shows no kept-until date`, async () => {
+    await withDom(async (dom) => {
+      const f = stubFetch((url) => (url === '/api/entitlements' ? [200, { plan_code: plan }] : [200, ROW14]));
+      try {
+        await mountPage(dom);
+        const li = liOf(dom, LIVE);
+        assert.equal(li.querySelector('[data-testid="song-kept"]'), null);
+        assert.equal(li.querySelector('[data-testid="song-download-loops"]').getAttribute('href'), `/loops?job=${LIVE}`);
+      } finally {
+        f.restore();
+      }
+    });
+  });
+}

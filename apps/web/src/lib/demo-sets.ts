@@ -75,6 +75,11 @@ export const demoSetSongUrl = (song: DemoSetSong): string => `https://www.youtub
 /** The song's name in the caller's copy. */
 export const demoSetSongTitle = (song: DemoSetSong): string => `${song.title} · ${song.artist}`;
 
+/** A set item that is a demo set's song: its link AND the name our copies give it. The same video
+ *  the user pasted themselves has another name, and is one of their own songs. */
+export const isDemoSetItem = (item: { url: string | null; title: string }): boolean =>
+  DEMO_SETS.some((set) => set.songs.some((s) => demoSetSongUrl(s) === item.url && demoSetSongTitle(s) === item.title));
+
 const TITLES: ReadonlySet<string> = new Set(DEMO_SETS.flatMap((s) => s.songs.map(demoSetSongTitle)));
 /** Is this set item a demo set's song (its name in every copy)? The server checks its link too. */
 export const isDemoSetSongTitle = (title: string): boolean => TITLES.has(title);

@@ -27,6 +27,7 @@ import {
   JOIN_CTA_SIGNED_IN,
   JOIN_LEAD_NO_CHORDS,
   JOIN_LEAD_SIGNED_IN,
+  JOIN_LEAD_SIGNED_IN_DEMO,
   JOIN_LEAD_SIGNED_IN_NO_CHORDS,
   JOIN_SIGNIN,
   JOINING,
@@ -56,6 +57,8 @@ export interface JoinSetProps {
   readonly signedIn: boolean;
   /** false: not one song of this set shows chords (its page says so per song), so none are promised. */
   readonly chords?: boolean;
+  /** Every song is a demo set's (SharedSet.demo): getting its audio costs nothing. */
+  readonly demo?: boolean;
   /** The viewer's own set (own) or the copy they already have. Null: neither, or signed out. */
   readonly mine?: Pick<NonNullable<SharedViewer['mine']>, 'id' | 'own'> | null;
   /** The names of the set's songs that copy does not have. */
@@ -70,7 +73,7 @@ export interface JoinSetProps {
 
 const navigate = (href: string) => window.location.assign(href);
 
-export function JoinSet({ token, signedIn, chords = true, mine = null, missing = [], full = false, autoJoin = false, go = navigate }: JoinSetProps) {
+export function JoinSet({ token, signedIn, chords = true, demo = false, mine = null, missing = [], full = false, autoJoin = false, go = navigate }: JoinSetProps) {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const busy = useRef(false);
   const live = useRef(true);
@@ -203,9 +206,9 @@ export function JoinSet({ token, signedIn, chords = true, mine = null, missing =
 
   return (
     <div className={styles.bar} data-testid="join-bar">
-      {out && chords ? null : (
+      {out && (chords || demo) ? null : (
         <p className={styles.lead} data-testid="join-lead">
-          {out ? JOIN_LEAD_NO_CHORDS : chords ? JOIN_LEAD_SIGNED_IN : JOIN_LEAD_SIGNED_IN_NO_CHORDS}
+          {out ? JOIN_LEAD_NO_CHORDS : chords ? JOIN_LEAD_SIGNED_IN : demo ? JOIN_LEAD_SIGNED_IN_DEMO : JOIN_LEAD_SIGNED_IN_NO_CHORDS}
         </p>
       )}
       {out ? (

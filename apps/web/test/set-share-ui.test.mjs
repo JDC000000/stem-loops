@@ -368,13 +368,26 @@ test('a turn-off that fails after the sheet was closed opens it again: the link 
         await click(dom, byShare(dom, 'confirm'));
         await click(dom, byShare(dom, 'keep'));
         assert.ok(byShare(dom, 'confirm'), 'too late to keep it: the question stays until the answer');
+        assert.equal(byShare(dom, 'keep').getAttribute('aria-disabled'), 'true');
+        // Still open when it fails: the words of the connection, and the question stays.
+        await dom.act(async () => { fail(); });
+        await dom.act();
+        assert.match(byId(dom, 'set-share-message').textContent, /We could not reach stem-loops/);
+        await click(dom, byShare(dom, 'confirm'));
         await closeShare(dom);
         assert.ok(!sheetOpen(dom));
+        if (!from_share) {
+          await click(dom, byId(dom, 'set-edit'));
+          await click(dom, byId(dom, 'set-delete'));
+          assert.equal(byId(dom, 'set-delete-sheet').closest('[hidden]'), null);
+        }
         await dom.act(async () => { fail(); });
         await dom.act();
         assert.ok(sheetOpen(dom));
         assert.equal(byId(dom, 'set-share-message').textContent, 'We could not turn off your link, so it is still on. Please try again.');
         assert.ok(byShare(dom, 'copy') && dom.find('#set-share-link').value.endsWith(TOKEN));
+        assert.equal(dom.window.document.activeElement, byId(dom, 'set-share-message'), 'so it is read out');
+        assert.ok(!byId(dom, 'set-delete-sheet'), 'not under another sheet');
       } finally {
         globalThis.fetch = had;
         await dom.unmountAll();

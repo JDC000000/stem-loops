@@ -3,8 +3,8 @@
 //
 //   signed in: /history lists two EXPIRED songs (a link and an upload; library_entries rows
 //   written here by SQL, the shape the worker's retention sweep writes) → each row: title 16 px,
-//   "BPM · key" 13 px, "Audio expired", no amber → the link offers "Re-make · uses 1 of your
-//   songs" (>= 44 px), the upload "Upload again" → search narrows / "No songs match" → sort
+//   "BPM · key" 13 px, "Audio expired", no amber → the link offers "Make it again"
+//   (>= 44 px), the upload "Upload again" → search narrows / "No songs match" → sort
 //   control (Recent / A–Z) → Remove asks first and removes → Re-make is ONE tap to the
 //   job page (360×800; the POST is checked and answered by the journey, as j10 does).
 //   The search and the sort show from eight songs (LibraryList TOOLS_FROM_SONGS), so the user also
@@ -71,7 +71,7 @@ async function walk(j, vp, user) {
     j.check(`${tag}: expired title is 16 px`, m.title === 16, String(m.title));
     j.check(`${tag}: "BPM · key" is 13 px`, m.meta === 13 && m.metaText === '102 BPM · A major', JSON.stringify([m.meta, m.metaText]));
     j.check(`${tag}: says "Audio expired"`, m.chip === 'Audio expired', m.chip);
-    j.check(`${tag}: Re-make reads "Re-make · uses 1 of your songs" and is >= 44 px tall`, m.btn.text === 'Re-make · uses 1 of your songs' && m.btn.h >= 44, JSON.stringify(m.btn));
+    j.check(`${tag}: Re-make reads "Make it again" and is >= 44 px tall`, m.btn.text === 'Make it again' && m.btn.h >= 44, JSON.stringify(m.btn));
     j.check(`${tag}: no amber on the row`, !m.amber);
     j.check(`${tag}: no sideways scroll`, m.hscroll <= 0, String(m.hscroll));
     // Jon, 2026-11-30: no per-song deletion countdown on any row ("deleted in 356 days"). The

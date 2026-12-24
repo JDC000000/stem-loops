@@ -1301,7 +1301,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
                 {uploadGone ? (
                   <div className={styles.againRow} data-testid="set-upload-again">
                     <span className={styles.againNote}>
-                      <a className={styles.textLink} href="/#tool">
+                      <a className={styles.textLink} href="/#tool" aria-label={`Upload the file again: ${it.title}`}>
                         Upload the file again
                       </a>
                       , then add it here.

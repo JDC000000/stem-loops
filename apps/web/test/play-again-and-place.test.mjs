@@ -439,6 +439,8 @@ test('computer: the end cards are centred on the window, with a 40 px title and 
   assert.match(player, /\.body:has\(\[data-over\]\) \{ position: relative; \}/);
   assert.match(player, /\.chords\[data-over\] \{ position: static; \}/);
   assert.match(player, /\.main:has\(\[data-over\]\) > \[data-testid='transport'\] \{ border-color: transparent; \}/, 'no hairline is left behind the end card');
+  assert.match(player, /\.main:has\(\[data-over\]\) > \[data-testid='transport'\] > :not\(\[data-testid='transport-hint'\]\) \{ visibility: hidden; \}/, 'the controls go, their hint stays');
+  assert.doesNotMatch(player, /:has\(\[data-over\]\) > \[data-testid='transport'\] \{[^}]*visibility: hidden/, 'the whole bar is never hidden: the hint is in it');
   for (const f of ['EndCard.module.css', 'DemoEnd.module.css']) {
     const wide = css(f).split('@media (min-width: 1024px) and (min-height: 500px) {')[1];
     assert.match(wide, /\.title \{ font-size: 40px; \}/, f);

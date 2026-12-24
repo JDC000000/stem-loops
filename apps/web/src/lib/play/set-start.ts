@@ -6,7 +6,7 @@
  * here and handed over: the engine's AudioContext, the phone's <audio> route and the click context.
  * Where the browser refuses, nothing is lost: the song opens with Play waiting, as before.
  */
-import { keepAudio, keepClicks, openNext } from './auto-next.ts';
+import { keepAudio, keepClicks, openNext, willStart } from './auto-next.ts';
 import { createBackgroundOutput, setPlaybackAudioSession } from './background-audio.ts';
 import { createClickSink } from './count-in.ts';
 import { playbackProfile, readDeviceSignals } from './device-support.ts';
@@ -34,7 +34,14 @@ function openSound(): void {
   keepClicks(clicks);
 }
 
+/** A second tap this soon is a double tap: it would put the player in the history twice. */
+export const DOUBLE_TAP_MS = 1000;
+let tappedAt = -Infinity;
+
 export function playSetFrom(jobId: string, href: string): void {
+  const now = performance.now();
+  if (willStart(jobId) && now - tappedAt < DOUBLE_TAP_MS) return;
+  tappedAt = now;
   openNext(jobId, href);
   openSound();
 }

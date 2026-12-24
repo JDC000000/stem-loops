@@ -104,6 +104,9 @@ test('AC 9: an expired link row shows title (16 px), BPM · key (13 px), "Audio 
       const cost = row.querySelector('[data-testid="library-remake-cost"]');
       assert.equal(cost.textContent, 'Uses 1 of your monthly songs');
       assert.equal(btn.getAttribute('aria-describedby'), cost.id);
+      // Several expired rows: each button says which song it is for.
+      assert.match(btn.getAttribute('aria-label'), /^Make it again: .*Never Gonna/);
+      assert.match(row.querySelector('[data-testid="library-remove"]').getAttribute('aria-label'), /^Remove: .*Never Gonna/);
       assert.equal(row.querySelector('.jp-chip'), null, 'plain words, no pill');
       assert.equal(btn.style.minHeight, '44px');
       assert.equal(row.querySelector('a[href^="/jobs/"]') === null, true, 'an expired row does not link to a job (it has none)');
@@ -293,6 +296,7 @@ test('Q3: an expired upload offers "Upload again" (home), never Re-make', async 
       assert.equal(row.querySelector('[data-testid="library-remake"]') === null, true, 'an upload offers no Re-make');
       const again = row.querySelector('[data-testid="library-upload-again"]');
       assert.equal(again.textContent, 'Upload again');
+      assert.match(again.getAttribute('aria-label'), /^Upload again: .+/);
       assert.equal(again.getAttribute('href'), '/');
     } finally {
       f.restore();

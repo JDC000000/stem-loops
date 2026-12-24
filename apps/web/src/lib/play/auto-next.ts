@@ -125,8 +125,13 @@ const load: Go = (href) => globalThis.location.assign(href);
 let go: Go = load;
 
 /** The app's own navigation (components/play/InAppNext.tsx). Without it the page loads anew. */
-export function setInAppGo(fn: Go | null): void {
-  go = fn ?? load;
+export function setInAppGo(fn: Go | null): () => void {
+  const mine = fn ?? load;
+  go = mine;
+  // Two pages mount it: a page that closes late must not take away the next page's.
+  return () => {
+    if (go === mine) go = load;
+  };
 }
 
 export function openNext(jobId: string, href: string): void {

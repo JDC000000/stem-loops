@@ -25,12 +25,14 @@ const read = (p) => readFileSync(join(WEB, p), 'utf8');
 
 const graph = buildModuleGraph({
   name: 'set-lists-ui',
-  entries: ['components/setlists/SetListsIndex.tsx', 'components/setlists/SetListView.tsx', 'lib/play/auto-next.ts'],
+  entries: ['components/setlists/SetListsIndex.tsx', 'components/setlists/SetListView.tsx', 'lib/play/auto-next.ts', 'app/sets/[id]/page.tsx'],
+  packages: { 'next/navigation': 'const router = { push: (h) => globalThis.__setPagePush(h) }; export const useRouter = () => router;' },
 });
 const React = (await import('react')).default;
 const { SetListsIndex } = await import(graph.url('components/setlists/SetListsIndex.tsx'));
 const { SetListView } = await import(graph.url('components/setlists/SetListView.tsx'));
 const auto = await import(graph.url('lib/play/auto-next.ts'));
+const { default: SetPage } = await import(graph.url('app/sets/[id]/page.tsx'));
 
 const LIST = '3f2b8c1e-5a4d-4e6f-8a9b-0c1d2e3f4a5b';
 const NEW = '9e8d7c6b-5a49-4382-9172-6a5b4c3d2e1f';
@@ -273,6 +275,34 @@ test('30B: one Share and one Delete, each giving focus back; opening Share makes
     } finally {
       f.restore();
       await dom.unmountAll();
+    }
+  });
+});
+
+test('the set page itself: "Play the set" opens the player inside the app, once for a double tap, and never loads the page anew', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch(() => [200, { list: { id: LIST, name: 'JAMS', is_demo: false, items: items3() } }]);
+    const nav = stubAssign(dom);
+    const pushed = [];
+    globalThis.__setPagePush = (h) => pushed.push(h);
+    try {
+      await dom.mount(await SetPage({ params: Promise.resolve({ id: LIST }) }));
+      await dom.act();
+      const play = dom.find('[data-testid="set-play"]');
+      const href = play.getAttribute('href');
+      await dom.act(() => play.click());
+      await dom.act(() => play.click());
+      assert.deepEqual([pushed, nav.went], [[href], []]);
+      // The player was opened and left (its request is gone): the next tap opens it again.
+      auto.dropNext();
+      await dom.act(() => play.click());
+      assert.deepEqual(pushed, [href, href]);
+    } finally {
+      auto.dropNext();
+      nav.restore();
+      f.restore();
+      await dom.unmountAll();
+      delete globalThis.__setPagePush;
     }
   });
 });

@@ -149,6 +149,26 @@ test('opening: the app\'s own navigation when there is one, else the page loads 
   assert.deepEqual(went, ['load /jobs/b?set=demo', 'app /jobs/b?set=demo', 'load /jobs/b?set=demo']);
 });
 
+test('opening: a page that closes late clears only its own navigation, not the next page\'s', () => {
+  const went = [];
+  const was = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: { assign: (h) => went.push(`load ${h}`) } });
+  try {
+    const closeSet = lib.setInAppGo((h) => went.push(`set ${h}`));
+    const closeSong = lib.setInAppGo((h) => went.push(`song ${h}`));
+    closeSet();
+    lib.openNext('b', '/b');
+    closeSong();
+    lib.openNext('b', '/b');
+  } finally {
+    if (was) Object.defineProperty(globalThis, 'location', was);
+    else delete globalThis.location;
+    lib.setInAppGo(null);
+    lib.dropNext();
+  }
+  assert.deepEqual(went, ['song /b', 'load /b']);
+});
+
 // ── the real engine and phone route ──────────────────────────────────────────
 
 test('engine: it hands its open context over, and the next one starts on it without opening another', () => {
@@ -868,7 +888,8 @@ test('"Play the set" on the set page: the tap opens the sound, and song 1 starts
       for (const over of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { button: 1 }]) assert.equal(tap(over), 0, 'a new tab is the browser’s own');
       assert.deepEqual([t.rig.went, t.rig.clickCtx.length], [[], before[1]]);
       assert.equal(tap(), 1);
-      assert.deepEqual(t.rig.went, ['/jobs/job-1?set=demo']);
+      assert.equal(tap(), 1, 'a double tap: the second is not the browser’s either');
+      assert.deepEqual(t.rig.went, ['/jobs/job-1?set=demo'], 'and opens the player once');
       const opened = t.rig.clickCtx.slice(before[1]);
       assert.deepEqual(opened.map((c) => c.state), ['running', 'running'], 'the song’s and the count’s, both started inside the tap');
       await t.open('job-1');

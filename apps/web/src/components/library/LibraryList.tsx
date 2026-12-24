@@ -437,7 +437,7 @@ function ExpiredRow({
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px 12px', flexWrap: 'wrap' }}>
           {s.isUpload ? (
-            <a href="/" style={secondary} data-testid="library-upload-again">
+            <a href="/" style={secondary} data-testid="library-upload-again" aria-label={`${UPLOAD_AGAIN_LABEL}: ${s.label}`}>
               {UPLOAD_AGAIN_LABEL}
             </a>
           ) : (
@@ -446,6 +446,7 @@ function ExpiredRow({
               onClick={onRemake}
               disabled={disabled}
               aria-busy={busy || undefined}
+              aria-label={`${busy ? REMAKE_BUSY_LABEL : REMAKE_LABEL}: ${s.label}`}
               aria-describedby={`remake-cost-${s.entryId}`}
               data-testid="library-remake"
               style={{ ...secondary, opacity: disabled && !busy ? 0.6 : 1, cursor: disabled ? 'progress' : 'pointer' }}
@@ -458,7 +459,7 @@ function ExpiredRow({
               {REMAKE_COST}
             </span>
           )}
-          <button type="button" onClick={(e) => onRemove(e.currentTarget)} style={textBtn} data-testid="library-remove">
+          <button type="button" onClick={(e) => onRemove(e.currentTarget)} style={textBtn} data-testid="library-remove" aria-label={`Remove: ${s.label}`}>
             Remove
           </button>
         </div>

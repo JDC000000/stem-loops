@@ -943,6 +943,7 @@ test('make it again: a demo set’s song says it does not count; a gone upload a
     const up = dom.findAll('[data-testid="set-upload-again"]');
     assert.equal(up.length, 1);
     assert.equal(up[0].textContent, 'Upload the file again, then add it here.');
+    assert.match(up[0].querySelector('a').getAttribute('aria-label'), /^Upload the file again: .+/);
     assert.equal(up[0].closest('[data-item]').dataset.item, ITEM(2));
     assert.equal(up[0].querySelector('a').getAttribute('href'), '/#tool');
     await tap(dom, id(dom, 'set-edit'));

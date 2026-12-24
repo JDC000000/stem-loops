@@ -118,9 +118,11 @@ export default function HomePage() {
           </div>
         </section>
 
+        {/* 2 and 3 are for someone who has not signed in yet: a player with an account knows what this
+            is, and the plans and the answers are in the menu. */}
         {/* 2. WHAT YOU GET: three one-line proof points (components/landing/what-you-get.ts),
             and the one line linking the plans. */}
-        <section className="section" id="scope" aria-labelledby="scope-h">
+        <section className="section signed-out-only" id="scope" aria-labelledby="scope-h">
           <div className="container">
             <div className="reading">
               <h2 id="scope-h">What you get</h2>
@@ -140,7 +142,7 @@ export default function HomePage() {
         </section>
 
         {/* 3. FAQ: five questions at most (P7). Every answer, these included, is on /help. */}
-        <section className="section" id="faq" aria-labelledby="faq-h">
+        <section className="section signed-out-only" id="faq" aria-labelledby="faq-h">
           <div className="container">
             <h2 id="faq-h">Questions</h2>
             <div className="faq">

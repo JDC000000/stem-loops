@@ -305,10 +305,9 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
    - Amber only on the chord that is sounding (aria-current, set only while playing).
    - The switch is a group of two 44px aria-pressed buttons (54px track, 4px padding, 1px edge); the chosen one is the light fill, so the state
      is shown by fill and name, never colour alone. No transitions. */
-/* A phone that holds a session cookie (html.signed-in-hint, set before paint by the landing's boot
-   script) is a returning player: the home switch card would push the paste box below
-   the first screen, so it is left out there. A wide screen keeps it beside the H1. */
-@media (max-width: 1039px) { .signed-in-hint .home-switch { display: none; } }
+/* A browser that holds a session cookie (html.signed-in-hint, set before paint by the landing's boot
+   script) is a returning player: one demo card is enough, and it is the one that opens the player. */
+.signed-in-hint .home-switch { display: none; }
 /* Words that are only true for one of the two (the page is static; the hint is set before paint). */
 .signed-in-only, .signed-in-hint .signed-out-only { display: none; }
 .signed-in-hint .signed-in-only { display: inline; }
@@ -333,4 +332,6 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   /* Right column: the switch beside the H1, the demo card beside the form. */
   .home-switch { grid-column: 2; grid-row: 1; align-self: start; }
   .hero-grid:has(> .home-switch) > .hero-demo { grid-row: 2 / span 2; }
+  /* Signed in: no switch card, so the demo card starts beside the H1. */
+  .signed-in-hint .hero-grid:has(> .home-switch) > .hero-demo { grid-row: 1 / span 3; }
 }

@@ -1,2 +1,0 @@
-/* From 760px up the top bar has Download loops (signed-in-nav.css), so the card is for phones. */
-@media (min-width: 760px) { .phoneOnly { display: none; } }

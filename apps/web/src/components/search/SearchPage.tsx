@@ -21,7 +21,7 @@ import { FaqItem, type FaqEntry } from '@/components/landing/faq';
 import { Ic } from '@/components/landing/Icons';
 
 export const SEARCH_DEMO_HREF = demoHref('lucky-ticket');
-// Said under the CTAs. (HomeDemo.tsx's DEMO_KICKER is in a client module, so it is not imported here.)
+// Said under the CTAs.
 export const SEARCH_KICKER = 'The demo song opens without an account.';
 export const COMPETITOR_FACTS_CHECKED = 'December 2026';
 export const SOURCES = {

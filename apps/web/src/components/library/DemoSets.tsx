@@ -106,7 +106,7 @@ export function DemoSets({ signedIn, afterStarters = false, folded = false, go =
       <h2 id="demo-sets-title" className={folded ? styles.foldHead : styles.head}>
         {folded ? (
           <button type="button" className={styles.fold} aria-expanded={shown} aria-controls="demo-sets-body" onClick={() => setUnfolded(!shown)} data-testid="demo-sets-fold">
-            <span className={styles.foldName}>Try a demo set</span>
+            <span className={styles.foldName}>Try a demo set</span>{' '}
             <span className={styles.foldGenres}>{DEMO_SETS.map((s) => s.genre).join(', ')}</span>
           </button>
         ) : afterStarters ? 'Or try a demo set' : 'Try a demo set'}

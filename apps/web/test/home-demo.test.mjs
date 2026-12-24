@@ -30,7 +30,7 @@ test('the card: the full song on the button, the other two demo songs as small c
   const start = html.indexOf('data-testid="home-demo"');
   const card = html.slice(start, html.indexOf('</section>', start));
   assert.match(card, /data-testid="home-demo-play"[^>]*>Play the full song</);
-  assert.match(card, /role="group" aria-label="Other demo songs"/);
+  assert.match(card, /role="group" aria-label="Play another demo song"/);
   const small = [...card.matchAll(/<button[^>]*class="demo-song"[^>]*data-testid="home-demo-song-([^"]+)"[^>]*>([^<]*)</g)].map((m) => [m[1], m[2]]);
   assert.deepEqual(small, [['im-asking-you', 'I’m Asking You'], ['offline', 'Offline']]);
   // A4: the demo is shown once, so the card does not link its stand-alone page (that page

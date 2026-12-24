@@ -1,4 +1,5 @@
 import { IconSprite } from '@/components/landing/Icons';
+import { SignedInHint } from '@/components/landing/SignedInHint';
 import { PICK_UP_EXPECTED_CLASS, PICK_UP_SHOWN_KEY } from '@/lib/pick-up';
 import '@/styles/landing.css';
 import '@/styles/landing-color.css';
@@ -32,6 +33,7 @@ export default function LandingLayout({ children }: { children: React.ReactNode 
       <noscript>
         <p className="noscript">The tool and the audio example need JavaScript.</p>
       </noscript>
+      <SignedInHint />
       <IconSprite />
       {children}
     </div>

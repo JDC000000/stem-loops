@@ -6,11 +6,11 @@
 // set inside the tap), or sample-accurate sync (the fake only records what was scheduled).
 import { test, after } from 'node:test';
 import assert from './helpers/dom-assert.mjs';
-import { rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { buildModuleGraph } from './helpers/module-graph.mjs';
 import { withDom } from './helpers/dom.mjs';
 
-const graph = buildModuleGraph({ name: 'home-switch-dom', entries: ['components/landing/HomeSwitch.tsx', 'components/landing/HomeDemo.tsx'],
+const graph = buildModuleGraph({ name: 'home-switch-dom', entries: ['components/landing/HomeSwitch.tsx', 'components/landing/HomeDemo.tsx', 'components/landing/SignedInHint.tsx'],
   // The demo's player is not under test here, only what opens and closes it.
   overrides: {
     'components/landing/DemoPlayerLayer.tsx': `import { createElement } from 'react';
@@ -20,6 +20,7 @@ after(() => { rmSync(graph.dir, { recursive: true, force: true }); });
 const React = (await import('react')).default;
 const { HomeSwitch } = await import(graph.url('components/landing/HomeSwitch.tsx'));
 const { HomeDemo } = await import(graph.url('components/landing/HomeDemo.tsx'));
+const { SignedInHint } = await import(graph.url('components/landing/SignedInHint.tsx'));
 const { DEMO_OPEN_EVENT, SWITCH_CHORDS } = await import('../src/lib/home-switch.ts');
 
 /** A fake Web Audio graph that records what the component asks of it. */
@@ -296,6 +297,7 @@ async function wholeCard(body) {
     globalThis.fetch = (url) => String(url) === '/api/demos'
       ? new Promise((resolve, reject) => { demos.push({
         ok: () => resolve({ ok: true, status: 200, json: async () => ({ demos: [{ id: 'demo-1', slug: 'lucky-ticket' }, { id: 'demo-2', slug: 'im-asking-you' }, { id: 'demo-3', slug: 'offline' }] }) }),
+        none: () => resolve({ ok: true, status: 200, json: async () => ({ demos: [] }) }),
         fail: () => reject(new Error('offline')) }); })
       : Promise.resolve({ ok: true, status: 200, arrayBuffer: async () => ({ tag: url }) });
     const settle = () => dom.act(() => new Promise((r) => setTimeout(r, 50)));
@@ -329,6 +331,114 @@ test('the full song, each small choice and the one line: one tap opens that song
       assert.equal(ctxs[0].state, 'suspended', 'the chorus stays paused after the player closes');
     });
   }
+});
+
+test('the chorus started while "Opening the player…" shows stops when the player opens: never two sounds', async () => {
+  // Paused by the tap, then started again.
+  await wholeCard(async ({ dom, ctxs, demos, settle, until }) => {
+    await tap(dom, 'home-switch-play');
+    await settle();
+    await tap(dom, 'home-demo-play');
+    await tap(dom, 'home-switch-play');
+    assert.equal(ctxs[0].state, 'running', 'their choice, until the player is there');
+    demos[0].ok();
+    await until('demo-layer');
+    assert.equal(ctxs[0].state, 'suspended');
+    assert.equal(q(dom, 'home-switch-play').getAttribute('aria-label'), 'Play the chorus');
+  });
+  // Started for the first time, and its clips arrive only after the player opened.
+  await wholeCard(async ({ dom, ctxs, demos, settle, until }) => {
+    const answer = globalThis.fetch;
+    let clips;
+    const held = new Promise((r) => { clips = r; });
+    globalThis.fetch = async (url) => { if (String(url) !== '/api/demos') await held; return answer(url); };
+    await tap(dom, 'home-demo-play');
+    await tap(dom, 'home-switch-play');
+    demos[0].ok();
+    await until('demo-layer');
+    clips();
+    await settle();
+    assert.equal(ctxs[0].sources.length, 2, 'sanity: the clips did arrive');
+    assert.equal(ctxs[0].state, 'suspended');
+  });
+  // The sound was still coming back (a slow resume) when the player opened.
+  await wholeCard(async ({ dom, ctxs, demos, settle, until }) => {
+    await tap(dom, 'home-switch-play');
+    await settle();
+    await tap(dom, 'home-demo-play');
+    let resumed;
+    ctxs[0].resume = function () { return new Promise((r) => { resumed = () => { this.state = 'running'; r(); }; }); };
+    await tap(dom, 'home-switch-play');
+    demos[0].ok();
+    await until('demo-layer');
+    await dom.act(() => resumed());
+    await settle();
+    assert.equal(ctxs[0].state, 'suspended');
+    assert.equal(q(dom, 'home-switch-play').getAttribute('aria-label'), 'Play the chorus');
+  });
+  // A player that never opens (no answer, or no demo in it) leaves the chorus alone.
+  for (const no of ['fail', 'none']) await wholeCard(async ({ dom, ctxs, demos, settle }) => {
+    await tap(dom, 'home-demo-play');
+    await tap(dom, 'home-switch-play');
+    await settle();
+    demos[0][no]();
+    await settle();
+    assert.ok(q(dom, 'home-demo-error'));
+    assert.equal(ctxs[0].state, 'running');
+  });
+});
+
+test('the one line goes away while its demo opens or is open: focus lands on the card\u2019s full-song button, not on the body', async () => {
+  for (const how of ['close', 'fail']) {
+    await wholeCard(async ({ dom, demos, settle, until }) => {
+      const line = q(dom, 'home-demo-line');
+      await tap(dom, 'home-demo-line');
+      // PickUpCard gave the held space up: display:none, so no boxes, and focus() on it does nothing.
+      line.getClientRects = () => [];
+      line.focus = () => {};
+      if (how === 'close') {
+        demos[0].ok();
+        await until('demo-layer');
+        await tap(dom, 'demo-layer');
+      } else demos[0].fail();
+      await settle();
+      assert.ok(dom.document.activeElement === q(dom, 'home-demo-play'), how);
+    });
+  }
+});
+
+test('an old /#demo link: opening the player takes the hash off, and nothing else of the address', async () => {
+  for (const [from, to] of [['/?a=1#demo', '/?a=1'], ['/#faq', '/#faq']]) {
+    await wholeCard(async ({ dom, demos, until }) => {
+      const at = () => dom.window.location.pathname + dom.window.location.search + dom.window.location.hash;
+      dom.window.history.replaceState({ mine: 1 }, '', from);
+      await tap(dom, 'home-demo-play');
+      assert.equal(at(), to);
+      demos[0].ok();
+      await until('demo-layer');
+      assert.equal(at(), to);
+    });
+  }
+});
+
+test('html.signed-in-hint is set before paint also when home is reached by a link inside the app, and goes after signing out', async () => {
+  await withDom(async (dom) => {
+    const has = () => dom.document.documentElement.classList.contains('signed-in-hint');
+    dom.document.cookie = 'sb-test-auth-token=x';
+    let atPaint = null;
+    // A child's layout effect, like the browser's paint, comes after SignedInHint's own.
+    const After = () => { React.useLayoutEffect(() => { atPaint = has(); }, []); return null; };
+    const el = () => React.createElement(React.Fragment, null, React.createElement(SignedInHint), React.createElement(After));
+    await dom.mount(el());
+    assert.equal(atPaint, true, 'in the commit, not after it');
+    await dom.unmountAll();
+    dom.document.cookie = 'sb-test-auth-token=; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+    await dom.mount(el());
+    assert.equal(has(), false);
+    await dom.unmountAll();
+  });
+  const layout = readFileSync(new URL('../src/app/(landing)/layout.tsx', import.meta.url), 'utf8');
+  assert.match(layout, /<SignedInHint \/>/);
 });
 
 test('a load that fails: the error shows, focus is back on the button that was tapped, and the same tap tries again', async () => {

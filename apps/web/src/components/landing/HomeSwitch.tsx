@@ -130,6 +130,8 @@ export function HomeSwitch({ chordsShown = true }: { chordsShown?: boolean } = {
       // Paused (the context is suspended): resume on the same clock, so the loop stays in sync.
       await e.ctx.resume().catch(() => undefined);
       if (disposed.current) return;
+      // The full player opened while the sound was coming back: stay paused.
+      if (demoOpen.current) return pause();
       setPhase('playing');
       startClock();
       return;

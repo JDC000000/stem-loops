@@ -15,7 +15,7 @@ import {
 const graph = buildModuleGraph({
   name: 'demo-sets',
   entries: ['components/library/DemoSets.tsx', 'app/history/page.tsx', 'components/setlists/SetListsIndex.tsx'],
-  overrides: { 'lib/history.ts': 'export const getHistoryEntries = () => [];' },
+  overrides: { 'lib/history.ts': 'export const getHistoryEntries = () => globalThis.__browserSongs ?? [];' },
 });
 const React = (await import('react')).default;
 const { DemoSets, DEMO_SETS_FOLD_FROM } = await import(graph.url('components/library/DemoSets.tsx'));
@@ -173,7 +173,7 @@ test('/history: from five songs of your own the demo sets are one line; a tap sh
         assert.deepEqual([body.hidden, line !== null], [folded, folded], `${n} songs`);
         if (!folded) return;
         assert.equal(line.closest('h2')?.id, 'demo-sets-title', 'the line is still the section\'s heading');
-        assert.match(line.textContent, new RegExp(`^Try a demo set${DEMO_SETS.map((x) => x.genre).join(', ')}$`));
+        assert.match(line.textContent, new RegExp(`^Try a demo set ${DEMO_SETS.map((x) => x.genre).join(', ')}$`));
         assert.deepEqual([line.getAttribute('aria-expanded'), line.getAttribute('aria-controls')], ['false', 'demo-sets-body']);
         await dom.act(() => line.click());
         assert.deepEqual([body.hidden, line.getAttribute('aria-expanded')], [false, 'true']);
@@ -208,6 +208,21 @@ test('/history signed out: each card is a link to sign up that comes back for th
       assert.equal(dom.find('[data-testid="demo-sets-fold"]') === null, true, 'a visitor sees the cards, not the folded line');
       assert.equal(dom.find('#demo-sets-body').hidden, false);
       assert.deepEqual(calls.filter((c) => /library|demo-sets/.test(c)), []);
+    });
+  });
+});
+
+test('/history signed out with five songs on this browser: still the cards, never the folded line', async () => {
+  await withDom(async (dom) => {
+    await withFetch(() => [500, {}], async () => {
+      globalThis.__browserSongs = Array.from({ length: 5 }, (_, i) => ({ id: `cccccccc-0000-4000-8000-00000000000${i}`, at: Date.now() - i }));
+      try {
+        const p = await page(dom, { cookie: false });
+        assert.equal(dom.findAll('a').filter((a) => /^\/jobs\/cccccccc/.test(a.getAttribute('href') ?? '')).length, 5, 'sanity: the five songs are listed');
+        assert.equal(p.sets.length, 4);
+        assert.equal(dom.find('[data-testid="demo-sets-fold"]'), null);
+        assert.equal(dom.find('#demo-sets-body').hidden, false);
+      } finally { delete globalThis.__browserSongs; }
     });
   });
 });

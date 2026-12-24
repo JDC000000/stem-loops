@@ -89,6 +89,28 @@ export function pickDemoJob(demos: readonly ApiDemo[], slug: string): string | n
 }
 
 /**
+ * An old link to /#demo: the hash comes off before the player adds its Back entry, or Back (which closes the
+ * player) would jump to the card and drop focus (#1082). Chrome still counts the card as the place the address
+ * points at, and on that Back it moves an address without a hash to the top of the page: the page is put back.
+ * popstate comes before that move, the timer after it.
+ */
+function dropDemoHash(): void {
+  history.replaceState(history.state, '', location.pathname + location.search);
+  const stay = () => {
+    const y = window.scrollY;
+    setTimeout(() => window.scrollTo({ top: y, behavior: 'instant' }), 0);
+  };
+  window.addEventListener('popstate', stay, { once: true });
+}
+
+/** `from`, or the card's full-song button when `from` is not on the page any more: the one line goes when the last
+ *  song's held space closes (PickUpCard.tsx), and focus on a hidden button drops to the body. */
+function backTo(from: HTMLButtonElement | null, card: HTMLElement | null): HTMLButtonElement | null {
+  if (from && from.getClientRects().length > 0) return from;
+  return card?.querySelector<HTMLButtonElement>('.demo-play') ?? null;
+}
+
+/**
  * `chordsShown` is the DB-17 chord-claim switch (lib/chords-claim.ts), read by the server page and
  * passed down: this is a client component and cannot read the server environment.
  */
@@ -132,6 +154,7 @@ export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {})
     window.dispatchEvent(new Event(DEMO_OPEN_EVENT));
     opener.current = from;
     scrollAtTap.current = window.scrollY;
+    if (location.hash === '#demo') dropDemoHash();
     const mine = ++attempt.current;
     setState({ kind: 'opening' });
     try {
@@ -140,6 +163,8 @@ export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {})
       const [mod, demos] = await Promise.all([code, list]);
       if (mine !== attempt.current) return;
       const id = demos ? pickDemoJob(demos, song.slug) : null;
+      // Again: the chorus may have been started while "Opening the player…" showed.
+      if (id) window.dispatchEvent(new Event(DEMO_OPEN_EVENT));
       // A component goes into state through the updater form, or React would call it.
       setLayer(() => mod.default);
       setState(id ? { kind: 'open', jobId: id } : { kind: 'error' });
@@ -161,7 +186,7 @@ export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {})
   useEffect(() => {
     if (state.kind === 'poster' && restoreFocus.current) {
       restoreFocus.current = false;
-      opener.current?.focus();
+      backTo(opener.current, cardRef.current)?.focus();
     }
     // A failed load: the message stands under the card, so bring it on screen, but only for a visitor
     // who has not scrolled since the tap.
@@ -170,7 +195,7 @@ export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {})
     // back, so a keyboard or screen-reader user is on the button that tries again.
     if (state.kind === 'error' && (document.activeElement === null || document.activeElement === document.body)) {
       // preventScroll: the visitor may have scrolled away while it loaded; don't pull the page back.
-      opener.current?.focus({ preventScroll: true });
+      backTo(opener.current, cardRef.current)?.focus({ preventScroll: true });
     }
   }, [state.kind]);
 
@@ -195,7 +220,7 @@ export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {})
               test/cta-play-along.test.mjs and journey j8. */}
           {busy ? 'Opening the player…' : <>Play the full song<span className="sr-only"> — {MAIN_SONG.title}</span></>}
         </button>
-        <div className="demo-songs" role="group" aria-label="Other demo songs">
+        <div className="demo-songs" role="group" aria-label="Play another demo song">
           <span aria-hidden="true">Or play</span>
           {OTHER_SONGS.map((s) => (
             <button key={s.slug} {...opens(s)} className="demo-song" data-testid={`home-demo-song-${s.slug}`}>

@@ -925,10 +925,10 @@ for (const vp of [[320, 568], [390, 844], [1280, 800]]) {
   });
 }
 
-// R3 (Fable R2 note for 27A): when the loading phase carries stem counts, "(6 of 6)" is drawn on
-// the notice's one line, OUTSIDE the role=status node (an aria-hidden sibling), so the live text
-// never changes per stem. 320x568 is the tightest width; the widest count is "(6 of 6)".
-test('27C PR-2 R3/R5 loading notice @ 320x568 with "(6 of 6)": the count is on the same one line, outside the live node, a non-live progressbar, neutral', async () => {
+// R3 (Fable R2 note for 27A): when the loading phase carries stem counts, they are a value for
+// assistive tech OUTSIDE the role=status node, so the live text never changes per stem, and nothing
+// is drawn: the line on screen is the words alone (design jury, round 3).
+test('27C PR-2 R3/R5 loading notice @ 320x568 at 6 of 6: no counter on screen; the count is a non-live progressbar outside the live node', async () => {
   assert.ok(browser && built, 'setup test did not run or failed');
   const { ctx, page, errors } = await open(browser, built, [320, 568], { loading: true, counts: { loaded: 6, total: 6 } });
   try {
@@ -955,19 +955,18 @@ test('27C PR-2 R3/R5 loading notice @ 320x568 with "(6 of 6)": the count is on t
     const f = [];
     if (m.live !== 'Chords ready · loading audio…') f.push(`the live node reads "${m.live}"`);
     if (m.role !== 'status') f.push(`role ${m.role}`);
-    if (!m.count) f.push('no count drawn');
+    if (!m.count) f.push('no progressbar');
     else {
-      if (m.count.text !== '(6 of 6)') f.push(`the count reads "${m.count.text}"`);
+      if (m.count.text !== '') f.push(`the count is drawn: "${m.count.text}"`);
+      if (m.count.box.right - m.count.box.left > 1 || m.count.box.bottom - m.count.box.top > 1) f.push(`the count takes ${JSON.stringify(m.count.box)}`);
       // R5 (R03.2 P2-07): the count is exposed to AT as a NON-live progressbar.
       if (m.count.hidden !== null) f.push(`the count is aria-hidden="${m.count.hidden}"`);
       if (m.count.role !== 'progressbar' || m.count.label !== 'Loading audio') f.push(`the count is role "${m.count.role}", label "${m.count.label}"`);
       if (m.count.min !== '0' || m.count.max !== '6' || m.count.now !== '6') f.push(`progressbar values ${m.count.min}/${m.count.now}/${m.count.max}`);
       if (m.count.live || m.count.liveAncestor) f.push(`the progressbar is live (aria-live ${m.count.live}, ancestor ${m.count.liveAncestor})`);
       if (m.count.inLive) f.push('the count is inside the role=status node');
-      const tops = new Set([...m.pLines, ...m.count.lines].map((x) => x.top));
-      if (tops.size !== 1 || m.pOver > 0 || m.count.over > 0) f.push(`the notice is not one line (tops ${[...tops].join(', ')}, overflow ${m.pOver}/${m.count.over}px)`);
-      if (m.count.box.left < m.bar.left || m.count.box.right > m.bar.right + 0.5 || m.count.box.right > 320.5) f.push(`the count (${m.count.box.left.toFixed(1)}-${m.count.box.right.toFixed(1)}) is outside the bar (${m.bar.left.toFixed(1)}-${m.bar.right.toFixed(1)})`);
-      if (m.count.colour === AMBER || m.count.colour === LIME) f.push(`the count is ${m.count.colour}`);
+      const tops = new Set(m.pLines.map((x) => x.top));
+      if (tops.size !== 1 || m.pOver > 0) f.push(`the notice is not one line (tops ${[...tops].join(', ')}, overflow ${m.pOver}px)`);
     }
     // The browser's own accessibility tree: one progressbar named "Loading audio" at 6 of 6.
     const pb = page.getByRole('progressbar', { name: 'Loading audio', exact: true });
@@ -1075,7 +1074,7 @@ const oneLine = (m, t, f) => {
 };
 const R6_PHONES = [[320, 568], [375, 667], [390, 844], [390, 664], [390, 720], [412, 664], [412, 915]];
 // Now in three states: a wide chord ("F♯m7" at 0:10), a one-letter chord ("C" at 0:00.5, the
-// largest Now a song shows) and the loading placeholder "—" (with the real 27A counts, "(2 of 6)").
+// largest Now a song shows) and the loading placeholder "—" (with the real 27A counts, 2 of 6).
 const R6_STATES = [
   { name: 'F♯m7', now: 'F♯m7', opts: { pos: 10 } },
   { name: 'C', now: 'C', opts: { pos: 0.5 } },

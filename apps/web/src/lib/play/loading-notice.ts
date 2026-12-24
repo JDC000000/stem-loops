@@ -5,10 +5,10 @@
 // audio…". Without chords it keeps today's "Loading the parts…". Plain, short (<= 8
 // words), neutral notice tokens (never amber or lime: brand rules).
 //
-// Stem progress ("(3 of 6)") is a SEPARATE node, never part of the notice text. The notice
+// Stem progress (3 of 6) is a SEPARATE node, never part of the notice text, and it is not drawn: a
+// person waiting has no use for a count of files (design jury, round 3). The notice
 // text sits in a role="status" live node; a count inside it would change once per stem and a
-// screen reader would read the whole notice again each time ("Chords ready · loading audio…
-// (1 of 6)", "… (2 of 6)", …). So the live node changes at most once ("Loading the parts…" ->
+// screen reader would read the whole notice again each time. So the live node changes at most once ("Loading the parts…" ->
 // "Chords ready · loading audio…"), and PlayerScreen renders the count beside it as a NON-live
 // role="progressbar" (aria-valuemin 0, aria-valuemax total, aria-valuenow loaded, aria-label
 // "Loading audio"): assistive tech can read the progress when it visits it, without hearing
@@ -33,11 +33,9 @@ export interface StemCountInput {
 export interface StemProgress {
   readonly loaded: number;
   readonly total: number;
-  /** The visible count, "(3 of 6)". */
-  readonly text: string;
 }
 
-/** The stem progress when both counts are sane whole numbers; otherwise null (nothing shown). */
+/** The stem progress when both counts are sane whole numbers; otherwise null. */
 export function loadingProgress({ loaded, total }: StemCountInput): StemProgress | null {
   const counted =
     typeof loaded === 'number' &&
@@ -47,10 +45,5 @@ export function loadingProgress({ loaded, total }: StemCountInput): StemProgress
     total > 0 &&
     loaded >= 0 &&
     loaded <= total;
-  return counted ? { loaded, total, text: `(${loaded} of ${total})` } : null;
-}
-
-/** "(3 of 6)" when both counts are sane whole numbers; otherwise null (nothing shown). */
-export function loadingStemCount(counts: StemCountInput): string | null {
-  return loadingProgress(counts)?.text ?? null;
+  return counted ? { loaded, total } : null;
 }

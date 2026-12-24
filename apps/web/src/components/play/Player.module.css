@@ -522,8 +522,10 @@
 @media (max-height: 499px) and (min-width: 560px) {
   .loading { left: calc(55% + 12px); right: 12px; bottom: 24px; }
 }
-/* 27C PR-2: the stem count "(3 of 6)" sits on the notice's line at the bar's right edge (.noticeText grows), outside the live text (aria-hidden), never cut or wrapped. */
-.noticeCount { flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* The stem count is for screen readers only (a progressbar outside the live text); under the start card
+   the whole line is, because the card shows the loading. */
+.loading[data-heard],
+.noticeCount { position: absolute; width: 1px; height: 1px; min-height: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .retry {
   flex-shrink: 0;

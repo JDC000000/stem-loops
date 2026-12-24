@@ -347,7 +347,7 @@ test('27C PR-2 R3: loading + an engine error -> the error sentence in the red al
 // in a NON-live sibling role="progressbar" named "Loading audio" (valuemin 0, valuemax total,
 // valuenow loaded), driven by the real Phase {kind:'loading', loaded, total} (27A #920); the live
 // node holds only the words. No count at total 0 or with nonsense counts.
-test('27C PR-2 R6: the stem count renders OUTSIDE the role=status node, as a non-live progressbar (loaded of total); the live text is only the words', async () => {
+test('27C PR-2 R6: the stem count is only for screen readers, OUTSIDE the role=status node, as a non-live progressbar (loaded of total); the live text is only the words', async () => {
   const mountLoading = async (phase, noChords = false) => {
     globalThis.__noChords = noChords;
     try {
@@ -378,7 +378,8 @@ test('27C PR-2 R6: the stem count renders OUTSIDE the role=status node, as a non
   assert.equal(withChords.role, 'status');
   assert.equal(withChords.live, 'Chords ready · loading audio…', 'the live node holds only the words');
   assert.ok(withChords.count, 'the count is rendered');
-  assert.equal(withChords.count.text, '(3 of 6)');
+  assert.equal(withChords.count.text, '', 'no counter on screen: only the value, for screen readers');
+  assert.equal(withChords.barText, 'Chords ready · loading audio…', 'one line of words');
   assert.equal(withChords.count.hidden, null, 'not aria-hidden: assistive tech can read the progress');
   assert.equal(withChords.count.role, 'progressbar', 'a progressbar');
   assert.equal(withChords.count.label, 'Loading audio');
@@ -395,17 +396,17 @@ test('27C PR-2 R6: the stem count renders OUTSIDE the role=status node, as a non
   assert.equal(withChords.barClass, 'loading');
   const noChords = await mountLoading({ kind: 'loading', loaded: 0, total: 6 }, true);
   assert.equal(noChords.live, 'Loading the parts…');
-  assert.equal(noChords.count?.text, '(0 of 6)');
+  assert.equal(noChords.barText, 'Loading the parts…');
   assert.deepEqual([noChords.count?.min, noChords.count?.now, noChords.count?.max], ['0', '0', '6']);
   assert.equal(noChords.count?.inLive, false);
   const five = await mountLoading({ kind: 'loading', loaded: 5, total: 6 });
-  assert.deepEqual([five.count?.text, five.count?.now, five.count?.max], ['(5 of 6)', '5', '6'], 'valuenow follows loaded');
+  assert.deepEqual([five.barText, five.count?.now, five.count?.max], ['Chords ready · loading audio…', '5', '6'], 'valuenow follows loaded');
   // R7 (Fable R6 A15): valuemax follows the real total from the manifest (27A #920), never a fixed 6.
   for (const [loaded, total] of [[0, 4], [2, 4], [4, 4], [1, 3], [7, 9]]) {
     const r = await mountLoading({ kind: 'loading', loaded, total });
     assert.ok(r.count, `${loaded}/${total}: the count is rendered`);
     assert.deepEqual([r.count.min, r.count.now, r.count.max], ['0', String(loaded), String(total)], `${loaded}/${total}: valuemin 0, valuenow loaded, valuemax total`);
-    assert.equal(r.count.text, `(${loaded} of ${total})`);
+    assert.equal(r.count.text, '');
     assert.equal(r.count.valuetext, `${loaded} of ${total}`);
   }
   // Nonsense or missing counts: no count node at all (and nothing leaks into the bar).
@@ -414,12 +415,11 @@ test('27C PR-2 R6: the stem count renders OUTSIDE the role=status node, as a non
     assert.equal(r.count, null, JSON.stringify(phase));
     assert.equal(r.barText, 'Chords ready · loading audio…', JSON.stringify(phase));
   }
-  // The count's CSS: one piece, never cut or wrapped, steady digits; neutral (inherits the bar).
+  // The count's CSS: out of sight, still in the accessibility tree; no colour of its own.
   const nc = cssBlock(read('src/components/play/Player.module.css'), '.noticeCount');
   assert.ok(nc, '.noticeCount rule present');
-  assert.match(nc, /flex:\s*0 0 auto;/);
-  assert.match(nc, /white-space:\s*nowrap;/);
-  assert.match(nc, /font-variant-numeric:\s*tabular-nums;/);
+  assert.match(nc, /clip-path:\s*inset\(50%\);/);
+  assert.doesNotMatch(nc, /display:\s*none|visibility/);
   assert.doesNotMatch(nc, /color|background|chord-now|accent/i, 'no colour of its own');
 });
 

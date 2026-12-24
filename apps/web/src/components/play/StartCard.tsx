@@ -252,11 +252,6 @@ export function StartCard({ pending, stems, canCount, progress, missing, missed,
             <p className={styles.pending} id="start-pending" tabIndex={-1} data-start-focus="" data-testid="start-pending">
               {pendingText(pending?.part ?? null)}
             </p>
-            {progress ? (
-              <span className={styles.count} aria-hidden="true">
-                {progress.text}
-              </span>
-            ) : null}
             <button type="button" className={styles.quiet} onClick={act(onCancel)} data-testid="start-cancel">
               Cancel
             </button>

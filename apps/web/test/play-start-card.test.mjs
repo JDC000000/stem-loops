@@ -306,7 +306,11 @@ test('the card shows what it covers: the load and the missing parts', async () =
     await t.progress(3);
     assert.equal(t.q('start-progress').style.width, '50%');
     await t.tap('start-whole');
-    assert.match(t.q('start-card').textContent, /\(3 of 6\)/);
+    // One loading line on screen, no counter; the notice under the card is only heard.
+    assert.equal(t.q('start-pending').textContent, 'Starting as soon as the song is ready.');
+    assert.doesNotMatch(t.q('player').textContent, /\d of \d/);
+    assert.ok(t.q('player-notice').hasAttribute('data-heard'));
+    assert.equal(t.q('player-notice').querySelector('[role="progressbar"]').getAttribute('aria-valuenow'), '3');
     await t.tap('start-cancel');
     await t.finish();
     assert.equal(t.q('start-progress'), null);

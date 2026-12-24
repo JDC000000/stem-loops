@@ -1004,7 +1004,7 @@ export function PlayerScreen(props: ScreenProps) {
   // Same slot, same role="status", same neutral tokens. Only the loading notice itself is
   // reworded: an engine error that arrives while the phase is still 'loading' keeps its own
   // sentence and role="alert" (the testId check).
-  // Stem progress "(3 of 6)" is NOT part of the live text: it renders beside the role="status"
+  // Stem progress is NOT part of the live text and is not drawn: it renders beside the role="status"
   // node as a non-live role="progressbar", so a screen reader does not hear the notice once per
   // stem but can still read the progress (see lib/play/loading-notice.ts). The counts are the
   // real Phase {kind:'loading', loaded, total} (27A #920, from loadStems' onProgress).
@@ -1363,9 +1363,10 @@ export function PlayerScreen(props: ScreenProps) {
   );
 
   // The one notice. While the song loads it stands where Play will be, so the chords do not move when
-  // it goes; everything else is said at the top of the stage.
+  // it goes; everything else is said at the top of the stage. While the start card is up the card shows
+  // the loading, so the line is only heard (data-heard): one loading line on screen at a time.
   const noticeBar = notice ? (
-      <div className={notice.tone === 'error' ? styles.error : coming ? styles.loading : styles.notice} data-testid="player-notice">
+      <div className={notice.tone === 'error' ? styles.error : coming ? styles.loading : styles.notice} data-heard={startShown && coming ? '' : undefined} data-testid="player-notice">
         <p
           className={styles.noticeText}
           role={notice.tone === 'error' ? 'alert' : 'status'}
@@ -1394,9 +1395,7 @@ export function PlayerScreen(props: ScreenProps) {
             aria-valuenow={notice.progress.loaded}
             aria-valuetext={`${notice.progress.loaded} of ${notice.progress.total}`}
             data-testid="player-loading-count"
-          >
-            {notice.progress.text}
-          </span>
+          />
         ) : null}
         {notice.retry && onRetry ? (
           <button type="button" className={styles.retry} onClick={pressRetry} ref={retryBtnRef} data-testid="player-retry">

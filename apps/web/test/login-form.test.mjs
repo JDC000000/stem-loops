@@ -69,15 +69,40 @@ const noteAfterLink = (html) => {
 const LINK_NOTE = 'The one-time link signs you in to an account you already have. It does not create one.';
 const INVERSIONS = [/\bcreates\b/i, /\bno need\b/i, /\b(?:do not|don't|does not|doesn't) have to\b/i, /\bwhether or not\b/i];
 
-test('the one-time-link note says it is for an existing account, in every mode', () => {
+test('the one-time-link note says it is for an existing account', () => {
   assert.equal(noteAfterLink(render({})), `${LINK_NOTE} New here? Use Create account.`);
-  // The "Use Create account" pointer only makes sense where Create account is a thing to use.
-  assert.equal(noteAfterLink(render({ initialMode: 'signup' })), LINK_NOTE);
-  assert.equal(noteAfterLink(render({ initialMode: 'reset' })), LINK_NOTE);
+});
+
+// R3 (Jon 2026-12-24, pictures R3-create-account-desk/phone): Create account and Reset password end
+// at their own form. No one-time link (it only signs in an account that exists; it stays on Sign
+// in) and no "Hide email options". Fails if either comes back in those modes.
+test('R3: Create account and Reset password offer no one-time link and no "Hide email options"', () => {
+  for (const mode of ['signup', 'reset']) {
+    const html = strip(render({ initialMode: mode }));
+    assert.doesNotMatch(html, /one-time link/i, `${mode}: the one-time link is still offered`);
+    assert.doesNotMatch(html, /Hide email options|Use email instead|data-testid="login-email-toggle"/, `${mode}: the email fold is still offered`);
+    assert.doesNotMatch(html, /<hr\b/, `${mode}: the divider before the one-time link is still there`);
+    assert.match(html, /<div id="login-email" style="display:flex/, `${mode}: the email form is on screen`);
+  }
+  // Sign in keeps both.
+  const signin = strip(render({}));
+  assert.match(signin, /data-testid="login-magic-link"[^>]*>Email me a one-time link<\/button>/);
+  assert.match(signin, /data-testid="login-email-toggle"[^>]*>Use email instead<\/button>/);
+});
+
+test('R3: the Create account page reads, in order: Google, Email, Password, rule, Create account, Sign in', () => {
+  const html = strip(render({ initialMode: 'signup' }));
+  const order = ['>Create account</h1>', '>Continue with Google</button>', '>Email<input', '>Password</label>',
+    'At least 10 characters', '>Create account</button>', '>Already have an account? Sign in</button>'];
+  const at = order.map((t) => html.indexOf(t));
+  assert.ok(at.every((i) => i >= 0), JSON.stringify(order.filter((_, i) => at[i] < 0)));
+  assert.deepEqual([...at].sort((a, b) => a - b), at, 'the Create account page is out of order');
+  const tail = html.slice(at.at(-1) + '>Already have an account? Sign in</button>'.length);
+  assert.doesNotMatch(tail, /<button|<a\b/, 'nothing is offered after "Already have an account? Sign in"');
 });
 
 test('the one-time-link note never says the link creates an account', () => {
-  for (const mode of ['signin', 'signup', 'reset']) {
+  for (const mode of ['signin']) {
     const note = noteAfterLink(render({ initialMode: mode }));
     for (const re of INVERSIONS) assert.doesNotMatch(note, re, `${mode}: ${re}`);
   }
@@ -146,8 +171,10 @@ test('PR-B: /login?mode=signup renders the Create account form (heading, new-pas
   assert.match(passwordInput(html), /autoComplete="new-password"/);
   assert.match(strip(html), />Already have an account\? Sign in<\/button>/);
   assert.equal(createButton(html), null);
-  // Sign-up mode starts with the email options open (LoginForm's own rule, unchanged).
-  assert.match(html, /aria-expanded="true"/);
+  // Sign-up mode starts with the email options open (LoginForm's own rule, unchanged), and R3 drops
+  // the fold there, so the toggle that reported it is gone.
+  assert.match(html, /<div id="login-email" style="display:flex/);
+  assert.doesNotMatch(html, /aria-expanded=/);
 });
 
 test('PR-B: /login with no mode, or any mode other than the exact "signup", is the ordinary sign-in', async () => {

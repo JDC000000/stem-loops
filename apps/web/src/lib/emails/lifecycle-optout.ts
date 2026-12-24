@@ -1,4 +1,4 @@
-// "Emails about your songs": the user's on/off switch for the lifecycle emails (29B,
+// "Song emails": the user's on/off switch for the lifecycle emails (29B,
 // migration 052, users.lifecycle_emails_off_at). NULL = on; a timestamp = off since then.
 //
 // WHO WRITES: PATCH /api/users/me/lifecycle-emails (signed in, same-origin), own row only.

@@ -46,7 +46,7 @@ export default function PrivacyPage() {
                   test/chords-switch-surfaces.test.mjs. */}
               {/* Phase B, B1 (PB-1): the library entry (migration 043) outlives the audio. */}
               On the Free plan we delete your audio, stems, loops
-              and processing records after 7 days (24 hours for a song started without an account); for a song you started while signed in, your song library keeps its link
+              and processing records after 7 days (24 hours for a song started before 24 December 2026); for a song you started while signed in, your song library keeps its link
               or file name, title, BPM and key until you remove it or delete your account. On Pro and Studio they stay in your library while you are subscribed, and for
               30 days after your plan ends. Account details stay until you delete the account.
             </p>
@@ -95,8 +95,8 @@ export default function PrivacyPage() {
               longer; see “Links to song pages” below.
             </p>
             <p>
-              That is the Free plan, for a song you start while signed in from 24 December 2026. A song started without an
-              account, or before that day, is deleted after 24 hours. On Pro and Studio, the songs in your account
+              That is the Free plan, for a song you start from 24 December 2026. A song started before that day is deleted
+              after 24 hours. On Pro and Studio, the songs in your account
               are kept instead, as your library: while your subscription is active (including up to 7 days while a failed
               renewal payment is retried), and for 30 days after it ends. Then they are deleted the same way. A song you
               start after your plan has ended is deleted after 7 days.
@@ -133,7 +133,8 @@ export default function PrivacyPage() {
               <li>
                 <strong>Chord corrections you save,</strong> kept to improve the chord estimates: the part of the song a
                 correction covers, what we estimated, what you changed it to, and a one-way fingerprint of the audio. These are
-                not on that clock — they stay until you delete your account. Nothing in the player sends them today.
+                not on that clock — they stay until you delete your account. The player has no way to save one yet; if that
+                changes, this notice will be updated first.
               </li>
               <li>
                 <strong>Counters and diagnostics,</strong> kept without a time limit: that a song was started, that a payment

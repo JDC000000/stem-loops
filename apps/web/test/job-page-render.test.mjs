@@ -588,7 +588,7 @@ test('the retry note counts down and reads "about a minute" at the end', () => {
   assert.match(renderJob({ ...QUEUED_JOB, auto_retry_in_sec: 1 }), /retrying in about a minute\./);
 });
 
-const WAIT = "Usually about 5 minutes. When it's busy it can take 30 or more. You can close this page; your song will be in Songs.";
+const WAIT = "Usually about 5 minutes. When it's busy it can take 30 minutes or more. You can close this page; your song will be in Songs.";
 const text = (html) => html.replace(/&#x27;/g, "'");
 
 test('a processing song says how long it takes and that the page can be closed, under the bar', () => {

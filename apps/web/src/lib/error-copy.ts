@@ -319,7 +319,7 @@ function withResetDay(head: string, resetsAt: string | null, timeZone?: string):
 
 /** The wait, said honestly. The busy case covers a queue and slow YouTube tries. */
 export const WAIT_MSG =
-  "Usually about 5 minutes. When it's busy it can take 30 or more. You can close this page; your song will be in Songs.";
+  "Usually about 5 minutes. When it's busy it can take 30 minutes or more. You can close this page; your song will be in Songs.";
 /** A song waiting for its automatic retry: the retry line already says how long. */
 export const WAIT_CLOSE_MSG = 'You can close this page.';
 

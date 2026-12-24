@@ -104,7 +104,7 @@ test('privacy: the deletion sentence (7 days Free, 24 hours without an account) 
   // no application path sets is_demo on a user's job.
   const sentence =
     'How long Uploaded files, fetched audio, stems, loops, the estimated chord track and our processing record for the song are deleted after 7 days. Copies of a shared set that other people saved can keep some of this for longer; see \u201cLinks to song pages\u201d below. ' +
-    'That is the Free plan, for a song you start while signed in from 24 December 2026. A song started without an account, or before that day, is deleted after 24 hours. ' +
+    'That is the Free plan, for a song you start from 24 December 2026. A song started before that day is deleted after 24 hours. ' +
     'On Pro and Studio, the songs in your account are kept instead, as your library: ' +
     'while your subscription is active (including up to 7 days while a failed renewal payment is retried), and for 30 days after it ends. ' +
     'Then they are deleted the same way. A song you start after your plan has ended is deleted after 7 days.';
@@ -212,7 +212,7 @@ test('privacy (D11): no "job" and no song/job IDs in the rendered text or metada
       'Your recent songs. Your browser keeps a list of reference numbers for your recent songs (local storage plus a small signed cookie; each one is dropped once its song is deleted, and the cookie expires 24 hours after the last song you started) so the Song library page works.',
       'Song details. The link or file name, the song\u2019s title (the video\u2019s title on YouTube, or the file name without its extension), the stems and loop length you chose, and how far its processing has got.',
       'A shell of a song that charged a credit, kept so purchases and credits stay accounted for. It holds its reference number, status, timestamps and expiry, which account it belonged to,',
-      'On the Free plan we delete your audio, stems, loops and processing records after 7 days (24 hours for a song started without an account);',
+      'On the Free plan we delete your audio, stems, loops and processing records after 7 days (24 hours for a song started before 24 December 2026);',
       'that a song was started,',
       'YouTube sees your IP address and which video it is.',
       'Supabase hosts our database and handles sign-in and password storage.',
@@ -236,4 +236,28 @@ test('privacy (D11): the account rule agrees with /terms and with the sign-in-re
   const jobs = readFileSync(join(root, 'app', 'api', 'jobs', 'route.ts'), 'utf8');
   const uploads = readFileSync(join(root, 'app', 'api', 'uploads', 'route.ts'), 'utf8');
   for (const [f, src] of [['api/jobs', jobs], ['api/uploads', uploads]]) assert.match(src, /AUTH_REQUIRED/, `${f}: the #841 sign-in refusal is gone; re-check /privacy`);
+});
+
+// 29B visitor walk 2026-12-24, row 9: every song needs an account since December 2026, so the
+// retention sentences name the date instead of a "without an account" path. The only place
+// that still speaks of such songs is "Links to song pages", about songs started before then.
+test('privacy (29B walk row 9): the retention sentences no longer offer a no-account song', async () => {
+  const page = await renderPage(PRIVACY);
+  assertSays(assert, page, 'That is the Free plan, for a song you start from 24 December 2026. A song started before that day is deleted after 24 hours.', 'privacy');
+  assertSays(assert, page, '(24 hours for a song started before 24 December 2026)', 'privacy');
+  // Up to the "Links to song pages" body (its heading is also named earlier, in a pointer).
+  const head = section(page, 'Privacy', 'Since December 2026 every song is started from an account');
+  assert.ok(head.textSpaced.length > 2000 && head.textSpaced.includes('That is the Free plan'), 'privacy: section not found');
+  for (const t of [head.textSpaced, head.textTight]) {
+    assert.doesNotMatch(t, /started without an account/i, 'privacy: the outdated no-account clause is back above "Links to song pages"');
+  }
+});
+
+// Row 15: the chord-edit write path is not wired (components/ChordOverlay.tsx: no handler, no
+// track_hash anywhere), so the player cannot save a correction. The disclosure stays (the
+// /api/chord-edits route and table exist); the last sentence says plainly that it is not usable yet.
+test('privacy (29B walk row 15): chord corrections say the player cannot save one yet', async () => {
+  const page = await renderPage(PRIVACY);
+  assertSays(assert, page, 'they stay until you delete your account. The player has no way to save one yet; if that changes, this notice will be updated first.', 'privacy');
+  assert.doesNotMatch(page.textSpaced, /Nothing in the player sends them today/);
 });

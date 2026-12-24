@@ -27,7 +27,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 9999px;
+  border-radius: var(--radius-md);
   font-size: 16px;
   font-weight: var(--weight-bold);
   text-decoration: none;
@@ -60,11 +60,12 @@
 :global([data-large-text]) .title { margin: 0; font-size: min(26px, calc(28px / var(--text-scale))); }
 :global([data-large-text]) .actions { margin-top: 6px; align-items: flex-start; }
 :global([data-large-text]) .primary,
-:global([data-large-text]) .second { flex: 1 1 130px; min-height: 44px; padding: 2px 10px; border-radius: 24px; font-size: 14px; }
+:global([data-large-text]) .second { flex: 1 1 130px; min-height: 44px; padding: 2px 10px; border-radius: var(--radius-md); font-size: 14px; }
 
 @media (min-width: 1024px) and (min-height: 500px) {
   :global([data-large-text]) .title { font-size: calc(32px / var(--text-scale)); }
-  :global([data-large-text]) .text { order: 0; }
+  :global([data-large-text]) .text { order: 0; margin-top: 2px; }
+  :global([data-large-text]) .play { margin-top: 6px; justify-content: flex-start; }
 }
 
 /* One lime action per screen: here it is "Start free", so replay is an outline until this closes. */

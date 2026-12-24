@@ -159,7 +159,7 @@ async function measure(browser, built, vp, c) {
         if (r.left < c.right - 0.5 && c.left < r.right - 0.5 && r.top < c.bottom - 0.5 && c.top < r.bottom - 0.5)
           hits.push(`${e.getAttribute('data-testid') || e.getAttribute('aria-label') || e.textContent.trim().slice(0, 20)} [${[r.left, r.top, r.right, r.bottom].map(Math.round)}]`);
       }
-      const own = [card.querySelector('[data-testid="player-signup-action"]'), card.querySelector('[data-testid="player-signup-close"]')].map((e) => e.getBoundingClientRect());
+      const own = [card.querySelector('[data-testid="player-signup-action"]'), card.querySelector('[data-testid="player-signup-close"]')].filter(Boolean).map((e) => e.getBoundingClientRect());
       const player = document.querySelector('[data-testid="player"]');
       const p = document.querySelector('[data-testid="transport-play"]').getBoundingClientRect();
       // Every mixer Mute and Solo (computer): on screen and not under another box.
@@ -174,11 +174,14 @@ async function measure(browser, built, vp, c) {
       const mixCount = document.querySelectorAll('aside [aria-label^="Mute "], aside [aria-label^="Solo "]').length;
       const next = card.querySelector('[data-testid="player-next-demo"]');
       // Can the person see it whole, without scrolling the card?
-      const whole = (e) => {
+      // The green button stands in the card on a computer; on a phone it stays in the transport, so
+      // there it is held to the screen instead of the card.
+      const whole = (e, free = false) => {
         const r = e.getBoundingClientRect();
+        if (free && !card.contains(e)) return r.top >= -0.5 && r.bottom <= innerHeight + 0.5 && e.contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2));
         return r.top >= c.top - 0.5 && r.bottom <= c.bottom + 0.5 && r.left >= c.left - 0.5 && r.right <= c.right + 0.5 && e.contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2));
       };
-      const parts = next ? Object.fromEntries([['title', '#demo-end-title'], ['action', '[data-testid="player-signup-action"]'], ['next', '[data-testid="player-next-demo"]'], ['close', '[data-testid="player-signup-close"]']].map(([k, q]) => [k, whole(card.querySelector(q))])) : null;
+      const parts = next ? Object.fromEntries([['title', '#demo-end-title'], ['action', '[data-testid="player-signup-action"]'], ['next', '[data-testid="player-next-demo"]'], ['play', '[data-testid="transport-play"]']].map(([k, q]) => [k, whole(document.querySelector(q), k === 'play')])) : null;
       if (next) own.push(next.getBoundingClientRect());
       const area = document.querySelector('[data-testid="player-harmony-track"]').getBoundingClientRect();
       return {
@@ -188,11 +191,14 @@ async function measure(browser, built, vp, c) {
         parts, area: { l: area.left, t: area.top, r: area.right, b: area.bottom },
         fills: ['transport-play', 'player-signup-action'].map((id) => getComputedStyle(document.querySelector(`[data-testid="${id}"]`)).backgroundColor),
         mix, mixCount,
+        // The demo end has no × (its own buttons are the way on), and on a computer the replay button is in the card.
+        close: !!card.querySelector('[data-testid="player-signup-close"]'), playInCard: card.contains(document.querySelector('[data-testid="transport-play"]')),
+        mixShown: [...document.querySelectorAll('aside [aria-label^="Mute "], aside [aria-label^="Solo "]')].filter((e) => getComputedStyle(e).visibility !== 'hidden').length,
         card: { l: c.left, t: c.top, r: c.right, b: c.bottom }, headBottom: head.bottom, vw: innerWidth, vh: innerHeight, hits, own: own.map((r) => [r.width, r.height]),
         scroll: [document.scrollingElement.scrollHeight - innerHeight, player.scrollHeight - player.clientHeight],
         play: [p.left, p.top, p.right, p.bottom],
-        // Last, because it scrolls the card to its end: are "Next demo" and the close button whole then?
-        scrolled: next ? ([card, ...card.querySelectorAll('*')].forEach((e) => { if (/auto|scroll/.test(getComputedStyle(e).overflowY)) e.scrollTop = 1e6; }), [whole(next), whole(card.querySelector('[data-testid="player-signup-close"]'))]) : null,
+        // Last, because it scrolls the card to its end: are "Next demo" whole then?
+        scrolled: next ? ([card, ...card.querySelectorAll('*')].forEach((e) => { if (/auto|scroll/.test(getComputedStyle(e).overflowY)) e.scrollTop = 1e6; }), [whole(next)]) : null,
       };
     });
     assert.deepEqual(errors, [], `page errors: ${errors.join('; ')}`);
@@ -221,7 +227,10 @@ for (const [vp, missing] of DEMO_SIZES) {
   test(`${vp}${missing ? ', a part missing' : ''}: the end of a demo shows its title and both buttons whole, inside the chord area`, async () => {
     const m = await measure(browser, built, vp, { semis: 0, title: TITLE, artist: ARTIST, demo: true, missing });
     if (LOG) console.log(JSON.stringify({ vp, missing, parts: m.parts, area: m.area, card: m.card, own: m.own }));
-    assert.deepEqual(m.parts, { title: true, action: true, next: true, close: true }, `${vp}: cut off or covered`);
+    assert.deepEqual(m.parts, { title: true, action: true, next: true, play: true }, `${vp}: cut off or covered`);
+    assert.equal(m.close, false, `${vp}: a lone × on the end of a demo`);
+    const [w0, h0] = vp.split('x').map(Number);
+    assert.equal(m.playInCard, w0 >= 1024 && h0 >= 500, `${vp}: the replay button is in the card on a computer only`);
     for (const k of ['l', 't']) assert.ok(m.card[k] >= m.area[k] - 0.5, `${vp}: card ${k} ${m.card[k]} outside the chord area ${m.area[k]}`);
     for (const k of ['r', 'b']) assert.ok(m.card[k] <= m.area[k] + 0.5, `${vp}: card ${k} ${m.card[k]} outside the chord area ${m.area[k]}`);
     for (const [w, h] of m.own) assert.ok(w >= 43.99 && h >= 43.99, `${vp}: a card button is ${w}x${h}`);
@@ -234,19 +243,19 @@ for (const [vp, missing] of DEMO_SIZES) {
 // Reviews R1 of PR 1135: no bar shows at the end of a demo, so on a laptop window the mixer column
 // must not rise to stand beside one (Player.module.css: the -102px margin is for the bar only).
 for (const [vp] of LAPTOP) {
-  test(`${vp}: at the end of a demo the mixer column stays under the header, every Mute and Solo uncovered`, async () => {
+  test(`${vp}: at the end of a demo the mixer column keeps its place under the header, with every Mute and Solo put away`, async () => {
     const m = await measure(browser, built, vp, { semis: 0, title: TITLE, artist: ARTIST, demo: true });
     assert.ok(m.asideTop !== null && m.asideTop >= m.headBottom - 0.5, `${vp}: the mixer column starts at ${m.asideTop}, above the header's bottom edge ${m.headBottom}`);
     assert.equal(m.mixCount, STEMS.length * 2, `${vp}: ${m.mixCount} Mute/Solo buttons`);
-    assert.deepEqual(m.mix, [], `${vp}: not reachable without a scroll: ${m.mix.join(', ')}`);
+    assert.equal(m.mixShown, 0, `${vp}: ${m.mixShown} Mute/Solo buttons still show with nothing to mix`);
   });
 }
 
 for (const [vp, percent] of [['320x568', 200], ['390x844', 200], ['360x640', 150], ['1280x800', 200]]) {
-  test(`${vp}, text at ${percent} %: the end of a demo still shows its title, Start free and the close button whole`, async () => {
+  test(`${vp}, text at ${percent} %: the end of a demo still shows its title, Start free and the replay button whole`, async () => {
     const m = await measure(browser, built, vp, { semis: 0, title: TITLE, artist: ARTIST, demo: true, percent });
     assert.equal(m.large, true, 'the enlarged-text layout is off');
-    assert.deepEqual([m.parts.title, m.parts.action, m.parts.close], [true, true, true], `${vp}: ${JSON.stringify(m.parts)}`);
+    assert.deepEqual([m.parts.title, m.parts.action, m.parts.play], [true, true, true], `${vp}: ${JSON.stringify(m.parts)}`);
     assert.ok(m.titlePx >= 26, `${vp}: the title is ${m.titlePx}px, smaller than at normal text size`);
   });
 }
@@ -256,8 +265,8 @@ for (const [vp, percent] of [['568x320', 150], ['568x320', 200], ['667x375', 200
   test(`${vp}, text at ${percent} %: the end of a demo stays under the header, and everything in it can be reached`, async () => {
     const m = await measure(browser, built, vp, { semis: 0, title: TITLE, artist: ARTIST, demo: true, percent });
     assert.ok(m.card.t >= m.headBottom - 0.5, `${vp}: the card starts at ${m.card.t}, above the header's bottom edge ${m.headBottom}`);
-    assert.equal(m.parts.close, true, `${vp}: the close button is cut off or covered`);
-    assert.deepEqual(m.scrolled, [true, true], `${vp}: after scrolling the card to its end, [Next demo, close] whole`);
+    assert.equal(m.parts.play, true, `${vp}: the replay button is cut off or covered`);
+    assert.equal(m.scrolled[0], true, `${vp}: after scrolling the card to its end, Next demo is whole`);
   });
 }
 

@@ -161,7 +161,9 @@ export function primaryState(
 ): PrimaryState {
   if (chosen.length === 0) return { kind: 'none' };
   const allDone = all.filter(isCut).length;
-  if (making && allDone < all.length) return { kind: 'making', done: allDone, total: all.length };
+  // Round 4 (Sonnet M5): once every CHOSEN loop is cut, Download is offered even while the rest
+  // of the song is still being cut.
+  if (making && allDone < all.length && !chosen.every(isCut)) return { kind: 'making', done: allDone, total: all.length };
   return { kind: 'get', count: chosen.length, ready: chosen.every(isCut) };
 }
 
@@ -393,6 +395,15 @@ export function LoopResults({
     [deps, title],
   );
 
+  // The chosen loops are all cut while the rest is still being cut: a press in this visit downloads
+  // them now (round 4, Sonnet M5). Making goes on, and so does its poll.
+  useEffect(() => {
+    if (!making || pending === 0 || !wantZip.current) return;
+    if (chosenLoops.length === 0 || chosenCut.length !== chosenLoops.length) return;
+    wantZip.current = false;
+    void doZip(chosenCut, phrase, chosenKey);
+  }, [making, pending, chosenLoops, chosenCut, phrase, chosenKey, doZip]);
+
   // Making finished: stop, and if the press was in this visit, download the chosen parts.
   useEffect(() => {
     if (pending !== 0 || !making) return;
@@ -406,13 +417,13 @@ export function LoopResults({
   }, [pending, making, chosenCut, phrase, chosenKey, doZip]);
 
   const onPress = useCallback(async () => {
-    if (zipping || making) return;
+    if (zipping) return;
     if (state.kind !== 'get') return;
     if (state.ready) {
       await doZip(chosenCut, phrase, chosenKey);
       return;
     }
-    if (closedReason) return;
+    if (making || closedReason) return;
     setCutError(null);
     setMaking(true);
     wantZip.current = true;

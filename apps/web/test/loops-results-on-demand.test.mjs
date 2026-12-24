@@ -778,7 +778,8 @@ test('round 2: primaryState: one "get" state (ready or not), and whole-song prog
   assert.deepEqual(primaryState([], [u], false), { kind: 'none' });
   assert.deepEqual(primaryState([u, u], [u, u, u], false), { kind: 'get', count: 2, ready: false });
   assert.deepEqual(primaryState([c, c], [c, c, u], false), { kind: 'get', count: 2, ready: true });
-  assert.deepEqual(primaryState([c], [c, u, u, u], true), { kind: 'making', done: 1, total: 4 }, 'progress counts the whole song');
+  assert.deepEqual(primaryState([u], [c, u, u, u], true), { kind: 'making', done: 1, total: 4 }, 'progress counts the whole song');
+  assert.deepEqual(primaryState([c], [c, u, u, u], true), { kind: 'get', count: 1, ready: true }, 'round 4: the chosen loops are cut, so Download is offered while the rest is cut');
   assert.deepEqual(primaryState([c, c], [c, c], true), { kind: 'get', count: 2, ready: true });
 });
 
@@ -1102,5 +1103,33 @@ test('round 4 (Sonnet M1): each card gets its numbered section title, in song or
     await dom.mount(React.createElement(LoopResults, { job: job(rows), deps: counters().deps }));
     // the stub's sectionTitles tags each row with its index in the part's start order
     assert.deepEqual(dom.findAll('[data-testid="loop-card"]').map((c) => c.getAttribute('data-title')), ['chorus#1', 'verse#2']);
+  });
+});
+
+test('round 4 (Sonnet M5): Download is offered, and the pressed ZIP starts, once the CHOSEN loops are cut, while the rest is still cut', async () => {
+  const { LoopResults, primaryState } = await loadLoopResults();
+  const c = (cut) => ({ cut_at: cut ? 'x' : null });
+  assert.deepEqual(primaryState([c(true)], [c(true), c(false)], true), { kind: 'get', count: 1, ready: true });
+  assert.equal(primaryState([c(false)], [c(true), c(false)], true).kind, 'making');
+  const zipped = [];
+  const before = [loop('a', 'drums', false), loop('b', 'bass', false)];
+  let reply = [{ ...before[0], cut_at: 'x', signed_url: 'https://s/a' }, before[1]];
+  const deps = { ...counters().deps, loadParts: () => ['drums'], refresh: async () => reply, zip: async (rows) => zipped.push(rows.map((r) => r.id)) };
+  const told = [];
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopResults, { job: job(before), deps, onMakingChange: (on) => told.push(on) }));
+    const btn = dom.find('[data-testid="cut-loops"]');
+    await dom.act(() => btn.click());
+    await dom.advance(2600);
+    await dom.act(async () => {});
+    assert.deepEqual(zipped, [['a']], 'the drum loop downloads although bass is still being cut');
+    assert.equal(dom.find('[data-testid="zip-loops"]'), btn, 'same button, now zip-loops');
+    assert.equal(btn.textContent, 'Download again');
+    assert.equal(told.at(-1), true, 'the song is still making (the row says so)');
+    reply = reply.map((l) => ({ ...l, cut_at: 'x', signed_url: `https://s/${l.id}` }));
+    await dom.advance(2600);
+    await dom.act(async () => {});
+    assert.equal(told.at(-1), false, 'making ends when the whole song is cut');
+    assert.deepEqual(zipped, [['a']], 'no second download by itself');
   });
 });

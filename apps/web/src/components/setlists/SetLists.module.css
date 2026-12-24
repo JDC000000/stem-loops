@@ -228,7 +228,7 @@
   flex: 0 0 auto;
   min-height: var(--touch-min);
   padding: 0 14px;
-  border-radius: 22px;
+  border-radius: var(--radius-md);
   border: 1.5px solid var(--border-control);
   background: transparent;
   color: var(--text-primary);
@@ -505,7 +505,7 @@
 .quietBtn:hover,
 .removeBtn:hover { color: var(--text-primary); }
 .moveRow { flex: 1 0 100%; display: flex; gap: var(--space-2); padding: 0 0 12px 38px; }
-.moveRow > .secondary { gap: 6px; padding: 0 18px; border-radius: var(--radius-full); }
+.moveRow > .secondary { gap: 6px; padding: 0 18px; border-radius: var(--radius-md); }
 .moveRow > .secondary:disabled { color: var(--text-disabled); border-color: var(--border-default); cursor: default; }
 
 /* Under the list, on its left edge: far from Done, and it still asks first. */

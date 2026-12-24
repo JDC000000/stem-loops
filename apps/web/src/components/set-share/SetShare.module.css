@@ -41,7 +41,7 @@
   min-height: var(--h-field);
   padding: 0 16px;
   border: 0;
-  border-radius: 9999px;
+  border-radius: var(--radius-md);
   background: var(--accent);
   color: var(--accent-text);
   font: inherit;

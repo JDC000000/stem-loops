@@ -877,6 +877,9 @@ for (const vp of [[320, 568], [390, 844], [1280, 800]]) {
     const tag = vp.join('x');
     try {
       await page.waitForFunction(() => document.querySelector('[data-testid="player-loading"]')?.textContent?.startsWith('Chords ready'), null, { timeout: 15000 });
+      // Under the start card the line is only heard: close the card, so the line itself is on screen.
+      if (await page.locator('[data-testid="start-close"]').count()) await page.click('[data-testid="start-close"]');
+      assert.equal(await page.locator('[data-testid="player-notice"][data-heard]').count(), 0, 'the loading line is not drawn');
       await page.waitForSelector('[data-testid="playhead-now-name"]', { timeout: 15000 });
       await settle(page);
       const measure = () => {
@@ -933,6 +936,9 @@ test('27C PR-2 R3/R5 loading notice @ 320x568 at 6 of 6: no counter on screen; t
   const { ctx, page, errors } = await open(browser, built, [320, 568], { loading: true, counts: { loaded: 6, total: 6 } });
   try {
     await page.waitForFunction(() => document.querySelector('[data-testid="player-loading"]')?.textContent?.startsWith('Chords ready'), null, { timeout: 15000 });
+    // Under the start card the line is only heard: close the card, so the line itself is on screen.
+    if (await page.locator('[data-testid="start-close"]').count()) await page.click('[data-testid="start-close"]');
+    assert.equal(await page.locator('[data-testid="player-notice"][data-heard]').count(), 0, 'the loading line is not drawn');
     await settle(page);
     const m = await page.evaluate(() => {
       const p = document.querySelector('[data-testid="player-loading"]');
@@ -997,6 +1003,9 @@ test('R03.2 P2-07 @ 390x664: "Chords ready" only while chord names are drawn on 
     try {
       await page.waitForSelector('[data-testid="player-loading"]', { timeout: 15000 });
       if (c.ready) await page.waitForFunction(() => document.querySelector('[data-testid="player-loading"]')?.textContent?.startsWith('Chords ready'), null, { timeout: 15000 });
+      // Under the start card the line is only heard: close the card, so the line itself is on screen.
+      if (await page.locator('[data-testid="start-close"]').count()) await page.click('[data-testid="start-close"]');
+      assert.equal(await page.locator('[data-testid="player-notice"][data-heard]').count(), 0, 'the loading line is not drawn');
       else await page.waitForTimeout(1500); // the chords request has settled (routes answer at once)
       await settle(page);
       const m = await page.evaluate(() => ({

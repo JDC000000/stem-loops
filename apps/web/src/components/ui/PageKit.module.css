@@ -89,7 +89,7 @@
   gap: 8px;
   min-height: var(--touch-min);
   padding: 0 18px;
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-md);
   font: inherit;
   font-size: 15px;
   font-weight: 600;

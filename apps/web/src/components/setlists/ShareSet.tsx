@@ -2,7 +2,7 @@
 
 // "Share" on /sets/[id] (an account's own list or a bandmate's copy; never the Demo set): a sheet over
 // the page. It says who can see what first, and only then "Create link" makes one. With a link on:
-// Copy, the phone's own share sheet where there is one, and "Turn off" with a confirm in the sheet.
+// Copy, the phone's own share sheet where there is one, and "Turn off link" with a confirm in the sheet.
 // It stays mounted while closed, so the page knows if a link is on and the sheet opens as it is. Turned off, a link never works again: the next
 // share makes a new one.
 import { useEffect, useRef, useState } from 'react';
@@ -185,8 +185,8 @@ export function ShareSet({ open, onClose, onReopen, returnFocus, listId, name, h
           <h2 id="set-share-title" className={styles.sheetTitle}>
             Share this set
           </h2>
-          <button type="button" className={`${styles.iconBtn} ${styles.quietBtn}`} aria-label="Close" onClick={onClose}>
-            ×
+          <button type="button" className={styles.secondary} data-testid="share-close" onClick={onClose}>
+            Close
           </button>
         </div>
         {/* Who can see what, before there is a link. */}
@@ -238,7 +238,7 @@ export function ShareSet({ open, onClose, onReopen, returnFocus, listId, name, h
                     setConfirming(true);
                   }}
                 >
-                  Turn off
+                  Turn off link
                 </button>
               </div>
             )}

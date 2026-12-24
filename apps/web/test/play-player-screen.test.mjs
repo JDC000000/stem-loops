@@ -2039,11 +2039,11 @@ test('B2: at the last playable song there is no Next (it never runs past the end
   );
 });
 
-test('B2: "Next song ›" is a >= 44px pill, neutral (the Play button stays the one lime fill)', () => {
+test('B2: "Next song ›" is a >= 44px button, neutral (the Play button stays the one lime fill)', () => {
   const css = read('src/components/setlists/SetLists.module.css');
   const btn = css.match(/\n\.nextBtn\s*\{([^}]*)\}/)[1];
   assert.match(btn, /min-height:\s*var\(--touch-min\);/);
-  assert.match(btn, /border-radius:\s*22px;/);
+  assert.match(btn, /border-radius:\s*var\(--radius-md\);/);
   assert.match(css.match(/\n\.nextText\s*\{([^}]*)\}/)[1], /margin:\s*0;/, 'two lines of text still fit the 44px row');
   assert.doesNotMatch(css, /--accent|#a3e635|chord-now/i);
   const row = css.match(/\n\.nextRow\s*\{([^}]*)\}/)[1];

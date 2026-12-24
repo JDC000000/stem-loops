@@ -46,7 +46,7 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  border-radius: 9999px;
+  border-radius: var(--radius-md);
   color: var(--text-primary);
   font: inherit;
   font-size: 16px;

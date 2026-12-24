@@ -87,7 +87,7 @@ export function retentionNotes(songs: readonly ListedSong[]): { jobId: string; r
 const secondary: React.CSSProperties = {
   minHeight: 44,
   padding: '0 14px',
-  borderRadius: 22,
+  borderRadius: 'var(--radius-md)',
   border: '1.5px solid var(--border-control)',
   background: 'transparent',
   color: 'var(--text-primary)',

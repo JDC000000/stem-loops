@@ -588,7 +588,7 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
           await later();
         };
         writes = [];
-        await page.locator('[data-testid="set-share"] [aria-label="Close"]').tap();
+        await page.locator('[data-testid="set-share"] [data-testid="share-close"]').tap();
         await hold('[data-testid="set-share-top"]');
         if (writes.length) f.push(`${tag}: Enter held on Share sent ${writes}`);
         await page.locator('[data-share="share"]').tap();

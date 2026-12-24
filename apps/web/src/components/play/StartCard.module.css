@@ -87,13 +87,12 @@
   cursor: pointer;
 }
 /* Three then two on a narrow card, all five in one row on a wide one (never four and a
-   lone fifth); a bigger text size wraps to fewer, never cut. Outlined pills, not white slabs
+   lone fifth); a bigger text size wraps to fewer, never cut. Outlined, not white slabs
    (UI audit 12-23, 29C): the edge is --border-control (>= 3:1). */
 .part {
   flex: 1 1 30%;
   min-width: min-content;
   border-width: 1.5px;
-  border-radius: 9999px;
   background: transparent;
   color: var(--text-primary);
   font-size: 16px;
@@ -111,7 +110,6 @@
 }
 .quiet {
   flex: 1 1 auto;
-  border-radius: 9999px;
   background: none;
   color: var(--text-primary);
   font-size: 15px;

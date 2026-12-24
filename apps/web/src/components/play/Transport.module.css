@@ -160,6 +160,7 @@
   min-width: 120px;
   height: 56px;
   padding: 0 14px;
+  border-radius: var(--radius-md);
   gap: 6px;
   font: inherit;
   font-size: 16px;
@@ -185,7 +186,7 @@
   height: 52px;
   box-sizing: border-box;
   padding: 0 3px;
-  border-radius: 26px;
+  border-radius: var(--radius-md);
   background: var(--bg-elevated);
   border: 1px solid var(--border-control);
   color: var(--text-primary);
@@ -262,14 +263,14 @@
   .thumb { top: 14px; width: 16px; height: 16px; margin-left: -8px; border-radius: 8px; }
   .buttons { justify-content: center; padding: 0; }
   .play { width: 72px; height: 72px; border-radius: 36px; }
-  .again { width: auto; min-width: 128px; height: 56px; }
+  .again { width: auto; min-width: 128px; height: 56px; border-radius: var(--radius-md); }
 }
 
 /* And under a set list's "Next song" row (Player.module.css has the other half). */
 @media (min-width: 1024px) and (min-height: 500px) and (max-height: 540px) {
   :global([data-testid='player']:not([data-large-text]):has([data-testid='set-next-row'])) .buttons { height: 64px; }
   :global([data-testid='player']:not([data-large-text]):has([data-testid='set-next-row'])) .play { width: 56px; height: 56px; border-radius: 28px; }
-  :global([data-testid='player']:not([data-large-text]):has([data-testid='set-next-row'])) .again { width: auto; }
+  :global([data-testid='player']:not([data-large-text]):has([data-testid='set-next-row'])) .again { width: auto; border-radius: var(--radius-md); }
 }
 
 /* Landscape phones (the right column is ~45% of the width): every target stays
@@ -277,10 +278,10 @@
 @media (max-height: 499px) and (min-width: 560px) {
   .seek { padding: 0 12px; }
   .buttons { height: 64px; padding: 0 8px; gap: 4px; }
-  .tool { height: 44px; border-radius: 22px; padding: 0 6px; }
+  .tool { height: 44px; padding: 0 6px; }
   .loop[data-state='on'] { padding: 0 5px; }
   .play { width: 56px; height: 56px; border-radius: 28px; }
-  .again { width: auto; min-width: 104px; height: 44px; padding: 0 8px; font-size: 14px; }
+  .again { width: auto; min-width: 104px; height: 44px; border-radius: var(--radius-md); padding: 0 8px; font-size: 14px; }
 }
 
 /* Short portrait phones (the 320x568 class): 12px back from the buttons row (84 -> 72), so the

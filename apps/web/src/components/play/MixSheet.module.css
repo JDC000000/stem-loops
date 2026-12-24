@@ -35,7 +35,7 @@
 .round,
 .close {
   height: 44px;
-  border-radius: 22px;
+  border-radius: var(--radius-md);
   background: var(--bg-elevated);
   border: 1px solid var(--border-control);
   color: var(--text-primary);
@@ -43,6 +43,7 @@
   cursor: pointer;
 }
 .round {
+  border-radius: 22px;
   width: 44px;
   flex-shrink: 0;
   display: flex;
@@ -68,7 +69,7 @@
   flex-shrink: 0;
   height: var(--touch-min, 44px);
   padding: 0 18px;
-  border-radius: 22px;
+  border-radius: var(--radius-md);
   background: var(--bg-elevated);
   border: 1px solid var(--border-control);
   color: var(--text-primary);

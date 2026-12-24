@@ -232,7 +232,7 @@ test('30B: one Share and one Delete, each giving focus back; opening Share makes
     const settle = () => dom.act(() => new Promise((r) => setTimeout(r, 50)));
     const posts = () => f.calls.filter((c) => c.method === 'POST' && c.url.endsWith('/share')).length;
     const sheet = () => dom.find('[data-testid="set-share-sheet-backdrop"]');
-    const close = () => dom.act(() => dom.find('[data-testid="set-share"] [aria-label="Close"]').click());
+    const close = () => dom.act(() => dom.find('[data-testid="set-share"] [data-testid="share-close"]').click());
     try {
       await dom.mount(React.createElement(SetListView, { id: LIST }));
       await dom.act();

@@ -130,7 +130,8 @@ export function LibraryList({
   const [sort, setSort] = useState<SortMode>('recent');
   // Read before the first draw: sorted a moment later, a long list moved under the reader and
   // pushed what the page had just scrolled to (a picked demo set, and its error) off screen.
-  // The list is only drawn after GET /api/library answers, never on the server.
+  // Safe to read here: the list is never part of the server's or the hydration draw (the page
+  // shows it only once its own first read is done).
   const [opened] = useState<Record<string, number>>(() => deps.lastOpened());
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);

@@ -245,7 +245,7 @@ test('the list is in its final order when its neighbours run their first effect'
     };
     const d = { ...deps(async () => true), lastOpened: () => ({ 'job-3': 5000 }) };
     await dom.mount(React.createElement(React.Fragment, null, React.createElement(LibraryList, { songs: [live(1), live(2), live(3)], deps: d }), React.createElement(Below)));
-    await dom.act();
+    await tick(dom);
     assert.deepEqual(seen, ['Tune 3', 'Tune 1', 'Tune 2'], 'last opened first, from the first draw');
     assert.deepEqual(order(), seen, 'and it does not move after that');
   });

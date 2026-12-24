@@ -255,6 +255,8 @@ test('the list is in its final order when its neighbours run their first effect'
     assert.deepEqual(seen, ['Tune 3', 'Tune 1', 'Tune 2'], 'last opened first, from the first draw');
     assert.deepEqual(order(), seen, 'and it does not move after that');
   });
+});
+
 test('search and sort are there from 8 songs; under that the list starts right away', async () => {
   assert.equal(TOOLS_FROM_SONGS, 8);
   for (const [n, there] of [[1, false], [7, false], [8, true], [9, true]]) {

@@ -367,7 +367,7 @@ const ALLOW = {
   'src/app/admin/kpi/KpiView.tsx': [2, 'Jon-only /admin/kpi: "Chord edits" count labels, admin copy, no promise to a user'],
   'src/lib/admin/kpi.ts': [4, 'Jon-only /admin/kpi aggregates: the chord_edits table name in SQL and field names, no copy'],
   // the player and its chord track: render THE JOB'S OWN chord data, or "No chords for this song."
-  'src/components/ChordOverlay.tsx': [17, 'player chord track: testids, aria-labels, pickers and the "tap a chord" / "click a chord" hint for the job\'s own chords'],
+  'src/components/ChordOverlay.tsx': [19, 'player chord track: testids, aria-labels, pickers, the kind "chord" of this job\'s own chords and the "tap a chord" / "click a chord" hint for the job\'s own chords'],
   'src/components/ChordSheet.tsx': [2, 'the chord sheet of a song that has chords: a test id, and "Chord 3" as a cell\'s name when there are no bars'],
   'src/components/ChordOverlay.helpers.ts': [25, 'player chord track helpers: labels for the job\'s own chord runs ("No chord", "Unknown chord", kind === \'chord\'); +1 QW-9 not_attempted copy, shown only on a job with no chords'],
   'src/components/ChordPhone.helpers.ts': [3, 'player chord track helpers (phone)'],
@@ -391,7 +391,6 @@ const ALLOW = {
   'src/components/play/MixSheet.tsx': [0, 'comments only'],
   'src/components/play/Player.tsx': [0, 'comments only'],
   'src/components/play/EndCard.tsx': [0, 'comments only'],
-  'src/components/play/Transport.tsx': [0, 'comments only'],
   'src/lib/play/background-audio.ts': [0, 'comments only'],
   'src/lib/read-rate-limit.ts': [0, 'comments only (names the /play-chords route it limits)'],
   'src/lib/play/engine.ts': [0, 'comments only'],

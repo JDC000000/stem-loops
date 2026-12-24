@@ -92,6 +92,7 @@ test('C-12 /help: the switch OFF leaves no chord claim in text, markup or metada
   assert.ok(/chord/i.test(ON.help.textSpaced), 'sanity: with the switch on, /help talks about chords');
   assert.match(ON.help.textSpaced, /a chord track running above them/);
   assert.match(ON.help.textSpaced, /How good are the chords\?/);
+  assert.match(ON.help.textSpaced, /the audio goes to an outside service that splits it into stems\. We estimate the chords on our own server\./);
   assert.deepEqual(chordHits(OFF.help), []);
   // The rest of /help is intact.
   assert.match(OFF.help.textSpaced, /What do I actually get\? A player, in your browser, with the song’s six stems on their own faders\. Mute the guitar/);
@@ -122,7 +123,7 @@ const PRIVACY_DISCLOSURES = [
   'the reference numbers for the separation and chord-recognition runs — including the one held by Klangio',
   'Chord corrections you save, kept to improve the chord estimates',
   'Deleting your account removes your account details and your chord corrections.',
-  'Klangio (Klangio GmbH, Germany) estimates the chords. We send them one audio file made from the instrument stems of your song; the vocal and drum stems are never sent.', // the processor list (B-8w)
+  'We estimate the chords on our own server. Until 1 December 2026 Klangio (Klangio GmbH, Germany) did this: we sent them one audio file made from the instrument stems of a song, never the vocal or drum stems.', // the processor list (B-8w)
   'anyone with its link can see the set’s name, its song names, and their chords, keys and sections, with no account, until you turn the link off or delete the set.', // share links: who can see data that exists
   // Set sharing step 2: what a bandmate's saved copy holds, and when its chords go.
   'the chords, keys and sections, and the web address of each song that came from a link, so that they can make their own audio.',
@@ -134,8 +135,8 @@ const PRIVACY_DISCLOSURES = [
 ];
 
 test('C-12 /privacy: the switch OFF removes the promise of chord estimation', () => {
-  assert.match(ON.privacy.textSpaced, /one to estimate the chords/);
-  assert.match(ON.privacy.textSpaced, /some of those stems are then sent on to have the chords estimated\./);
+  assert.match(ON.privacy.textSpaced, /named below\. We estimate the chords on our own server\./);
+  assert.match(ON.privacy.textSpaced, /We then estimate the chords from some of those stems on our own server\./);
   assert.deepEqual(chordHits(OFF.privacy, PRIVACY_DISCLOSURES), []);
   assert.match(OFF.privacy.textSpaced, /Your audio goes to outside services to be processed, and every one of them is named below\./);
   assert.match(OFF.privacy.textSpaced, /sent to the processors named below to be separated into stems\./);
@@ -147,7 +148,7 @@ test('C-12 /privacy: every disclosure, Klangio first, is still there with the sw
   }
   // Klangio stays a named processor, as a list item, in the "Who else handles it" section.
   const who = OFF.privacy.html.match(/<h2>Who else handles it<\/h2>[\s\S]*?<\/ul>/)?.[0] ?? '';
-  assert.match(who, /<li><strong>Klangio<\/strong> \(Klangio GmbH, Germany\) estimates the chords\. We send them one audio file made\s+from the instrument stems of your song; the vocal and drum stems are never sent\.<\/li>/);
+  assert.match(who, /<li>We estimate the chords on our own server\. Until 1 December 2026 <strong>Klangio<\/strong> \(Klangio GmbH,\s+Germany\) did this: we sent them one audio file made from the instrument stems of a song, never the vocal or\s+drum stems\.<\/li>/);
 });
 
 // ── 4. the non-page surfaces: llms.txt, welcome email, shared metadata, JSON-LD ────────────

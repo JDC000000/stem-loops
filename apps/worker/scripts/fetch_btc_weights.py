@@ -79,7 +79,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         fetch(args.dest)
     except Exception as exc:  # noqa: BLE001 — reported below
-        msg = f"btc weights NOT installed ({exc}); CHORDS_PROVIDER=btc will fail per job"
+        msg = f"btc weights NOT installed ({exc}); chords will fail per job (btc is the default provider)"
         if args.soft:
             print(f"WARNING: {msg}", file=sys.stderr)
             return 0

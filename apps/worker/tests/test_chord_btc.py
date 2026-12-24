@@ -170,11 +170,9 @@ def test_factory_selects_btc_explicitly_and_from_env(monkeypatch: pytest.MonkeyP
     assert isinstance(get_chord_source(), BtcChordSource)
 
 
-def test_factory_default_is_still_klangio(monkeypatch: pytest.MonkeyPatch) -> None:
-    from worker.chord_providers.klangio import KlangioChordSource
-
+def test_factory_default_is_btc(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CHORDS_PROVIDER", raising=False)
-    assert isinstance(get_chord_source(), KlangioChordSource)
+    assert isinstance(get_chord_source(), BtcChordSource)
     assert os.environ.get("CHORDS_PROVIDER") is None
 
 

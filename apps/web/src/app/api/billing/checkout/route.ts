@@ -8,7 +8,8 @@
 // or an error envelope { error, code } where `code` is an error_copy key.
 //
 // Auth: required via @/lib/auth/supabase getUser(). Unauthenticated -> 401.
-// Rate limit: 3/min per authenticated user, recorded in usage_events.
+// Rate limit: 3/min and 20 per rolling 24 h per authenticated user, plans and
+// packs together, counted from the attempts recorded in usage_events.
 //
 // One subscription at a time (decision 1A, 2026-11-19): a plan_code checkout is
 // refused with 409 PLAN_ALREADY_ACTIVE while the user has a live subscription
@@ -50,6 +51,9 @@ const PAID_PLANS: ReadonlyArray<Exclude<PlanCode, 'free'>> = ['pro', 'studio'];
 
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_PER_USER = 3;
+const DAILY_LIMIT_PER_USER = 20;
+// Bounds the expiry of older plan checkouts (normally one list, at most one expire).
+const EXPIRE_BUDGET_MS = 30_000;
 // Postgres advisory lock namespace tag. Short string hashed via hashtext()
 // gives a stable 32-bit integer key, safely partitioned from any other
 // advisory-lock caller in the app.
@@ -107,7 +111,8 @@ function planAlreadyActive(userId: string, finding: LiveSubscriptionFinding) {
   return NextResponse.json(planAlreadyActiveBody(finding), { status: 409 });
 }
 
-/** Atomic rate check + record in usage_events.
+/** Atomic rate check + record in usage_events. Null = under both limits, and
+ * this attempt is recorded; a refused one is not.
  *
  * Round-1 MEDIUM finding fix: the original single-statement INSERT ... SELECT
  * is READ COMMITTED, so two concurrent requests could both observe COUNT=2
@@ -117,7 +122,9 @@ function planAlreadyActive(userId: string, finding: LiveSubscriptionFinding) {
  * lock queues concurrent callers for the same user; advisory locks release
  * automatically at COMMIT/ROLLBACK, so there's no leak path.
  */
-async function underCheckoutRateLimit(userId: string): Promise<boolean> {
+async function checkoutRateRefusal(
+  userId: string,
+): Promise<{ error: string; retryAfterS: number } | null> {
   return db.tx(async (client) => {
     // Per-user advisory lock — concurrent requests for different users do
     // not block each other; same user serializes within the tx.
@@ -125,21 +132,34 @@ async function underCheckoutRateLimit(userId: string): Promise<boolean> {
       `SELECT pg_advisory_xact_lock(hashtext($1 || ':' || $2::text))`,
       [RATE_LIMIT_LOCK_TAG, userId],
     );
-    const countRes = await client.query<{ n: string }>(
-      `SELECT COUNT(*)::text AS n FROM usage_events
+    // The day's limit is reached with exactly DAILY_LIMIT_PER_USER rows in the
+    // window, so there is room again when the oldest of them is 24 h old.
+    const countRes = await client.query<{ n: string; today: string; day_wait_s: number | null }>(
+      `SELECT COUNT(*) FILTER (WHERE created_at >= NOW() - ($2::int * INTERVAL '1 millisecond'))::text AS n,
+              COUNT(*)::text AS today,
+              CEIL(EXTRACT(EPOCH FROM MIN(created_at) + INTERVAL '24 hours' - NOW()))::int AS day_wait_s
+         FROM usage_events
         WHERE user_id = $1::uuid
           AND kind = 'billing_checkout_attempt'
-          AND created_at >= NOW() - ($2::int * INTERVAL '1 millisecond')`,
+          AND created_at >= NOW() - INTERVAL '24 hours'`,
       [userId, RATE_LIMIT_WINDOW_MS],
     );
-    const n = Number.parseInt(countRes.rows[0]?.n ?? '0', 10);
-    if (n >= RATE_LIMIT_PER_USER) return false;
+    const row = countRes.rows[0];
+    if (Number.parseInt(row?.today ?? '0', 10) >= DAILY_LIMIT_PER_USER) {
+      return {
+        error: 'You’ve opened checkout many times today. Please try again tomorrow.',
+        retryAfterS: Math.max(1, row?.day_wait_s ?? 60),
+      };
+    }
+    if (Number.parseInt(row?.n ?? '0', 10) >= RATE_LIMIT_PER_USER) {
+      return { error: 'Too many checkout attempts. Wait a moment.', retryAfterS: RATE_LIMIT_WINDOW_MS / 1000 };
+    }
     await client.query(
       `INSERT INTO usage_events (user_id, kind, detail)
        VALUES ($1::uuid, 'billing_checkout_attempt', '{}'::jsonb)`,
       [userId],
     );
-    return true;
+    return null;
   });
 }
 
@@ -232,10 +252,11 @@ export async function POST(req: NextRequest) {
     if (finding) return planAlreadyActive(user.user_id, finding);
   }
 
-  if (!(await underCheckoutRateLimit(user.user_id))) {
+  const limited = await checkoutRateRefusal(user.user_id);
+  if (limited) {
     return NextResponse.json(
-      { error: 'Too many checkout attempts. Wait a moment.', code: 'RATE_LIMITED' },
-      { status: 429 },
+      { error: limited.error, code: 'RATE_LIMITED' },
+      { status: 429, headers: { 'Retry-After': String(limited.retryAfterS) } },
     );
   }
 
@@ -279,6 +300,16 @@ export async function POST(req: NextRequest) {
       [user.user_id, providerName],
     );
     let providerCustomerId = existing.rows[0]?.provider_customer_id ?? null;
+
+    // Only one plan checkout of a customer can be paid: the older open ones are
+    // expired. BEFORE check 2, so one completed a moment ago is either seen
+    // here or is a subscription check 2 finds. A refusal throws: 502, nothing opened.
+    if (planRaw && providerCustomerId && provider.expireOpenPlanCheckouts) {
+      const { justCompleted } = await provider.expireOpenPlanCheckouts(providerCustomerId, Date.now() + EXPIRE_BUDGET_MS);
+      if (justCompleted) {
+        return planAlreadyActive(user.user_id, { source: 'provider', status: 'checkout_completed', reason: 'pending' });
+      }
+    }
 
     // Decision 1A, check 2 (stale sync): the DB was clear, but a Checkout that
     // completed seconds ago may not have reached the webhook yet. A customer we

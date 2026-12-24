@@ -12,6 +12,13 @@ type Props = {
   primary?: boolean;
 };
 
+/** A 429 from our own checkout carries the sentence to show; null for any other answer. */
+async function rateLimitSentence(res: Response): Promise<string | null> {
+  if (res.status !== 429) return null;
+  const j = (await res.json().catch(() => null)) as { code?: string; error?: string } | null;
+  return j?.code === 'RATE_LIMITED' && j.error ? j.error : null;
+}
+
 // POSTs to a /api/billing/* route and follows the returned URL. 401 -> login.
 export default function BillingButton({ label, endpoint, body, returnTo, primary = true }: Props) {
   const [busy, setBusy] = useState(false);
@@ -43,6 +50,12 @@ export default function BillingButton({ label, endpoint, body, returnTo, primary
           setBusy(false);
           return;
         }
+      }
+      const limited = await rateLimitSentence(res);
+      if (limited) {
+        setError(limited);
+        setBusy(false);
+        return;
       }
       if (!res.ok) throw new Error(String(res.status));
       const json = (await res.json()) as { checkout_url?: string; portal_url?: string };
@@ -145,6 +158,13 @@ export function CreditPackCheckout({ children, returnTo }: { children: ReactNode
       });
       if (res.status === 401) {
         window.location.href = `/login?return_to=${encodeURIComponent(returnTo)}`;
+        return;
+      }
+      const limited = await rateLimitSentence(res);
+      if (limited) {
+        captchaRef.current?.resetCaptcha();
+        setError(limited);
+        setBusy(false);
         return;
       }
       if (!res.ok) throw new Error(String(res.status));

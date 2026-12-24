@@ -303,6 +303,13 @@ export interface BillingProvider {
    *  a provider without it gets the DB check only. */
   listLiveSubscriptions?(customerId: string): Promise<Array<{ id: string; status: string }>>;
 
+  /** Before a new PLAN checkout: expire the customer's open plan checkouts
+   *  (never credit-pack ones), so two tabs cannot both be paid.
+   *  `justCompleted`: one was completed while this ran, so the customer has
+   *  bought a plan and no new checkout may start. Bounded; throws on any
+   *  other refusal. Optional: a provider without it expires nothing. */
+  expireOpenPlanCheckouts?(customerId: string, deadlineMs: number): Promise<{ justCompleted: boolean }>;
+
   /** QA-72. Account deletion: expire every OPEN checkout session of the
    *  customer, so none can be completed (and bill) after the account is gone.
    *  Bounded: throws instead of starting a call that could end after

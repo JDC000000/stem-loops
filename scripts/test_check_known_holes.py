@@ -458,7 +458,8 @@ class Wiring(unittest.TestCase):
             self.assertEqual(a["condition"], "AND")
             for x in a["paths"] + a["regexes"]:
                 self.assertTrue(x.startswith("^") and x.endswith("$") and ".*" not in x, x)
-            self.assertTrue(all("/test" in x for x in a["paths"]))
+            for x in a["paths"]:   # test-only files: a test folder, the browser journeys, or a *.test.mjs file
+                self.assertTrue("/test" in x or "/journeys/" in x or x.endswith(r"\.test\.mjs$"), x)
 
 
 if __name__ == "__main__":

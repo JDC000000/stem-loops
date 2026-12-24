@@ -41,7 +41,9 @@ const errorsMod = put('login-errors.mjs', toJs(read('src/lib/auth/login-errors.t
 const stylesMod = put('form-styles.mjs', toJs(read('src/lib/ui/form-styles.ts')));
 const rulesMod = put('password-rules.mjs', toJs(read('src/lib/auth/password-rules.ts')));
 const resetLinkMod = put('reset-link.mjs', toJs(read('src/lib/auth/reset-link.ts')));
+const captchaMod = put('captcha.mjs', toJs(read('src/lib/auth/captcha.ts')));
 put('ResetPasswordRequestForm.mjs', toJs(read('src/components/ResetPasswordRequestForm.tsx'))
+  .replace(/from ['"]@\/lib\/auth\/captcha['"]/g, `from '${captchaMod}'`)
   .replace(/from ['"]@\/lib\/auth\/login-errors['"]/g, `from '${errorsMod}'`)
   .replace(/from ['"]@\/lib\/ui\/form-styles['"]/g, `from '${stylesMod}'`)
   .replace(/from ['"]@\/lib\/auth\/password-rules['"]/g, `from '${rulesMod}'`)

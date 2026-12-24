@@ -105,7 +105,7 @@ export function cspConnectSrcHosts(): string[] {
 }
 
 /**
- * hCaptcha origins (signup + Buy Credits bot check). Per
+ * hCaptcha origins (bot check on the /login and reset forms and Buy Credits; every page gets this policy). Per
  * https://docs.hcaptcha.com/#content-security-policy-settings the same two
  * sources are required on script-src, frame-src, style-src and connect-src.
  * The bare host is listed explicitly because `*.hcaptcha.com` does not match
@@ -343,6 +343,8 @@ export async function middleware(request: NextRequest) {
   let response = NextResponse.next({ request });
 
   const supabase = createServerClient(url, anonKey, {
+    // Same rule as lib/auth/supabase.ts: the session cookie is Secure in production.
+    cookieOptions: { secure: process.env.NODE_ENV === 'production' },
     cookies: {
       getAll() {
         return request.cookies.getAll();

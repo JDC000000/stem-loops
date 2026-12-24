@@ -35,6 +35,10 @@ export const MAIN_JOURNEYS = Object.freeze([
   'j13-retry',
   // PR #603: /admin/kpi answers a non-admin exactly like a missing path.
   'j14-admin-404',
+  // The ways in, the way to pay, and playing with a friend (30R).
+  'j15-sign-up',
+  'j16-buy-and-cancel',
+  'j17-share-set',
 ]);
 
 /** The iPhone-profile suite: player/audio paths that have failed on a real iPhone (T2). */
@@ -43,6 +47,8 @@ export const IOS_JOURNEYS = Object.freeze([
   'jw1-player-ios',
   // #605: the practice-event heartbeat in the engine subscription, and the pagehide beacon.
   'jw2-practice-events-ios',
+  // #811: loops made, heard and downloaded as one ZIP.
+  'jw3-loops-ios',
 ]);
 
 export const SUITES = Object.freeze({ main: MAIN_JOURNEYS, ios: IOS_JOURNEYS });

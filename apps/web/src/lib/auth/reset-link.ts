@@ -17,7 +17,7 @@ interface ResetClient {
   auth: {
     resetPasswordForEmail(
       email: string,
-      options: { redirectTo: string },
+      options: { redirectTo: string; captchaToken?: string },
     ): Promise<{ error: { message?: string; code?: string } | null }>;
   };
 }
@@ -26,8 +26,11 @@ export async function sendResetLink(
   client: ResetClient,
   email: string,
   redirectTo: string,
+  captchaToken?: string | null,
 ): Promise<string> {
-  const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo });
+  const { error } = await client.auth.resetPasswordForEmail(email, {
+    redirectTo, ...(captchaToken ? { captchaToken } : {}),
+  });
   if (error && error.code !== 'over_email_send_rate_limit') throw error;
   return RESET_LINK_SENT;
 }

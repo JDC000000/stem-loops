@@ -34,6 +34,9 @@ Run the post-deploy check after every dispatch (A2 (3)). The deploy **failed** i
 | Real job | a job created **after** the deploy reached `done` with `jobs/<id>/play.chords.json` in R2, within 30 min (A3 read-only SELECT) |
 | Web live (after a web-affecting merge) | GitHub deployment `Production – stem-loops-web` is `success` for the merge SHA, with its Vercel dpl id (see `scripts/SMOKE-TEST-README.md`, post-merge section), and the dashboard shows it **Current**, not Staged (updated 2026-11-29) |
 
+- **Email links (30Q).** The Supabase templates "Reset password" and "Magic link" go with the web code that opens
+  `/auth/confirm`: change them only after that code is live, and put the old templates back **before** rolling the web
+  app back past it. **Bot check:** switch it off in Supabase before rolling back past the release that sends its token.
 - Idle queue: not a failure. While A2 is active, A2b(a) allows one fixed public demo song
   as a smoke job (≤ 2/day, recorded in the ledger). Otherwise the ledger row says
   "unverified until next real job" and the next watch must confirm it.

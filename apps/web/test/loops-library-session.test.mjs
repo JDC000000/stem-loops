@@ -258,13 +258,17 @@ test('#594 the Supabase auth cookie stays readable by script: @supabase/ssr defa
   for (const c of chunks) assert.equal(M.mayHaveSession(() => `${c.name}=${c.value}`), true, c.name);
 });
 
-test('#594 this app never makes the Supabase auth cookie httpOnly (no cookieOptions, options forwarded untouched)', () => {
+test('#594 this app never makes the Supabase auth cookie httpOnly (cookieOptions sets Secure only, options forwarded untouched)', () => {
   const files = walk(SRC);
   const users = files.filter((f) => /from ['"]@supabase\/ssr['"]/.test(readFileSync(f, 'utf8'))).map((f) => f.slice(SRC.length + 1)).sort();
   assert.deepEqual(users, ['lib/auth/supabase.ts', 'middleware.ts'], 'a new @supabase/ssr client: check its cookie options, then add it here');
   for (const f of users) {
     const code = strip(readFileSync(join(SRC, f), 'utf8'));
-    assert.doesNotMatch(code, /cookieOptions|httpOnly/, `${f} overrides the auth cookie options`);
+    assert.doesNotMatch(code, /httpOnly/i, `${f} overrides the auth cookie options`);
+    // The one override: Secure in production. Nothing else may be set here.
+    const objects = [...code.matchAll(/\{[^{}]*\bsecure\s*:[^{}]*\}/g)].map((x) => x[0].replace(/\s+/g, ' '));
+    assert.deepEqual(objects, [`{ secure: process.env.NODE_ENV === 'production' }`], `${f}: cookie options`);
+    assert.doesNotMatch(code, /(sameSite|maxAge|expires|domain)\s*:/i, `${f} overrides the auth cookie options`);
   }
   assert.match(strip(readFileSync(join(SRC, 'lib/auth/supabase.ts'), 'utf8')), /cookieStore\.set\(name, value, options\)/);
   assert.match(strip(readFileSync(join(SRC, 'middleware.ts'), 'utf8')), /response\.cookies\.set\(name, value, options\)/);

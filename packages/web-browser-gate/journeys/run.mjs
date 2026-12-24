@@ -16,7 +16,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveSuite, runExitCode, selectJourneys } from './engine.mjs';
 import { parseShard, runIdentity } from './shard.mjs';
-import { closeBrowser, ENGINE, EVIDENCE } from './lib.mjs';
+import { closeBrowser, CSP_ENFORCED, ENGINE, EVIDENCE } from './lib.mjs';
 
 // The journey lists live in engine.mjs: `main` (the real-Chromium CI suite, unchanged) and
 // `ios` (iPhone-profile player journeys; the default suite when JOURNEY_BROWSER=webkit).
@@ -64,7 +64,7 @@ const md = [
   partial ? `**PARTIAL RUN** (${selected.join(', ')}) — not a full result.`
     : shard ? `Shard ${shardLabel} of a full run (${selected.join(', ')}); the "Browser journeys (real Chromium)" job checks the shards add up.` : 'Full run.',
   `Engine: ${ENGINE}; suite: ${suite}.`,
-  'CSP bypassed for loopback mock hosts (`bypassCSP: true`); session by cookie injection; signup and the login form not exercised (hCaptcha fails closed).',
+  `${CSP_ENFORCED ? 'CSP enforced.' : 'CSP bypassed for loopback mock hosts (`bypassCSP: true`).'} Session by cookie injection, except where a journey says it used the forms.`,
   '',
   '| journey | verdict | pass | fail | not reached |',
   '|---|---|---|---|---|',

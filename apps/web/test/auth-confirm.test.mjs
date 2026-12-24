@@ -1,5 +1,5 @@
-// /auth/confirm (page) and POST /api/auth/confirm: the sign-up confirmation link that works in any
-// browser (30B item 9).
+// /auth/confirm (page) and POST /api/auth/confirm: the sign-up, password-reset and one-time links
+// that work in any browser (30B item 9).
 //
 // The REAL page, form, route, link reader and lib/auth/supabase.ts run here. Only Next's request
 // scope (`next/headers`, `next/navigation`), Sentry and the auth server are stand-ins; the auth
@@ -51,7 +51,7 @@ const pageGraph = buildModuleGraph({
     'next/navigation': `export const redirect = (to) => { throw Object.assign(new Error('NEXT_REDIRECT'), { to }); };`,
   },
 });
-const { default: ConfirmPage } = await import(pageGraph.url('app/auth/confirm/page.tsx'));
+const { default: ConfirmPage, generateMetadata } = await import(pageGraph.url('app/auth/confirm/page.tsx'));
 const { default: ConfirmEmailForm } = await import(pageGraph.url('components/ConfirmEmailForm.tsx'));
 const { confirmDestination, readConfirmToken } = await import(pageGraph.url('lib/auth/confirm-link.ts'));
 
@@ -202,7 +202,7 @@ test('POST when the client cannot be built (missing env): try again, reported, n
 test('POST with a missing or malformed token, or another email type: incomplete link, nothing sent', async () => {
   for (const f of [
     { type: 'email', next: '/jobs/a' }, good({ token_hash: '', next: '/jobs/a' }), good({ token_hash: 'a b', next: '/jobs/a' }),
-    { token_hash: HASH, next: '/jobs/a' }, good({ type: 'recovery', next: '/jobs/a' }),
+    { token_hash: HASH, next: '/jobs/a' }, good({ type: 'invite', next: '/jobs/a' }), good({ type: 'email_change', next: '/jobs/a' }),
   ]) {
     assert.equal(loc(await post(f)), failedAt('auth_confirm_incomplete', '/jobs/a'), JSON.stringify(f));
   }
@@ -226,10 +226,12 @@ test('a failure is reported with code and status only: no token, no provider tex
 
 // ─── the link reader ───────────────────────────────────────────────────────────────────────
 
-test('readConfirmToken: sign-up types only, one plain token', () => {
+test('readConfirmToken: the three email types, one plain token', () => {
   assert.deepEqual(readConfirmToken(HASH, 'email'), { token_hash: HASH, type: 'signup' });
   assert.deepEqual(readConfirmToken('a'.repeat(256), 'signup'), { token_hash: 'a'.repeat(256), type: 'signup' });
-  for (const t of ['recovery', 'magiclink', 'invite', 'email_change', 'Email', 'email ', '', undefined, ['email']]) {
+  assert.deepEqual(readConfirmToken(HASH, 'recovery'), { token_hash: HASH, type: 'recovery' });
+  assert.deepEqual(readConfirmToken(HASH, 'magiclink'), { token_hash: HASH, type: 'magiclink' });
+  for (const t of ['Recovery', 'constructor', 'invite', 'email_change', 'Email', 'email ', '', undefined, ['email']]) {
     assert.equal(readConfirmToken(HASH, t), null, JSON.stringify(t));
   }
   for (const h of [undefined, null, '', 'a b', `${HASH}\n`, `<${HASH}`, `${HASH}>`, 'a.b', 'a/b', 'a+b', 'a=b', 'a%b', 'a'.repeat(257), [HASH]]) {
@@ -273,7 +275,7 @@ test('opening the link spends nothing: a form POST with the token, type and dest
 });
 
 test('a broken link goes to the sign-in page with its own message, destination kept', async () => {
-  for (const q of [{}, link({ token_hash: undefined }), link({ type: 'recovery' }), link({ token_hash: [HASH, HASH] })]) {
+  for (const q of [{}, link({ token_hash: undefined }), link({ type: 'invite' }), link({ token_hash: [HASH, HASH] })]) {
     const want = q.redirect_to ? '/jobs/a' : '/history';
     await assert.rejects(page(q), (e) => {
       assert.equal(e.to, `/login?error=auth_confirm_incomplete&return_to=${encodeURIComponent(want)}`);
@@ -296,7 +298,7 @@ test('a waiting song: says what to do if this browser does not hold it', async (
 });
 
 test('a double tap sends the token once; a later press still works', () => withDom(async (dom) => {
-  await dom.mount(React.createElement(ConfirmEmailForm, { token: { token_hash: HASH, type: 'email' }, next: '/history' }));
+  await dom.mount(React.createElement(ConfirmEmailForm, { token: { token_hash: HASH, type: 'email' }, next: '/history', label: 'Go' }));
   const form = dom.find('form');
   const realNow = Date.now;
   let now = 1_000_000;
@@ -316,3 +318,54 @@ test('a double tap sends the token once; a later press still works', () => withD
     Date.now = realNow;
   }
 }));
+
+// ─── password reset and one-time links ─────────────────────────────────────────────────────
+
+const LOGIN_JOB = `${SITE}/login?return_to=${encodeURIComponent('/jobs/a')}`;
+const RESET_CALLBACK = `${SITE}/auth/callback?type=recovery&next=${encodeURIComponent('/account/reset-password')}`;
+
+test('a reset link signs in in a browser that never asked for it, and always ends on the new-password form', async () => {
+  for (const next of ['/account/reset-password', '/jobs/a', '', ...EVIL]) {
+    calls = [];
+    const res = await post(good({ type: 'recovery', next }));
+    assert.equal(res.status, 303);
+    assert.equal(loc(res), `${SITE}/account/reset-password`, JSON.stringify(next));
+    assert.deepEqual([calls.length, calls[0].body.type, calls[0].body.token_hash], [1, 'recovery', HASH]);
+  }
+  assert.ok([...globalThis.__jar.keys()].some((n) => /^sb-.*-auth-token(\.\d+)?$/.test(n)), 'session cookie written');
+});
+
+test('a one-time link signs in in a browser that never asked for it, and keeps its destination on this site', async () => {
+  assert.equal(loc(await post(good({ type: 'magiclink', next: PENDING }))), SITE + PENDING);
+  assert.equal(calls[0].body.type, 'magiclink');
+  for (const next of EVIL) assert.equal(loc(await post(good({ type: 'magiclink', next }))), `${SITE}/history`, JSON.stringify(next));
+});
+
+test('a used or expired reset or one-time link says so and how to get a new one, never "your account was created"', async () => {
+  answer = { status: 403, body: { code: 'otp_expired', message: 'x' } };
+  assert.equal(loc(await post(good({ type: 'recovery', next: '/jobs/a' }))), failedAt('auth_reset_link_failed', '/account/reset-password'));
+  assert.equal(loc(await post(good({ type: 'magiclink', next: '/jobs/a' }))), failedAt('auth_onetime_link_failed', '/jobs/a'));
+  answer = 'drop';
+  assert.equal(loc(await post(good({ type: 'recovery' }))), failedAt('auth_link_retry', '/account/reset-password'));
+  assert.equal(loc(await post(good({ type: 'magiclink', next: '/jobs/a' }))), failedAt('auth_link_retry', '/jobs/a'));
+});
+
+test('opening a reset or one-time link spends nothing: the page asks for a press, in its own words', async () => {
+  const cases = [
+    ['recovery', RESET_CALLBACK, '/account/reset-password', 'Reset your password', 'Choose a new password'],
+    ['recovery', LOGIN_JOB, '/account/reset-password', 'Reset your password', 'Choose a new password'],
+    ['magiclink', LOGIN_JOB, '/jobs/a', 'Sign in with your link', 'Sign in'],
+    ['email', callbackUrl('/jobs/a'), '/jobs/a', 'Confirm your email', 'Confirm and sign in'],
+  ];
+  for (const [type, redirect_to, next, title, button] of cases) {
+    const html = await page({ token_hash: HASH, type, redirect_to });
+    assert.ok(html.includes(`>${title}</h1>`), html);
+    assert.ok(html.includes(`>${button}</button>`), html);
+    assert.deepEqual(
+      [...html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)"/g)].map((m) => [m[1], m[2]]),
+      [['token_hash', HASH], ['type', type === 'email' ? 'signup' : type], ['next', next]],
+    );
+    assert.equal((await generateMetadata({ searchParams: Promise.resolve({ token_hash: HASH, type }) })).title, title);
+  }
+  assert.equal(calls.length, 0);
+});

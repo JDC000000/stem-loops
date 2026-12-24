@@ -30,3 +30,25 @@ regexes = [
   '''^sk_[l]ive_ABCDEF12345$''',
   '''^sk_[t]est_SECRETVALUE$''',
 ]
+
+[[allowlists]]
+description = "made-up sign-up passwords in the browser journeys"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^packages/web-browser-gate/journeys/(j15-sign-up|account-forms)\.mjs$''']
+regexes = [
+  '''^journey-Pass-4821$''',
+  '''^journey-Second-7390$''',
+]
+
+[[allowlists]]
+description = "made-up values in the queue test's own tests"
+targetRules = ["generic-api-key", "stripe-access-token"]
+condition = "AND"
+paths = ['''^scripts/queue_test_staging\.test\.mjs$''']
+regexes = [
+  '''^service-key-0123456789$''',
+  '''^bypass-0123456789$''',
+  '''^sk_[t]est_0123456789$''',
+  '''^sk_[l]ive_0123456789$''',
+]

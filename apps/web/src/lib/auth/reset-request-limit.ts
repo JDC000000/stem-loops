@@ -63,6 +63,11 @@ export function admitResetEmail(email: string, now: number = Date.now()): boolea
   return true;
 }
 
+/** Reopen the window admitResetEmail() just took, when the bot check was refused and nothing was sent. */
+export function releaseResetEmail(email: string): void {
+  emailSent.delete(email.trim().toLowerCase());
+}
+
 /** Test hook: forget every window. */
 export function _resetResetRequestLimits(): void {
   ipWindows.clear();

@@ -125,15 +125,15 @@ function counters() {
   };
 }
 
-test('the key is spelled as in the player, and an unreadable one is shown as stored', async () => {
+// 29C loops redesign: BPM and key moved to the song head on /loops (LoopsView, spelled with
+// spellKey there); this component carries the parts, the one action and the loops only.
+test('29C: the song facts are not repeated inside the loops block', async () => {
   const { LoopResults } = await loadLoopResults();
-  for (const [stored, shown] of [['D# major', 'E♭ major'], ['C# minor', 'C♯ minor'], ['C mixolydian', 'C mixolydian']]) {
-    await withDom(async (dom) => {
-      await dom.mount(React.createElement(LoopResults, { job: { ...job([loop('a', 'drums', false)]), musical_key: stored }, deps: counters().deps }));
-      assert.match(dom.find('.loop-results header p').textContent, new RegExp(`120 BPM · ${shown}$`));
-      await dom.unmountAll();
-    });
-  }
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopResults, { job: { ...job([loop('a', 'drums', false)]), musical_key: 'D# major' }, deps: counters().deps }));
+    assert.doesNotMatch(dom.find('[data-testid="loop-results"]').textContent, /BPM|major/);
+    await dom.unmountAll();
+  });
 });
 
 test('nothing is requested on mount, and the cut happens only on the click', async () => {
@@ -152,7 +152,7 @@ test('nothing is requested on mount, and the cut happens only on the click', asy
 
     const button = dom.find('[data-testid="cut-loops"]');
     assert.ok(button, 'there is no way to ask for the cut');
-    assert.match(button.textContent, /Cut 3 loops/);
+    assert.match(button.textContent, /^Make 3 loops$/);
     assert.equal(button.disabled, false);
 
     // THE CLICK.
@@ -190,10 +190,13 @@ test('mid-flight the button is busy, disabled and says so', async () => {
     await dom.act(() => button.click());
 
     const busy = dom.find('[data-testid="cut-loops"]');
-    assert.match(busy.textContent, /Cutting…/);
+    assert.match(busy.textContent, /^Making loops… 0 of 2$/);
     assert.equal(busy.getAttribute('aria-busy'), 'true');
-    assert.equal(busy.disabled, true, 'a second click must not queue a second request');
-    assert.match(dom.find('[data-testid="cut-explainer"]').textContent, /Cutting 2 /);
+    assert.equal(busy.getAttribute('aria-disabled'), 'true');
+    assert.ok(dom.find('[data-testid="cut-progress"]'), 'a progress bar while the loops are made');
+    assert.match(dom.find('[data-testid="cut-explainer"]').textContent, /about a minute/);
+    // aria-disabled keeps the button focusable; the handler's own guard stops a second request.
+    await dom.act(() => busy.click());
     // Exactly ONE request is in flight — a mutant that dropped the `disabled`
     // and re-fired on re-render would show two here.
     assert.equal(calls.length, 1);
@@ -224,7 +227,7 @@ test('a failed request surfaces an alert and leaves the button pressable again',
     assert.equal(alert.getAttribute('role'), 'alert');
     const button = dom.find('[data-testid="cut-loops"]');
     assert.equal(button.disabled, false, 'a failure must not leave the button dead');
-    assert.match(button.textContent, /Cut 1 loop(?!s)/);
+    assert.match(button.textContent, /^Make 1 loop$/);
     await dom.unmountAll();
   });
 });
@@ -241,7 +244,7 @@ test('once every loop is cut the download view returns, unchanged', async () => 
     await dom.mount(React.createElement(LoopResults, { job: job(loops), deps }));
 
     assert.ok(!dom.find('[data-testid="cut-loops"]'), 'nothing left to cut');
-    assert.ok(!dom.find('[data-testid="cut-explainer"]'));
+    assert.match(dom.find('[data-testid="zip-loops"]').textContent, /^Download 3 loops \(ZIP\)$/);
     const cards = dom.findAll('[data-testid="loop-card"]');
     assert.equal(cards.length, 3);
     // Every rendered card has a usable URL — the point of gating on cut_at.
@@ -271,9 +274,7 @@ test('a partially cut job offers the rest AND the cards it already has', async (
   await withDom(async (dom) => {
     await dom.mount(React.createElement(LoopResults, { job: job(loops), deps }));
 
-    // Scoped to the grid, so nothing outside it is counted.
-    const grid = dom.find('.loop-grid');
-    const cards = [...grid.querySelectorAll('[data-testid="loop-card"]')];
+    const cards = dom.findAll('.loop-grid [data-testid="loop-card"]');
     assert.equal(cards.length, 2, 'only the CUT loops may render as downloads');
     assert.deepEqual(
       cards.map((c) => c.getAttribute('data-stem')).sort(),
@@ -281,12 +282,10 @@ test('a partially cut job offers the rest AND the cards it already has', async (
     );
     assert.deepEqual(cards.map((c) => c.getAttribute('data-signed')), ['true', 'true']);
 
-    // The stem tabs are scoped to what is actually downloadable, so a tab can
-    // never select an empty view.
-    const tabs = dom.findAll('.jp-filter').map((t) => t.textContent);
-    assert.deepEqual(tabs, ['all', 'drums', 'vocals']);
+    // 29C: one heading per part that has cut loops; the parts still to make have none yet.
+    assert.deepEqual(dom.findAll('[data-testid="lp-group"]').map((g) => g.getAttribute('data-stem')), ['drums', 'vocals']);
 
-    assert.match(dom.find('[data-testid="cut-loops"]').textContent, /Cut 2 loops/);
+    assert.match(dom.find('[data-testid="cut-loops"]').textContent, /^Make 2 loops$/);
     await dom.unmountAll();
   });
 });
@@ -335,7 +334,8 @@ test('cut progress: refreshed rows arrive in place, the cut stays busy until all
     assert.equal(dom.findAll('[data-testid="loop-card"]').length, 1, 'the first cut row must appear without a reload');
     const busy = dom.find('[data-testid="cut-loops"]');
     assert.ok(busy, 'one loop is still pending');
-    assert.match(busy.textContent, /Cutting…/, 'a half-finished cut must still read as cutting, not offer "Cut 1 loops"');
+    assert.match(busy.textContent, /^Making loops… 1 of 2$/, 'a half-finished cut must still read as making, not offer "Make 1 loop"');
+    assert.equal(dom.find('[data-testid="cut-progress"]').getAttribute('aria-valuenow'), '1');
 
     await dom.advance(2600);
     assert.equal(dom.findAll('[data-testid="loop-card"]').length, 2);
@@ -389,7 +389,7 @@ test('RV1 a rejected refresh is retried and the cut still completes', async () =
     await dom.act(() => cutBtn(dom).click());
     await dom.advance(2600);
     assert.equal(n, 1);
-    assert.match(cutBtn(dom).textContent, /Cutting…/, 'still cutting after a failed read');
+    assert.match(cutBtn(dom).textContent, /Making loops…/, 'still making after a failed read');
     assert.ok(!dom.find('[data-testid="cut-error"]'));
     await dom.advance(2600);
     assert.equal(n, 2, 'a rejected read must be retried');
@@ -439,15 +439,15 @@ test('RV3 the deadline: polling stops, says so, and the button is pressable agai
       assert.equal(n, at, `polling must stop at the deadline (went ${at} -> ${n})`);
       const alert = dom.find('[data-testid="cut-error"]');
       assert.ok(alert, 'the deadline must say so');
-      assert.match(alert.textContent, /longer than expected/);
-      assert.equal(cutBtn(dom).disabled, false, 'not stuck on Cutting…');
-      assert.match(cutBtn(dom).textContent, /Cut 1 loop(?!s)/);
+      assert.match(alert.textContent, /longer than usual/);
+      assert.equal(cutBtn(dom).getAttribute('aria-disabled'), null, 'not stuck on Making loops…');
+      assert.match(cutBtn(dom).textContent, /^Make 1 loop$/);
       // second attempt restarts the clock
       await dom.act(() => cutBtn(dom).click());
       assert.ok(!dom.find('[data-testid="cut-error"]'));
       await dom.advance(2600);
       assert.equal(n, at + 1, 'a second click polls again');
-      assert.match(cutBtn(dom).textContent, /Cutting…/);
+      assert.match(cutBtn(dom).textContent, /Making loops…/);
       await dom.unmountAll();
     });
   } finally {
@@ -524,7 +524,7 @@ test('RV6 DEFAULT deps: the cut completes in place from GET /api/jobs/:id, no na
         assert.equal(calls[1].url, `/api/jobs/${ID}`);
         assert.equal(calls[1].init?.cache, 'no-store', 'the poll read must not be served from cache');
         assert.equal(dom.findAll('[data-testid="loop-card"]').length, 1, 'default refresh must deliver the rows');
-        assert.match(cutBtn(dom).textContent, /Cutting…/);
+        assert.match(cutBtn(dom).textContent, /Making loops…/);
         await dom.advance(2600);
         assert.equal(dom.findAll('[data-testid="loop-card"]').length, 2);
         assert.ok(dom.find('[data-testid="zip-loops"]'));
@@ -554,10 +554,10 @@ test('RV7 DEFAULT deps: a 500, then a non-JSON body, then a 200 — keeps pollin
       await dom.mount(React.createElement(LoopResults, { job: job(before) }));
       await dom.act(() => cutBtn(dom).click());
       await dom.advance(2600);
-      assert.match(cutBtn(dom).textContent, /Cutting…/);
+      assert.match(cutBtn(dom).textContent, /Making loops…/);
       assert.equal(dom.findAll('[data-testid="loop-card"]').length, 0);
       await dom.advance(2600);
-      assert.match(cutBtn(dom).textContent, /Cutting…/);
+      assert.match(cutBtn(dom).textContent, /Making loops…/);
       await dom.advance(2600);
       assert.equal(gets, 3);
       assert.ok(dom.find('[data-testid="zip-loops"]'));
@@ -577,7 +577,9 @@ test('RV7 DEFAULT deps: a 500, then a non-JSON body, then a 200 — keeps pollin
 const NOW = Date.parse('2026-11-14T12:00:00.000Z');
 const atNow = () => NOW;
 
-test('24h: a job past expires_at shows Cut DISABLED with the plain reason, and a click requests nothing', async () => {
+// 29C: a closed song offers its one way forward ("Make this song again", a link home) in the
+// primary's place, never a dead lime button (inventory PA-5, A-6), with the short reason under it.
+test('24h: a job past expires_at offers "Make this song again" in place of Make, says why, and requests nothing', async () => {
   const { LoopResults } = await loadLoopResults();
   const { calls, deps } = counters();
   const loops = [loop('a', 'drums', false), loop('b', 'bass', false)];
@@ -585,20 +587,17 @@ test('24h: a job past expires_at shows Cut DISABLED with the plain reason, and a
 
   await withDom(async (dom) => {
     await dom.mount(React.createElement(LoopResults, { job: expired, deps, now: atNow }));
-    const btn = dom.find('[data-testid="cut-loops"]');
-    assert.ok(btn, 'the control must stay on screen, disabled, not vanish');
-    assert.equal(btn.disabled, true, 'an expired job offered a live Cut button');
-    assert.equal(btn.getAttribute('aria-describedby'), 'cut-closed');
-
-    const why = dom.find('#cut-closed');
-    assert.ok(why, 'no explanation beside the disabled control');
+    assert.ok(!dom.find('[data-testid="cut-loops"]'), 'an expired job offered Make');
+    const again = dom.find('[data-testid="remake-song"]');
+    assert.equal(again.tagName, 'A');
+    assert.equal(again.getAttribute('href'), '/');
+    assert.match(again.textContent, /Make this song again/);
+    const why = dom.find('[data-testid="cut-closed"]');
+    assert.ok(why, 'no explanation beside the action');
     assert.equal(why.getAttribute('data-reason'), 'expired');
-    assert.match(why.textContent, /within 24 hours/);
-    assert.match(why.textContent, /on our end/);
-    assert.ok(!dom.find('[data-testid="cut-explainer"]'), 'the "ready to cut" line must not sit beside a disabled button');
-
-    await dom.act(() => btn.click());
-    assert.deepEqual(calls.requestCut, [], 'a disabled Cut still sent a request');
+    assert.match(why.textContent, /time ran out/);
+    assert.ok(!dom.find('[data-testid="cut-explainer"]'));
+    assert.deepEqual(calls.requestCut, []);
   });
 });
 
@@ -626,15 +625,14 @@ test('24h: an expired job whose loops were all cut cannot zip dead links, and sa
 
   await withDom(async (dom) => {
     await dom.mount(React.createElement(LoopResults, { job: expired, deps, now: atNow }));
-    const zip = dom.find('[data-testid="zip-loops"]');
-    assert.equal(zip.disabled, true);
-    assert.equal(dom.find('#cut-closed')?.getAttribute('data-reason'), 'expired');
-    await dom.act(() => zip.click());
+    assert.ok(!dom.find('[data-testid="zip-loops"]'), 'a ZIP of dead links was offered');
+    assert.ok(dom.find('[data-testid="remake-song"]'));
+    assert.equal(dom.find('[data-testid="cut-closed"]')?.getAttribute('data-reason'), 'expired');
     assert.equal(calls.zip, 0);
   });
 });
 
-test('Story 6.7: closed="no_stems" disables Cut with its own reason, inside the window', async () => {
+test('Story 6.7: closed="no_stems" turns Make into "Make this song again" with its own reason, inside the window', async () => {
   const { LoopResults } = await loadLoopResults();
   const { calls, deps } = counters();
   const loops = [loop('a', 'drums', false), loop('b', 'bass', true)];
@@ -642,50 +640,131 @@ test('Story 6.7: closed="no_stems" disables Cut with its own reason, inside the 
 
   await withDom(async (dom) => {
     await dom.mount(React.createElement(LoopResults, { job: live, deps, now: atNow, closed: 'no_stems' }));
-    const btn = dom.find('[data-testid="cut-loops"]');
-    assert.equal(btn.disabled, true);
-    assert.equal(dom.find('#cut-closed')?.getAttribute('data-reason'), 'no_stems');
-    // The loop that WAS cut is still offered — a graceful fallback, not a blank.
+    assert.ok(!dom.find('[data-testid="cut-loops"]'));
+    assert.ok(dom.find('[data-testid="remake-song"]'));
+    assert.equal(dom.find('[data-testid="cut-closed"]')?.getAttribute('data-reason'), 'no_stems');
+    // The loop that WAS cut is still offered: a graceful fallback, not a blank.
     assert.equal(dom.findAll('[data-testid="loop-card"]').length, 1);
-    await dom.act(() => btn.click());
     assert.deepEqual(calls.requestCut, []);
   });
 });
 
-test('stem filters follow the Story 2.1 order: drums, bass, guitar, keys, vocals, other', async () => {
+test('Story 6.7: closed="no_stems" with only the cut part chosen still downloads it', async () => {
+  const { LoopResults } = await loadLoopResults();
+  const { calls, deps } = counters();
+  const loops = [loop('a', 'drums', false), loop('b', 'bass', true)];
+  const live = { ...job(loops), expires_at: '2026-11-15T00:00:00.000Z' };
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopResults, { job: live, deps, now: atNow, closed: 'no_stems' }));
+    const drums = dom.findAll('[data-testid="lp-chip"]').find((c) => c.getAttribute('data-stem') === 'drums');
+    await dom.act(() => drums.click());
+    const zip = dom.find('[data-testid="zip-loops"]');
+    assert.match(zip.textContent, /^Download 1 loop \(ZIP\)$/);
+    await dom.act(() => zip.click());
+    assert.equal(calls.zip, 1);
+  });
+});
+
+test('part chips and loop groups follow the Story 2.1 order: drums, bass, guitar, keys, vocals, other', async () => {
   const { LoopResults } = await loadLoopResults();
   const { deps } = counters();
   const loops = ['other', 'vocals', 'keys', 'guitar', 'bass', 'drums'].map((s, i) => loop(`l${i}`, s, true));
   await withDom(async (dom) => {
     await dom.mount(React.createElement(LoopResults, { job: job(loops), deps }));
-    const tabs = dom.findAll('button.jp-filter').map((b) => b.textContent.trim());
-    assert.deepEqual(tabs, ['all', 'drums', 'bass', 'guitar', 'keys', 'vocals', 'other']);
+    const chips = dom.findAll('[data-testid="lp-chip"]').map((b) => b.getAttribute('data-stem'));
+    assert.deepEqual(chips, ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other']);
+    assert.equal(dom.find('[data-testid="lp-parts"]').getAttribute('role'), 'group');
+    assert.deepEqual(dom.findAll('[data-testid="lp-group"]').map((g) => g.getAttribute('data-stem')), chips);
   });
 });
 
-test('M6: even if the disabled Cut handler is invoked directly, an expired job sends no request', async () => {
-  // A disabled <button> swallows clicks, so the handler's own guard is invisible to a
-  // click test. It is the second line of defence (a CSS or attribute regression could
-  // re-enable the button), so it is exercised here by calling React's onClick directly.
+test('M6: a press on Make while it is already making sends no second request; an expired job has no Make at all', async () => {
+  // Make is aria-disabled (still focusable) while it runs, so the handler's own guard is what
+  // stops a second request. Exercised by calling React's onClick directly as well as clicking.
   const { LoopResults } = await loadLoopResults();
   const { calls, deps } = counters();
-  const expired = { ...job([loop('a', 'drums', false)]), expires_at: '2026-11-14T11:00:00.000Z' };
+  const live = { ...job([loop('a', 'drums', false)]), expires_at: '2026-11-15T11:00:00.000Z' };
   await withDom(async (dom) => {
-    await dom.mount(React.createElement(LoopResults, { job: expired, deps, now: atNow }));
-    const btn = dom.find('[data-testid="cut-loops"]');
+    const host = await dom.mount(React.createElement(LoopResults, { job: live, deps, now: atNow }));
+    const btn = host.querySelector('[data-testid="cut-loops"]');
     const key = Object.keys(btn).find((k) => k.startsWith('__reactProps$'));
     assert.ok(key, 'React props are not reachable on the node; this gate would be vacuous');
     await dom.act(async () => {
       await btn[key].onClick();
     });
-    assert.deepEqual(calls.requestCut, [], 'the handler sent a cut for an expired job');
-    // Control: the same direct call on a LIVE job does request, so the gate discriminates.
-    const live = { ...expired, expires_at: '2026-11-15T11:00:00.000Z' };
-    const host = await dom.mount(React.createElement(LoopResults, { job: live, deps, now: atNow }));
-    const liveBtn = host.querySelector('[data-testid="cut-loops"]');
-    await dom.act(async () => {
-      await liveBtn[key].onClick();
-    });
     assert.deepEqual(calls.requestCut, [live.id]);
+    const busy = host.querySelector('[data-testid="cut-loops"]');
+    await dom.act(async () => {
+      await busy[Object.keys(busy).find((k) => k.startsWith('__reactProps$'))].onClick();
+    });
+    assert.deepEqual(calls.requestCut, [live.id], 'a second press while making sent another request');
+    const expired = { ...live, expires_at: '2026-11-14T11:00:00.000Z' };
+    const host2 = await dom.mount(React.createElement(LoopResults, { job: expired, deps, now: atNow }));
+    assert.equal(host2.querySelector('[data-testid="cut-loops"]'), null);
   });
+});
+
+// 29C: the chosen parts scope the count, the progress and the ZIP (inventory IA-4, IA-5, BP-3).
+test('29C: choosing Bass only makes the ZIP say and contain the bass loops only', async () => {
+  const { LoopResults } = await loadLoopResults();
+  const zipped = [];
+  const deps = { ...counters().deps, zip: async (rows, title) => { zipped.push({ rows, title }); } };
+  const loops = ['drums', 'bass', 'bass', 'keys'].map((s, i) => loop(`l${i}`, s, true));
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopResults, { job: job(loops), deps }));
+    assert.match(dom.find('[data-testid="zip-loops"]').textContent, /^Download 4 loops/);
+    for (const s of ['drums', 'keys']) {
+      const chip = dom.findAll('[data-testid="lp-chip"]').find((c) => c.getAttribute('data-stem') === s);
+      await dom.act(() => chip.click());
+      assert.equal(chip.getAttribute('aria-pressed'), 'false');
+    }
+    const zip = dom.find('[data-testid="zip-loops"]');
+    assert.match(zip.textContent, /^Download 2 loops \(ZIP\)$/);
+    await dom.act(() => zip.click());
+    assert.deepEqual(zipped[0].rows.map((r) => r.stem), ['bass', 'bass']);
+    assert.equal(zipped[0].title, 'A Song', 'the ZIP is named after the song');
+    assert.deepEqual(dom.findAll('[data-testid="lp-group"]').map((g) => g.getAttribute('data-stem')), ['bass']);
+  });
+});
+
+test('29C: no part chosen: the primary says so and does nothing', async () => {
+  const { LoopResults } = await loadLoopResults();
+  const { calls, deps } = counters();
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopResults, { job: job([loop('a', 'drums', false)]), deps }));
+    const chip = dom.findAll('[data-testid="lp-chip"]').find((c) => c.getAttribute('data-stem') === 'drums');
+    await dom.act(() => chip.click());
+    const none = dom.find('[data-testid="no-parts"]');
+    assert.equal(none.disabled, true);
+    assert.match(none.textContent, /Choose at least one part/);
+    assert.deepEqual(calls.requestCut, []);
+  });
+});
+
+test('29C: a part the song was not made with is a disabled chip that says so', async () => {
+  const { LoopResults, NOT_MADE_COPY } = await loadLoopResults();
+  const { deps } = counters();
+  const older = { ...job([loop('a', 'drums', true), loop('b', 'bass', true)]), requested_stems: ['drums', 'bass'] };
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopResults, { job: older, deps }));
+    const chips = dom.findAll('[data-testid="lp-chip"]');
+    const off = chips.filter((c) => c.disabled).map((c) => c.getAttribute('data-stem'));
+    assert.deepEqual(off, ['guitar', 'keys', 'vocals', 'other']);
+    const guitar = chips.find((c) => c.getAttribute('data-stem') === 'guitar');
+    assert.equal(guitar.getAttribute('title'), NOT_MADE_COPY);
+    assert.match(guitar.getAttribute('aria-label'), /not made for this song/);
+    assert.match(dom.find('[data-testid="lp-not-made"]').textContent, /Not made for this song: guitar, keys, vocals, other\./);
+    assert.match(dom.find('[data-testid="zip-loops"]').textContent, /^Download 2 loops/);
+  });
+});
+
+test('29C: primaryState follows the chosen loops', async () => {
+  const { primaryState } = await loadLoopResults();
+  const c = { cut_at: 'x' };
+  const u = { cut_at: null };
+  assert.deepEqual(primaryState([], false), { kind: 'none' });
+  assert.deepEqual(primaryState([u, u], false), { kind: 'make', count: 2 });
+  assert.deepEqual(primaryState([c, u], false), { kind: 'make', count: 1 });
+  assert.deepEqual(primaryState([c, u], true), { kind: 'making', done: 1, total: 2 });
+  assert.deepEqual(primaryState([c, c], true), { kind: 'download', count: 2 });
 });

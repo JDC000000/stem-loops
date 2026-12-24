@@ -25,7 +25,7 @@ function bars(seed: number): number[] {
   return out;
 }
 
-export default function LoopPackPreview({ caption = 'A loop pack: one-bar 24-bit WAVs for each part, ready for your DAW.' }: { caption?: string }) {
+export default function LoopPackPreview({ caption = 'Example loop pack: one-bar 24-bit WAVs for each part, ready for your DAW.' }: { caption?: string }) {
   return (
     <figure className="lp-preview" data-testid="lp-preview">
       <div className="lp-preview-rows" aria-hidden="true">

@@ -980,3 +980,88 @@ test('a failed song reads "did not finish", never "loops open": at once from the
     assert.equal(said()[2], `${FAILED} false`, 'it is remembered after another pick');
   });
 });
+
+// ═══ 29C loops redesign: "Still splitting…" re-reads itself, and the empty right pane offers the next song ═══
+
+test('29C ST-1: a song still splitting re-reads the library every 10 s until it is done', async () => {
+  const { default: LoopsView, PROCESSING_POLL_MS } = await loadLoopsModule();
+  const { deps: base } = harness();
+  const clock = { ms: NOW };
+  let reads = 0;
+  let status = 'processing';
+  const lib = () => ({
+    kind: 'ok',
+    songs: [{ id: FRESH, at: NOW - HOUR, expiresAtMs: NOW + 20 * HOUR, label: 'Fresh', processing: status === 'processing' }],
+  });
+  const { deps, live } = timerDeps({ ...base, listLibrary: async () => { reads += 1; return lib(); } }, clock);
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps }));
+    await settle(dom);
+    const state = () => dom.find('[data-testid="lp-song-state"]').textContent.trim();
+    assert.equal(state(), 'Still splitting…');
+    assert.equal(reads, 1);
+    const poll = live().find((t) => t.ms === PROCESSING_POLL_MS);
+    assert.ok(poll, 'no 10 s re-read while a song is splitting');
+    status = 'done';
+    await fire(dom, poll);
+    assert.equal(reads, 2);
+    assert.equal(state(), 'Ready to make loops');
+    assert.equal(live().filter((t) => t.ms === PROCESSING_POLL_MS).length, 0, 'the poll stops once nothing is splitting');
+  });
+});
+
+test('29C ST-1: the open song still splitting re-reads itself quietly and opens its parts when done', async () => {
+  const { default: LoopsView, PROCESSING_POLL_MS } = await loadLoopsModule();
+  const jobs = { [FRESH]: { kind: 'ok', job: { ...doneJob(FRESH, []), status: 'processing' } } };
+  const { calls, deps: base } = harness({ songs: SONGS, jobs });
+  const clock = { ms: NOW };
+  const { deps, live } = timerDeps(base, clock);
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps, initialJobId: FRESH }));
+    await settle(dom);
+    assert.ok(dom.find('[data-testid="lp-processing"]'));
+    jobs[FRESH] = { kind: 'ok', job: doneJob(FRESH, [loopRow('a', false)]) };
+    const poll = live().find((t) => t.ms === PROCESSING_POLL_MS);
+    assert.ok(poll);
+    await fire(dom, poll);
+    assert.equal(calls.fetchJob.length, 2);
+    assert.ok(!dom.find('[data-testid="lp-loading"]'), 'a poll must not blank the song to Loading');
+    assert.equal(dom.find('[data-testid="lp-job"]').getAttribute('data-view'), 'ready');
+  });
+});
+
+test('29C PA-1: with no song open, the right pane offers the newest song that has loops to get', async () => {
+  const LoopsView = await loadLoopsView();
+  const songs = [
+    { id: STRANGER, at: NOW - HOUR, label: 'Broken — Band', failed: true },
+    { id: FRESH, at: NOW - 2 * HOUR, label: 'Offline — The Royal Sundowners' },
+    { id: OLD, at: NOW - 30 * HOUR, label: 'Old one' },
+  ];
+  const jobs = { [FRESH]: { kind: 'ok', job: doneJob(FRESH, [loopRow('a', false)]) } };
+  const { calls, deps } = harness({ songs, jobs });
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps }));
+    await settle(dom);
+    assert.equal(dom.find('[data-testid="lp-pick-hint"] [data-testid="lp-preview"]'), null, 'no fake loop pack beside real songs');
+    const next = dom.find('[data-testid="lp-next-song"]');
+    assert.equal(next.textContent, 'Open Offline', 'the failed song is skipped; the title only, no artist');
+    assert.equal(next.getAttribute('href'), `/loops?job=${FRESH}`);
+    assert.deepEqual(calls.fetchJob, [], 'nothing is opened until asked');
+    await dom.act(() => next.click());
+    await settle(dom);
+    assert.deepEqual(calls.setUrl, [FRESH]);
+    assert.deepEqual(calls.fetchJob, [FRESH]);
+  });
+});
+
+test('29C PA-1: when no song has loops to get, the right pane offers "Paste a song"', async () => {
+  const LoopsView = await loadLoopsView();
+  const { deps } = harness({ songs: [{ id: OLD, at: NOW - 30 * HOUR, label: 'Old one' }] });
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps }));
+    await settle(dom);
+    const next = dom.find('[data-testid="lp-next-song"]');
+    assert.equal(next.textContent, 'Paste a song');
+    assert.equal(next.getAttribute('href'), '/');
+  });
+});

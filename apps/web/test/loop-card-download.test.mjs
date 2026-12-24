@@ -126,6 +126,19 @@ test('29C: BPM and key are said once in the song header, not on every card (CP-5
   });
 });
 
+// 29C, Jon's delete rule: the energy word ("low/medium/high") told a DAW user nothing they could
+// act on; the section name is the loop's title and is enough to choose by.
+test('29C: no energy word on the card; the section name is the title', async () => {
+  setAudition();
+  const el = await render(loop({ energy_class: 'high' }));
+  await withDom(async (dom) => {
+    await dom.mount(el);
+    assert.equal(dom.find('.lc-energy'), null);
+    assert.doesNotMatch(dom.find('.loop-card').textContent, /high/);
+    await dom.unmountAll();
+  });
+});
+
 test('29C: the WAV link is named for its loop, with no glyph in the name (A-4)', async () => {
   setAudition();
   const el = await render(loop());

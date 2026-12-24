@@ -608,6 +608,11 @@ export default function LoopsView({
   if (viewJob?.musical_key) metaParts.push(spellKey(viewJob.musical_key)?.text ?? viewJob.musical_key);
 
   const hasSongs = songs !== null && list.length > 0;
+  // The newest song whose loops can be got now (the list is newest first).
+  const nextSong = list.find((s) => {
+    const st = rowState(s);
+    return st === 'ready' || st === 'make';
+  });
   const empty = songs !== null && list.length === 0;
 
   return (
@@ -843,8 +848,34 @@ export default function LoopsView({
         </section>
       ) : hasSongs ? (
         <section className="lp-job lp-job-none" aria-label="No song open" data-testid="lp-pick-hint">
-          <p className="lp-pick-line">Pick a song to choose its parts and download its loops.</p>
-          <LoopPackPreview />
+          {/* 29C (PA-1; Jon's delete rule): the example loop pack that sat here showed play buttons
+              that did nothing, beside a list of the user's REAL songs. It is replaced by the one
+              useful action: open the newest song that has loops to get. Desktop only (on a phone
+              this pane is hidden while the list shows). */}
+          {nextSong ? (
+            <>
+              <p className="lp-pick-line">Pick a song on the left, or start with your newest one.</p>
+              <a
+                href={`/loops?job=${nextSong.id}`}
+                className="jp-primary lp-primary lp-next"
+                data-testid="lp-next-song"
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                  e.preventDefault();
+                  pick(nextSong.id);
+                }}
+              >
+                Open {splitSongName(nextSong.label || UNNAMED_SONG).title}
+              </a>
+            </>
+          ) : (
+            <>
+              <p className="lp-pick-line">None of these songs has loops to get right now.</p>
+              <a href="/" className="jp-primary lp-primary lp-next" data-testid="lp-next-song">
+                Paste a song
+              </a>
+            </>
+          )}
         </section>
       ) : null}
     </main>

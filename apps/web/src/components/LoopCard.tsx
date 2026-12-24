@@ -105,7 +105,6 @@ export function LoopCard({ loop, n = 1 }: { loop: LoopWithUrl; n?: number }) {
         <p className="lc-title">
           <span className="lc-n">{n}</span>
           <span className="lc-section">{sectionOf(loop)}</span>
-          {loop.energy_class ? <span className="lc-energy">{loop.energy_class}</span> : null}
         </p>
         <div ref={waveRef} className="loop-card-waveform" aria-hidden="true" />
       </div>

@@ -378,6 +378,7 @@
   font-size: 16px;
 }
 .lp-job-none { gap: 20px; padding-top: 8px; }
+.lp-next { align-self: flex-start; max-width: 100%; }
 
 /* the actions block: parts + the one primary. Sticks to the top on narrow screens. */
 .lp-dock {
@@ -484,7 +485,8 @@
   color: var(--text-label);
   cursor: not-allowed;
 }
-.lp-chip:disabled .lp-chip-mark { border-color: var(--border-strong); }
+/* 29C: a part not made has no box to tick (an empty box read as "pressable, not chosen"). */
+.lp-chip:disabled .lp-chip-mark { visibility: hidden; }
 
 .lp-action { display: flex; flex-direction: column; gap: 8px; }
 .lp-primary {

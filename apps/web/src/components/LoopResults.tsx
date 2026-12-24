@@ -193,7 +193,7 @@ export function LoopResults({
   const chosenLoops = useMemo(() => loops.filter((l) => chosenSet.has(l.stem)), [loops, chosenSet]);
   const chosenCut = useMemo(() => chosenLoops.filter(isCut), [chosenLoops]);
   const state = primaryState(chosenLoops, cutting);
-  const title = job.title || 'stem-loops';
+  const title = job.title || '';
 
   useEffect(
     () => () => {
@@ -362,8 +362,8 @@ export function LoopResults({
 
       {made.length < STEM_ORDER.length && (
         <p className="lp-parts-note" data-testid="lp-not-made">
-          {STEM_ORDER.filter((s) => !made.includes(s)).map((s) => STEM_LABEL[s]).join(', ')}: {NOT_MADE_COPY.toLowerCase()}.
-          {' '}This song was split into fewer parts when it was added.
+          {NOT_MADE_COPY}: {STEM_ORDER.filter((s) => !made.includes(s)).map((s) => STEM_LABEL[s].toLowerCase()).join(', ')}. It
+          was split into fewer parts when it was added.
         </p>
       )}
       {blocked ? (

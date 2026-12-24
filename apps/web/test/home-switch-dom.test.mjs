@@ -477,3 +477,51 @@ test('home demo: the player code and the demo ids are fetched once the card is o
     }
   });
 });
+
+/** HomeDemo with the pointer already over Play (so the ids are asked for early); `answers` are served in order. */
+async function pointedDemo(answers, body) {
+  await withDom(async (dom) => {
+    const prev = { fetch: globalThis.fetch, timeout: AbortSignal.timeout };
+    const calls = [];
+    const limits = [];
+    globalThis.fetch = (url, init) => { calls.push(String(url)); return answers.shift()(init); };
+    AbortSignal.timeout = (ms) => { const c = new AbortController(); limits.push({ ms, end: () => c.abort(new DOMException('timed out', 'TimeoutError')) }); return c.signal; };
+    const settle = () => dom.act(() => new Promise((r) => setTimeout(r, 50)));
+    const until = async (id) => { for (let i = 0; i < 40 && !q(dom, id); i++) await settle(); assert.ok(q(dom, id), id); };
+    try {
+      await dom.mount(React.createElement(HomeDemo));
+      await dom.act(() => q(dom, 'home-demo-play').dispatchEvent(new dom.window.PointerEvent('pointerover', { bubbles: true })));
+      assert.deepEqual(calls, ['/api/demos'], 'asked for before the tap');
+      await settle();
+      await body({ dom, calls, limits, settle, until });
+    } finally {
+      globalThis.fetch = prev.fetch;
+      AbortSignal.timeout = prev.timeout;
+      await dom.unmountAll();
+    }
+  });
+}
+const demosAnswer = (demos) => async () => ({ ok: true, status: 200, json: async () => ({ demos }) });
+const hangs = ({ signal }) => new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason)));
+
+test('home demo: an empty list fetched early is dropped, so the tap asks again and opens', async () => {
+  await pointedDemo([demosAnswer([]), demosAnswer([{ id: 'demo-1', slug: 'lucky-ticket' }])], async ({ dom, calls, until }) => {
+    await tap(dom, 'home-demo-play');
+    await until('demo-layer');
+    assert.equal(calls.length, 2);
+  });
+});
+
+test('home demo: a list request that hangs ends after 10 s: the tap gets the error, and the next tap opens', async () => {
+  await pointedDemo([hangs, demosAnswer([{ id: 'demo-1', slug: 'lucky-ticket' }])], async ({ dom, calls, limits, settle, until }) => {
+    await tap(dom, 'home-demo-play');
+    await settle();
+    assert.equal(q(dom, 'home-demo').dataset.demoState, 'opening');
+    assert.deepEqual(limits.map((l) => l.ms), [10_000]);
+    limits[0].end();
+    await until('home-demo-error');
+    await tap(dom, 'home-demo-play');
+    await until('demo-layer');
+    assert.equal(calls.length, 2);
+  });
+});

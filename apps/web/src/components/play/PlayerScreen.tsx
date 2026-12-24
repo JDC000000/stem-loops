@@ -1468,7 +1468,7 @@ export function PlayerScreen(props: ScreenProps) {
           canCount={bpmNum !== null}
           progress={phase.kind === 'loading' ? loadingProgress(phase) : null}
           missing={notice ? (noticeParts(notice)?.[0] ?? null) : null}
-          missed={startMissed}
+          missed={startMissed && playable}
           areaRef={chordsRef}
           largeText={textScale > 1}
           onStart={onStart}
@@ -1584,6 +1584,7 @@ export function PlayerScreen(props: ScreenProps) {
                 onLongPress={onLongPress}
                 hint={hint && runOn ? RUN_HINT : null}
                 firstHint={firstHint || null}
+                mouse={mouse}
                 onName={(i, button) => {
                   nameOpener.current = button;
                   setNamingPart(i);

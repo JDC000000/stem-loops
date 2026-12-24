@@ -38,7 +38,9 @@ function setMedia(desktop) {
 }
 
 /** The view over a snapshot the test drives through `ctl`; onSpeed sets playbackRate, as the engine does. */
-function Rig({ ctl, speeds, seeks, loop = null, picks = null }) {
+function Rig({ ctl, speeds, seeks, loop = null, picks = null, refuse = false, onRender = null }) {
+  const [speedOn, setSpeedOn] = React.useState(true);
+  ctl.speedGone = () => setSpeedOn(false);
   const [snap, setSnap] = React.useState({
     status: 'playing',
     positionSec: loop ? loop.startSec : 50, // a pass counts only from the loop start
@@ -50,7 +52,7 @@ function Rig({ ctl, speeds, seeks, loop = null, picks = null }) {
     playbackRate: 1,
   });
   ctl.set = (over) => setSnap((s) => ({ ...s, ...over }));
-  return React.createElement(Player.PlayerView, {
+  const view = React.createElement(Player.PlayerView, {
     jobId: 'job-lt',
     phase: { kind: 'ready' },
     snapshot: snap,
@@ -58,11 +60,17 @@ function Rig({ ctl, speeds, seeks, loop = null, picks = null }) {
     onPlay: noop, onPause: noop, onGain: noop, onMute: noop, onSolo: noop,
     onSeek: (p) => { seeks.push(p); setSnap((s) => ({ ...s, positionSec: p })); },
     onLoop: (r) => setSnap((s) => ({ ...s, loop: r })),
-    onSpeed: (r) => { speeds.push(r); picks?.push(r); setSnap((s) => ({ ...s, playbackRate: r })); },
-    onTrainerSpeed: (r) => { speeds.push(r); setSnap((s) => ({ ...s, playbackRate: r })); },
+    ...(speedOn
+      ? {
+          onSpeed: (r) => { speeds.push(r); picks?.push(r); setSnap((s) => ({ ...s, playbackRate: r })); },
+          // `refuse`: the engine does not take the rate (a stretch that failed): the snapshot stays at 100%.
+          onTrainerSpeed: (r) => { speeds.push(r); if (!refuse) setSnap((s) => ({ ...s, playbackRate: r })); },
+        }
+      : {}),
     title: 'Lucky Ticket',
     bpm: 100,
   });
+  return onRender ? React.createElement(React.Profiler, { id: 'player', onRender }, view) : view;
 }
 
 const openMenu = (dom) => dom.act(() => dom.find('[data-testid="player-more"]').click());
@@ -170,4 +178,185 @@ test('a user seek resets the pass count (its jump back is not a pass)', async ()
     assert.equal(pill(dom), '75% · 1/3');
     await dom.unmountAll();
   });
+});
+
+const toggle = (dom) => dom.find('[data-testid="loop-trainer-toggle"]');
+const live = (dom) => dom.find('[data-testid="loop-trainer-live"]');
+/** A rig's handles: `speeds` every rate asked for, `picks` only the manual (remembered) ones. */
+const handles = () => ({ ctl: {}, speeds: [], picks: [] });
+
+test('its own toggle turns it off: aria-pressed false, the earlier speed is back, no more step-ups', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    const r = handles();
+    await dom.mount(React.createElement(Rig, { ctl: r.ctl, speeds: r.speeds, picks: r.picks, seeks: [], loop: LOOP }));
+    await openMenu(dom);
+    await dom.act(() => toggle(dom).click());
+    await wrap(dom, r.ctl);
+    assert.equal(pill(dom), '75% · 2/3');
+    await dom.act(() => toggle(dom).click());
+    assert.equal(toggle(dom).getAttribute('aria-pressed'), 'false');
+    assert.match(toggle(dom).textContent, /Loop trainer\s*Off/);
+    assert.deepEqual(r.speeds, [0.75, 1], 'back to the 100% from before it started');
+    assert.deepEqual(r.picks, [], 'neither is a manual (remembered) pick');
+    assert.equal(pill(dom), null, 'the plain pill: none at 100%');
+    assert.equal(live(dom), null, 'off: no live region (P1.2)');
+    for (let i = 0; i < 4; i++) await wrap(dom, r.ctl);
+    assert.deepEqual(r.speeds, [0.75, 1], 'off: no step-ups');
+    await dom.unmountAll();
+  });
+});
+
+test('looping a different part at 90% drops back to 75% and clears the live text', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    const r = handles();
+    await dom.mount(React.createElement(Rig, { ctl: r.ctl, speeds: r.speeds, seeks: [], loop: LOOP }));
+    await openMenu(dom);
+    await dom.act(() => toggle(dom).click());
+    for (let i = 0; i < 3; i++) await wrap(dom, r.ctl);
+    assert.equal(pill(dom), '90% · 1/3');
+    assert.equal(live(dom).textContent, 'Up to 90%');
+    await dom.act(() => r.ctl.set({ loop: { startSec: 9, endSec: 47 }, positionSec: 9 }));
+    assert.deepEqual(r.speeds, [0.75, 0.9, 0.75]);
+    assert.equal(pill(dom), '75% · 1/3');
+    assert.equal(live(dom).textContent, '', 'a new run: the old step-up is cleared');
+    // The same step-up again is a change the screen reader hears.
+    const wrap2 = async () => {
+      await dom.act(() => r.ctl.set({ positionSec: 30 }));
+      await dom.act(() => r.ctl.set({ positionSec: 46.9 }));
+      await dom.act(() => r.ctl.set({ positionSec: 9.05 }));
+    };
+    for (let i = 0; i < 3; i++) await wrap2();
+    assert.equal(live(dom).textContent, 'Up to 90%');
+    await dom.unmountAll();
+  });
+});
+
+test('a repeated "Up to 90%" after off and on is announced again (the text is cleared on start)', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    const r = handles();
+    await dom.mount(React.createElement(Rig, { ctl: r.ctl, speeds: r.speeds, seeks: [], loop: LOOP }));
+    await openMenu(dom);
+    await dom.act(() => toggle(dom).click());
+    for (let i = 0; i < 3; i++) await wrap(dom, r.ctl);
+    assert.equal(live(dom).textContent, 'Up to 90%');
+    await dom.act(() => toggle(dom).click()); // off
+    await dom.act(() => toggle(dom).click()); // on again, at the loop start
+    assert.equal(live(dom).textContent, '', 'cleared on start');
+    const seen = [];
+    const mo = new window.MutationObserver(() => seen.push(live(dom)?.textContent));
+    mo.observe(live(dom), { childList: true, characterData: true, subtree: true });
+    for (let i = 0; i < 3; i++) await wrap(dom, r.ctl);
+    await dom.act(() => Promise.resolve());
+    mo.disconnect();
+    assert.equal(live(dom).textContent, 'Up to 90%');
+    assert.ok(seen.includes('Up to 90%'), 'the live region changed');
+    await dom.unmountAll();
+  });
+});
+
+test('wraps while paused or while the speed is still pending are not passes (the hook passes both through)', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    const r = handles();
+    await dom.mount(React.createElement(Rig, { ctl: r.ctl, speeds: r.speeds, seeks: [], loop: LOOP }));
+    await openMenu(dom);
+    await dom.act(() => toggle(dom).click());
+    await dom.act(() => r.ctl.set({ status: 'paused' }));
+    await wrap(dom, r.ctl);
+    assert.equal(pill(dom), '75% · 1/3', 'paused');
+    await dom.act(() => r.ctl.set({ status: 'playing', speedPending: true }));
+    await wrap(dom, r.ctl);
+    assert.equal(pill(dom), '75% · 1/3', 'speed pending');
+    assert.equal(toggle(dom).getAttribute('aria-pressed'), 'true', 'still on while pending');
+    await dom.act(() => r.ctl.set({ speedPending: false }));
+    await wrap(dom, r.ctl);
+    assert.equal(pill(dom), '75% · 2/3');
+    await dom.unmountAll();
+  });
+});
+
+test('speed no longer available: the trainer turns off', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    const r = handles();
+    await dom.mount(React.createElement(Rig, { ctl: r.ctl, speeds: r.speeds, seeks: [], loop: LOOP }));
+    await openMenu(dom);
+    await dom.act(() => toggle(dom).click());
+    assert.equal(pill(dom), '75% · 1/3');
+    await dom.act(() => r.ctl.speedGone());
+    assert.equal(dom.find('[data-testid="loop-trainer-toggle"]'), null, 'no Speed group');
+    assert.notEqual(pill(dom) ?? '', '75% · 1/3');
+    assert.doesNotMatch(pill(dom) ?? '', /·/, 'no trainer text');
+    assert.equal(live(dom), null);
+    await dom.unmountAll();
+  });
+});
+
+test('the engine does not take the trainer\'s rate (stretch failed): the trainer turns off, no "75%" at 100%', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    const r = handles();
+    await dom.mount(React.createElement(Rig, { ctl: r.ctl, speeds: r.speeds, seeks: [], loop: LOOP, refuse: true }));
+    await openMenu(dom);
+    await dom.act(() => toggle(dom).click());
+    assert.deepEqual(r.speeds, [0.75], 'asked');
+    assert.equal(toggle(dom).getAttribute('aria-pressed'), 'false');
+    assert.equal(pill(dom), null, 'no trainer pill: the song is at 100%');
+    await dom.unmountAll();
+  });
+  // Pending first, then the engine settles at 100% (the stretch failed while warming up).
+  await withDom(async (dom) => {
+    setMedia(false);
+    const r = handles();
+    await dom.mount(React.createElement(Rig, { ctl: r.ctl, speeds: r.speeds, seeks: [], loop: LOOP, refuse: true }));
+    await openMenu(dom);
+    await dom.act(() => r.ctl.set({ speedPending: true }));
+    await dom.act(() => toggle(dom).click());
+    assert.equal(toggle(dom).getAttribute('aria-pressed'), 'true', 'waiting for the stretch');
+    await dom.act(() => r.ctl.set({ speedPending: false }));
+    assert.equal(toggle(dom).getAttribute('aria-pressed'), 'false');
+    assert.equal(pill(dom), null, 'no trainer pill: the song is at 100%');
+    await dom.unmountAll();
+  });
+});
+
+test('turned on near the loop end: the partial first pass is not counted', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    const r = handles();
+    await dom.mount(React.createElement(Rig, { ctl: r.ctl, speeds: r.speeds, seeks: [], loop: LOOP }));
+    await dom.act(() => r.ctl.set({ positionSec: 65.8 }));
+    await openMenu(dom);
+    await dom.act(() => toggle(dom).click());
+    await dom.act(() => r.ctl.set({ positionSec: 47.05 }));
+    assert.equal(pill(dom), '75% · 1/3', 'the first wrap only arms the count');
+    await wrap(dom, r.ctl);
+    assert.equal(pill(dom), '75% · 2/3', 'a full pass counts');
+    await dom.unmountAll();
+  });
+});
+
+test('renders: the trainer on costs no extra render per frame (within 1)', async () => {
+  const count = async (on) => {
+    let renders = 0;
+    await withDom(async (dom) => {
+      setMedia(false);
+      const r = handles();
+      await dom.mount(React.createElement(Rig, { ctl: r.ctl, speeds: r.speeds, seeks: [], loop: LOOP, onRender: () => { renders += 1; } }));
+      await openMenu(dom);
+      if (on) await dom.act(() => toggle(dom).click());
+      renders = 0;
+      for (let i = 1; i <= 20; i++) await dom.act(() => r.ctl.set({ positionSec: 47 + i * 0.5 }));
+      if (on) assert.equal(pill(dom), '75% · 1/3', 'running');
+      await dom.unmountAll();
+    });
+    return renders;
+  };
+  const off = await count(false);
+  const on = await count(true);
+  assert.ok(off >= 20, `a render per frame (${off})`);
+  assert.ok(Math.abs(on - off) <= 1, `trainer on ${on} renders vs off ${off} for 20 frames`);
 });

@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  ARM_SLACK_SEC,
   PASSES_PER_STEP,
   SEEK_GRACE_MS,
   STEPS,
@@ -116,6 +117,47 @@ test('no pass while a speed change is pending, or while paused', () => {
   assert.equal(s.passes, 0, 'pending');
   s = pass(s, { playing: false });
   assert.equal(s.passes, 0, 'paused');
+  s = pass(s);
+  assert.equal(s.passes, 1);
+});
+
+test('the wrap threshold is half the loop: a jump back just over it counts, just under it does not', () => {
+  // LOOP is 10 s; both jumps land at the loop start.
+  const over = run(started(), frame(15.2), frame(10.1));
+  assert.equal(over.passes, 1, '5.1 s back');
+  const under = run(started(), frame(14.9), frame(10.1));
+  assert.equal(under.passes, 0, '4.8 s back');
+});
+
+test('a jump back that lands mid-loop (a lock-screen "back 10 s") is not a pass', () => {
+  const s = run(started(), frame(19.5), frame(10 + ARM_SLACK_SEC + 0.5));
+  assert.equal(s.passes, 0);
+  // Nor does it spoil the next real wrap.
+  assert.equal(run(s, frame(19.9), frame(10.05)).passes, 1);
+});
+
+test('turned on near the loop end: the partial first pass is not counted, the next full one is', () => {
+  let s = run(TRAINER_OFF, { type: 'start', region: LOOP, positionSec: 19.8 });
+  assert.equal(s.armed, false);
+  s = run(s, frame(19.9), frame(10.05));
+  assert.equal(s.passes, 0, 'the first wrap only arms');
+  assert.equal(s.armed, true);
+  s = pass(s);
+  assert.equal(s.passes, 1);
+  // Turned on within ARM_SLACK_SEC of the start: that pass counts.
+  assert.equal(run(TRAINER_OFF, { type: 'start', region: LOOP, positionSec: 10 + ARM_SLACK_SEC - 0.1 }).armed, true);
+  // No position yet: the first frame decides.
+  const late = run(TRAINER_OFF, { type: 'start', region: LOOP }, frame(17));
+  assert.equal(run(late, frame(19.9), frame(10.05)).passes, 0);
+});
+
+test('a seek to mid-loop: the next wrap only arms; a seek to the loop start counts the pass from there', () => {
+  let s = run(pass(started()), frame(12));
+  s = trainerReduce(s, { type: 'seek', nowMs: t });
+  s = run(s, frame(16));
+  t += SEEK_GRACE_MS;
+  s = run(s, frame(19.9), frame(10.05));
+  assert.equal(s.passes, 0, 'partial pass after a seek to 16 s');
   s = pass(s);
   assert.equal(s.passes, 1);
 });

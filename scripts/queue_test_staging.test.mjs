@@ -267,3 +267,14 @@ test('sweep prints no secret, also when a request cannot be made with it', async
   assert.match(lines.join('\n'), /sweep failed: .*\[REDACTED\]/s);
   assert.ok(!lines.join('\n').includes('56789abc'));
 });
+
+test('sweep prints no secret in the lines for accounts it could not delete', async () => {
+  const env = { ...ENV, STRIPE_SECRET_KEY: 'sk_test_01234\n56789abcdef' };
+  const s = site(); s.st.users.push({ ...LEFT }); s.st.customers.set('left', 'cus_left');
+  const lines = [];
+  const strict = async (url, init) => { new Request(url, { ...init, signal: undefined }); return s.fetchImpl(url, init); };
+  assert.equal(await sweep({ env, fetchImpl: strict, log: (l) => lines.push(l) }), 1);
+  assert.match(lines.join('\n'), /queue-test-1790000000000-paid-0@stemloops\.test: .*\[REDACTED\]/s);
+  assert.ok(!lines.join('\n').includes('56789abcdef'));
+  assert.ok(s.st.users.some((u) => u.id === 'left'));
+});

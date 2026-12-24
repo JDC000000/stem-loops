@@ -105,14 +105,31 @@ const inputTrimMod = put('input-trim.mjs', toJs(read('src/lib/input-trim.ts')));
 const jobLabelMod = put('job-label.mjs', toJs(read('src/lib/job-label.ts')));
 const jobRetryInfoMod = put('job-retry-info.mjs', toJs(read('src/lib/job-retry-info.ts')));
 // The real processing heading (QA A-04), wired to the real job-label module.
+// 30B package E: the real song-name and progress helpers (pure), and a WaitDemo stub.
+const songTitleMod = put('song-title.mjs', toJs(read('src/lib/song-title.ts')));
+const jobProgressLibMod = put('job-progress-lib.mjs', toJs(read('src/lib/job-progress.ts')));
+const waitDemoMod = put(
+  'WaitDemo.mjs',
+  `import { createElement } from 'react';
+   // WaitDemo stub (30B package E): its last props are kept for a test to read and drive; the card shows only when offered.
+   export const seen = { props: null };
+   export function WaitDemo(props) {
+     seen.props = props;
+     return props.offer ? createElement('div', { 'data-testid': 'wait-demo', 'data-state': props.state.kind, 'data-song': props.songName }) : null;
+   }`,
+);
 const processingHeadingMod = put(
   'ProcessingHeading.mjs',
-  toJs(read('src/components/ProcessingHeading.tsx')).replace(/from ['"]@\/lib\/job-label['"]/g, `from '${jobLabelMod}'`),
+  toJs(read('src/components/ProcessingHeading.tsx')).replace(/from ['"]@\/lib\/job-label['"]/g, `from '${jobLabelMod}'`)
+    .replace(/from ['"]@\/lib\/song-title['"]/g, `from '${songTitleMod}'`),
 );
 // The REAL demo catalog (pure data; Slice 2a): a demo song's title and artist come from it.
 const demoCatalogMod = put('demo-catalog.mjs', toJs(read('src/lib/demo-catalog.ts')));
 
 const jobViewJs = toJs(read('src/app/jobs/[id]/JobView.tsx'))
+  .replace(/from ['"]@\/components\/play\/WaitDemo['"]/g, `from '${waitDemoMod}'`)
+  .replace(/from ['"]@\/lib\/job-progress['"]/g, `from '${jobProgressLibMod}'`)
+  .replace(/from ['"]@\/lib\/song-title['"]/g, `from '${songTitleMod}'`)
   .replace(/from ['"]@\/components\/play\/Player['"]/g, `from '${playerMod}'`)
   .replace(/from ['"]@\/components\/LoopResults['"]/g, `from '${loopResultsMod}'`)
   .replace(/from ['"]@\/components\/JobProgress['"]/g, `from '${jobProgressMod}'`)
@@ -1562,7 +1579,8 @@ test('D13: a job that FAILS while watched shows its failed panel as an alert, an
       assert.ok(panel, 'no failed panel');
       const alert = panel.querySelector('[role="alert"]');
       assert.ok(alert, 'failure is not announced');
-      assert.match(alert.textContent, /Something went wrong/);
+      // 30B R2: the heading names the song that failed.
+      assert.match(alert.textContent, /We couldn’t finish “slow\.mp3”/);
       assert.equal(p.dom.find(ANNOUNCE).textContent, '', 'a failed song was announced as ready');
     },
   );
@@ -1722,7 +1740,7 @@ test('#896: the failed alert holds the heading and reason only, so the actions b
       const alerts = panel.querySelectorAll('[role="alert"]');
       assert.equal(alerts.length, 1, 'expected exactly one alert inside the failed panel');
       const alert = alerts[0];
-      assert.equal(alert.querySelector('h1')?.textContent, 'Something went wrong');
+      assert.equal(alert.querySelector('h1')?.textContent, 'We couldn’t finish “slow.mp3”');
       assert.match(alert.textContent, /That file could not be read\./);
       assert.equal(alert.querySelectorAll('a, button').length, 0, 'an action is inside the alert');
       assert.ok(panel.querySelector('[data-testid="job-upload-again"]'), 'setup: the panel still has its action');

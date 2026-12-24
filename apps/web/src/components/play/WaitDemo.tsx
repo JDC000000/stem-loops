@@ -27,14 +27,20 @@ export const SONG_FAILED_ACTION = 'See why';
 /** How the person's own song is doing. */
 export type WaitState = { readonly kind: 'waiting'; readonly pct: number } | { readonly kind: 'ready' } | { readonly kind: 'failed' };
 
-export function WaitBar({ state, songName, onGo }: { state: WaitState; songName: string; onGo: () => void }) {
+export function WaitBar({ state, songName, onGo }: { state: WaitState; songName: string | null; onGo: () => void }) {
   const waiting = state.kind === 'waiting';
+  const ready = state.kind === 'ready';
   return (
     <div className={styles.bar} data-testid="wait-bar" data-state={state.kind}>
-      {/* Heard when the words change, never on every percent. */}
+      {/* Heard when the words change, never on every percent. The song's name is its own line, so a
+          phone shows it too (29B, design jury round 1); with no name yet the words alone are enough. */}
       <span className={styles.words} role="status">
-        {waiting ? 'Getting your song ready' : <strong>{state.kind === 'ready' ? SONG_READY : SONG_FAILED}</strong>}
-        {waiting ? null : <span className={styles.name}>{` · ${songName}`}</span>}
+        {waiting ? 'Getting your song ready' : <strong className={styles.line}>{ready ? SONG_READY : SONG_FAILED}</strong>}
+        {!waiting && songName ? (
+          <span className={styles.name} data-testid="wait-bar-name">
+            {songName}
+          </span>
+        ) : null}
       </span>
       {waiting ? (
         <>
@@ -42,8 +48,9 @@ export function WaitBar({ state, songName, onGo }: { state: WaitState; songName:
           <span className={styles.fill} aria-hidden="true" style={{ width: `${state.pct}%` }} />
         </>
       ) : (
-        <button type="button" className={styles.go} onClick={onGo} data-testid="wait-bar-go">
-          <span>{state.kind === 'ready' ? SONG_READY_ACTION : SONG_FAILED_ACTION}</span>
+        // Ready: "Play it" is the screen's green button now (the demo is what you leave for it).
+        <button type="button" className={ready ? `${styles.go} ${styles.primary}` : styles.go} onClick={onGo} data-testid="wait-bar-go">
+          <span>{ready ? SONG_READY_ACTION : SONG_FAILED_ACTION}</span>
         </button>
       )}
     </div>
@@ -59,7 +66,8 @@ export function WaitDemo({
   /** Show the card: the song is being made. An open demo stays open without it. */
   offer: boolean;
   state: WaitState;
-  songName: string;
+  /** The song's own name, or null while it has none (shownSongName in JobView). */
+  songName: string | null;
   onOpenChange: (open: boolean) => void;
 }) {
   // The next demo song each time one is closed, so a long wait is not the same three minutes twice.

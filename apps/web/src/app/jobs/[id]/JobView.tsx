@@ -150,11 +150,24 @@ export const RETRY_INFO_PENDING_CAP_MS = 15_000;
  */
 export const RETRY_PENDING_HINT = 'Checking whether this song can be retried…';
 
-/** Which song it was: someone with a full library cannot tell from "Something went wrong". */
-export function failedHeading(job: Job): string {
+/**
+ * The song's own name for a heading or the demo's bar: the title (else the upload's file name), song
+ * first (lib/song-title.ts). Null while there is none, e.g. a link whose title is not known yet: then
+ * the words say "your song", never "YouTube song" or a host.
+ */
+export function shownSongName(job: Job): string | null {
   const h = processingHeading(job as Parameters<typeof processingHeading>[0]);
-  return h.isSource || h.text === 'Your song' ? 'We couldn’t finish your song' : `We couldn’t finish “${songName(h.text).song}”`;
+  return h.isSource || h.text === 'Your song' ? null : songName(h.text).song;
 }
+
+/** Which song it was: with a full library, "Something went wrong" did not say which one. */
+export function failedHeading(job: Job): string {
+  const name = shownSongName(job);
+  return name === null ? 'We couldn’t finish your song' : `We couldn’t finish “${name}”`;
+}
+
+/** The failed page's quiet way back (29B, design jury round 1): beside its one next step, never instead. */
+export const BACK_TO_SONGS_LABEL = 'Back to your songs';
 
 /** Why the button below says "Upload the file" for a song that came from a link. */
 function linksOffStep(job: Job, options: FailedSongOptions | undefined): string {
@@ -725,10 +738,22 @@ export default function JobView({
       )}
       {/* Always here, so an open demo survives whatever the job does meanwhile. */}
       {signedIn && !demo ? (
-        <WaitDemo offer={making} state={waitState} songName={job ? songName(jobLabel(job)).song : 'Your song'} onOpenChange={setDemoOpen} />
+        <WaitDemo offer={making} state={waitState} songName={job ? shownSongName(job) : null} onOpenChange={setDemoOpen} />
       ) : null}
-      {/* Last: leaving is not the first thing to offer. The failed box has its own way on. */}
-      {job?.status === 'failed' ? null : back}
+      {/* Last: leaving is not the first thing to offer. The failed box has its own next step; under it,
+          a quiet way back to the library (someone who pasted a link may have no file to upload),
+          unless that step already is the library. */}
+      {job?.status === 'failed' ? (
+        signedIn && !offersSongs(retryInfo, isUploadJob(job)) ? (
+          <div style={{ width: '100%', maxWidth: 560 }}>
+            <Link href="/history" className="jp-back" data-testid="job-failed-songs" style={{ fontSize: 'var(--text-md)', textDecoration: 'none' }}>
+              {BACK_TO_SONGS_LABEL}
+            </Link>
+          </div>
+        ) : null
+      ) : (
+        back
+      )}
     </main>
   );
 }
@@ -875,7 +900,8 @@ const secondaryAction: React.CSSProperties = { marginTop: 16, display: 'inline-b
  * link, or, with neither, go to its songs. Says what an upload costs, and when songs come back.
  * Only actions that work are links; one of them is the primary fill when there is no retry.
  */
-export function OtherWays({ options: o, eligible, freeUploadAdded }: { options: FailedSongOptions; eligible: boolean; freeUploadAdded: boolean }) {
+/** The links OtherWays shows, in order. */
+export function otherWaysActions(o: FailedSongOptions, eligible: boolean): { href: string; label: string; testid: string }[] {
   const canUpload = o.upload_helps && o.upload !== 'none';
   const actions: { href: string; label: string; testid: string }[] = [];
   if (canUpload) {
@@ -884,6 +910,18 @@ export function OtherWays({ options: o, eligible, freeUploadAdded }: { options: 
   // One step: with "Try this song again" on screen, another link is not the way to this song.
   if (o.links === 'ok' && !eligible) actions.push({ href: '/#tool', label: TRY_ANOTHER_LINK_LABEL, testid: 'job-another-link' });
   if (!actions.length) actions.push({ href: '/history', label: GO_TO_SONGS_LABEL, testid: 'job-go-to-songs' });
+  return actions;
+}
+
+/** The failed box's own step is already "Go to your songs", so no second way to the library under it. */
+export function offersSongs(info: RetryInfo | null, upload: boolean): boolean {
+  if (upload || !info?.options) return false;
+  return otherWaysActions(info.options, info.action === 'eligible').some((a) => a.href === '/history');
+}
+
+export function OtherWays({ options: o, eligible, freeUploadAdded }: { options: FailedSongOptions; eligible: boolean; freeUploadAdded: boolean }) {
+  const canUpload = o.upload_helps && o.upload !== 'none';
+  const actions = otherWaysActions(o, eligible);
 
   const notes: string[] = [];
   // Links off and no upload left on Free: say why there is nothing to start.

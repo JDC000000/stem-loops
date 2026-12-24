@@ -97,7 +97,9 @@ test('failedJobMessage: the stored sentence is shown as stored (FETCH_PROXY_FAIL
 });
 
 test('failedJobMessage: an overriding code keeps the returned sentence only when the worker stored it', () => {
-  const base = `${ERROR_COPY.SEPARATION_FAILED.headline} ${ERROR_COPY.SEPARATION_FAILED.action}`;
+  // 30C R2: the headline only. The `action` is left out: the box's button is the next step.
+  const base = ERROR_COPY.SEPARATION_FAILED.headline;
+  assert.ok(!failedJobMessage({ error_code: 'SEPARATION_FAILED', error_message_user: null }).includes(ERROR_COPY.SEPARATION_FAILED.action));
   for (const s of USAGE_RETURNED_SENTENCES) {
     assert.equal(
       failedJobMessage({ error_code: 'SEPARATION_FAILED', error_message_user: `Stem separation failed. ${s}` }),
@@ -116,7 +118,7 @@ test('failedJobMessage: the song and the free upload are both still said, in ord
     // A code whose message the web map replaces keeps both sentences too.
     assert.equal(
       failedJobMessage({ error_code: 'SEPARATION_FAILED', error_message_user: `Stem separation failed. ${first} ${upload}` }),
-      `${ERROR_COPY.SEPARATION_FAILED.headline} ${ERROR_COPY.SEPARATION_FAILED.action} ${first} ${upload}`,
+      `${ERROR_COPY.SEPARATION_FAILED.headline} ${first} ${upload}`,
     );
   }
 });

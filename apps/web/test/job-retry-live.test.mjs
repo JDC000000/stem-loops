@@ -33,7 +33,23 @@ const POLL_SRC = 'POLL_MS = 2000';
 const pollSrc = toJs(read('src/lib/job-poll.ts'));
 if (!pollSrc.includes(POLL_SRC)) throw new Error(`job-poll no longer has "${POLL_SRC}": update this harness`);
 const pollJs = pollSrc.replace(POLL_SRC, 'POLL_MS = 500');
+// 30B package E: the real song-name and progress helpers (pure), and a WaitDemo stub.
+const songTitleMod = put('song-title.mjs', toJs(read('src/lib/song-title.ts')));
+const jobProgressLibMod = put('job-progress-lib.mjs', toJs(read('src/lib/job-progress.ts')));
+const waitDemoMod = put(
+  'WaitDemo.mjs',
+  `import { createElement } from 'react';
+   // WaitDemo stub (30B package E): its last props are kept for a test to read and drive; the card shows only when offered.
+   export const seen = { props: null };
+   export function WaitDemo(props) {
+     seen.props = props;
+     return props.offer ? createElement('div', { 'data-testid': 'wait-demo', 'data-state': props.state.kind, 'data-song': props.songName }) : null;
+   }`,
+);
 const js = toJs(read('src/app/jobs/[id]/JobView.tsx'))
+  .replace(/from ['"]@\/components\/play\/WaitDemo['"]/g, `from '${waitDemoMod}'`)
+  .replace(/from ['"]@\/lib\/job-progress['"]/g, `from '${jobProgressLibMod}'`)
+  .replace(/from ['"]@\/lib\/song-title['"]/g, `from '${songTitleMod}'`)
   .replace(/from ['"]@\/components\/play\/Player['"]/g, `from '${el('Player', 'player')}'`)
   .replace(/from ['"]@\/components\/JobProgress['"]/g, `from '${el('JobProgress', 'job-progress')}'`)
   .replace(/from ['"]next\/link['"]/g, `from '${put('next-link.mjs', `import { createElement } from 'react';
@@ -411,10 +427,14 @@ test('30B: a 402 also takes "Try another link" away: the songs ran out since the
       return res(200, JOB);
     });
     const b = await waitFor(dom, '[data-testid="job-retry"]');
-    assert.ok(dom.find('[data-testid="job-another-link"]'), 'setup');
+    // 30B R2: with "Try this song again" on screen there is no "Try another link" (one step); with no
+    // upload either, the box's quiet second step is "Go to your songs", so the page adds no other (29B).
+    assert.equal(dom.find('[data-testid="job-another-link"]'), null, 'setup: one step beside the retry');
+    assert.equal(dom.find('[data-testid="job-go-to-songs"]')?.className, 'jp-back', 'setup: the library is the quiet step');
     await dom.act(async () => { b.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })); });
-    assert.ok(await waitFor(dom, '[data-testid="job-go-to-songs"]'));
+    assert.equal((await waitFor(dom, '[data-testid="job-go-to-songs"].jp-primary'))?.textContent, 'Go to your songs');
     assert.equal(dom.find('[data-testid="job-another-link"]'), null);
+    assert.equal(dom.find('[data-testid="job-failed-songs"]'), null, 'two links to the library');
     assert.equal(dom.find('[data-testid="job-retry"]'), null);
   });
 });

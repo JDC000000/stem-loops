@@ -20,7 +20,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DEMO_SONGS, type DemoSong } from '@/lib/demo-catalog';
 import { trackEvent } from '@/lib/analytics';
-import { hasSessionCookie } from '@/lib/session-hint';
 import { DEMO_ERROR, pickDemoJob, warmUp, type DemoLayerComponent, type Warm } from './demo-loader';
 import { Ic } from './Icons';
 import { DEMO_OPEN_EVENT } from '@/lib/home-switch';
@@ -196,7 +195,7 @@ export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {})
           {DEMO_ERROR}
         </p>
       ) : null}
-      {state.kind === 'open' && Layer ? <Layer jobId={state.jobId} onClose={close} signedIn={hasSessionCookie(document.cookie)} /> : null}
+      {state.kind === 'open' && Layer ? <Layer jobId={state.jobId} onClose={close} /> : null}
     </section>
   );
 }

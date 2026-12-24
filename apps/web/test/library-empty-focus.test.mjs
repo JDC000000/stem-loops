@@ -77,7 +77,7 @@ test('the history page tells the list whether its header has "+ New song" (signe
   const page = readFileSync(join(WEB, 'src/app/history/page.tsx'), 'utf8');
   assert.match(page, /\{signedIn \? \(\s*<a href="\/#tool" className=\{kit\.primary\} data-testid="history-new-song">/);
   assert.match(page, /<StarterSongs newSongInHeader=\{signedIn\} \/>/);
-  assert.match(page, /<LibraryList songs=\{songs\} newSongInHeader=\{signedIn\} \/>/);
+  assert.match(page, /<LibraryList songs=\{songs\} freeClock=\{freeClockShown\(lib\.kind, plan\)\} newSongInHeader=\{signedIn\} \/>/);
 });
 
 test('a search that matches nothing while songs remain still says no match (not empty library)', async () => {

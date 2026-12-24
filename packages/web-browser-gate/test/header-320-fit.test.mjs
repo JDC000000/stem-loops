@@ -15,6 +15,9 @@
 //     one row, to prove the wrap fallback, not just one font's metrics;
 //   * at 360, 390 and 1280: every header box is IDENTICAL to the same tree rendered with the
 //     #553 block cut out of the stylesheet, i.e. the fix changes nothing at 360px and wider.
+//   * the product tag beside the wordmark (29C, Jon 2026-12-24): from 760px, where the full menu
+//     and its current item show, it is display:none and the brand box is the wordmark alone (no
+//     gap); below 760px it is unchanged: shown, stacked under the wordmark, on /loops only.
 //
 // It FAILS (does not skip) when Chromium, the component or the #553 block is missing.
 // Measurements print with CHORD_GATE_LOG=1.
@@ -129,6 +132,10 @@ async function measure(browser, built, width, c, extraCss = '') {
         wmPad: parseFloat(getComputedStyle(wm).paddingRight) + parseFloat(getComputedStyle(wm).paddingLeft),
         wmClipped: wm.scrollWidth > wm.clientWidth + 0.5,
         brand: box(document.querySelector('.sin-brand')),
+        tag: (() => {
+          const t = document.querySelector('.sin-product');
+          return t ? { text: t.textContent, display: getComputedStyle(t).display, ...box(t) } : null;
+        })(),
         items: items.map((e) => ({ text: e.textContent, pad: getComputedStyle(e).paddingLeft + ' ' + getComputedStyle(e).paddingRight, ...box(e) })),
         bar: box(document.querySelector('.sin-bar')),
         vw: innerWidth,
@@ -227,6 +234,39 @@ for (const width of [360, 390, 1280]) {
       const a = await measure(browser, shipped, width, c);
       const b = await measure(browser, baseline, width, c);
       assert.deepEqual(a, b, `${c.name}: header layout changed at ${width}px`);
+    }
+  });
+}
+
+// 29C (Jon, 2026-12-24, "COMPUTER DESIGN - approved 'after'"): the page-name tag beside the wordmark
+// is gone at computer widths and unchanged on a phone. 759/760 pin the breakpoint itself.
+const TAG = { '/': 'Play along', '/loops': 'Download loops' };
+for (const width of [760, 820, 899, 900, 1280, 1440]) {
+  test(`${width}px: the product tag is hidden and leaves no gap beside the wordmark`, async () => {
+    for (const c of CASES) {
+      const m = await measure(browser, shipped, width, c);
+      assert.equal(m.items.length, 5, `${c.name}: expected the full menu at ${width}px`);
+      assert.ok(m.tag, `${c.name}: the tag is no longer in the markup (it must stay for the phone)`);
+      assert.equal(m.tag.text, TAG[c.path], `${c.name}: tag text`);
+      assert.equal(m.tag.display, 'none', `${c.name}: the tag shows at ${width}px`);
+      assert.ok(Math.abs(m.brand.w - m.wm.w) <= 0.5, `${c.name}: brand ${m.brand.w}px wide, wordmark ${m.wm.w}px: a gap is left`);
+      assert.ok(Math.abs(m.brand.l - m.wm.l) <= 0.5 && Math.abs(m.brand.t - m.wm.t) <= 0.5, `${c.name}: the wordmark moved inside the brand`);
+      assert.ok(m.items.every((it) => it.t < m.wm.b), `${c.name}: the bar wrapped to two rows at ${width}px`);
+    }
+  });
+}
+for (const width of [320, 360, 390, 759]) {
+  test(`${width}px: the phone keeps the /loops tag under the wordmark, and no tag on Play along pages`, async () => {
+    for (const c of CASES) {
+      const m = await measure(browser, shipped, width, c);
+      assert.equal(m.items.length, 3, `${c.name}: expected the three phone items at ${width}px`);
+      if (c.path === '/loops') {
+        assert.equal(m.tag?.display, 'flex', `${c.name}: the /loops tag is not shown at ${width}px`);
+        assert.ok(m.tag.w > 0 && m.tag.h > 0, `${c.name}: the /loops tag has no box`);
+        assert.ok(m.tag.t >= m.wm.b - 0.5, `${c.name}: the /loops tag is not under the wordmark`);
+      } else {
+        assert.equal(m.tag?.display, 'none', `${c.name}: the Play along tag shows on a phone`);
+      }
     }
   });
 }

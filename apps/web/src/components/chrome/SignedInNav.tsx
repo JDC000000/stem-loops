@@ -135,11 +135,12 @@ export default function SignedInNav({ signedIn }: SignedInNavProps) {
       : { label: 'Sign in', href: signInHref, match: (p) => p === '/login', outlined: true },
   ];
 
-  // Story 7.4: say which product you are in. The current pill does on a wide
-  // screen; the tag beside the wordmark carries it too. Below 760px: on Play
-  // along pages the tag gives way to the three items (the current "Play" item
-  // says it); on /loops, which has no phone item, the tag stays, small, under the
-  // wordmark (signed-in-nav.css), so Story 8.4 holds at every width. Off a product page there is no tag: /history,
+  // Story 7.4: say which product you are in. From 760px the current pill says it
+  // and the tag beside the wordmark is hidden (29C, Jon 2026-12-24: it only
+  // repeated the pill). Below 760px: on Play along pages the tag gives way to the
+  // three items (the current "Play" item says it); on /loops, which has no phone
+  // item, the tag stays, small, under the wordmark (signed-in-nav.css), so Story
+  // 8.4 holds at every width. Off a product page there is no tag: /history,
   // /account, /pricing and the legal pages belong to neither.
   const product = items.find((it) => it.product && it.match(pathname))?.product ?? null;
 

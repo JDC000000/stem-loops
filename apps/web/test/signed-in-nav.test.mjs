@@ -445,7 +445,7 @@ test('CONTROL: every internal href the bar emits resolves to a real page in app/
 const productTag = (html) =>
   html.match(/data-testid="sin-product"[^>]*>([\s\S]*?)<\/span>/)?.[1].trim() ?? null;
 
-test('Story 7.4: the bar names the product you are in, at every width (not only via the folded menu)', async () => {
+test('Story 7.4: the bar marks the product tag for each page (shown on a phone, hidden from 760px)', async () => {
   for (const [path, tag] of [
     ['/', 'Play along'],
     [`/jobs/${JOB_A}`, 'Play along'],
@@ -461,7 +461,8 @@ test('Story 7.4: the bar names the product you are in, at every width (not only 
     }
   }
   // The tag lives OUTSIDE the nav. A4: below 760px it gives way to the three inline items (a
-  // 360px bar has no room for both); the current item says where you are.
+  // 360px bar has no room for both); the current item says where you are. From 760px it is
+  // hidden (29C, Jon 2026-12-24): see the 'computer widths' test below.
   const html = await chrome({ user: null, path: '/loops' });
   const menu = html.match(/<nav\b[^>]*id="sin-menu"[\s\S]*?<\/nav>/)[0];
   assert.ok(!menu.includes('sin-product'), 'the product tag is inside the nav');
@@ -581,19 +582,34 @@ test('phone: the current item is marked, and /loops keeps its product tag under 
   }
 });
 
-// QA-78 (Phase 10 Loops): at 760-800px the /loops bar wrapped to two lines (the tag beside the
-// wordmark plus the "Download loops" pill did not fit). In the 760-899px band the /loops tag
-// stacks under the wordmark, as on a phone. Layout is unreachable here (no Chromium on the
-// authoring box); the browser journeys measure it. This gates the rule and its scope.
-test('QA-78: in the 760-899px band the /loops product tag stacks under the wordmark', () => {
+// QA-78 (Phase 10 Loops) stacked the /loops tag under the wordmark in the 760-899px band to stop
+// the bar wrapping. 29C (Jon, 2026-12-24, "COMPUTER DESIGN - approved 'after'"): from 760px, where
+// the full menu and its current item show, the tag is hidden outright, so it can no longer crowd the
+// row. Layout is measured in real Chromium by packages/web-browser-gate/test/header-320-fit; this
+// gates the rules and their scope.
+test('computer widths: from 760px the product tag is display:none; below, the phone rules are unchanged', () => {
   const css = readFileSync(join(APP, '..', 'styles', 'signed-in-nav.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  // Exactly one min-width: 760px block with no upper bound, hiding the tag for every product.
+  const wide = [...css.matchAll(/@media \(min-width: 760px\) \{([\s\S]*?)\n\}/g)].map((m) => m[1]);
+  assert.equal(wide.length, 1, `min-width: 760px blocks: ${wide.length}`);
+  assert.match(wide[0], /(^|\n)\s*\.sin-product \{ display: none; \}/);
+  // The breakpoint is the same one the phone bar uses (max-width: 759px): no width shows both
+  // the full menu and the tag, and no width hides the tag on /loops while the phone bar shows.
+  assert.match(css, /@media \(max-width: 759px\) \{/);
+  // Nothing turns it back on at a computer width: the only display rule for the tag outside the
+  // phone block is the hide above (the 760-899px band no longer carries the QA-78 stacking).
   const band = css.match(/@media \(min-width: 760px\) and \(max-width: 899px\) \{([\s\S]*?)\n\}/)?.[1] ?? '';
   assert.match(band, /\.sin-item \{\s*padding: 0 10px;\s*\}/, 'the #316 padding trim is kept');
-  assert.match(band, /\.sin-brand:has\(\.sin-product\[data-product="Download loops"\]\) \{ flex-direction: column;/);
-  assert.match(band, /\.sin-product\[data-product="Download loops"\] \{[^}]*line-height: 16px;/);
-  // Scoped to /loops: no unqualified .sin-brand / .sin-product rule in the band, so the landing
-  // and /jobs (tag "Play along") and the tagless pages are unchanged at these widths.
-  assert.doesNotMatch(band, /(^|\n)\s*\.sin-(brand|product)\s*\{/);
-  // The tag is not hidden in the band: Story 8.4 holds at every width.
-  assert.doesNotMatch(band, /\.sin-product[^{]*\{[^}]*display:\s*none/);
+  assert.doesNotMatch(band, /sin-product|sin-brand/, 'the band styles the tag again');
+  const phone = css.match(/@media \(max-width: 759px\) \{([\s\S]*?)\n\}/)?.[1] ?? '';
+  const outsidePhone = css.replace(phone, '');
+  for (const m of outsidePhone.matchAll(/([^{}]*\.sin-product[^{]*)\{([^}]*)\}/g)) {
+    if (/display:/.test(m[2])) assert.match(m[2], /display:\s*(none|inline-flex)/, m[1]);
+  }
+  for (const [, query, body] of css.matchAll(/@media ([^{]*)\{([\s\S]*?)\n\}/g)) {
+    if (!/min-width/.test(query)) continue;
+    for (const r of body.matchAll(/\.sin-product[^{]*\{([^}]*)\}/g)) {
+      assert.match(r[1], /display:\s*none/, `@media ${query.trim()} styles the tag without hiding it`);
+    }
+  }
 });

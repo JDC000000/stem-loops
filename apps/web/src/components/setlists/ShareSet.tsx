@@ -6,12 +6,21 @@
 // It stays mounted while closed, so the page knows if a link is on and the sheet opens as it is. Turned off, a link never works again: the next
 // share makes a new one.
 import { useEffect, useRef, useState } from 'react';
+import type { MouseEvent as ReactMouseEvent } from 'react';
 import { SHARE_NOTE, type ShareResponse } from '@/lib/set-share';
 import { SHARE_FULL_NOTE, SHARE_LIMIT_NOTE } from '@/lib/set-share-join';
 import { fieldStyle } from '@/lib/ui/form-styles';
 import { Sheet } from '@/components/play/Sheet';
 import { kit } from '@/components/ui/PageKit';
 import styles from './SetLists.module.css';
+
+/**
+ * How long a tap on the sheet's actions is taken for the tail of the double tap that changed what is
+ * under the finger (the sheet opened, "Turn off" asked, a request was answered). Without it, a double
+ * tap on "Turn off link" also hits "Create link", which takes its place: a new public link. Pointers
+ * only, as in SetListView's Undo; a held key is stopped on the sheet itself.
+ */
+export const SHARE_REPEAT_GUARD_MS = 500;
 
 const FAILED = 'We could not reach stem-loops. Check your connection and try again.';
 
@@ -40,6 +49,9 @@ export function ShareSet({ open, onClose, returnFocus, listId, name, hasSongs, c
   const root = useRef<HTMLElement | null>(null);
   /** What to focus after the next render (a button, or 'said': the message line), so focus never falls to <body>. */
   const focusNext = useRef<'copy' | 'keep' | 'off' | 'share' | 'said' | null>(null);
+  /** When what is under the finger last changed. */
+  const changedAt = useRef(0);
+  const isTail = (e: ReactMouseEvent): boolean => e.detail > 0 && Date.now() - changedAt.current < SHARE_REPEAT_GUARD_MS;
   /** Bumped by every tap, so the first read can never overwrite what a tap did. */
   const taps = useRef(0);
 
@@ -62,6 +74,10 @@ export function ShareSet({ open, onClose, returnFocus, listId, name, hasSongs, c
         const res = await fetch(api, { cache: 'no-store', signal: ac.signal });
         const b = res.ok ? ((await res.json()) as ShareResponse) : null;
         if (ac.signal.aborted || taps.current > 0) return;
+        // "Create link" goes when a link turns out to be on: focus moves to "Copy link", which takes its place.
+        const at = globalThis.document?.activeElement;
+        if (linkOf(b) && at && at === root.current?.querySelector('[data-share="share"]')) focusNext.current = 'copy';
+        if (linkOf(b)) changedAt.current = Date.now();
         setUrl(linkOf(b));
         setFull(b?.full === true);
         if (b) onLink?.(linkOf(b) !== null);
@@ -91,31 +107,34 @@ export function ShareSet({ open, onClose, returnFocus, listId, name, hasSongs, c
       setMessage(FAILED);
       return false;
     } finally {
+      changedAt.current = Date.now();
       setBusy(false);
     }
   };
 
-  const turnOn = async () => {
-    if (busy) return;
+  const turnOn = async (e: ReactMouseEvent) => {
+    if (busy || isTail(e)) return;
     if (await send('POST')) {
       focusNext.current = 'copy';
       setMessage('Your link is ready.');
     }
   };
-  const turnOff = async () => {
-    if (busy) return;
+  const turnOff = async (e: ReactMouseEvent) => {
+    if (busy || isTail(e)) return;
     if (await send('DELETE')) {
-      focusNext.current = hasSongs ? 'share' : 'said'; // an empty set has no Share button to go back to
+      focusNext.current = 'said'; // never "Create link": a second Enter would make a new link
       setConfirming(false);
       setMessage('Link turned off. It no longer opens this set.');
     }
   };
   const keep = () => {
     focusNext.current = 'off';
+    changedAt.current = Date.now();
     setConfirming(false);
   };
   // Opened again, the sheet starts from its first step, not from what was said last time.
   useEffect(() => {
+    changedAt.current = Date.now();
     if (open) return;
     setConfirming(false);
     setMessage('');
@@ -130,7 +149,8 @@ export function ShareSet({ open, onClose, returnFocus, listId, name, hasSongs, c
       setMessage('Copy the selected link.');
     }
   };
-  const share = async () => {
+  const share = async (e: ReactMouseEvent) => {
+    if (isTail(e)) return;
     try {
       await navigator.share({ title: name, url: url as string });
     } catch (e) {
@@ -140,8 +160,17 @@ export function ShareSet({ open, onClose, returnFocus, listId, name, hasSongs, c
   };
 
   return (
-    <Sheet open={open} onClose={onClose} labelledBy="set-share-title" returnFocus={returnFocus} testId="set-share-sheet" keepMounted className={styles.narrowSheet}>
-      <section ref={root} className={styles.sheetBody} aria-labelledby="set-share-title" data-testid="set-share">
+    <Sheet open={open} onClose={onClose} labelledBy="set-share-title" returnFocus={returnFocus} testId="set-share-sheet" keepMounted backdropHoldMs={SHARE_REPEAT_GUARD_MS} className={styles.narrowSheet}>
+      <section
+        ref={root}
+        className={styles.sheetBody}
+        aria-labelledby="set-share-title"
+        data-testid="set-share"
+        // Enter held down on Share or "Turn off" must not press the button that takes focus next.
+        onKeyDown={(e) => {
+          if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
+        }}
+      >
         <div className={styles.sheetHead}>
           <h2 id="set-share-title" className={styles.sheetTitle}>
             Share this set
@@ -169,7 +198,7 @@ export function ShareSet({ open, onClose, returnFocus, listId, name, hasSongs, c
                   Turn off this link? People who have it won’t be able to open this set. People who already joined keep their copy.
                 </p>
                 <div className={styles.shareActions}>
-                  {/* First, so a double tap on “Turn off” lands on “Keep it on”, never here. */}
+                  {/* On a narrow phone this takes the place of “Turn off”: SHARE_REPEAT_GUARD_MS holds a double tap. */}
                   <button type="button" className={kit.danger} aria-disabled={busy} onClick={turnOff} data-share="confirm">
                     Turn off link
                   </button>
@@ -194,6 +223,7 @@ export function ShareSet({ open, onClose, returnFocus, listId, name, hasSongs, c
                   data-share="off"
                   onClick={() => {
                     focusNext.current = 'keep';
+                    changedAt.current = Date.now();
                     setMessage('');
                     setConfirming(true);
                   }}

@@ -374,6 +374,32 @@ test('30B: the Example set does not flash up while the account\'s own sets are l
   });
 });
 
+test('30B: a song that did not finish says so and opens its own page; one being made opens the page that says how far it is; in Edit neither is a link', async () => {
+  await withDom(async (dom) => {
+    const items = [
+      { item_id: 'f1', position: 0, source: 'link', title: 'Creep', state: 'failed', job_id: null, failed_job_id: 'jf' },
+      { item_id: 'p1', position: 1, source: 'link', title: 'Karma Police', state: 'processing', job_id: 'jp' },
+    ];
+    const f = stubFetch(() => [200, { list: { id: LIST, name: 'JAMS', is_demo: false, items } }]);
+    const row = (id) => dom.find(`[data-item="${id}"]`);
+    const state = (id) => row(id).querySelector('[data-testid="set-item-state"]').textContent;
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST }));
+      await dom.act();
+      assert.deepEqual([state('f1'), state('p1')], ['Did not finish', 'Processing']);
+      assert.equal(row('f1').querySelector('a').getAttribute('href'), '/jobs/jf', 'its own page, not the set\'s player');
+      assert.equal(row('p1').querySelector('a').getAttribute('href'), `/jobs/jp?set=${LIST}`);
+      assert.equal(dom.find('[data-testid="set-play"]'), null, 'neither can play');
+      await dom.act(() => dom.find('[data-testid="set-edit"]').click());
+      assert.equal(dom.findAll('[data-testid="set-items"] a').length, 0);
+      assert.equal(state('f1'), 'Did not finish');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
 test('AC 6: the Demo set view is read-only (no move, remove, rename or delete) and shows "Unavailable" rows', async () => {
   await withDom(async (dom) => {
     const f = stubFetch((url) => (url === '/api/set-lists/demo' ? [200, { list: { id: 'demo', name: 'Demo set', is_demo: true, items: [

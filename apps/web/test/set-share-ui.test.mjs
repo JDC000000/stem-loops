@@ -33,7 +33,7 @@ const graph = buildModuleGraph({
     '@vercel/analytics': 'export const track = () => {};',
   },
 });
-const { ShareSet } = await import(graph.url('components/setlists/ShareSet.tsx'));
+const { ShareSet, SHARE_REPEAT_GUARD_MS } = await import(graph.url('components/setlists/ShareSet.tsx'));
 const { SetListView } = await import(graph.url('components/setlists/SetListView.tsx'));
 const { SharedChart } = await import(graph.url('components/share/SharedChart.tsx'));
 // The same shared chart, with the chart component replaced by one that records what it is given.
@@ -126,7 +126,7 @@ test('share, copy, send, then turn off with a confirm in the page; focus is neve
       await dom.act(() => byShare(dom, 'off').click());
       await dom.act(() => byShare(dom, 'confirm').click());
       await dom.act();
-      assert.equal(active(), 'share');
+      assert.equal(active(), 'said', 'never on "Create link": a second Enter would make a new link');
       assert.equal(said(), 'Link turned off. It no longer opens this set.');
       assert.deepEqual(f.calls.filter((c) => c.endsWith('/share')), [`GET ${API}`, `POST ${API}`, `DELETE ${API}`]);
       await closeShare(dom);
@@ -178,6 +178,160 @@ test('turning the link off on a set with no songs: there is no Share button to g
       const said = dom.find('[data-testid="set-share-message"]');
       assert.equal(said.textContent, 'Link turned off. It no longer opens this set.');
       assert.equal(dom.window.document.activeElement, said);
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+/** A pointer's click (detail 1), with a clock the test moves. */
+const tap = (dom, el) => dom.act(async () => { el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, detail: 1 })); });
+const withClock = async (fn) => {
+  const real = Date.now;
+  let now = 1_000_000;
+  Date.now = () => now;
+  try {
+    await fn((ms) => { now += ms; });
+  } finally {
+    Date.now = real;
+  }
+};
+
+test('a double tap never answers the next question: Share, "Turn off", "Turn off link" and "Keep it on" each hold the tap that follows', async () => {
+  await withDom(async (dom) => {
+    let on = false;
+    const f = stubFetch((u, init) => {
+      if (!u.endsWith('/share')) return [200, { list: { id: LIST, name: 'JAMS', is_demo: false, items: [{ item_id: ITEM(1), position: 0, source: 'link', title: 'Creep', state: 'ready', job_id: 'j1' }] } }];
+      if (init.method === 'POST') on = true;
+      if (init.method === 'DELETE') on = false;
+      return [200, { share: on ? { path: `/s/${TOKEN}` } : null }];
+    });
+    const sent = [];
+    const undo = stubNavigator({ share: async (d) => sent.push(d) });
+    const writes = () => f.calls.filter((c) => !c.startsWith('GET')).map((c) => c.split(' ')[0]);
+    try {
+      await withClock(async (advance) => {
+        await dom.mount(React.createElement(SetListView, { id: LIST }));
+        await dom.act();
+        advance(5000);
+        await tap(dom, byId(dom, 'set-share-top'));
+        advance(SHARE_REPEAT_GUARD_MS - 1);
+        await tap(dom, byShare(dom, 'share'));
+        assert.deepEqual(writes(), [], 'the second tap on Share makes no link');
+        advance(1);
+        await tap(dom, byShare(dom, 'share'));
+        await dom.act();
+        assert.deepEqual(writes(), ['POST'], 'a tap of its own does');
+
+        advance(5000);
+        await tap(dom, byShare(dom, 'off'));
+        advance(300);
+        await tap(dom, byShare(dom, 'confirm'));
+        assert.deepEqual(writes(), ['POST'], 'the second tap on "Turn off" does not confirm it');
+        await tap(dom, byShare(dom, 'keep'));
+        advance(300);
+        await tap(dom, byShare(dom, 'send'));
+        assert.deepEqual(sent, [], 'the second tap on "Keep it on" does not open the phone\'s share sheet');
+        advance(SHARE_REPEAT_GUARD_MS);
+        await tap(dom, byShare(dom, 'send'));
+        assert.equal(sent.length, 1);
+
+        await tap(dom, byShare(dom, 'off'));
+        advance(SHARE_REPEAT_GUARD_MS);
+        await tap(dom, byShare(dom, 'confirm'));
+        await dom.act();
+        advance(300);
+        await tap(dom, byShare(dom, 'share'));
+        await dom.act();
+        assert.deepEqual(writes(), ['POST', 'DELETE'], 'the second tap on "Turn off link" makes no new link');
+        assert.equal(byId(dom, 'set-share-message').textContent, 'Link turned off. It no longer opens this set.');
+      });
+    } finally {
+      undo();
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('a held Enter or Space does nothing in the sheet; one press works', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch(() => [200, { share: null }]);
+    const key = (k, repeat) => {
+      const e = new dom.window.KeyboardEvent('keydown', { key: k, repeat, bubbles: true, cancelable: true });
+      byShare(dom, 'share').dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    try {
+      await dom.mount(openShare({ hasSongs: true }));
+      await dom.act();
+      // The browser turns an unprevented keydown into the click: that is what is held back here.
+      assert.deepEqual([key('Enter', true), key(' ', true), key('Enter', false), key(' ', false), key('a', true)], [true, true, false, false, false]);
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('a double tap on Share leaves the sheet open; later a tap beside it closes it', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch(() => [200, { share: null }]);
+    let closed = 0;
+    const beside = async () => {
+      const b = byId(dom, 'set-share-sheet-backdrop');
+      await dom.act(async () => { b.dispatchEvent(new dom.window.PointerEvent('pointerdown', { bubbles: true })); });
+      await tap(dom, b);
+    };
+    try {
+      await withClock(async (advance) => {
+        await dom.mount(openShare({ hasSongs: true, onClose: () => { closed += 1; } }));
+        advance(300);
+        await beside();
+        assert.equal(closed, 0);
+        advance(SHARE_REPEAT_GUARD_MS);
+        await beside();
+        assert.equal(closed, 1);
+      });
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('a link found on after the sheet opened: focus goes from "Create link" to "Copy link"', async () => {
+  await withDom(async (dom) => {
+    const had = globalThis.fetch;
+    let answer;
+    globalThis.fetch = () => new Promise((r) => { answer = () => r({ ok: true, status: 200, json: async () => ({ share: { path: `/s/${TOKEN}` } }) }); });
+    try {
+      await dom.mount(openShare({ hasSongs: true }));
+      assert.equal(dom.window.document.activeElement, byShare(dom, 'share'));
+      await dom.act(async () => { answer(); });
+      await dom.act();
+      assert.equal(dom.window.document.activeElement, byShare(dom, 'copy'));
+    } finally {
+      globalThis.fetch = had;
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('closed on the turn-off question, the sheet opens again on its first step', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch((u) => (u.endsWith('/share') ? [200, { share: { path: `/s/${TOKEN}` } }] : [200, { list: { id: LIST, name: 'X', is_demo: false, items: [] } }]));
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST }));
+      await dom.act();
+      await click(dom, byId(dom, 'set-share-top'));
+      await click(dom, byShare(dom, 'off'));
+      assert.ok(byShare(dom, 'confirm'));
+      await closeShare(dom);
+      await click(dom, byId(dom, 'set-share-top'));
+      assert.equal(byShare(dom, 'confirm'), null);
+      assert.ok(byShare(dom, 'copy'));
     } finally {
       f.restore();
       await dom.unmountAll();

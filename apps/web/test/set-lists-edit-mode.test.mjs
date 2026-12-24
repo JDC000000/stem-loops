@@ -718,6 +718,8 @@ test('#7 while a take-out DELETE is in flight, ↑ ↓, × and a drag wait (no P
       await tapMove(dom, 1, 'up');
       await dom.act();
       assert.equal(f.calls.filter((c) => c.method === 'PUT').length, 0, 'no order is sent mid-DELETE');
+      const notice = () => dom.find('[data-testid="set-notice"]').textContent;
+      assert.equal(notice(), 'Still saving. Try again.', 'a move that has to wait says so');
       for (const [n, key] of [[0, 'ArrowDown'], [1, 'ArrowUp']]) {
         await dom.keydown(key, { target: rows(dom)[n].querySelector('[data-move-toggle]') });
       }

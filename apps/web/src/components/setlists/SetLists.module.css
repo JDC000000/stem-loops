@@ -497,7 +497,7 @@
 .moveRow > .secondary:disabled { color: var(--text-disabled); border-color: var(--border-default); cursor: default; }
 
 /* Under the list, on its left edge: far from Done, and it still asks first. */
-.deleteSet { margin: 0 0 var(--space-4) -8px; }
+.deleteSet { display: flex; width: fit-content; margin: var(--space-3) 0 var(--space-4) -8px; }
 
 /* "+ Add songs": a quiet row as wide as the list, right under its last song, where new songs land. */
 .addRow {

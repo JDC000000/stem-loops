@@ -209,7 +209,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const [songOps, setSongOps] = useState(0);
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const busy = songOps > 0; // a song write is in flight: ↑ ↓ × and drag wait
+  const busy = songOps > 0; // a song write is in flight: × and drag wait, ↑ ↓ say so
   const [formError, setFormError] = useState<string | null>(null);
   // Jon 2026-12-23: Share and Delete at the top of a long set. Now only there: Play the set, Share, Edit;
   // Rename and Delete show in Edit mode, and Share opens its sheet over the page.
@@ -622,7 +622,11 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
 
   const move = (itemId: string, dir: 'up' | 'down', on?: 'button' | 'toggle') => track(edits, moveNow(itemId, dir, on));
   const moveNow = async (itemId: string, dir: 'up' | 'down', on: 'button' | 'toggle' = 'button') => {
-    if (!list || busy) return;
+    if (!list) return;
+    if (busy) {
+      setNotice('Still saving. Try again.');
+      return;
+    }
     // A pending take-out is sent first: the order PUT names every song the server has.
     const cur = pendingRef.current ? await commitRemoval() : latest.current;
     if (!cur) return;
@@ -1081,6 +1085,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
                       const dir = e.key === 'ArrowUp' ? 'up' : e.key === 'ArrowDown' ? 'down' : null;
                       if (!dir) return;
                       e.preventDefault(); // the page must not scroll
+                      if (e.repeat && busy) return; // a held key: the next repeat moves it on
                       void move(it.item_id, dir, 'toggle');
                     }}
                   >

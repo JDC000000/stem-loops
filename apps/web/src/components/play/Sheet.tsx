@@ -46,6 +46,8 @@ export interface SheetProps {
   readonly modal?: boolean;
   /** Focus the dialog itself on open, not a control in it, so the Space key stays the player's. */
   readonly focusDialog?: boolean;
+  /** Ignore a tap on the backdrop for this long after opening: the tail of a double tap on the button that opened it. */
+  readonly backdropHoldMs?: number;
   /** Extra class on the backdrop layer, for a sheet that sits somewhere else. */
   readonly className?: string;
 }
@@ -68,13 +70,14 @@ export interface SheetProps {
  * (Sheet.module.css). With `modal={false}` it is the non-modal variant (see
  * the prop).
  */
-export function Sheet({ open, onClose, labelledBy, children, keepMounted = false, returnFocus, testId, handle = true, modal = true, focusDialog = false, className }: SheetProps) {
+export function Sheet({ open, onClose, labelledBy, children, keepMounted = false, returnFocus, testId, handle = true, modal = true, focusDialog = false, backdropHoldMs = 0, className }: SheetProps) {
   const ref = useRef<HTMLDivElement | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const drag = useRef<number | null>(null);
   // True only between a pointerdown that landed on the backdrop itself and the
   // click that follows it. See the backdrop handlers below.
   const pressedBackdrop = useRef(false);
+  const openedAt = useRef(0);
   const close = useRef(onClose);
   close.current = onClose;
   const back = useRef(returnFocus);
@@ -85,6 +88,7 @@ export function Sheet({ open, onClose, labelledBy, children, keepMounted = false
 
   useEffect(() => {
     if (!open) return;
+    openedAt.current = Date.now();
     const doc = globalThis.document;
     opener.current = (doc?.activeElement as HTMLElement | null) ?? null;
     const el = ref.current;
@@ -163,7 +167,7 @@ export function Sheet({ open, onClose, labelledBy, children, keepMounted = false
       onClick={(e) => {
         const armed = pressedBackdrop.current;
         pressedBackdrop.current = false;
-        if (modal && armed && e.target === e.currentTarget) close.current();
+        if (modal && armed && e.target === e.currentTarget && Date.now() - openedAt.current >= backdropHoldMs) close.current();
       }}
     >
       <div

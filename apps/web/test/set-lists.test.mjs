@@ -150,6 +150,7 @@ test('item state labels', () => {
   assert.equal(itemStateLabel('expired'), 'Audio expired');
   assert.equal(itemStateLabel('unavailable'), 'Unavailable');
   assert.equal(itemStateLabel('processing'), 'Processing');
+  assert.equal(itemStateLabel('failed'), 'Did not finish');
 });
 
 test('?set= accepts the Demo set or a uuid, nothing else', () => {

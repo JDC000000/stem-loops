@@ -73,6 +73,10 @@
   :global([data-large-text]) .title { font-size: calc(32px / var(--text-scale)); }
   :global([data-large-text]) .text { order: 0; margin-top: 2px; }
   :global([data-large-text]) .play { margin-top: 6px; justify-content: flex-start; }
+  /* The enlarged words need the height: the buttons stand beside each other here, so all three stay on screen. */
+  :global([data-large-text]) .actions { flex-direction: row; }
+  :global([data-large-text]) .actions > a { flex: 1 1 130px; width: auto; max-width: none; }
+  :global([data-large-text]) .play > button { width: auto; }
 }
 
 /* One lime action per screen: here it is "Start free", so replay is an outline until this closes. */

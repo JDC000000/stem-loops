@@ -220,8 +220,8 @@ for (const vp of SIZES) {
   });
 }
 
-// 30M: the end of one of our demos (DemoEnd.tsx). The next step stands inside the chord area, so it
-// covers no control, and its title and buttons are whole on every size.
+// 30M: the end of one of our demos (DemoEnd.tsx). The next step stands inside the chord area (on a computer:
+// the whole window under the header, where every control is put away), so it covers no control, and its title and buttons are whole on every size.
 const DEMO_SIZES = [...SIZES.map((vp) => [vp, false]), ['360x640', true], ['375x667', false]];
 for (const [vp, missing] of DEMO_SIZES) {
   test(`${vp}${missing ? ', a part missing' : ''}: the end of a demo shows its title and both buttons whole, inside the chord area`, async () => {
@@ -231,8 +231,15 @@ for (const [vp, missing] of DEMO_SIZES) {
     assert.equal(m.close, false, `${vp}: a lone × on the end of a demo`);
     const [w0, h0] = vp.split('x').map(Number);
     assert.equal(m.playInCard, w0 >= 1024 && h0 >= 500, `${vp}: the replay button is in the card on a computer only`);
-    for (const k of ['l', 't']) assert.ok(m.card[k] >= m.area[k] - 0.5, `${vp}: card ${k} ${m.card[k]} outside the chord area ${m.area[k]}`);
-    for (const k of ['r', 'b']) assert.ok(m.card[k] <= m.area[k] + 0.5, `${vp}: card ${k} ${m.card[k]} outside the chord area ${m.area[k]}`);
+    // On a computer nothing else is left on screen, so the card's place is the whole window under the header, and it is centred there.
+    const area = m.playInCard ? { l: 0, t: m.headBottom, r: m.vw, b: m.vh } : m.area;
+    for (const k of ['l', 't']) assert.ok(m.card[k] >= area[k] - 0.5, `${vp}: card ${k} ${m.card[k]} outside its area ${area[k]}`);
+    for (const k of ['r', 'b']) assert.ok(m.card[k] <= area[k] + 0.5, `${vp}: card ${k} ${m.card[k]} outside its area ${area[k]}`);
+    if (m.playInCard) {
+      const [l, , r] = m.play;
+      assert.ok(Math.abs((l + r) / 2 - m.vw / 2) <= 1, `${vp}: the replay button is centred at ${(l + r) / 2}, the window at ${m.vw / 2}`);
+      assert.equal(Math.round(r - l), 320, `${vp}: the replay button is ${r - l}px wide`);
+    }
     for (const [w, h] of m.own) assert.ok(w >= 43.99 && h >= 43.99, `${vp}: a card button is ${w}x${h}`);
     assert.ok(m.scroll[0] <= 0, `${vp}: the page scrolls ${m.scroll[0]}px`);
     assert.equal(m.fills[0], 'rgba(0, 0, 0, 0)', `${vp}: replay is still filled beside the lime Start free`);

@@ -12,10 +12,14 @@ export const SHARED_KICKER = 'A shared set';
 export const songCount = (n: number): string => `${n} ${n === 1 ? 'song' : 'songs'}`;
 
 // ── S3: get this set in your account ──────────────────────────────────────────
-export const JOIN_CTA = 'Play along with this set';
+export const JOIN_CTA = 'Get this set, free';
+export const JOIN_CTA_SIGNED_IN = 'Add to my set lists';
+/** Over the songs of a shared set: what a tap does, and (signed out) that it asks for nothing. */
+export const TAP_FOR_CHORDS = 'Tap a song to see its chords.';
+export const NO_ACCOUNT_NEEDED = 'No account needed.';
 /** Above the button, before any tap: what they get and, signed out, that the account is free. "Any": a Ready song can lack a chord file. */
-export const JOIN_LEAD = 'Get these songs in a free account, in the same order, with any chords we have for them.';
-export const JOIN_LEAD_SIGNED_IN = 'Get these songs in your account, in the same order, with any chords we have for them.';
+export const JOIN_LEAD = 'Keep the set in a free account and play along.';
+export const JOIN_LEAD_SIGNED_IN = 'Keep the set in your account and play along.';
 /** The same when not one song in the set shows chords: no chords are promised. */
 export const JOIN_LEAD_NO_CHORDS = 'Get these songs in a free account, in the same order. There are no chords for them right now.';
 export const JOIN_LEAD_SIGNED_IN_NO_CHORDS = 'Get these songs in your account, in the same order. There are no chords for them right now.';
@@ -37,8 +41,8 @@ export const JOIN_TEXT = 'A free account. The same songs in the same order, with
 export const JOIN_TEXT_NO_CHORDS = 'A free account. The same songs in the same order. There are no chords for them right now.';
 export const JOIN_SIGNUP = 'Create a free account';
 export const JOIN_SIGNIN = 'I have an account';
-/** Under the buttons: Option A, audio made only when they choose Play along on a song. */
-export const JOIN_AUDIO_NOTE = 'A song’s audio is made when you choose Play along on it, in a few minutes. A song you don’t already have uses one of your songs.';
+/** Under the buttons: Option A, audio made only when they ask for it on a song. */
+export const JOIN_AUDIO_NOTE = 'A song’s audio is made when you ask for it, in a few minutes. A song you don’t already have uses one of your songs.';
 export const JOINING = 'Adding this set to your account…';
 
 /** Where a signed-out visitor comes back to: the same shared page, which then joins by itself
@@ -61,8 +65,6 @@ export const yourSetLine = (part: Part | null, count: number): string =>
 export type SetSong = SetListItem & { eta_min?: number };
 
 export type SongStatusKind = 'ready' | 'getting-ready' | 'chords' | 'none';
-/** A copied song whose chart reads now (S5 chip, and the copy's edit view). */
-export const CHART_NOW_CHIP = 'Chords now';
 export type SongStatus = { kind: SongStatusKind; chip: string | null };
 
 /** What a song can do now. Pure: the chip text and whether a tap plays, waits or reads chords. */
@@ -72,7 +74,7 @@ export function songStatus(song: SetSong): SongStatus {
     const m = song.eta_min;
     return { kind: 'getting-ready', chip: typeof m === 'number' && m > 0 ? `Ready in ${Math.ceil(m)} min` : 'Getting ready' };
   }
-  if (song.chart) return { kind: 'chords', chip: CHART_NOW_CHIP };
+  if (song.chart) return { kind: 'chords', chip: null };
   return { kind: 'none', chip: null };
 }
 
@@ -85,25 +87,38 @@ export const gettingReadyLine = (song: SetSong): string => {
   return typeof m === 'number' && m > 0 ? `${song.title} is getting ready. About ${Math.ceil(m)} min.` : `${song.title} is getting ready.`;
 };
 
-/** The one primary action, always the first song: 'Play' when it is ready, else 'Open'. */
-export function primaryAction(songs: readonly SetSong[]): { song: SetSong; label: string } | null {
+export const PLAY_SET = 'Play the set';
+export const SEE_CHORDS = 'See the chords';
+export const OPEN_FIRST = 'Open song 1';
+/** The one primary action, always the first song. It says "Play" only when that song plays now. */
+export function primaryAction(songs: readonly SetSong[]): { song: SetSong; label: string; plays: boolean } | null {
   const first = songs[0];
   if (!first) return null;
-  const ready = songStatus(first).kind === 'ready';
-  return { song: first, label: `${ready ? 'Play' : 'Open'} ${first.title}` };
+  const { kind } = songStatus(first);
+  if (kind === 'ready') return { song: first, label: PLAY_SET, plays: true };
+  return { song: first, label: kind === 'chords' || first.chart ? SEE_CHORDS : OPEN_FIRST, plays: false };
 }
+/** Under the set's name while any song has chords but no audio: what a tap on a song is for. */
+export const COPY_HINT = 'Tap a song to see its chords, or to get its audio and play along.';
+/** With some songs ready as well: the play mark on a row is what tells them apart. */
+export const COPY_HINT_MIXED = 'Songs marked ▶ play now. Tap another to see its chords or get its audio.';
 export const OPENING = 'Getting this song ready…';
+/** Only on a song that opens the player now. */
 export const CHART_PLAY = 'Play along';
+/** Its audio is not made yet: the tap makes it. */
+export const GET_AUDIO = 'Get the audio to play along';
+/** Its audio is being made: the tap goes to the page that shows how far it is. */
+export const SEE_PROGRESS = 'See how far it is';
 export const CHART_BACK = '‹ Back to the set';
-/** Under "Play along" on a chords-only song: what the tap does, before it is done. */
-export const CHART_PLAY_NOTE = 'This makes the song’s audio in your account, in a few minutes. It uses one of your songs, unless you already have this one.';
+/** Under it: how long it takes and what it costs, before the tap. */
+export const CHART_PLAY_NOTE = 'Takes a few minutes. Uses 1 of your monthly songs, unless you already have this one.';
 /** A song with no chart to show yet (kind "none"). */
 export const NO_CHART_YET = 'Its chords come with its audio.';
 /** An uploaded song with nothing to show. It says no cause: we cannot tell which one it was. */
 export const CHORDS_GONE = 'No chords here right now.';
 /** Why a song's row has nothing to play or read. A link can still get its chords, whatever happened before. */
 export const goneLine = (song: SetSong): string => (song.source === 'demo' ? DEMO_GONE : song.source === 'link' ? NO_CHART_YET : CHORDS_GONE);
-export const EDIT_SET = 'Edit this set';
+export const EDIT_SET = 'Edit';
 /** A demo song in a copy with nothing to play: it has no link of its own to make audio from. */
 export const DEMO_GONE = 'This demo song isn’t available right now.';
 /** SharedChart's 404 on the member route: the song is no longer in this set. */

@@ -146,13 +146,6 @@
   color: var(--status-failed);
 }
 
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-top: var(--space-4);
-}
-
 .textLink {
   display: inline-flex;
   align-items: center;
@@ -261,6 +254,11 @@
 :global([data-large-text]) .nextRow { flex-wrap: wrap; }
 :global([data-large-text]) .nextText { flex-basis: 40%; white-space: normal; overflow-wrap: anywhere; }
 :global([data-large-text]) .nextChart { display: block; white-space: normal; }
+/* The narrowest phones: "Starts in 5" stays readable beside "Stay here" and "Next song". */
+@media (max-width: 359px) {
+  .nextRow { gap: 6px; padding: 0 var(--space-2); }
+  .nextRow .nextBtn { padding: 0 9px; }
+}
 /* On a wide screen the button stands beside the text: the chord shape sheet opens at the right. */
 @media (min-width: 1024px) {
   :global([data-large-text]) .nextText { flex: 0 1 auto; max-width: 320px; }
@@ -395,19 +393,15 @@
   overflow-wrap: anywhere;
 }
 
-/* Share link: the owner's controls on /sets/[id], and the public pages at /s/<token>. */
-.share {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--space-2);
-  margin-top: var(--space-4);
-}
-.share > .secondary {
-  align-self: flex-start;
-}
-.share .status {
-  margin: 0;
+/* Share link: the sheet on /sets/[id] (ShareSet), and the public pages at /s/<token>. */
+.shareNotes { display: flex; flex-direction: column; gap: var(--space-2); }
+.shareNotes > .status { margin: 0; color: var(--text-secondary); line-height: 1.45; }
+.shareConfirm { margin: 0 0 var(--space-3); color: var(--text-primary); font-size: var(--text-md); line-height: 1.45; }
+/* One line kept free for "Link copied.", so the sheet does not grow under the finger. */
+.shareSaid { margin: 0 0 -12px; min-height: 1.45em; color: var(--text-secondary); font-size: var(--text-md); line-height: 1.45; }
+/* On a computer a short sheet is as wide as its text needs, not as the player's panels. */
+@media (min-width: 1024px) and (min-height: 500px) {
+  .narrowSheet > div { width: 480px; }
 }
 .shareActions,
 .shareNav {
@@ -469,8 +463,8 @@
 /* UI audit 2026-12-23: the owner's and the bandmate's lists are one divided surface, not a stack
    of boxes: a 12px-radius card whose 60px rows are split by a hairline. Status shows only for
    exceptions, as plain text; a playable or openable row ends with a chevron (.rowCount).
-   Scoped to .surface (added by SetListsIndex, SetListView and BandmateSet): the public shared
-   set at /s/<token> keeps the plain rows above. One rule per selector. */
+   Scoped to .surface (SetListsIndex, SetListView, BandmateSet and the public shared set at
+   /s/<token>, whose rows open the same way). One rule per selector. */
 .list.surface {
   gap: 0;
   margin: var(--space-4) 0;
@@ -542,3 +536,28 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+
+/* Edit mode: a row is the drag handle, the whole name and ×. The name is the button for Up and Down,
+   which open on a line of their own under it, so no name is ever cut to make room for buttons. */
+.editHint { margin: -8px 0 var(--space-3); color: var(--text-secondary); font-size: var(--text-md); line-height: 1.4; }
+.surface[data-editing] > .row { flex-wrap: wrap; padding-right: 4px; row-gap: 0; }
+.surface[data-editing] > .row > .rowLink {
+  /* Longhand: Next's CSS step drops the 0 from `flex: 1 1 0`. */
+  flex-grow: 1;
+  flex-basis: 0;
+}
+.surface[data-editing] .rowTitle { display: block; }
+.moveBtn {
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.quietBtn,
+.removeBtn { border-color: transparent; font-size: 22px; line-height: 1; }
+.quietBtn:hover,
+.removeBtn:hover { color: var(--text-primary); }
+.moveRow { flex: 1 0 100%; display: flex; gap: var(--space-2); padding: 0 0 12px 38px; }
+.moveRow > .secondary { gap: 6px; padding: 0 18px; border-radius: var(--radius-full); }
+.moveRow > .secondary:disabled { color: var(--text-disabled); border-color: var(--border-default); cursor: default; }

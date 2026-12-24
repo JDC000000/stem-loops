@@ -1,7 +1,7 @@
 'use client';
 
-// /sets — every set list the visitor can open (#322; Phase B, B2): the code-defined Demo set
-// first (signed in or out), then the account's own lists, then "+ New set list".
+// /sets — every set list the visitor can open (#322; Phase B, B2): the account's own lists, or,
+// until there is one (and signed out), the code-defined Example set.
 //
 // AC 7 tap count: "+ New set list" (1) opens a sheet whose name is prefilled with the first
 // free "Set list N", and "Create" (2) makes it and opens it. The sheet's "Create" is the
@@ -62,6 +62,9 @@ export function SetListsIndex() {
 
   const lists = state.kind === 'ok' ? state.lists : [];
   const full = state.kind === 'ok' && !canAddList(lists.length);
+  // The example shows what a set is, so it goes once there is one of your own. Not while loading: it
+  // would appear and then make way for the real list.
+  const showExample = state.kind === 'signed_out' || (state.kind === 'ok' && lists.length === 0);
 
   const openSheet = () => {
     setName(defaultSetListName(lists.map((l) => l.name)));
@@ -115,29 +118,32 @@ export function SetListsIndex() {
         <LibraryTabs current="sets" />
       )}
 
-      <ul className={`${styles.list} ${styles.surface} ${styles.afterTabs}`} data-testid="sets-list">
-        {lists.map((l) => (
-          <li key={l.id} className={styles.row}>
-            <a className={styles.rowLink} href={setHref(l.id)} data-testid="sets-row">
-              <span className={styles.rowText}>
-                <span className={styles.rowTitle}>{l.name}</span>
-                <span className={styles.rowMeta}>{songs(l.song_count)}</span>
-              </span>
-              <span className={styles.rowCount} aria-hidden="true">›</span>
-            </a>
-          </li>
-        ))}
-        {/* UI audit 12-23: the read-only demo comes after the account's own lists. */}
-        <li className={styles.row}>
-          <a className={styles.rowLink} href={setHref(DEMO_SET_ID)} data-testid="sets-demo">
-            <span className={styles.rowText}>
-              <span className={styles.rowTitle}>{DEMO_SET_NAME}</span>
-              <span className={styles.rowMeta}>{songs(DEMO_SET.length)} · read-only</span>
-            </span>
-            <span className={styles.rowCount} aria-hidden="true">›</span>
-          </a>
-        </li>
-      </ul>
+      {lists.length > 0 || showExample ? (
+        <ul className={`${styles.list} ${styles.surface} ${styles.afterTabs}`} data-testid="sets-list">
+          {lists.map((l) => (
+            <li key={l.id} className={styles.row}>
+              <a className={styles.rowLink} href={setHref(l.id)} data-testid="sets-row">
+                <span className={styles.rowText}>
+                  <span className={styles.rowTitle}>{l.name}</span>
+                  <span className={styles.rowMeta}>{songs(l.song_count)}</span>
+                </span>
+                <span className={styles.rowCount} aria-hidden="true">›</span>
+              </a>
+            </li>
+          ))}
+          {showExample ? (
+            <li className={styles.row}>
+              <a className={styles.rowLink} href={setHref(DEMO_SET_ID)} data-testid="sets-demo">
+                <span className={styles.rowText}>
+                  <span className={styles.rowTitle}>{DEMO_SET_NAME}</span>
+                  <span className={styles.rowMeta}>{songs(DEMO_SET.length)} to try</span>
+                </span>
+                <span className={styles.rowCount} aria-hidden="true">›</span>
+              </a>
+            </li>
+          ) : null}
+        </ul>
+      ) : null}
 
       {state.kind === 'loading' ? null : state.kind === 'signed_out' ? (
         <p className={styles.status} data-testid="sets-sign-in">

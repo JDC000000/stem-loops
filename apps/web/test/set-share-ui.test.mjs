@@ -1219,3 +1219,38 @@ test('a bandmate’s copy: when the songs can’t be added any more, the card go
     });
   }
 });
+
+test('an empty bandmate copy whose link is on keeps Share; turned off, the button goes and focus is on the set’s name', async () => {
+  await withDom(async (dom) => {
+    let on = true;
+    const f = stubFetch((u, init) => {
+      if (!u.endsWith('/share')) return [200, { list: { id: LIST, name: 'X', is_demo: false, from_share: true, items: [] } }];
+      if (init.method === 'DELETE') on = false;
+      return [200, { share: on ? { path: `/s/${TOKEN}` } : null }];
+    });
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST }));
+      await dom.act();
+      await click(dom, byId(dom, 'bandmate-share'));
+      await click(dom, byShare(dom, 'off'));
+      await click(dom, byShare(dom, 'confirm'));
+      await dom.act();
+      await closeShare(dom);
+      assert.equal(byId(dom, 'bandmate-share'), null);
+      assert.equal(dom.window.document.activeElement, byId(dom, 'bandmate-title'));
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('under 360 px the player’s "Next song" row is tighter, so "Starts in 5" stays readable', () => {
+  const css = readFileSync(join(WEB, 'src/components/setlists/SetLists.module.css'), 'utf8');
+  assert.match(css, /@media \(max-width: 359px\) \{\s*\.nextRow \{ gap: 6px; padding: 0 var\(--space-2\); \}\s*\.nextRow \.nextBtn \{ padding: 0 9px; \}\s*\}/);
+});
+
+test('the share sheet’s two answers look held while the turn-off is on its way', () => {
+  const css = readFileSync(join(WEB, 'src/components/setlists/SetLists.module.css'), 'utf8');
+  assert.match(css, /^\.shareActions > \[aria-disabled='true'\] \{ opacity: 0\.5; cursor: default; \}$/m);
+});

@@ -1,6 +1,6 @@
 'use client';
 
-// /account#emails: "Emails about your songs: on/off" (29B, migration 052).
+// /account#emails: "Song emails: on/off" (29B, migration 052).
 //
 // The lifecycle emails ("Your song is ready", the Free welcome) link here. One switch; tapping
 // it sends PATCH /api/users/me/lifecycle-emails { on } (signed in, same-origin) and shows the
@@ -9,7 +9,11 @@
 // 'unavailable' (migration 052 not applied, or the read failed) shows a disabled switch and a
 // plain note, so the page never claims a state it does not know.
 // `live` is LIFECYCLE_EMAILS_LIVE (lib/emails/lifecycle.ts), passed by the Account page: while it
-// is false a note says these emails are not being sent yet, so no one waits for one.
+// is false a short "Not sent yet." says so, so no one waits for one.
+//
+// R3 (Jon 2026-12-24, "the song email switch kept"): the setting is one short line on Account, its
+// state, the switch and that note in one row. Only the markup is shorter: the PATCH, the
+// server-confirmed state and the unavailable and error lines are as before.
 //
 // PHONE: the switch is >= 44x44 (--h-control) and the row wraps.
 import { useState, type CSSProperties } from 'react';
@@ -62,7 +66,7 @@ export default function LifecycleEmailsToggle({ initial, live = false }: { initi
     <div data-testid="lifecycle-emails">
       <div style={row}>
         <span id="lifecycle-emails-label" style={{ color: 'var(--text-primary)' }}>
-          Emails about your songs:{' '}
+          Song emails:{' '}
           <strong data-testid="lifecycle-emails-state">{state ?? 'not available yet'}</strong>
         </span>
         <button
@@ -76,12 +80,8 @@ export default function LifecycleEmailsToggle({ initial, live = false }: { initi
         >
           {on === null ? 'Unavailable' : on ? 'Turn off' : 'Turn on'}
         </button>
+        {!live && <span data-testid="lifecycle-emails-not-live" style={{ color: 'var(--text-muted)', fontSize: 14 }}>Not sent yet.</span>}
       </div>
-      <p style={muted}>
-        An email when a song you added is ready, and a welcome when you join. Receipts and billing
-        emails are always sent.
-      </p>
-      {!live && <p style={muted}>These emails are not being sent yet. Your choice is saved for when they start.</p>}
       {on === null && <p style={muted}>This setting is not available yet. Try again later.</p>}
       {error && (
         <p role="alert" style={{ ...muted, color: 'var(--status-failed, #f66)' }}>

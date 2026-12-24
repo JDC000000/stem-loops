@@ -1757,3 +1757,20 @@ test('#798 review R2: a second take-out sent by a hide while the first is still 
     }
   });
 });
+
+test('the line after × names the song, not "artist - song" as it is stored', async () => {
+  await withDom(async (dom) => {
+    const f = stubServer(items3().map((it, i) => (i === 0 ? { ...it, title: 'Stevie Wonder - Superstition' } : it)));
+    const t = timers();
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST, schedule: t.schedule }));
+      await dom.act();
+      await dom.act(() => edit(dom).click());
+      await dom.act(() => rows(dom)[0].querySelector('[data-remove]').click());
+      assert.equal(dom.find('[data-testid="set-item-removed"]').textContent, 'Removed “Superstition”.Undo');
+    } finally {
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});

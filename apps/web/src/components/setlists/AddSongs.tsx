@@ -143,7 +143,7 @@ function AddSongsBody({ onClose, inSet, adding, errors, full, onAdd }: Omit<AddS
     const r = await onAdd(song);
     if (r.ok) {
       setMarks((m) => ({ ...m, [id]: r.already ? 'already' : 'added' }));
-      setSaid(r.already ? `${song.title} is in this set already.` : `Added ${song.title}.`);
+      setSaid(r.already ? `${songName(song.title).song} is in this set already.` : `Added ${songName(song.title).song}.`);
       return;
     }
     sent.current.delete(id);

@@ -19,6 +19,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import { DEMO_PLAY_NOTE, isDemoSetSongTitle } from '@/lib/demo-sets';
 import { catchUpApi, itemAudioApi, itemChordsApi, NO_LINK, NO_LINK_MSG, type CatchUpResponse, type MakeAudioResponse } from '@/lib/set-share-join';
+import { playSetFrom } from '@/lib/play/set-start';
 import { playHref, readSongParam, type SetListDetail } from '@/lib/set-lists';
 import { songName } from '@/lib/song-title';
 import type { Part } from '@/lib/play/presets';
@@ -70,6 +71,8 @@ export interface BandmateSetProps {
   readonly go?: (href: string) => void;
   /** Go on without leaving this address in the history (a playable song opened by address). */
   readonly swap?: (href: string) => void;
+  /** "Play the set": opens the player on this song and starts it (lib/play/set-start.ts). */
+  readonly startSet?: (jobId: string, href: string) => void;
   /** Rename, reorder, remove or delete: SetListView's usual controls for this copy. */
   readonly onEdit?: () => void;
   /** Back from editing the copy: the set's name takes focus (not <body>). */
@@ -81,8 +84,6 @@ export interface BandmateSetProps {
   /** Open the Share sheet (SetListView's, over this page). */
   readonly onShare?: () => void;
   readonly shareRef?: Ref<HTMLButtonElement>;
-  /** The set's own link is on: an empty copy can still be shared and turned off. */
-  readonly linkOn?: boolean;
 }
 
 const navigate = (href: string) => window.location.assign(href);
@@ -103,7 +104,7 @@ function cannotPlay(song: SetSong): string | null {
   return null;
 }
 
-export function BandmateSet({ list, part, go = navigate, swap = replacePage, onEdit, focusTitle = false, onReload, news, onShare, shareRef, linkOn = false }: BandmateSetProps) {
+export function BandmateSet({ list, part, go = navigate, swap = replacePage, startSet = playSetFrom, onEdit, focusTitle = false, onReload, news, onShare, shareRef }: BandmateSetProps) {
   // The open song by id: looked up in the list on every render, so the parent's reloads show
   // here too (a song that became ready plays; one that left the set goes back to the list).
   const [openId, setOpenId] = useState<string | null>(() => readSongParam(globalThis.location?.search));
@@ -226,6 +227,8 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
     url.searchParams.delete('song');
     window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
   };
+  /** "Play the set": its first song starts by itself, as from the end of a set. */
+  const playSet = (s: SetSong) => (s.job_id ? startSet(s.job_id, playHref(s.job_id, list.id)) : open(s));
   const back = () => {
     backTo.current = openId;
     close();
@@ -374,15 +377,16 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
           {hint}
         </p>
       ) : null}
-      {primary || onEdit || list.items.length > 0 || linkOn ? (
+      {primary || onEdit || list.items.length > 0 ? (
         <div className={`${kit.actions} ${kit.oneRow}`}>
           {primary ? (
-            <button type="button" className={kit.primary} onClick={() => open(primary.song)} data-testid="bandmate-primary">
+            <button type="button" className={kit.primary} onClick={() => playSet(primary.song)} data-testid="bandmate-primary">
               <PlayIcon />
               <span className={kit.label}>{primary.label}</span>
             </button>
           ) : null}
-          {list.items.length > 0 || linkOn ? (
+          {/* Nothing to play yet, nothing to pass on. A link that is on is turned off in Edit. */}
+          {primary ? (
             <button ref={shareRef} type="button" className={kit.secondary} onClick={onShare} data-testid="bandmate-share">
               Share
             </button>

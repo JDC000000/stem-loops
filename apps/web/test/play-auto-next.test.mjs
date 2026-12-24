@@ -17,7 +17,7 @@ import { beingMadeNext } from '../src/lib/set-lists.ts';
 
 const graph = buildModuleGraph({
   name: 'play-auto-next',
-  entries: ['components/play/Player.tsx', 'lib/play/auto-next.ts'],
+  entries: ['components/play/Player.tsx', 'lib/play/auto-next.ts', 'lib/play/set-start.ts'],
   overrides: {
     'components/ChordOverlay.tsx': `import { createElement } from 'react';
       export const ChordOverlay = () => createElement('div');
@@ -48,6 +48,7 @@ const React = (await import('react')).default;
 const Player = (await import(graph.url('components/play/Player.tsx'))).default;
 const { SetNextRow } = await import(graph.url('components/setlists/SetListNext.tsx'));
 const auto = await import(graph.url('lib/play/auto-next.ts'));
+const { onPlaySetLink } = await import(graph.url('lib/play/set-start.ts'));
 
 const SET = 'demo';
 const song = (n, state = 'ready', over = {}) => ({
@@ -852,4 +853,36 @@ test('any other way in shows the start card: nobody asked, or another song was a
     assert.equal(t.status(), 'ready');
     assert.equal(auto.takeStart('job-2'), false);
   });
+});
+
+test('"Play the set" on the set page: the tap opens the sound, and song 1 starts by itself with one bar of count when a part is saved', async () => {
+  for (const part of ['guitar', undefined]) {
+    await scene({ sets: [listOf(song(1), song(2))], part, jobId: 'job-9' }, async (t) => {
+      await t.dom.unmountAll(); // the set page has no player
+      const before = [t.rig.outputs.length, t.rig.clickCtx.length];
+      const tap = (over = {}) => {
+        const e = { button: 0, defaultPrevented: false, prevented: 0, preventDefault() { this.prevented += 1; }, ...over };
+        onPlaySetLink(e, 'job-1', '/jobs/job-1?set=demo');
+        return e.prevented;
+      };
+      for (const over of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { button: 1 }]) assert.equal(tap(over), 0, 'a new tab is the browser’s own');
+      assert.deepEqual([t.rig.went, t.rig.clickCtx.length], [[], before[1]]);
+      assert.equal(tap(), 1);
+      assert.deepEqual(t.rig.went, ['/jobs/job-1?set=demo']);
+      const opened = t.rig.clickCtx.slice(before[1]);
+      assert.deepEqual(opened.map((c) => c.state), ['running', 'running'], 'the song’s and the count’s, both started inside the tap');
+      await t.open('job-1');
+      assert.equal(t.engine().given, opened[0], 'the player goes on with the sound the tap opened');
+      assert.equal(t.rig.outputs.length, before[0] + 1, 'and with its phone route');
+      assert.equal(t.q('start-card'), null, 'no question first');
+      await t.loaded();
+      if (part) {
+        assert.deepEqual(t.muted(), [part]);
+        assert.equal(t.q('count-in').getAttribute('data-beat'), '4');
+        await t.dom.advance(1300); // four beats at 240 BPM
+      }
+      assert.equal(t.status(), 'playing');
+      assert.equal(t.q('count-in'), null);
+    });
+  }
 });

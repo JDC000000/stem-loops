@@ -25,11 +25,12 @@ const read = (p) => readFileSync(join(WEB, p), 'utf8');
 
 const graph = buildModuleGraph({
   name: 'set-lists-ui',
-  entries: ['components/setlists/SetListsIndex.tsx', 'components/setlists/SetListView.tsx'],
+  entries: ['components/setlists/SetListsIndex.tsx', 'components/setlists/SetListView.tsx', 'lib/play/auto-next.ts'],
 });
 const React = (await import('react')).default;
 const { SetListsIndex } = await import(graph.url('components/setlists/SetListsIndex.tsx'));
 const { SetListView } = await import(graph.url('components/setlists/SetListView.tsx'));
+const auto = await import(graph.url('lib/play/auto-next.ts'));
 
 const LIST = '3f2b8c1e-5a4d-4e6f-8a9b-0c1d2e3f4a5b';
 const NEW = '9e8d7c6b-5a49-4382-9172-6a5b4c3d2e1f';
@@ -288,6 +289,14 @@ test('UI audit 12-23: one Play for the set (first song that can play), gone whil
       // The first song cannot play, so Play goes to the first one that can (my-take.wav, job j3).
       assert.equal(play.textContent, 'Play the set');
       assert.match(play.getAttribute('href'), /j3/);
+      // The tap opens that song in the app and asks it to start (lib/play/set-start.ts).
+      const went = [];
+      auto.setInAppGo((h) => went.push(h));
+      await dom.act(() => play.click());
+      assert.deepEqual(went, [play.getAttribute('href')]);
+      assert.equal(auto.willStart('j3'), true);
+      auto.dropNext();
+      auto.setInAppGo(null);
       assert.equal(dom.findAll('[data-testid="set-play"]').length, 1);
       // The action row, in order: lime Play, then Share and Edit. Rename and Delete wait in Edit.
       const order = () => [...dom.find('[data-testid="set-actions"]').children].map((el) => el.textContent);

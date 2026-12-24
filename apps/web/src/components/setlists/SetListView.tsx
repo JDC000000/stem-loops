@@ -95,11 +95,13 @@ import { DEMO_PLAY_NOTE, deleteCopyNote, isDemoSetSongTitle, shareCopyNote } fro
 import { NO_LINK, NO_LINK_MSG, itemAudioApi, type MakeAudioResponse } from '@/lib/set-share-join';
 import { practiceEvents } from '@/lib/practice-events';
 import { SHARE_COPY_NOTE } from '@/lib/set-share';
+import { REMAKE_BUSY_LABEL, REMAKE_COST, REMAKE_LABEL } from '@/lib/library';
 import { songName } from '@/lib/song-title';
 import { ShareSet } from './ShareSet';
 import { AddSongs, noRepeat, type AddResult, type AddableSong } from './AddSongs';
 import { BandmateSet } from '@/components/set-share/BandmateSet';
 import { readPart } from '@/lib/play/presets';
+import { onPlaySetLink } from '@/lib/play/set-start';
 import { PLAY_SET } from '@/components/set-share/set-share-ui';
 import styles from './SetLists.module.css';
 import { PlayIcon, kit } from '@/components/ui/PageKit';
@@ -192,8 +194,8 @@ const notInSet = (errors: AddErrors): string | null => {
     ...say(all.filter((e) => e.unknown), 'We don’t know if * got into this set.', 'We don’t know if * got into this set.'),
   ].join(' ') || null;
 };
-export const MAKE_AGAIN = 'Make it again';
-export const MAKE_AGAIN_COST = 'Uses 1 of your monthly songs';
+export const MAKE_AGAIN = REMAKE_LABEL;
+export const MAKE_AGAIN_COST = REMAKE_COST;
 
 /** Run `fn` after `ms`; returns a cancel. The default is setTimeout (tests capture the delay). */
 export type Schedule = (fn: () => void, ms: number) => () => void;
@@ -1043,10 +1045,11 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         }}
         onShare={() => setSharing(true)}
         shareRef={shareButton}
-        linkOn={linkOn === true}
       />,
     );
 
+  // An empty set, or a copy with nothing to play yet, has nothing to pass on.
+  const shareable = itemCount > 0 && !(list.from_share && !list.items.some((it) => it.state === 'ready' && !!it.job_id));
   const firstPlayable = list.items.find((it) => it.state === 'ready' && !!it.job_id) ?? null;
   return withShare(
     <main className={styles.page} data-testid="set-view" data-state="ok" data-demo={list.is_demo ? 'true' : 'false'}>
@@ -1064,15 +1067,20 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       {firstPlayable || editable ? (
         <div className={`${kit.actions} ${kit.oneRow}`} data-testid="set-actions">
           {firstPlayable && !editing ? (
-            <a className={kit.primary} href={playHref(firstPlayable.job_id as string, list.id)} data-testid="set-play">
+            <a
+              className={kit.primary}
+              href={playHref(firstPlayable.job_id as string, list.id)}
+              onClick={(e) => onPlaySetLink(e, firstPlayable.job_id as string, playHref(firstPlayable.job_id as string, list.id))}
+              data-testid="set-play"
+            >
               <PlayIcon />
               {PLAY_SET}
             </a>
           ) : null}
-          {/* An empty set has nothing to share, but a link that is on can always be turned off: in Edit. */}
-          {editable && (itemCount > 0 ? !editing : editing && linkOn) ? (
+          {/* A set like that has nothing to share, but a link that is on can always be turned off: in Edit. */}
+          {editable && (shareable ? !editing : editing && linkOn) ? (
             <button ref={shareButton} type="button" className={kit.secondary} data-testid="set-share-top" onClick={() => setSharing(true)}>
-              {itemCount > 0 ? 'Share' : SHARED_LINK}
+              {shareable ? 'Share' : SHARED_LINK}
             </button>
           ) : null}
           {editable ? (
@@ -1149,7 +1157,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
               return (
                 <li key={it.item_id} className={styles.row} data-item={it.item_id} data-testid="set-item-removed">
                   <span className={styles.removedText} id={`removed-${it.item_id}`}>
-                    Removed “{it.title}”.
+                    Removed “{songName(it.title).song}”.
                   </span>
                   <button
                     type="button"
@@ -1277,7 +1285,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
                       onClick={() => void makeAgain(it)}
                       data-testid="set-make-again"
                     >
-                      {asked?.busy ? 'Starting…' : MAKE_AGAIN}
+                      {asked?.busy ? REMAKE_BUSY_LABEL : MAKE_AGAIN}
                       <span className={styles.srOnly}>: {it.title}</span>
                     </button>
                     <span className={styles.againNote} id={`again-${it.item_id}`} data-testid="set-make-again-cost">

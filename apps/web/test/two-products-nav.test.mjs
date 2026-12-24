@@ -45,7 +45,6 @@ const currentItems = (html) =>
   links(headerOf(html) ?? '')
     .filter((l) => /aria-current="page"/.test(l.attrs))
     .map((l) => l.text);
-const productTag = (html) => html.match(/data-testid="sin-product"[^>]*>([\s\S]*?)<\/span>/)?.[1].trim() ?? null;
 
 // ═══ 1–2. The marketing pages carry the one nav ═══════════════════════════════════════════
 

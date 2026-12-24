@@ -26,7 +26,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import React from 'react';
-import { withDom, setNativeValue } from './helpers/dom.mjs';
+import { withDom } from './helpers/dom.mjs';
 import { withTZ } from './helpers/with-tz.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');

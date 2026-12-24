@@ -334,6 +334,10 @@ test('bpmKey: a numeric string from the database shows its BPM; junk shows none'
   assert.equal(bpmKey('-90', null), null);
   assert.equal(bpmKey('Infinity', null), null);
   assert.equal(bpmKey('1e3', null), null);
+  assert.equal(bpmKey('0.4', null), null);
+  assert.equal(bpmKey(0.4, null), null);
+  assert.equal(bpmKey(Infinity, null), null);
+  assert.equal(bpmKey(' 102 ', null), '102 BPM');
 });
 
 test('a finished song row from /api/library (bpm as text) shows "102 BPM · key"', () => {

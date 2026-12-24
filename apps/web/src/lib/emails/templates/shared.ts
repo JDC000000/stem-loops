@@ -128,7 +128,7 @@ export const WHY_LINE: Record<FooterKind, string> = {
 
 /**
  * Where a lifecycle email sends a user who wants them to stop: the Account page section
- * "Emails about your songs" (app/account/page.tsx, id LIFECYCLE_EMAILS_SECTION_ID in
+ * "Song emails" (app/account/page.tsx, id LIFECYCLE_EMAILS_SECTION_ID in
  * lib/emails/lifecycle-optout.ts). A plain link, no token: the page asks for a sign-in.
  */
 export const LIFECYCLE_EMAILS_SETTING_PATH = '/account#emails';

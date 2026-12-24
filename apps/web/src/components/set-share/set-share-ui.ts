@@ -24,7 +24,7 @@ export const JOIN_LEAD_SIGNED_IN = 'Keep the set in your account and play along.
 /** Over the songs when not one of them shows chords: said once, instead of on every row. */
 export const SET_NO_CHORDS = 'There are no chords for these songs right now.';
 /** The join then: what it gives, and what a song costs. An uploaded song can't be made again, so it names links only. */
-const REMAKE_NOTE = 'You can have a song from a link made again there, with its chords: each one you don’t already have uses one of your monthly songs.';
+const REMAKE_NOTE = 'There you can make a song from a link again, with its chords. Each one you don’t have yet uses one of your monthly songs.';
 export const JOIN_LEAD_NO_CHORDS = `Get these songs in a free account, in the same order. ${REMAKE_NOTE}`;
 export const JOIN_LEAD_SIGNED_IN_NO_CHORDS = `Get these songs in your account, in the same order. ${REMAKE_NOTE}`;
 /** Instead of the join: the owner's link to their own set, and an earlier joiner's own copy. */

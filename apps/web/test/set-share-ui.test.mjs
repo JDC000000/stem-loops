@@ -609,7 +609,7 @@ test('/s/<token>: songs in order, each opening its chart; a song without chords 
 test('a set without one readable chart promises no chords, on either page, in any state; one Ready song is enough to say there are chords', async () => {
   const bare = (full) => ({ name: 'Copy of a copy', full, songs: THREE.songs.map((s) => ({ ...s, available: false })) });
   const promise = /with any chords we have|read its chords|see its chords/;
-  const NONE = /There are no chords for|shared-bare|made again/;
+  const NONE = /There are no chords for|shared-bare|from a link again/;
   for (const viewer of [null, { user_id: 'someone' }]) {
     for (const full of [false, true]) {
       for (const [Page, params] of [[SetPage, { token: TOKEN }], [SongPage, { token: TOKEN, item: ITEM(1) }]]) {
@@ -619,7 +619,7 @@ test('a set without one readable chart promises no chords, on either page, in an
         assert.doesNotMatch(html, promise);
         assert.match(html, full
           ? /This set is full: 6 people have joined, the most a set allows\. You can still see its song names here\.</
-          : /in the same order\. You can have a song from a link made again there, with its chords: each one you don’t already have uses one of your monthly songs\.</);
+          : /in the same order\. There you can make a song from a link again, with its chords\. Each one you don’t have yet uses one of your monthly songs\.</);
         // Said once: over the list on the set page (not on every row), on the song itself on its page.
         assert.equal((html.match(/There are no chords for these songs right now\./g) ?? []).length, Page === SetPage ? 1 : 0);
         assert.equal((html.match(/Chords aren’t available for this song right now\./g) ?? []).length, Page === SetPage ? 0 : 1);

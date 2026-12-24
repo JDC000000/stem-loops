@@ -84,7 +84,9 @@ import {
   type BackgroundOutput,
   type MediaSessionWiring,
 } from '@/lib/play/background-audio';
-import { playbackProfile, readDeviceSignals } from '@/lib/play/device-support';
+import { demoDecodeLanes, playbackProfile, readDeviceSignals } from '@/lib/play/device-support';
+import { takeEarlyManifest } from '@/lib/play/early-manifest';
+import { createStemFeed } from '@/lib/play/stem-feed';
 import { createWakeLock } from '@/lib/play/wake-lock';
 import { createPlayEngine } from '@/lib/play/engine';
 import { createOpusFallback } from '@/lib/play/opus-fallback';
@@ -638,6 +640,10 @@ export default function Player({
     setPhase({ kind: 'loading', loaded: 0, total: PLAYABLE_STEMS.length });
 
     void (async () => {
+      // Faster first sound: a demo song's stems are decoded while the rest still download.
+      // Demo songs only for now; every other song loads as before.
+      const feed = isDemo ? createStemFeed() : null;
+      let decoding: Promise<void> | null = null;
       try {
         const loaded = await loadStems(jobId, {
           signal: controller.signal,
@@ -650,9 +656,26 @@ export default function Player({
           // no store's copy of the bytes is alive while the engine decodes, and a stem this
           // device cannot decode is never kept.
           deferStore: true,
+          firstManifest: takeEarlyManifest(jobId),
+          ...(feed
+            ? {
+                onStem: (source, tools) => {
+                  feed.push(source);
+                  decoding ??= engine.load([], {
+                    feed: feed.next,
+                    lanes: demoDecodeLanes(profile, globalThis.navigator),
+                    heal: tools.healStem,
+                    onDecoded: tools.commitStem,
+                  });
+                  // Awaited below; until then a failure must not count as unhandled.
+                  decoding.catch(() => {});
+                },
+              }
+            : {}),
         });
+        feed?.close();
         if (cancelled) return;
-        if (loaded.sources.length === 0) {
+        if (!decoding && loaded.sources.length === 0) {
           // No playable stem, and no thrown error. The reasons are NOT the same
           // and used to be collapsed into one sentence ("processed before
           // play-along audio was kept"), false for a fresh job: see
@@ -683,16 +706,18 @@ export default function Player({
         // (`readonly` is the contract's promise to callers that only read; loadStems
         // builds a fresh array per call and keeps no reference to it.)
         const input = loaded.sources as StemSource[];
-        await engine.load(input, {
-          heal: (name, bytes) => loaded.healStem(name, bytes),
-          onDecoded: (name, bytes) => loaded.commitStem(name, bytes),
-          release: true,
-        });
+        await (decoding ??
+          engine.load(input, {
+            heal: (name, bytes) => loaded.healStem(name, bytes),
+            onDecoded: (name, bytes) => loaded.commitStem(name, bytes),
+            release: true,
+          }));
         if (cancelled) return;
         void loaded.finish();
         reportIfDegraded(jobId, loaded, engine);
         setPhase({ kind: 'ready' });
       } catch (e) {
+        feed?.close();
         if (cancelled) return;
         if (e instanceof StemLoadError) {
           if (e.code === 'ABORTED') return;

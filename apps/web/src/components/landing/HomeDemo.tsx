@@ -3,11 +3,12 @@
 // The home page's LIVE play-along demo (Slice 2a; design v1.5 P4.1 item 2, P4.2; mockup
 // Home.dc.html "Try it now · no account needed"). Signed out works (DB-12a).
 //
-// LOADING (P4.2): nothing loads until Play is tapped. Until then this is a static poster
-// rendered from lib/demo-catalog.ts — no database call, no audio, no player code: the
-// player is a separate chunk (a dynamic `import()`, which the bundler splits out) fetched
-// on the tap, in parallel with the id lookup. The tap then asks
-// GET /api/demos for the demo's job id (cacheable, no credential) and opens the REAL player
+// LOADING (P4.2, changed 2026-12-23 for a faster first sound): the page itself is a static
+// poster rendered from lib/demo-catalog.ts, and NO AUDIO loads until Play is tapped. The player's
+// code (a separate chunk, a dynamic `import()`) and GET /api/demos (the demos' job ids: no
+// credential, cached at the edge) are fetched once this card is on screen and the page is idle, or
+// when the visitor points at Play, whichever is first; a visitor who asked their browser to save
+// data gets both on the tap, as before. The tap then opens the REAL player
 // (JobView → Player, the Slice 1a screen) over the page. Audio comes from the demo job's
 // own stems through the public demo read path (lib/job-access.ts), because the static demo
 // host carries only the old loop-cut files, not stems or chords (the P4.2 export was not
@@ -30,6 +31,36 @@ interface ApiDemo {
   readonly id: string;
   readonly slug: string | null;
 }
+
+const DEMOS_TIMEOUT_MS = 10_000;
+
+interface Warm {
+  readonly mod: Promise<{ default: LayerComponent }>;
+  readonly demos: Promise<readonly ApiDemo[] | null>;
+}
+
+/** The player's code and the demos' ids, held for the next tap. A failure is dropped, so the tap asks again. */
+function warmUp(ref: { current: Warm | null }): Warm {
+  if (ref.current) return ref.current;
+  const warm: Warm = {
+    mod: import('./DemoPlayerLayer'),
+    // A request that hangs must not leave a later tap on "Opening the player…" for good.
+    demos: fetch('/api/demos', { signal: AbortSignal.timeout?.(DEMOS_TIMEOUT_MS) }).then(async (res) => {
+      const body = (await res.json().catch(() => null)) as { demos?: ApiDemo[] } | null;
+      return res.ok ? body?.demos ?? null : null;
+    }),
+  };
+  ref.current = warm;
+  const drop = () => {
+    if (ref.current === warm) ref.current = null;
+  };
+  warm.mod.catch(drop);
+  warm.demos.then((d) => d?.length || drop(), drop);
+  return warm;
+}
+
+const savesData = (): boolean =>
+  (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData === true;
 
 type State =
   | { readonly kind: 'poster' }
@@ -67,6 +98,30 @@ export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {})
   const opener = useRef<HTMLElement | null>(null);
   // Counts opens and closes: an answer that arrives after Back has cancelled its open is dropped.
   const attempt = useRef(0);
+  const warm = useRef<Warm | null>(null);
+  const cardRef = useRef<HTMLElement | null>(null);
+
+  // On screen, then idle: the home page's own load always comes first.
+  useEffect(() => {
+    const card = cardRef.current;
+    if (!card || savesData() || typeof IntersectionObserver === 'undefined') return;
+    let idle: number | null = null;
+    const canIdle = typeof window.requestIdleCallback === 'function';
+    const seen = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      seen.disconnect();
+      const go = () => void warmUp(warm);
+      idle = canIdle ? window.requestIdleCallback(go, { timeout: 3000 }) : window.setTimeout(go, 1000);
+    });
+    seen.observe(card);
+    return () => {
+      seen.disconnect();
+      if (idle !== null) (canIdle ? window.cancelIdleCallback : window.clearTimeout)(idle);
+    };
+  }, []);
+  const onIntent = () => {
+    if (!savesData()) warmUp(warm);
+  };
 
   const open = useCallback(async () => {
     // 29C: the home switch above pauses its loop, so two songs never play at once.
@@ -78,10 +133,11 @@ export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {})
     const mine = ++attempt.current;
     setState({ kind: 'opening' });
     try {
-      const [mod, res] = await Promise.all([import('./DemoPlayerLayer'), fetch('/api/demos')]);
-      const body = (await res.json().catch(() => null)) as { demos?: ApiDemo[] } | null;
+      const { mod: code, demos: list } = warmUp(warm);
+      warm.current = null; // one use: a later tap asks again, as it always did
+      const [mod, demos] = await Promise.all([code, list]);
       if (mine !== attempt.current) return;
-      const id = res.ok && body?.demos ? pickDemoJob(body.demos, chosen.slug) : null;
+      const id = demos ? pickDemoJob(demos, chosen.slug) : null;
       // A component goes into state through the updater form, or React would call it.
       setLayer(() => mod.default);
       setState(id ? { kind: 'open', jobId: id } : { kind: 'error' });
@@ -122,7 +178,7 @@ export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {})
 
   const busy = state.kind === 'opening';
   return (
-    <section className="hero-demo" id="demo" aria-labelledby="demo-h" data-testid="home-demo" data-demo-state={state.kind}>
+    <section ref={cardRef} className="hero-demo" id="demo" aria-labelledby="demo-h" data-testid="home-demo" data-demo-state={state.kind}>
       <p className="demo-kicker">{DEMO_KICKER}</p>
       <h2 id="demo-h" className="demo-title" data-testid="home-demo-title">
         {chosen.title}
@@ -152,6 +208,8 @@ export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {})
         aria-busy={busy || undefined}
         disabled={busy}
         onClick={open}
+        onPointerEnter={onIntent}
+        onPointerDown={onIntent}
       >
         <Ic name="play" />
         {/* 27C PR-13 (Jon, 12-12): the form's submit button above is the page's only "Play along",

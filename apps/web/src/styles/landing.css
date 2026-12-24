@@ -82,7 +82,7 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .pick-up-expected .pick-up-slot { display: block; min-height: var(--pick-up-h, 186px); }
 .pick-up { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-4); border-radius: var(--radius-lg); }
 /* ONE raised-card treatment for the home page's two cards (29C, Jon 12-24: "could pop a bit more on the
-   black background"): a step lighter than the page, a clearer edge, a 1px top highlight and a soft lift.
+   black background"): a step lighter than the page, a clearer edge and a soft lift.
    Neutral only: no lime, no stem hue (design-tokens.css, --bg-raised). Same box size as before. */
 .demo-card, .pick-up { border: 1px solid var(--border-raised); background: var(--bg-raised); box-shadow: var(--shadow-raised); }
 .pick-up-kicker { font-size: var(--text-md); font-weight: 600; color: var(--text-secondary); }

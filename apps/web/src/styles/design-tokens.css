@@ -42,7 +42,7 @@
   --bg-selected:    #222222;   /* selected state */
   /* The home page's raised card (29C, 2026-12-24: the "Lucky Ticket" demo card and "Pick up where you
      left off"): one step above --bg-card, so the page has two levels, page and raised card. Neutral on
-     purpose: never lime, never a stem hue. Its edge, top highlight and lift are --border-raised and
+     purpose: never lime, never a stem hue. Its edge and lift are --border-raised and
      --shadow-raised below. Text on it: --text-label 4.99:1, --border-control 3.63:1. */
   --bg-raised:      #1b1b1b;
 
@@ -212,9 +212,8 @@
   /* ── Shadows (dark mode — used sparingly, borders preferred) ── */
   --shadow-card:  0 1px 3px rgba(0,0,0,0.5), 0 1px 2px rgba(0,0,0,0.3);
   --shadow-float: 0 4px 12px rgba(0,0,0,0.6);
-  /* The raised card (--bg-raised): a 1px light top edge inside, then a tight contact shadow and a
-     soft drop that lifts it off --bg-page. */
-  --shadow-raised: inset 0 1px 0 rgba(255,255,255,0.05), 0 1px 2px rgba(0,0,0,0.6), 0 12px 32px -12px rgba(0,0,0,0.8);
+  /* The raised card (--bg-raised): a tight contact shadow and a soft drop that lift it off --bg-page. */
+  --shadow-raised: 0 1px 2px rgba(0,0,0,0.6), 0 12px 32px -12px rgba(0,0,0,0.8);
 
   /* ── Layout ── */
   --nav-height:        56px;

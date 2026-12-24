@@ -544,5 +544,5 @@ test('the home cards (demo, pick up) are one raised card: neutral, a step above 
   assert.ok(ratio(tok('--text-muted'), raised) >= 4.5 && ratio(tok('--text-secondary'), raised) >= 4.5);
   const edge = TOKENS.match(/--border-raised:\s*rgba\(255,\s*255,\s*255,\s*([\d.]+)\)/);
   assert.ok(edge && +edge[1] >= 0.1 && +edge[1] <= 0.14, 'the edge is 10-14% white');
-  assert.match(TOKENS, /--shadow-raised:\s*inset 0 1px 0 rgba\(255,\s*255,\s*255,\s*0\.0[4-6]\)/, 'a 4-6% white top highlight');
+  assert.doesNotMatch(TOKENS, /--shadow-raised:[^;]*inset/, 'no inset highlight: the reviews found it invisible');
 });

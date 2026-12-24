@@ -687,6 +687,11 @@ class Author414(Harness):
         many = [c(5000 + i, at("16:01"), "chatter", **OTHER) for i in range(1300)]
         self.assertRefused(self.go(*old, *many), rc=11, text="too few comments")
 
+    def test_read_back_goes_past_our_newest_comment(self):
+        chat = [c(5000 + i, at("16:01"), "chatter", **OTHER) for i in range(100)]
+        cm = [c(77, at("16:00"), "NOTE 23B read this"), *chat, c(78, at("16:02"), "INFO 23B x"), *chat, *chat[:20]]
+        self.assertRefused(self.go(*cm), rc=13)
+
     def test_two_reads_when_every_comment_is_ours(self):
         self.go(*[c(2000 + i, at("10:00") + i, f"ours {i}") for i in range(301)], c(77, at("16:00"), "NOTE 23B read this"))
         reads = [p for m, p in self.st["calls"] if m == "GET" and "issues/414/comments" in p]

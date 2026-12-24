@@ -4,8 +4,7 @@
 #   QUEUE, ACK, MAINCI, the `ack` id check and the post read-back all see the same filtered list. A comment without a string user.login =
 #   #414 unreadable (exit 11, fail closed). Dropped comments do not shorten the window: while it holds fewer than 100 of our comments,
 #   pages() reads further back, at most PAGES_414_MAX pages in all (then exit 11). A line this script posts under another login counts as
-#   a failed post (nobody would read it): exit 11, or 12 for a RELEASE after a merge. NAMED CHANGE: another login's CLAIM, DEPLOY or NOTE
-#   no longer stops a run (it did until v2.6). No new exit code; every other check is unchanged.
+#   a failed post (nobody would read it): exit 11, or 12 for a RELEASE after a merge. No new exit code; every other check is unchanged.
 # v2.6 (2026-12-13, 27A; review rules v2 = AGENTS.md "Review tiers (R-T v2)", Jon L10 LEDGER-27A row 147 + widget row 150).
 #   TIGHTENING ONLY relative to v2.5.1 (nothing loosened; T5 old-vs-new tables in the PR): tier 3 is split into 3M and 3P (tier3_class,
 #   fail closed = 3M). 3M = money (money_paths of or4-merge.sh, MONEY set and not 0, [billing] title) or a gate/CI/rules path (TIER3M_RE:

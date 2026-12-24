@@ -137,13 +137,18 @@ jobs:
         run: |
           set -euo pipefail
           range=()
+          shallow=$(git rev-parse --is-shallow-repository)
           if [ "$(git cat-file commit HEAD | sed '/^$/q' | grep -c '^parent ')" = 2 ]; then
-            git fetch --quiet --no-tags --unshallow origin "$(git rev-parse HEAD)"
+            if [ "$shallow" = true ]; then git fetch --quiet --no-tags --unshallow origin "$(git rev-parse HEAD)"; fi
             range=(--range "HEAD^1..HEAD^2")
+          elif [ "$shallow" = true ]; then
+            # the two steps below compare a merge-queue commit with its parent; without it they count it as a dependency change
+            git fetch --quiet --no-tags --deepen=1 origin "$(git rev-parse HEAD)" || echo "::notice::the parent commit was not fetched"
           fi
           python3 scripts/check_known_holes.py secrets "${range[@]}"
       - name: Known holes in the production Python packages (pip-audit)
-        # Fails only on a high or critical advisory with a fixed version; an advisory service outage is a warning.
+        # A high or critical advisory with a fixed version fails a PR that changes a dependency file or the scan, and is a
+        # warning elsewhere (blocks() in the script). An advisory service outage is a warning.
         # pip-audit gives no severity: the script reads it from osv.dev / the GitHub advisory database.
         timeout-minutes: 5
         run: |
@@ -582,7 +587,7 @@ jobs:
         # R-T v2 (s27a, session-merge v2.6): floor 617 = 622 tests on this branch at 2026-12-13 minus 5 (test_review_tiers 33).
         # s29a (CI speed): floor 646 = 651 tests on this branch at 2026-12-22 minus 5 (test_unittest_shard 20).
         # PR #1053 R2 (s29a): floor 653 = 658 tests on this branch at 2026-12-23 minus 5 (test_unittest_shard 27).
-        # 30Q: floor 702 = 707 tests on this branch at 2026-12-24 minus 5 (session_merge Author414 13, check_known_holes 21).
+        # 30Q: floor 715 = 720 tests on this branch at 2026-12-24 minus 5 (session_merge Author414 14, check_known_holes 33).
         # 5 -> 10 min (session-merge v2.1, Jon LEDGER-25A row 83 covers ci.yml): unittest discover also runs
         # scripts/test_session_merge.py (~124 offline tests incl. full 121-poll CI-watch timeouts), which hit 5 min.
         # 10 -> 20 min (s27a, F-G10 ~2-3x the slowest recent run): last 5 v3/main push runs at 2026-12-12 took
@@ -657,7 +662,7 @@ jobs:
           started=$(for i in $(seq 1 "$SHARDS"); do cat "$RUNNER_TEMP/ut-$i.ids"; done | LC_ALL=C sort | sha256sum)
           [ "${started%% *}" = "$want" ] || { echo "the tests the shards started (sorted ids sha256 ${started%% *}) are not each test --count saw exactly once"; exit 1; }
           [ "$n" = "$total" ] || { echo "the shards ran $n tests but one unittest discover collects $total"; exit 1; }
-          [ "${n:-0}" -ge 702 ] || { echo "only ${n:-0} tests ran (floor 702)"; exit 1; }
+          [ "${n:-0}" -ge 715 ] || { echo "only ${n:-0} tests ran (floor 715)"; exit 1; }
           echo "all $SHARDS shards OK: $n tests, each exactly once"
       - name: compileall packages/types
         # packages/types has python codegen; compileall its py files.

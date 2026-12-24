@@ -255,7 +255,7 @@ the ≥ 93 + SCORES bar for non-money tier 3, the round structure and the frozen
 **v2.7 (30Q): only our own lines on #414 count.** Comments by a login not in `AUTHORS_414` (CONFIG, now `JDC000000` alone) are dropped as the
 pages are read, for every use: claims, releases, deploys, notes, ACKs, MAINCI records, the `ack` id check and the post read-back. A comment with
 no author, or too few of our comments in the last `PAGES_414_MAX` pages, means "#414 unreadable" (exit 11). A line posted under another login is
-a failed post. Named change: another login's CLAIM or NOTE no longer stops a run. Tests: `Author414` in `scripts/test_session_merge.py`.
+a failed post. Tests: `Author414` in `scripts/test_session_merge.py`.
 
 **v2.6 (27A, AGENTS.md "Review tiers (R-T) — v2", Jon L10 LEDGER-27A row 147 + row 150): 3M / 3P and Fable receipts. Tightening only**
 relative to v2.5.1 (old-vs-new tables over every tracked path and the receipt fixtures in the R-T v2 PR body).

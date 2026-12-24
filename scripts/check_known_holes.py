@@ -11,12 +11,17 @@
     npm
         `pnpm audit --prod` over pnpm-lock.yaml.
 
-pip and npm fail ONLY on a high or critical advisory that has a fixed version and is not in ACCEPTED. Everything else is printed:
+pip and npm act on a high or critical advisory that has a fixed version and is not in ACCEPTED (a "serious" one). blocks() says what it does:
+    * a pull request or merge-queue entry that changes a dependency file or this scan (SCOPE_RE): an error, exit 1;
+    * any other pull request, and a push to v3/main: a warning, exit 0;
+    * BLOCK_EVERYWHERE = True: an error, exit 1, everywhere. Runbook: AGENTS.md "Known-hole scan".
+Everything else is printed:
     * medium / low, or no fixed version: a notice;
     * the advisory service cannot be reached: a warning, exit 0 (an outage must not stop every merge);
-    * any other problem (unreadable output, an unpinned requirement, nothing audited): exit 2, because then nothing was checked.
+    * any other problem (unreadable output, a line that is not name==version, nothing audited): exit 2, because then nothing was checked.
+A secret always fails, on every event.
 pip-audit does not report severity. For each advisory with a fixed version the rating is read from osv.dev, else from the GitHub advisory
-database (GHSA id first, then CVE id). An advisory with no rating there, or a rating that cannot be read, is a WARNING that says
+database (GHSA id first, then CVE id), with up to 3 tries per address. An advisory with no rating there, or a rating that cannot be read, is a WARNING that says
 so: it is never counted as low, and it does not fail the build.
 
 Exit 0 ok (perhaps with warnings), 1 found something, 2 not checked. Stdlib only. Tests: scripts/test_check_known_holes.py.
@@ -27,6 +32,7 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -45,6 +51,13 @@ GITLEAKS_SHA256 = "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f247
 ACCEPTED = {
     "GHSA-cg8m-r9f2-5wm2": "black: only its bundled GitHub Action with use_pyproject; no workflow here uses that action (2026-12-24)",
 }
+# THE SWITCH: True = a serious advisory fails every run, pushes to v3/main too. Needs the owner's yes.
+BLOCK_EVERYWHERE = False
+# While it is False: the changed files that make a serious advisory fail a pull request. Dependency manifests and lockfiles, then the scan itself.
+SCOPE_RE = re.compile(
+    r"(^|/)(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|\.?pnpmfile\.c?js|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock"
+    r"|pyproject\.toml|setup\.(py|cfg)|uv\.lock|poetry\.lock|Pipfile(\.lock)?|[^/]*(requirements|constraints)[^/]*\.(txt|in))$"
+    r"|^scripts/(test_)?check_known_holes\.py$|^\.github/workflows/ci\.yml$|^\.github/gitleaks\.toml$", re.I)
 # Where a rating is read, in this order, without a token: the Lint job must not hold one (scripts/test_ci_merge_group.py).
 RATING_URLS = [(r"GHSA(-[0-9a-z]{4}){3}", "https://api.osv.dev/v1/vulns/{}"), (r"GHSA(-[0-9a-z]{4}){3}", "https://api.github.com/advisories/{}"),
                (r"CVE-\d{4}-\d+", "https://api.github.com/advisories?cve_id={}")]
@@ -53,6 +66,9 @@ NETWORK_RE = re.compile(
     r"requests\.exceptions\.|urllib3\.exceptions\.|ServiceError|Could not connect to PyPI|PyPI is not redirecting"
     r"|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|ERR_SOCKET|socket hang up|network timeout|ERR_PNPM_AUDIT_BAD_RESPONSE")
 TOOL_TIMEOUT = 40  # seconds for one audit tool; a slower service counts as unreachable
+RATING_TRIES, RATING_PAUSE = 3, 2  # tries per address, seconds between them
+RATING_BUDGET = 120  # seconds for all ratings of one run: the CI step has 5 minutes
+PIN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*==[A-Za-z0-9.!+_-]+")
 
 
 class NotChecked(Exception):
@@ -128,9 +144,26 @@ def secrets(binary: str | None, rng: str | None, root: Path = ROOT) -> int:
 
 
 # ---------------------------------------------------------------- advisories
+def blocks(event: str, root: Path) -> tuple[bool, str]:
+    """(does a serious advisory fail this run?, why). The one place that decides it; anything not known to be out of scope fails."""
+    if BLOCK_EVERYWHERE:
+        return True, "serious advisories fail every run"
+    if event == "push":
+        return False, "a push does not fail on it"
+    if event not in ("pull_request", "merge_group"):
+        return True, "not a CI pull request or push"
+    # HEAD is the merge of the PR into its base, or the queue's squash of it: against the first parent it is the PR's own change
+    p = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD"], cwd=root, capture_output=True, text=True)
+    if p.returncode:
+        return True, "the changed files could not be read"
+    hit = next((f for f in p.stdout.split("\0") if SCOPE_RE.search(f)), None)
+    return (True, f"this change touches {hit}") if hit else (False, "this change touches no dependency file")
+
+
 def judge(rows: list[dict]) -> int:
-    """rows: {pkg, version, ids, fix, severity}; severity None = not rated or not readable (`why` says which)."""
+    """rows: {pkg, version, ids, fix, severity}; severity None = not rated or not readable (`why` says which). Returns how many fail the run."""
     bad = 0
+    block, where = blocks(os.environ.get("GITHUB_EVENT_NAME", ""), Path.cwd())
     for r in rows:
         name = f"{r['pkg']} {r['version']} {r['ids'][0]}"
         accepted = next((ACCEPTED[i] for i in r["ids"] if i in ACCEPTED), None)
@@ -141,25 +174,40 @@ def judge(rows: list[dict]) -> int:
         elif r["severity"] is None:
             say("warning", f"{name}: fixed in {r['fix']}, severity unknown ({r['why']}). Read it: https://github.com/advisories/{r['ids'][0]}")
         elif r["severity"] in BLOCKING:
-            bad += 1
-            say("error", f"{name}: {r['severity']}, fixed in {r['fix']}. Update it.")
+            bad += block
+            say("error" if block else "warning", f"{name}: {r['severity']}, fixed in {r['fix']}. Update it. "
+                + (f"Fails: {where}." if block else f"Warning only: {where}. Runbook: AGENTS.md, Known-hole scan."))
         else:
             say("notice", f"{name}: {r['severity']}, fixed in {r['fix']}")
     return bad
 
 
-def rating(ids: list[str]) -> tuple[str | None, str]:
+def read_json(url: str, deadline: float) -> object:
+    """The parsed answer, with up to RATING_TRIES tries. 404 is an answer, not a blip: no second try."""
+    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "ci-known-holes"})
+    for left in range(RATING_TRIES - 1, -1, -1):
+        if time.monotonic() > deadline:
+            raise TimeoutError("no time left")
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return json.load(r)
+        except (OSError, ValueError) as e:  # HTTPError and URLError are OSErrors
+            if not left or getattr(e, "code", None) == 404:
+                raise
+            time.sleep(RATING_PAUSE)
+    raise AssertionError("unreachable")
+
+
+def rating(ids: list[str], deadline: float) -> tuple[str | None, str]:
     """(severity, "") from the first advisory database that rates one of the ids, or (None, why)."""
     why = "no GHSA or CVE id"
     for i in ids:
         for pattern, url in RATING_URLS:
             if not re.fullmatch(pattern, i):
                 continue
-            req = urllib.request.Request(url.format(i), headers={"Accept": "application/json", "User-Agent": "ci-known-holes"})
             try:
-                with urllib.request.urlopen(req, timeout=10) as r:
-                    body = json.load(r)
-            except (OSError, ValueError) as e:  # HTTPError and URLError are OSErrors
+                body = read_json(url.format(i), deadline)
+            except (OSError, ValueError) as e:
                 why = f"rating not readable: {getattr(e, 'code', None) or type(e).__name__}"
                 continue
             for adv in body if isinstance(body, list) else [body]:
@@ -187,6 +235,14 @@ def failed(p: subprocess.CompletedProcess, text: str) -> Exception:
 
 
 def pip(binary: str, req: str) -> int:
+    # Read the file first: pip-audit's error text quotes its lines, and that text is searched for outage words below
+    try:
+        lines = [re.sub(r"(^|\s)#.*", "", x).strip() for x in Path(req).read_text(encoding="utf-8").splitlines()]
+    except (OSError, ValueError) as e:
+        raise NotChecked(f"{req} is unreadable: {e}") from e
+    loose = [x for x in lines if x and not PIN_RE.fullmatch(x)]
+    if loose:
+        raise NotChecked(f"{req}: every line must be name==version, found: {loose[0]}")
     p = run_tool([binary, "--no-deps", "--disable-pip", "-r", req, "-f", "json", "--progress-spinner", "off", "--timeout", "10"], Path.cwd())
     try:
         deps = json.loads(p.stdout)["dependencies"]
@@ -195,6 +251,7 @@ def pip(binary: str, req: str) -> int:
     if not deps:
         raise NotChecked(f"{req} lists no packages")
     rows, seen = [], set()
+    deadline = time.monotonic() + RATING_BUDGET
     for d in deps:
         if "skip_reason" in d:
             say("warning", f"{d['name']}: not audited: {d['skip_reason']}")
@@ -205,7 +262,7 @@ def pip(binary: str, req: str) -> int:
                 continue
             seen.add((d["name"], ids[0]))
             fix = ", ".join(v["fix_versions"])
-            sev, why = rating(ids) if fix and not any(i in ACCEPTED for i in ids) else (None, "")
+            sev, why = rating(ids, deadline) if fix and not any(i in ACCEPTED for i in ids) else (None, "")
             rows.append({"pkg": d["name"], "version": d["version"], "ids": ids, "fix": fix, "severity": sev, "why": why})
     say("info", f"pip-audit: {len(deps)} packages, {len(rows)} advisories")
     return 1 if judge(rows) else 0

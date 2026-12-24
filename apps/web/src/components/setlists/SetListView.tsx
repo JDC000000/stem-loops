@@ -179,14 +179,18 @@ const NO_ANSWER = 'We could not reach stem-loops. Check your connection and try 
 const STILL_SAVING = 'Still saving. Try again.';
 /** `unknown`: no answer came, so the server may have it. */
 type AddErrors = Readonly<Record<string, { title: string; message: string; unknown?: true }>>;
-/** The page's one line for adds that failed: which songs, or how many, and the latest reason. */
+/** The page's one line for adds that failed: refused ones, then unknown ones; which songs, or how many, and the latest reason. */
 const notInSet = (errors: AddErrors): string | null => {
+  const say = (all: { title: string; message: string }[], one: string, more: string) => {
+    if (all.length === 0) return [];
+    const which = all.length > 2 ? `${all.length} songs` : all.map((e) => e.title).join(' and ');
+    return [`${(all.length === 1 ? one : more).replace('*', () => which)} ${all.at(-1)!.message}`];
+  };
   const all = Object.values(errors);
-  const last = all.at(-1);
-  if (!last) return null;
-  const which = all.length > 2 ? `${all.length} songs` : all.map((e) => e.title).join(' and ');
-  if (all.some((e) => e.unknown)) return `We don’t know if ${which} got into this set. ${last.message}`;
-  return `${which} ${all.length === 1 ? 'is' : 'are'} not in this set. ${last.message}`;
+  return [
+    ...say(all.filter((e) => !e.unknown), '* is not in this set.', '* are not in this set.'),
+    ...say(all.filter((e) => e.unknown), 'We don’t know if * got into this set.', 'We don’t know if * got into this set.'),
+  ].join(' ') || null;
 };
 export const MAKE_AGAIN = 'Make it again';
 export const MAKE_AGAIN_COST = 'Uses 1 of your monthly songs';
@@ -393,6 +397,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
    */
   const reread = (gone?: Pick<SetListDetail, 'new_from_owner'>) => track(edits, rereadNow(gone));
   const rereadNow = async (gone?: Pick<SetListDetail, 'new_from_owner'>) => {
+    setSongOps((n) => n + 1); // ↑ ↓ × and drag wait: this answer replaces the list
     if (posts.current.size > 0) await settled(posts); // an add on its way must not be read over
     let next: SetListDetail | undefined;
     try {
@@ -405,6 +410,8 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       if (s.kind !== 'ok') return s;
       return { kind: 'ok', list: next ? { ...next, ...(s.list.from_share ? { from_share: true as const } : {}) } : { ...s.list, ...gone } };
     });
+    setSongOps((n) => n - 1);
+    setNotice((n) => (n === STILL_SAVING ? null : n));
   };
   /** A bandmate's copy after "Add songs": the offer goes, also when the read fails. */
   const rereadCopy = () => reread({ new_from_owner: undefined });
@@ -788,7 +795,11 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     try {
       const res = await fetch(`${api}/songs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ job_id }), keepalive: true });
       const b = (await res.json().catch(() => null)) as { item_id?: string; message?: string } | null;
-      if (!res.ok || !b?.item_id) return { ok: false, message: b?.message ?? 'We could not add that song. Please try again.' };
+      if (!res.ok || !b?.item_id) {
+        // The route's own refusals come with words. Without them (a gateway's 504, a body cut off) the song may be in.
+        if (!b?.message && (res.ok || res.status >= 500)) return { ok: false, message: NO_ANSWER, unknown: true };
+        return { ok: false, message: b?.message ?? 'We could not add that song. Please try again.' };
+      }
       const item_id = b.item_id;
       // The set plays this link under another job already: nothing changed, and the sheet says so.
       if (latest.current?.items.some((it) => it.item_id === item_id && it.job_id && it.job_id !== job_id)) return { ok: true, already: true };

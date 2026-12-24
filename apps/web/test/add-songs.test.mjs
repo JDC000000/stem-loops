@@ -186,7 +186,7 @@ test('add: two taps in the same moment send one request; taps on two songs go on
 
 test('add: a full set, a refusal without words and no connection each say so on the song; the next tap tries again', async () => {
   const FULL = 'A set list holds up to 200 songs.';
-  const answers = [[409, { error_code: 'SET_LIST_FULL', message: FULL }], [500, null], OFFLINE, undefined];
+  const answers = [[409, { error_code: 'SET_LIST_FULL', message: FULL }], [403, null], OFFLINE, undefined];
   await withSet({ on: { [POST]: () => answers.shift() } }, async (dom, f) => {
     await openSheet(dom);
     for (const want of [FULL, 'We could not add that song. Please try again.', NO_ANSWER]) {
@@ -509,6 +509,68 @@ test('add: adds a hidden page sent land in the server’s order, and the page th
   }
 });
 
+test('add: while the page that came back reads the set, a move and a take-out wait, so the answer can’t undo them on screen', async () => {
+  const first = gate();
+  const read = gate();
+  let reads = 0;
+  let posts = 0;
+  await withSet({ on: { [POST]: () => (posts++ === 0 ? first.promise : undefined), [GET]: () => (reads++ === 0 ? undefined : read.promise) } }, async (dom, f) => {
+    const notice = () => id(dom, 'set-notice').textContent;
+    await tap(dom, id(dom, 'set-edit'));
+    await openSheet(dom);
+    await tap(dom, addBtn(dom, 3));
+    await tap(dom, addBtn(dom, 4));
+    await visibility(dom, 'hidden');
+    await visibility(dom, 'visible');
+    first.open(undefined);
+    await settle(dom);
+    await escape(dom);
+    assert.equal(f.sent(GET).length, 2, 'the read is out');
+    await dom.keydown('ArrowDown', { target: rows(dom)[0].querySelector('[data-move-toggle]') });
+    await dom.act();
+    assert.equal(notice(), 'Still saving. Try again.');
+    assert.equal(rows(dom)[0].querySelector('[data-remove]').disabled, true);
+    read.open(undefined);
+    await settle(dom);
+    assert.equal(notice(), '');
+    await dom.keydown('ArrowDown', { target: rows(dom)[0].querySelector('[data-move-toggle]') });
+    await settle(dom);
+    assert.deepEqual(titles(dom), ['Creep', 'Wonderwall', 'my-take.wav', 'Lola']);
+    assert.deepEqual(f.items.map((it) => it.title), titles(dom));
+  });
+});
+
+test('add: the page that came back reads the set once all its adds are answered', async () => {
+  const first = gate();
+  const last = gate();
+  let posts = 0;
+  await withSet({ songs: [...LIBRARY(), song(5, 'Angie')], on: { [POST]: (b) => { posts += 1; return posts === 1 ? first.promise : posts > 3 && b.job_id === JOB(5) ? last.promise : undefined; } } }, async (dom, f) => {
+    await openSheet(dom);
+    for (const k of [3, 4, 5]) await tap(dom, addBtn(dom, k));
+    await visibility(dom, 'hidden');
+    await visibility(dom, 'visible');
+    first.open(undefined);
+    await settle(dom);
+    assert.equal(f.sent(GET).length, 1);
+    last.open(undefined);
+    await settle(dom);
+    assert.equal(f.sent(GET).length, 2);
+  });
+});
+
+test('a bandmate’s copy read again after "Add 1 song" stays the bandmate view, also when it reads as an ordinary set; when it can’t be read the offer goes', async () => {
+  for (const answer of [[200, { list: { id: LIST, name: 'JAMS', is_demo: false, items: items2() } }], OFFLINE]) {
+    let reads = 0;
+    const copy = { from_share: true, new_from_owner: { count: 1, titles: ['Late'], latest: '2026-12-23T10:00:00.000Z' } };
+    await withSet({ list: copy, on: { [GET]: () => (reads++ === 0 ? undefined : answer), [`POST /api/set-lists/${LIST}/catch-up`]: () => [200, { added: [] }] } }, async (dom) => {
+      await tap(dom, id(dom, 'catch-up-add'));
+      assert.equal(reads, 2);
+      assert.ok(id(dom, 'bandmate-set'));
+      assert.equal(id(dom, 'catch-up-add'), null);
+    });
+  }
+});
+
 test('add: a song that was sent by a hidden page and then failed is sent by the next one too', async () => {
   let held = gate();
   await withSet({ on: { [POST]: () => held.promise } }, async (dom, f) => {
@@ -551,6 +613,34 @@ test('add: no answer is not a refusal: the page says it does not know, and stops
     assert.deepEqual(titles(dom), ['Wonderwall', 'Creep', 'Lola']);
     assert.equal(notice(), `We don’t know if my-take.wav got into this set. ${NO_ANSWER}`);
   });
+});
+
+test('add: an answer that got lost on the way (504, a body cut off) is not a refusal either; next to one, each has its own words', async () => {
+  for (const lost of [[504, null], [201, null]]) {
+    await withSet({ on: { [POST]: (b) => (b.job_id === JOB(3) ? lost : [409, { message: 'No.' }]) } }, async (dom, f) => {
+      await openSheet(dom);
+      await tap(dom, addBtn(dom, 3));
+      await tap(dom, addBtn(dom, 4));
+      await escape(dom);
+      const notice = () => id(dom, 'set-notice').textContent;
+      assert.equal(notice(), `my-take.wav is not in this set. No. We don’t know if Lola got into this set. ${NO_ANSWER}`);
+      // Lola turns out to be there; a later failure does not bring its name back.
+      f.items = [...f.items, { item_id: ITEM(9), position: 2, source: 'link', title: 'Lola', state: 'ready', job_id: JOB(3) }];
+      const readAgain = async () => { await dom.act(async () => { dom.window.dispatchEvent(Object.assign(new dom.window.Event('pageshow'), { persisted: true })); }); await settle(dom); };
+      await readAgain();
+      assert.equal(notice(), 'my-take.wav is not in this set. No.');
+      // The same with the sheet open all along.
+      f.items = f.items.slice(0, 2);
+      await readAgain();
+      await openSheet(dom);
+      await tap(dom, addBtn(dom, 3));
+      f.items = [...f.items, { item_id: ITEM(9), position: 2, source: 'link', title: 'Lola', state: 'ready', job_id: JOB(3) }];
+      await readAgain();
+      await tap(dom, addBtn(dom, 4));
+      await escape(dom);
+      assert.equal(notice(), 'my-take.wav is not in this set. No.');
+    });
+  }
 });
 
 test('add: three failures are counted, with the latest reason', async () => {

@@ -33,7 +33,8 @@ test('PlayerView forwards its props to PlayerScreen, which feeds the latency int
 
 test('Player wires onSpeed into PlayerView only while speedAvailable (#383)', () => {
   assert.match(src, /const onSpeed = useCallback\(/);
-  assert.match(view, /\{\.\.\.\(speedAvailable \? \{ onSpeed \} : \{\}\)\}/);
+  // 29C: with the loop trainer's own speed path (not remembered), on the same condition.
+  assert.match(view, /\{\.\.\.\(speedAvailable \? \{ onSpeed, onTrainerSpeed \} : \{\}\)\}/);
 });
 
 test('the onSpeed handler sets the engine rate, persists it, and hides Speed when the engine cannot change it', () => {

@@ -254,6 +254,7 @@ export function PlayerScreen(props: ScreenProps) {
     onLoop,
     onRetry,
     onSpeed,
+    onTrainerSpeed,
     title,
     bpm,
     musicalKey,
@@ -271,7 +272,7 @@ export function PlayerScreen(props: ScreenProps) {
 
   // ── loop trainer (29C): 75% -> 90% -> 100% on the looped part ─────────────
   // A user seek resets this step's passes (the jump back is not a loop wrap).
-  const trainer = useLoopTrainer(snapshot, onSpeed);
+  const trainer = useLoopTrainer(snapshot, onSpeed, onTrainerSpeed);
   const trainerSeek = trainer.seek;
   const onSeek = useCallback(
     (positionSec: number) => {
@@ -604,6 +605,8 @@ export function PlayerScreen(props: ScreenProps) {
       },
       // Not `cancel(true)`: no click follows this press, so the next Play must not be swallowed.
       beforePause: () => countRef.current?.cancel(),
+      // A lock-screen or headphone seek resets the loop trainer's pass count, like an on-screen one.
+      beforeSeek: trainerSeek,
     };
   }
 

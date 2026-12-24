@@ -6,9 +6,13 @@
  *
  * A pass is counted when the playhead wraps from the loop's end back to its
  * start: while playing, the position jumps BACKWARDS by more than half the loop
- * span. Not counted: a jump within SEEK_GRACE_MS of a user seek (a seek resets
- * this step's passes but keeps the step), or any frame while a speed change is
- * still pending (the engine has not switched yet).
+ * span and lands within ARM_SLACK_SEC of the loop start. Not counted: a jump
+ * within SEEK_GRACE_MS of a user seek (a seek resets this step's passes but
+ * keeps the step), a smaller jump back or one that lands mid-loop (a seek from
+ * the lock screen or headphones), any frame while a speed change is still
+ * pending (the engine has not switched yet), and a partial pass: a pass counts
+ * only when it began at the loop start (`armed`), so turning the trainer on
+ * near the loop's end makes the first wrap arm the count instead of adding one.
  *
  * The user always wins: a manual speed pick or clearing the loop turns the
  * trainer off. Looping a different part restarts it at 75%. Reaching 100%
@@ -19,6 +23,8 @@ export const STEPS: readonly number[] = Object.freeze([0.75, 0.9, 1]);
 export const PASSES_PER_STEP = 3;
 /** A backwards jump this soon after a user seek is the seek landing, not a wrap. */
 export const SEEK_GRACE_MS = 500;
+/** A pass starts at the loop start: a position this close to it counts as "at the start". */
+export const ARM_SLACK_SEC = 1;
 
 export interface TrainerRegion {
   readonly startSec: number;
@@ -40,6 +46,8 @@ export interface TrainerState {
   readonly lastPos: number | null;
   /** When the last user seek happened (ms clock of the frames). */
   readonly seekAtMs: number | null;
+  /** The pass under way began at the loop start, so its wrap counts. */
+  readonly armed: boolean;
 }
 
 export interface TrainerFrame {
@@ -66,6 +74,7 @@ export const TRAINER_OFF: TrainerState = Object.freeze({
   region: null,
   lastPos: null,
   seekAtMs: null,
+  armed: false,
 });
 
 const validRegion = (r: TrainerRegion | null | undefined): r is TrainerRegion =>
@@ -76,8 +85,12 @@ export function sameTrainerRegion(a: TrainerRegion | null, b: TrainerRegion | nu
   return Math.abs(a.startSec - b.startSec) < 1e-3 && Math.abs(a.endSec - b.endSec) < 1e-3;
 }
 
+const atStart = (region: TrainerRegion, pos: number | null): boolean =>
+  pos !== null && Number.isFinite(pos) && pos >= region.startSec - ARM_SLACK_SEC && pos - region.startSec <= ARM_SLACK_SEC;
+
 function startAt(region: TrainerRegion, positionSec: number | null): TrainerState {
-  return { ...TRAINER_OFF, on: true, region: { startSec: region.startSec, endSec: region.endSec }, lastPos: positionSec };
+  const r = { startSec: region.startSec, endSec: region.endSec };
+  return { ...TRAINER_OFF, on: true, region: r, lastPos: positionSec, armed: atStart(r, positionSec) };
 }
 
 export function trainerReduce(state: TrainerState, event: TrainerEvent): TrainerState {
@@ -89,7 +102,7 @@ export function trainerReduce(state: TrainerState, event: TrainerEvent): Trainer
     case 'loopCleared':
       return state.on || state.finished ? TRAINER_OFF : state;
     case 'seek':
-      return state.on ? { ...state, passes: 0, lastPos: null, seekAtMs: event.nowMs } : state;
+      return state.on ? { ...state, passes: 0, lastPos: null, seekAtMs: event.nowMs, armed: false } : state;
     case 'frame':
       return frame(state, event);
   }
@@ -104,10 +117,15 @@ function frame(state: TrainerState, f: TrainerFrame): TrainerState {
   if (!Number.isFinite(pos)) return state;
   const prev = state.lastPos;
   const next = { ...state, lastPos: pos };
-  if (prev === null || !f.playing || f.speedPending) return next;
+  // The first frame after a start or a seek: the pass under way counts only if it begins at the loop start.
+  if (prev === null) return { ...next, armed: atStart(f.loop, pos) };
+  if (!f.playing || f.speedPending) return next;
   const span = f.loop.endSec - f.loop.startSec;
-  if (prev - pos <= span / 2) return next;
-  if (state.seekAtMs !== null && f.nowMs - state.seekAtMs < SEEK_GRACE_MS) return next;
+  if (prev - pos <= span / 2 || !atStart(f.loop, pos)) return next;
+  // A user seek landing at the loop start: not a pass, but the pass from there counts.
+  if (state.seekAtMs !== null && f.nowMs - state.seekAtMs < SEEK_GRACE_MS) return { ...next, armed: true };
+  // A wrap ends a partial pass (started mid-loop): it only arms the count.
+  if (!state.armed) return { ...next, armed: true };
   const passes = state.passes + 1;
   if (passes < PASSES_PER_STEP) return { ...next, passes };
   const step = Math.min(state.step + 1, STEPS.length - 1);

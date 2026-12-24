@@ -38,10 +38,10 @@ function setMedia(desktop) {
 }
 
 /** The view over a snapshot the test drives through `ctl`; onSpeed sets playbackRate, as the engine does. */
-function Rig({ ctl, speeds, seeks, loop = null }) {
+function Rig({ ctl, speeds, seeks, loop = null, picks = null }) {
   const [snap, setSnap] = React.useState({
     status: 'playing',
-    positionSec: 50,
+    positionSec: loop ? loop.startSec : 50, // a pass counts only from the loop start
     durationSec: 120,
     stems: STEMS.map((name) => ({ name, availability: 'ready', gain: 0.8, muted: false, soloed: false, effectivelySilent: false })),
     loop,
@@ -58,7 +58,8 @@ function Rig({ ctl, speeds, seeks, loop = null }) {
     onPlay: noop, onPause: noop, onGain: noop, onMute: noop, onSolo: noop,
     onSeek: (p) => { seeks.push(p); setSnap((s) => ({ ...s, positionSec: p })); },
     onLoop: (r) => setSnap((s) => ({ ...s, loop: r })),
-    onSpeed: (r) => { speeds.push(r); setSnap((s) => ({ ...s, playbackRate: r })); },
+    onSpeed: (r) => { speeds.push(r); picks?.push(r); setSnap((s) => ({ ...s, playbackRate: r })); },
+    onTrainerSpeed: (r) => { speeds.push(r); setSnap((s) => ({ ...s, playbackRate: r })); },
     title: 'Lucky Ticket',
     bpm: 100,
   });
@@ -147,7 +148,7 @@ test('a manual speed pick turns the trainer off; clearing the loop does too', as
     await dom.act(() => ctl.set({ loop: null }));
     assert.equal(dom.find('[data-testid="loop-trainer-toggle"]').getAttribute('aria-pressed'), 'false');
     assert.equal(dom.find('[data-testid="loop-trainer-toggle"]').disabled, true);
-    assert.equal(pill(dom), '75%');
+    assert.equal(pill(dom), '90%', 'off before finishing: the speed from before the trainer (the manual 90%) is back');
     await dom.unmountAll();
   });
 });

@@ -574,7 +574,10 @@ export default function Player({
           engineRef.current?.pause();
           outputRef.current?.pause();
         },
-        onSeek: (sec) => engineRef.current?.seek(sec),
+        onSeek: (sec) => {
+          lockScreenRef.current?.beforeSeek?.();
+          engineRef.current?.seek(sec);
+        },
         getPosition: () => engine.getSnapshot().positionSec,
         getDuration: () => engine.getSnapshot().durationSec,
       },
@@ -814,6 +817,15 @@ export default function Player({
     },
     [jobId],
   );
+  // 29C: the loop trainer's own steps (and putting the earlier speed back). Not
+  // written as the song's remembered speed: only a pick in the ⋯ menu is.
+  const onTrainerSpeed = useCallback((rate: number) => {
+    const engine = engineRef.current;
+    if (!engine?.setPlaybackRate) return;
+    engine.setPlaybackRate(rate);
+    practiceEvents.speed(rate);
+    if (engine.canChangeSpeed === false) setSpeedAvailable(false);
+  }, []);
 
   // P1.2 — Screen Wake Lock for as long as the player page is visible, playing
   // or paused (Phase A: a guitarist pauses to work out a shape and the screen
@@ -857,7 +869,7 @@ export default function Player({
       onSolo={onSolo}
       onLoop={onLoop}
       onRetry={onRetry}
-      {...(speedAvailable ? { onSpeed } : {})}
+      {...(speedAvailable ? { onSpeed, onTrainerSpeed } : {})}
       title={title}
       bpm={bpm}
       musicalKey={musicalKey}
@@ -877,6 +889,8 @@ export interface LockScreenRules {
   beforePlay(): boolean;
   /** Cancels a running count-in, like the on-screen button. */
   beforePause(): void;
+  /** Before a lock-screen seek (29C: the loop trainer resets its pass count). */
+  beforeSeek?(): void;
 }
 
 export interface PlayerViewProps {
@@ -915,6 +929,8 @@ export interface PlayerViewProps {
    * the browser cannot slow down: the ⋯ menu then shows no Speed control.
    */
   readonly onSpeed?: (rate: number) => void;
+  /** 29C: the loop trainer's speed path: sets the rate like `onSpeed` but is not remembered for the song. Absent with `onSpeed`. */
+  readonly onTrainerSpeed?: (rate: number) => void;
   /** Offered only on a `load-error` the loader marked retryable. */
   readonly onRetry?: () => void;
   /** The song's name for the header's h1 (P1.1). */

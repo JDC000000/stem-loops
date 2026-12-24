@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { SAME_ORIGIN_HEADERS, SAME_ORIGIN_IMPORT_RE, SAME_ORIGIN_URL } from './helpers/same-origin.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const toJs = (src) =>
@@ -34,8 +35,12 @@ const supabaseStub = dataUrl(`
     } } };
   }`);
 
+const CLIENT_IP = dataUrl(`export const clientIp = (r) => r.headers.get('x-forwarded-for') ?? '0.0.0.0';`);
 async function loadRoute() {
   const js = toJs(read('src/app/api/auth/signup/route.ts'))
+    .replace(/from ['"]@\/lib\/auth\/captcha['"]/g, `from '${dataUrl(toJs(read('src/lib/auth/captcha.ts')))}'`)
+    .replace(SAME_ORIGIN_IMPORT_RE, `from '${SAME_ORIGIN_URL}'`)
+    .replace(/from ['"]@\/lib\/client-ip['"]/g, `from '${CLIENT_IP}'`)
     .replace(/from ['"]next\/server['"]/g, `from '${nextStub}'`)
     .replace(/from ['"]@sentry\/nextjs['"]/g, `from '${sentryStub}'`)
     .replace(/from ['"]@\/lib\/auth\/supabase['"]/g, `from '${supabaseStub}'`)
@@ -48,7 +53,7 @@ async function loadRoute() {
 
 const makeReq = (body) => ({
   nextUrl: new URL('https://stem-loops.com/api/auth/signup'),
-  headers: new Headers({ 'x-forwarded-for': '203.0.113.9, 10.0.0.1' }),
+  headers: new Headers({ ...SAME_ORIGIN_HEADERS, 'x-forwarded-for': '203.0.113.9' }),
   json: async () => { if (body === undefined) throw new Error('no body'); return body; },
 });
 const valid = { email: 'alice@example.com', password: 'correcthorse1battery' };

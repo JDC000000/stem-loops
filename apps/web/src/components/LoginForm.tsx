@@ -12,6 +12,7 @@ import {
   LINK_FAILED_CODES, LINK_FAILED_LINK_KEPT, LINK_FAILED_REPASTE,
   EMAIL_REFUSED_FALLBACK, RESEND_CAPTCHA_HINT, RESEND_CONFIRMATION_FAILED, RESEND_CONFIRMATION_LABEL, RESEND_CONFIRMATION_SENT,
 } from '@/lib/auth/login-errors';
+import { BOT_CHECK_HINT, BOT_CHECK_NEEDED, BOT_CHECK_REFUSED, isCaptchaFailed } from '@/lib/auth/captcha';
 import { forgetEmail, recallEmail, rememberEmail } from '@/lib/auth/remembered-email';
 import { sendMagicLink } from '@/lib/auth/magic-link';
 import { sendResetLink } from '@/lib/auth/reset-link';
@@ -38,8 +39,12 @@ const safeStorage = (): Storage | null => {
 };
 
 export default function LoginForm({
-  returnTo, initialError, initialMode = 'signin',
-}: { returnTo?: string; initialError?: string; initialMode?: Mode }) {
+  returnTo, initialError, initialMode = 'signin', botCheck = false,
+}: {
+  returnTo?: string; initialError?: string; initialMode?: Mode;
+  /** Every email action needs a bot check, verified by Supabase (lib/auth/captcha.ts). */
+  botCheck?: boolean;
+}) {
   const rawDest = sanitizeReturnTo(returnTo, AFTER_SIGN_IN);
   const [mode, setMode] = useState<Mode>(initialMode);
   // The button that changes the mode unmounts when pressed, so focus would drop to <body> and the
@@ -86,6 +91,14 @@ export default function LoginForm({
   const typoFix = mode === 'signup' && typoChecked !== null && typoChecked === email ? suggestEmailFix(email) : null;
   const [captchaToken, setCaptchaToken] = useState<string | null>(null);
   const captchaRef = useRef<HCaptcha>(null);
+  // Also turned on by a `captcha_failed` answer, so a page that was open (or served) before
+  // Supabase began to ask for a bot check shows one instead of failing on every press.
+  const [botCheckAsked, setBotCheckAsked] = useState(false);
+  const allChecked = botCheck || botCheckAsked;
+  // Supabase alone decides whether a token is needed. The first press without one is stopped here
+  // with a reminder; the next goes through, so a widget that cannot load never locks anyone out by
+  // itself (Supabase refuses it only while its own check is on).
+  const reminded = useRef(false);
   // QW-7: a password sign-in refused as "email not confirmed" offers a resend, behind its own
   // hCaptcha (the route verifies it, like sign-up).
   const [offerResend, setOfferResend] = useState(false);
@@ -97,6 +110,13 @@ export default function LoginForm({
   // What happened to a waiting song link, once a link failed: still saved here, or in the other browser.
   const [linkNote, setLinkNote] = useState<string | null>(null);
   const siteKey = process.env.NEXT_PUBLIC_HCAPTCHA_SITE_KEY;
+  // One widget serves sign-in, the one-time link, resend and reset. Not loaded while the email
+  // options are folded: Google needs none. Sign-up always has it.
+  const showCaptcha = !!siteKey && (mode === 'signup' || (allChecked && emailOpen));
+  // A token goes with its widget: nothing would report it expired once the widget is gone.
+  useEffect(() => {
+    if (!showCaptcha) setCaptchaToken(null);
+  }, [showCaptcha]);
 
   // Password-reset emails go through the server callback so the user lands on
   // the set-password form (the SIGNED_IN handler below would send them to
@@ -192,6 +212,22 @@ export default function LoginForm({
     setOfferSignIn(false);
   }
 
+  /** True (and a reminder is shown) when this press should wait for the bot check. */
+  function botCheckMissing(): boolean {
+    if (!allChecked || !showCaptcha || captchaToken || reminded.current) return false;
+    reminded.current = true;
+    clearError();
+    setError(BOT_CHECK_NEEDED);
+    return true;
+  }
+
+  /** Tokens are single-use: always demand a fresh challenge after an attempt, however it ended. */
+  function renewBotCheck() {
+    reminded.current = false;
+    setCaptchaToken(null);
+    captchaRef.current?.resetCaptcha();
+  }
+
   async function run(action: BusyAction, fn: () => Promise<string | null>) {
     setBusyAction(action);
     setError(null);
@@ -205,10 +241,13 @@ export default function LoginForm({
       if (msg) setNotice(msg);
     } catch (e) {
       // QA A-08: never e.message from fetch or supabase-js ("Failed to fetch"): one copy map.
-      setError(authErrorMessage(e, action === 'signin' ? LOGIN_FAILED : action === 'resend' ? RESEND_CONFIRMATION_FAILED : undefined));
+      const refused = isCaptchaFailed(e);
+      if (refused) { setBotCheckAsked(true); setEmailOpen(true); }
+      setError(refused ? BOT_CHECK_REFUSED : authErrorMessage(e, action === 'signin' ? LOGIN_FAILED : action === 'resend' ? RESEND_CONFIRMATION_FAILED : undefined));
       setOfferSignIn(e instanceof Error && (e as Error & { signIn?: boolean }).signIn === true);
       if (action === 'signin' && isEmailNotConfirmed(e)) setOfferResend(true);
     } finally {
+      if (action !== 'google') renewBotCheck();
       setBusyAction(null);
     }
   }
@@ -228,11 +267,11 @@ export default function LoginForm({
       if (emailError) { setError(emailError); return; }
       const pwError = validatePassword(password);
       if (pwError) { setError(pwError); return; }
-    }
+    } else if (botCheckMissing()) return;
     void run(mode, async () => {
       const supabase = createBrowserClient();
       if (mode === 'reset') {
-        return sendResetLink(supabase, email, recoveryUrl());
+        return sendResetLink(supabase, email, recoveryUrl(), captchaToken);
       }
       if (mode === 'signup') {
         // Signup goes through the server route so the hCaptcha token is
@@ -245,9 +284,6 @@ export default function LoginForm({
         const json = (await res.json().catch(() => ({}))) as {
           ok?: boolean; error?: string; needs_confirmation?: boolean; sign_in?: boolean;
         };
-        // Tokens are single-use: always demand a fresh challenge after an attempt.
-        setCaptchaToken(null);
-        captchaRef.current?.resetCaptcha();
         if (!res.ok || !json.ok) {
           // The route only ever sends its own one-line copy (lib/auth/signup-errors.ts).
           throw appCopyError(json.error ?? "We couldn't create your account just now — try again in a minute.", {
@@ -260,7 +296,9 @@ export default function LoginForm({
         // Signed straight in: give `signup` a bounded moment (≤150 ms) before the navigation.
         await navigationGrace();
       } else {
-        const { error: err } = await supabase.auth.signInWithPassword({ email, password });
+        const { error: err } = await supabase.auth.signInWithPassword({
+          email, password, ...(captchaToken ? { options: { captchaToken } } : {}),
+        });
         if (err) throw err;
       }
       window.location.assign(dest);
@@ -287,22 +325,22 @@ export default function LoginForm({
   }
 
   function magicLink() {
-    if (!emailAllowed()) return;
+    if (!emailAllowed() || botCheckMissing()) return;
     rememberEmail(safeStorage(), email);
     void run('magic', async () => {
-      return sendMagicLink(createBrowserClient(), email, callbackUrl());
+      return sendMagicLink(createBrowserClient(), email, callbackUrl(), captchaToken);
     });
   }
 
   // QW-7: send the confirmation email again. Same reply whether or not the address has an
   // account waiting (the route never says), so the notice is the same line every time.
   function resendConfirmation() {
-    if (!emailAllowed()) return;
+    if (!emailAllowed() || botCheckMissing()) return;
     void run('resend', async () => {
       const res = await fetch('/api/auth/resend-confirmation', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email, hcaptcha_token: resendToken, return_to: dest }),
+        body: JSON.stringify({ email, hcaptcha_token: allChecked ? captchaToken : resendToken, return_to: dest }),
       });
       const json = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string };
       // Tokens are single-use: always demand a fresh challenge after an attempt.
@@ -340,18 +378,18 @@ export default function LoginForm({
       {error && linkNote && (
         <p data-testid="login-link-note" style={{ margin: 0, fontSize: 14, color: 'var(--text-secondary)' }}>{linkNote}</p>
       )}
-      {offerResend && mode === 'signin' && (
+      {offerResend && mode === 'signin' && (emailOpen || !allChecked) && (
         <div data-testid="login-resend" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {siteKey && (
+          {siteKey && !allChecked && (
             <HCaptcha ref={resendCaptchaRef} sitekey={siteKey}
               onVerify={(t) => setResendToken(t)}
               onExpire={() => setResendToken(null)}
               onError={() => setResendToken(null)} />
           )}
-          {siteKey && !resendToken && (
+          {siteKey && !allChecked && !resendToken && (
             <p role="status" style={{ color: 'var(--text-muted)', margin: 0, fontSize: 13 }}>{RESEND_CAPTCHA_HINT}</p>
           )}
-          <button type="button" onClick={resendConfirmation} disabled={busy || !siteKey || !resendToken}
+          <button type="button" onClick={resendConfirmation} disabled={busy || !siteKey || (!allChecked && !resendToken)}
             data-testid="login-resend-button" style={{ ...btn, ...secondaryButton }}>
             {busyAction === 'resend' ? 'Sending…' : RESEND_CONFIRMATION_LABEL}
           </button>
@@ -459,17 +497,24 @@ export default function LoginForm({
             )}
           </div>
         )}
-        {mode === 'signup' && (siteKey ? (
+        {showCaptcha && siteKey && (
           <HCaptcha ref={captchaRef} sitekey={siteKey}
-            onVerify={(t) => setCaptchaToken(t)}
+            onVerify={(t) => {
+              setCaptchaToken(t);
+              setError((cur) => (cur === BOT_CHECK_NEEDED || cur === BOT_CHECK_REFUSED ? null : cur));
+            }}
             onExpire={() => setCaptchaToken(null)}
             onError={() => setCaptchaToken(null)} />
-        ) : (
+        )}
+        {showCaptcha && mode !== 'signup' && !captchaToken && (
+          <p role="status" data-testid="bot-check-hint" style={{ color: 'var(--text-muted)', margin: 0, fontSize: 13 }}>{BOT_CHECK_HINT}</p>
+        )}
+        {mode === 'signup' && !siteKey && (
           <p role="alert" style={{ color: 'var(--status-failed, #f66)', margin: 0, fontSize: 14 }}>
             Sign-up is unavailable right now.
             Existing users can still sign in. Please try again later.
           </p>
-        ))}
+        )}
         {mode === 'signup' && siteKey && !captchaToken && (
           <p role="status" style={{ color: 'var(--text-muted)', margin: 0, fontSize: 13 }}>
             Complete the bot check above to enable Create account. If it does not appear,

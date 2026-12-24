@@ -20,6 +20,7 @@
 
 import type { Metadata } from 'next';
 import { getUser } from '@/lib/auth/supabase';
+import { authCaptchaMode } from '@/lib/auth/captcha';
 import { canChangePassword } from '@/lib/auth/password-change';
 import { RECENT_SIGN_IN_PAGE_NOTE } from '@/lib/auth/password-change-gate';
 import ResetPasswordRequestForm from '@/components/ResetPasswordRequestForm';
@@ -50,7 +51,7 @@ export default async function ResetPasswordPage() {
               {RECENT_SIGN_IN_PAGE_NOTE}
             </p>
           ) : null}
-          <ResetPasswordRequestForm />
+          <ResetPasswordRequestForm botCheck={authCaptchaMode() === 'supabase'} />
         </>
       )}
     </main>

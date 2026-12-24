@@ -7,6 +7,7 @@ export JOURNEY_BASE_URL=http://127.0.0.1:$STACK_WEB_PORT
 export JOURNEY_DB_URL=$STACK_DB_URL
 export JOURNEY_MINT_CMD=$STACK_DIR/mint.sh
 export JOURNEY_STACK_CMD=$STACK_DIR/stack.sh
+export JOURNEY_MAIL_URL=http://127.0.0.1:$STACK_GOTRUE_PORT/__mail
 export JOURNEY_EVIDENCE_DIR=${JOURNEY_EVIDENCE_DIR:-$PKG_DIR/.evidence}
 # axe-core drives j8's four accessibility scans. It is a devDependency of this package, so
 # resolve it by default rather than leaving it to the caller: j8 FAILS when JOURNEY_AXE is

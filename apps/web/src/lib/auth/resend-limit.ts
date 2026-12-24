@@ -65,6 +65,11 @@ export function admitResendEmail(email: string, now: number = Date.now()): boole
   return true;
 }
 
+/** Reopen the window admitResendEmail() just took, when the bot check was refused and nothing was sent. */
+export function releaseResendEmail(email: string): void {
+  emailSent.delete(email.trim().toLowerCase());
+}
+
 /** Test hook: forget every window. */
 export function _resetResendLimits(): void {
   ipWindows.clear();

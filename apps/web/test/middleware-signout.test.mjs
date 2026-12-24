@@ -2,7 +2,7 @@
 //
 // The middleware ran an unbounded `supabase.auth.getUser()` on every matched path, sign-out
 // included, before the route's own 7 s deadline (#514) started. A hung Supabase therefore held
-// sign-out forever. The middleware now skips the refresh for exactly `/api/auth/signout`; every
+// sign-out forever. The middleware now skips the refresh for exactly `/api/auth/signout` (and `/api/health`); every
 // other path still refreshes, and the security headers are still stamped on sign-out.
 //
 // The CSRF (same-origin) check for sign-out lives in the route and is covered by
@@ -110,6 +110,17 @@ test('#534: sign-out still gets the CSP and every baseline security header', asy
   assert.match(res.headers.get('permissions-policy') ?? '', /interest-cohort=\(\)/);
 });
 
+test('the uptime check makes no Supabase call, returns while getUser hangs, and keeps the security headers', async () => {
+  globalThis.__mw534.hang = true;
+  const mod = await loadMiddleware();
+  assert.equal(mod.HEALTH_PATH, '/api/health');
+  const res = await settleOrHung(mod.middleware(makeReq('/api/health')));
+  assert.notEqual(res, HUNG, 'middleware must not wait on Supabase for the uptime check');
+  assert.equal(globalThis.__mw534.clients, 0);
+  assert.equal(res.headers.get('content-security-policy'), mod.buildCsp());
+  assert.equal(res.headers.get('x-frame-options'), 'DENY');
+});
+
 test('#534: every other path still refreshes via getUser (other /api/auth/* routes included)', async () => {
   const mod = await loadMiddleware();
   const paths = [
@@ -123,6 +134,9 @@ test('#534: every other path still refreshes via getUser (other /api/auth/* rout
     '/api/auth/signoutx',
     '/api/auth/signout/extra',
     '/x/api/auth/signout',
+    '/api/healthx',
+    '/api/health/extra',
+    '/x/api/health',
     '/api/billing/checkout',
   ];
   for (const p of paths) {

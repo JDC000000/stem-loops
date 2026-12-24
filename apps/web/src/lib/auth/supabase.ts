@@ -65,6 +65,13 @@ function readPublicEnv(): { url: string; anonKey: string } {
 }
 
 /**
+ * Session cookies are `Secure` in production, merged over the @supabase/ssr defaults (Path=/,
+ * SameSite=Lax). Not in development, where the site is plain http. middleware.ts, which stays free
+ * of app imports, carries the same line.
+ */
+const cookieOptions = () => ({ secure: process.env.NODE_ENV === 'production' });
+
+/**
  * Browser Supabase client — for use inside `'use client'` components that
  * initiate sign-in flows (`supabase.auth.signInWithPassword`,
  * `signInWithOtp`, `signInWithOAuth`) and listen to auth state changes.
@@ -79,7 +86,7 @@ function readPublicEnv(): { url: string; anonKey: string } {
  */
 export function createBrowserClient(): SupabaseClient {
   const { url, anonKey } = readPublicEnv();
-  return createSupabaseBrowserClient(url, anonKey);
+  return createSupabaseBrowserClient(url, anonKey, { cookieOptions: cookieOptions() });
 }
 
 /**
@@ -115,6 +122,7 @@ export async function createServerClient(
     // Optional: a caller may bound every Supabase request (api/auth/signout, #514). supabase-js
     // sends each auth call through this fetch.
     ...(options.fetch ? { global: { fetch: options.fetch } } : {}),
+    cookieOptions: cookieOptions(),
     cookies: {
       getAll() {
         return cookieStore.getAll();

@@ -54,14 +54,16 @@ const setForm = put(
 const reqForm = put(
   'ReqForm.mjs',
   `import { createElement } from 'react';
-   export default function F() { return createElement('form', { 'data-form': 'email-reset-link' }); }`,
+   export default function F({ botCheck }) { return createElement('form', { 'data-form': 'email-reset-link', 'data-bot-check': String(botCheck) }); }`,
 );
+const captcha = put('captcha.mjs', toJs(read('src/lib/auth/captcha.ts')));
 const page = put(
   'page.mjs',
   toJs(read('src/app/account/reset-password/page.tsx'))
     .replace(/from ['"]@\/lib\/auth\/supabase['"]/g, `from '${supa}'`)
     .replace(/from ['"]@\/lib\/auth\/password-change-gate['"]/g, `from '${gate}'`)
     .replace(/from ['"]@\/lib\/auth\/password-change['"]/g, `from '${change}'`)
+    .replace(/from ['"]@\/lib\/auth\/captcha['"]/g, `from '${captcha}'`)
     .replace(/from ['"]@\/components\/ResetPasswordSetForm['"]/g, `from '${setForm}'`)
     .replace(/from ['"]@\/components\/ResetPasswordRequestForm['"]/g, `from '${reqForm}'`),
 );
@@ -91,6 +93,16 @@ test('page: signed out → email form, no note, claims not needed', async () => 
   assert.ok(html.includes(EMAIL));
   assert.ok(!html.includes(SET));
   assert.ok(!html.includes(NOTE));
+});
+
+test('page: the email form shows the bot check only when AUTH_CAPTCHA_MODE is supabase', async () => {
+  assert.ok((await render({ user: null, claims: null })).includes('data-bot-check="false"'));
+  process.env.AUTH_CAPTCHA_MODE = 'supabase';
+  try {
+    assert.ok((await render({ user: null, claims: null })).includes('data-bot-check="true"'));
+  } finally {
+    delete process.env.AUTH_CAPTCHA_MODE;
+  }
 });
 
 test('page: recovery-link session (old) → set-new-password form', async () => {

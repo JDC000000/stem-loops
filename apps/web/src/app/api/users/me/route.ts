@@ -14,6 +14,9 @@
 //       carries it; every refusal and failure leaves the cookie alone.
 //   400 EMAIL_MISMATCH / INVALID_BODY
 //   401 UNAUTHENTICATED
+//   403 RECENT_SIGN_IN_REQUIRED — the last sign-in is more than 15 minutes old (or cannot be
+//       verified). Checked before any database read or Stripe call. /account/delete then offers
+//       "Sign in again" and the person comes back to it.
 //   403 BAD_ORIGIN — Origin header present and not same-origin (CSRF guard;
 //       DELETE + JSON already forces a CORS preflight, this is belt+braces)
 //   502 SUBSCRIPTION_CANCEL_FAILED — Stripe refused, or its time budget ran
@@ -31,7 +34,7 @@
 //       stamped, retry is idempotent)
 //
 // Order of operations (each step only runs if the previous one succeeded):
-//   1. getUser() + confirm_email check
+//   1. getUser() + confirm_email check + recent sign-in (lib/auth/password-change.ts)
 //   1b. Q-C: refuse (409) an account that owns any is_demo job, before any
 //      subscription read or Stripe call.
 //   2. read this user's subscriptions that are not 'canceled' (QA-53: paused
@@ -103,6 +106,8 @@ import { createHmac } from 'node:crypto';
 import * as Sentry from '@sentry/nextjs';
 import { NextRequest, NextResponse } from 'next/server';
 import { deleteAuthUser, getUser } from '@/lib/auth/supabase';
+import { hasRecentSignIn } from '@/lib/auth/password-change';
+import { DELETE_SIGN_IN_MESSAGE, RECENT_SIGN_IN_REQUIRED } from '@/lib/auth/password-change-gate';
 import { getBillingProvider } from '@/lib/billing';
 import { db } from '@/lib/db';
 import { BAD_ORIGIN, crossOriginRefusal } from '@/lib/same-origin';
@@ -226,6 +231,7 @@ export async function DELETE(req: NextRequest) {
   if (!typed || typed !== user.email.trim().toLowerCase()) {
     return err(400, 'EMAIL_MISMATCH', 'The email you typed does not match your account email.');
   }
+  if (!(await hasRecentSignIn())) return err(403, RECENT_SIGN_IN_REQUIRED, DELETE_SIGN_IN_MESSAGE);
   // QA track B, B-08: the audit hash below is keyed with IP_HASH_KEY, which now fails closed
   // in production when unset. Resolve it HERE, before anything is cancelled or deleted, so a
   // missing key refuses the whole request instead of failing half-way through it.

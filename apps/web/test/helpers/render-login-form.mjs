@@ -33,6 +33,7 @@ async function build() {
   const rules = lib('password-rules.mjs', 'src/lib/auth/password-rules.ts');
   const returnTo = lib('return-to.mjs', 'src/lib/auth/return-to.ts');
   const errors = lib('login-errors.mjs', 'src/lib/auth/login-errors.ts');
+  const captcha = lib('captcha.mjs', 'src/lib/auth/captcha.ts');
   const magic = lib('magic-link.mjs', 'src/lib/auth/magic-link.ts');
   const resetLink = lib('reset-link.mjs', 'src/lib/auth/reset-link.ts');
   // QW-6: the address remembered for a failed-link prefill (the REAL module).
@@ -81,6 +82,7 @@ async function build() {
     .replace(/from ['"]@\/lib\/auth\/return-to['"]/g, `from '${returnTo}'`)
     .replace(/from ['"]@\/lib\/auth\/password-rules['"]/g, `from '${rules}'`)
     .replace(/from ['"]@\/lib\/auth\/login-errors['"]/g, `from '${errors}'`)
+    .replace(/from ['"]@\/lib\/auth\/captcha['"]/g, `from '${captcha}'`)
     .replace(/from ['"]@\/lib\/auth\/magic-link['"]/g, `from '${magic}'`)
     .replace(/from ['"]@\/lib\/auth\/reset-link['"]/g, `from '${resetLink}'`)
     .replace(/from ['"]@\/lib\/auth\/remembered-email['"]/g, `from '${remembered}'`)
@@ -103,6 +105,7 @@ async function build() {
   const pageFile = join(dir, 'login-page.mjs');
   writeFileSync(pageFile, toJs(read('src/app/login/page.tsx'), true)
     .replace(/from ['"]@\/components\/LoginForm['"]/g, `from './LoginForm.mjs'`)
+    .replace(/from ['"]@\/lib\/auth\/captcha['"]/g, `from '${captcha}'`)
     .replace(/from ['"]@\/lib\/auth\/login-mode['"]/g, `from '${loginMode}'`));
   const Page = (await import(pathToFileURL(pageFile).href)).default;
   // PR-B: the /signup route handler, its one import repointed the same way.

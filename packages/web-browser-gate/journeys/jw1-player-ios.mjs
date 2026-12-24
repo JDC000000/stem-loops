@@ -311,6 +311,8 @@ export default async function run() {
         j.check('Mix sheet (WebKit): Reset is unavailable on a clean mix', (await reset.getAttribute('aria-disabled')) === 'true', `aria-disabled=${await reset.getAttribute('aria-disabled')}`);
         const mute = page.locator('[data-testid="mix-sheet"] button[aria-label^="Mute "]:not([disabled])').first();
         await mute.tap();
+        // #823: the sheet redraws after the tap, so wait for it before reading the state.
+        await page.waitForFunction(() => document.querySelector('[data-testid="mix-reset"]')?.getAttribute('aria-disabled') !== 'true', null, { timeout: 5_000 }).catch(() => {});
         const live = await reset.getAttribute('aria-disabled');
         await reset.tap();
         await page.waitForFunction(() => document.querySelector('[data-testid="mix-reset"]')?.getAttribute('aria-disabled') === 'true', null, { timeout: 5_000 }).catch(() => {});

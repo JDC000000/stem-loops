@@ -125,8 +125,8 @@ export function LoopCard({ loop, n = 1, title }: { loop: LoopWithUrl; n?: number
         disabled={!loop.signed_url}
         aria-disabled={loading || undefined}
         data-playing={playing}
-        // The name starts with the word on the button, so "click Stop" works (WCAG 2.5.3). It says the
-        // state by itself, so there is no aria-pressed ("Stop, pressed" would read as stopped).
+        // An icon-only button (the word inside is hidden by loop-card.css), so the name says what a press
+        // does: "click Stop" works. No aria-pressed: "Stop, pressed" would read as stopped.
         aria-label={`${word} ${name}`}
       >
         <PlayGlyph playing={playing} />

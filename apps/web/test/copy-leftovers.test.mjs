@@ -18,6 +18,12 @@ const toJs = (src) =>
   ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } })
     .outputText;
 const dataUrl = (js) => 'data:text/javascript;base64,' + Buffer.from(js).toString('base64');
+// lib/loops/availability.ts imports three names from ../retention.ts; the two hour/day numbers are
+// read from the real file so the stub cannot drift (29C round 4).
+const retentionStub = () => {
+  const num = (name) => read('lib/retention.ts').match(new RegExp(`export const ${name} = (\\d+);`))[1];
+  return `export const RETENTION_MS = {}; export const FREE_RETENTION_HOURS = ${num('FREE_RETENTION_HOURS')}; export const PAID_RETENTION_GRACE_DAYS = ${num('PAID_RETENTION_GRACE_DAYS')};`;
+};
 
 const RENDER = await landingPage();
 const flatten = (s) => s.replace(/<[^>]*>/g, ' ').replace(/[\s ]+/g, ' ').trim();
@@ -309,7 +315,7 @@ test('#561: the trim note and the player strings, rendered', async () => {
   const { trimNote } = await import(dataUrl(toJs(read('lib/input-trim.ts'))));
   assert.equal(trimNote(300, 372), 'Using the first 5:00 of a 6:12 song.');
   assert.equal(trimNote(300, null), 'Using the first 5:00 of this song.');
-  const js = toJs(read('lib/loops/availability.ts')).replace(/from ['"]\.\.\/retention\.ts['"]/, `from '${dataUrl('export const RETENTION_MS = {};')}'`);
+  const js = toJs(read('lib/loops/availability.ts')).replace(/from ['"]\.\.\/retention\.ts['"]/, `from '${dataUrl(retentionStub())}'`);
   const { LOOPS_CLOSED_COPY } = await import(dataUrl(js) + '#561');
   assert.equal(Object.values(LOOPS_CLOSED_COPY).length, 3);
   for (const v of Object.values(LOOPS_CLOSED_COPY)) {
@@ -388,7 +394,7 @@ test('#561: JobView.tsx trouble and stall messages are whole sentences', () => {
 });
 
 test('#561: the loops-closed explanations are whole sentences', async () => {
-  const js = toJs(read('lib/loops/availability.ts')).replace(/from ['"]\.\.\/retention\.ts['"]/, `from '${dataUrl('export const RETENTION_MS = {};')}'`);
+  const js = toJs(read('lib/loops/availability.ts')).replace(/from ['"]\.\.\/retention\.ts['"]/, `from '${dataUrl(retentionStub())}'`);
   const { LOOPS_CLOSED_COPY } = await import(dataUrl(js) + '#561-whole');
   assert.equal(
     LOOPS_CLOSED_COPY.expired,

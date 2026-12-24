@@ -239,7 +239,7 @@ export function SetNextRow({
   const link = useRef<HTMLAnchorElement | null>(null);
 
   return (
-    <div className={styles.nextRow} data-testid="set-next-row">
+    <div className={chartPage ? `${styles.nextRow} ${styles.nextRowPage}` : styles.nextRow} data-testid="set-next-row">
       <p className={countdown ? `${styles.nextText} ${styles.nextSoon}` : styles.nextText} role="status" data-testid="set-next-text">
         {countdown && next ? (
           <>

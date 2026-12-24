@@ -541,9 +541,12 @@ test('S5 Play along: two fast taps make one request; it stays busy once the play
     try {
       await dom.mount(React.createElement(BandmateSet, { list: LINKED, part: null, go: (h) => went.push(h) }));
       await tap(dom, q(dom, 'bandmate-song').querySelector('button'));
+      const row = q(dom, 'bandmate-chart-play').parentElement;
+      assert.ok(row.textContent.includes(ui.GET_AUDIO_NOTE), 'the cost, before the tap');
       await tap(dom, q(dom, 'bandmate-chart-play'));
       await tap(dom, q(dom, 'bandmate-chart-play'));
       assert.equal(q(dom, 'bandmate-status').textContent, ui.OPENING);
+      assert.ok(!row.textContent.includes(ui.GET_AUDIO_NOTE), 'one line at a time: the cost gives way to what is happening');
       await dom.act(async () => { release(); for (let i = 0; i < 20; i++) await Promise.resolve(); });
       assert.equal(f.calls.length, 1, 'one request');
       assert.equal(went.length, 1);

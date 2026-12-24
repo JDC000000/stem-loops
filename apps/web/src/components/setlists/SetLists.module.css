@@ -233,6 +233,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Under the chords of a bandmate's song: part of the page, not a bar under a header. */
+.nextRowPage { padding: 0; border: 0; margin-top: var(--space-6); }
+.nextRowPage .nextText { font-size: var(--text-md); }
 /* A chart comes next: the title gives way, "(chords only)" never does. With a notice above it the
    two lines still fit the row's 44 px. */
 .nextNotice { display: block; overflow: hidden; text-overflow: ellipsis; }

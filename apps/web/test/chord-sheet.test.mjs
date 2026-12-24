@@ -12,10 +12,12 @@ import { withDom } from './helpers/dom.mjs';
 import { buildModuleGraph } from './helpers/module-graph.mjs';
 import { loadChordOverlay } from './helpers/load-chord-overlay.mjs';
 import { observationsToRuns } from '../src/components/ChordOverlay.helpers.ts';
+import { NO_CHORDS_FOUND } from '../src/components/ChordOverlay.helpers.ts';
 import { buildPhoneModel, cellIndexAt } from '../src/components/ChordPhone.helpers.ts';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const React = (await import('react')).default;
+const { renderToString } = await import('react-dom/server');
 const { ChordOverlay, ChordSheet, barJumpSec, FOLLOW_PAUSE_MS } = await loadChordOverlay();
 // Loaded before the first test runs: a module that loads during one leaves its globals behind.
 const graph = buildModuleGraph({
@@ -119,8 +121,20 @@ test('the current bar and its chord are marked, for the eye and for a screen rea
     await dom.rerender(host, sheet({ runs, model, current: 2, activeIdx: 2 }));
     assert.deepEqual([...dom.find('[aria-current="true"]').children].map((c) => /gold/.test(c.getAttribute('style') ?? '')), [true]);
     assert.equal(dom.findAll('[style*="gold"]').length, 2, 'one bar and one chord, no more');
+    // The next bar's chord starts a hair early, while bar 2 ("G Em") is still the current one: its last chord stays marked, not its first.
+    await dom.rerender(host, sheet({ runs, model, current: 1, activeIdx: 3 }));
+    assert.deepEqual([...dom.find('[aria-current="true"]').children].map((c) => /gold/.test(c.getAttribute('style') ?? '')), [false, true]);
     await dom.unmountAll();
   });
+});
+
+test('a song with chords never says it has none, not even in the first frame; a song without says so at once', () => {
+  const html = (observations) => renderToString(React.createElement(ChordOverlay, { chords: { status: 'ready', observations }, view: 'chart', beatGrid: GRID, sections: SECTIONS }));
+  const full = html(SONG);
+  assert.ok(!full.includes(NO_CHORDS_FOUND), full.slice(0, 200));
+  assert.ok(!full.includes('role="status"'), 'nothing for a screen reader to read out first');
+  assert.equal(full.match(/data-testid="sheet-bar-/g).length, 12);
+  assert.ok(html([]).includes(NO_CHORDS_FOUND));
 });
 
 test('with onJump each bar is a button that goes to its start; without it, plain text', async () => {
@@ -216,14 +230,64 @@ test('a frame inside a bar draws nothing; a new bar draws only the two bars that
   });
 });
 
+test('a new chord inside a bar draws that bar only', async () => {
+  await withDom(async (dom) => {
+    const { runs, model } = setup();
+    let drawn = 0; // every bar asks for its edge once each time it is drawn
+    const counting = { bar: () => { drawn += 1; return {}; }, chord: mark.chord };
+    const el = (activeIdx) => sheet({ runs, model, current: 1, activeIdx, mark: counting });
+    const host = await dom.mount(el(1));
+    assert.ok(drawn >= 12);
+    drawn = 0;
+    await dom.rerender(host, el(2));
+    assert.equal(drawn, 1);
+    await dom.unmountAll();
+  });
+});
+
+test('the scroll bar: a scroll the sheet did not make itself lets go too; the sheet\u2019s own does not', async () => {
+  await withDom(async (dom) => {
+    const s = setup();
+    const el = (current) => React.createElement('div', { id: 'box', style: { overflowY: 'auto' } }, sheet({ ...s, current, activeIdx: -1, onJump: () => {} }));
+    const host = await dom.mount(el(0));
+    const box = scroller(dom);
+    const scrolled = () => box.dispatchEvent(new dom.window.Event('scroll'));
+    const realNow = Date.now;
+    let now = realNow();
+    Date.now = () => now;
+    try {
+      await dom.rerender(host, el(5));
+      await dom.rerender(host, el(9));
+      const followed = box.scrollTop;
+      assert.ok(followed > 0);
+      scrolled(); // the browser reports the sheet's own move
+      await dom.rerender(host, el(0));
+      assert.ok(box.scrollTop < 0.5 && box.scrollTop !== followed, `its own scroll does not stop it: ${box.scrollTop}`);
+      scrolled();
+      // They drag the scroll bar down: no wheel, no touch, no key.
+      box.scrollTop = 100;
+      scrolled();
+      now += FOLLOW_PAUSE_MS - 1;
+      await dom.rerender(host, el(1));
+      assert.equal(box.scrollTop, 100, 'still reading');
+      now += 1;
+      await dom.rerender(host, el(2));
+      assert.notEqual(box.scrollTop, 100, 'follows again');
+    } finally {
+      Date.now = realNow;
+    }
+    await dom.unmountAll();
+  });
+});
+
 // ── in the player: a tap on a bar goes there ────────────────────────────────
 
-async function withPlayer(snapshot, body) {
+async function withPlayer(snapshot, body, song = SONG) {
   await withDom(async (dom) => {
     globalThis.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
     const had = Object.prototype.hasOwnProperty.call(globalThis, 'fetch');
     const real = globalThis.fetch;
-    const segments = SONG.map((o) => ({ start_sec: o.startSec, end_sec: o.endSec, label: o.label, confidence: 1 }));
+    const segments = song.map((o) => ({ start_sec: o.startSec, end_sec: o.endSec, label: o.label, confidence: 1 }));
     globalThis.fetch = async (url) => ({ ok: true, status: 200, json: async () => (String(url).includes('/play-chords') ? { signed_url: '/signed', expires_in_sec: 60 } : { key: null, provider: 'klangio', provider_version: 'x', duration_sec: 24, model_ms: 1, segments }) });
     const log = [];
     try {
@@ -268,6 +332,16 @@ test('All chords while a part loops: a bar inside the loop keeps it, a bar outsi
     await dom.act(() => bars(dom)[1].click());
     assert.deepEqual(log, ['loop off', 'seek 2'], 'or the loop would pull the song straight back');
   });
+  // A bar before the loop is outside it, right up to the last one; the loop's own first bar is not.
+  await withPlayer({ status: 'playing', positionSec: 13, loop }, async (dom, log) => {
+    await dom.act(() => bars(dom)[6].click());
+    await dom.act(() => bars(dom)[5].click());
+    assert.deepEqual(log, ['seek 12', 'loop off', 'seek 10']);
+  });
+  await withPlayer({ status: 'playing', positionSec: 13, loop }, async (dom, log) => {
+    await dom.act(() => bars(dom)[0].click());
+    assert.deepEqual(log, ['loop off', 'seek 0'], 'back to the top of the song');
+  });
   // The first bar after a loop is outside it.
   await withPlayer({ status: 'playing', positionSec: 1, loop: { startSec: 0, endSec: 12, label: 'verse' } }, async (dom, log) => {
     await dom.act(() => bars(dom)[6].click());
@@ -275,11 +349,32 @@ test('All chords while a part loops: a bar inside the loop keeps it, a bar outsi
   });
 });
 
+test('All chords while a part loops, bar lines half a second before the sections: the section\u2019s own first bar keeps the loop', async () => {
+  // Every chord changes one beat before the worker's section line, so bar 1 of the chorus starts at 11.5 s, the chorus at 12.
+  const early = NAMES.map((n, i) => obs(Math.max(0, i * BAR - 0.5), i === 11 ? 24 : (i + 1) * BAR - 0.5, n));
+  const first = (dom) => bars(dom).findIndex((b) => /^Bar 1 of \d+, Part 2/.test(b.getAttribute('aria-label')));
+  await withPlayer({ status: 'playing', positionSec: 13, loop: { startSec: 12, endSec: 24, label: 'chorus' } }, async (dom, log) => {
+    const i = first(dom);
+    assert.ok(i > 0, bars(dom).map((b) => b.getAttribute('aria-label')).join(' | '));
+    await dom.act(() => bars(dom)[i].click());
+    assert.deepEqual(log, ['seek 12'], 'the loop stays, and the song does not go in front of it');
+    log.length = 0;
+    await dom.act(() => bars(dom)[i - 1].click());
+    assert.deepEqual(log, ['loop off', 'seek 9.5'], 'the bar before it is outside');
+  }, early);
+  // The other edge: with the verse looped, the chorus's first bar (11.5 s) is outside, though it starts inside.
+  await withPlayer({ status: 'playing', positionSec: 1, loop: { startSec: 0, endSec: 12, label: 'verse' } }, async (dom, log) => {
+    await dom.act(() => bars(dom)[first(dom)].click());
+    assert.deepEqual(log, ['loop off', 'seek 11.5']);
+  }, early);
+});
+
 test('the chord being played is amber, no other is', async () => {
   // Its bar's amber edge: chord-sheet-tap.test.mjs, in a browser (happy-dom drops `outline`).
   await withPlayer({ status: 'playing', positionSec: 5 }, async (dom) => {
     const amber = (el) => el.getAttribute('style') ?? '';
     assert.match(amber(bars(dom)[2].children[0]), /color: ?var\(--chord-now/);
+    assert.doesNotMatch(bars(dom)[2].outerHTML, /font-weight|font-size/, 'colour only: a wider name could wrap and move the sheet');
     bars(dom).forEach((b, i) => { if (i !== 2) assert.doesNotMatch(b.outerHTML, /chord-now/, `bar ${i + 1}`); });
   });
 });

@@ -224,8 +224,8 @@ export interface ChordOverlayProps extends Partial<ChordPlayheadProps> {
    * "No chord" and "?" are not tappable. Omitted: the chords are plain text.
    */
   onShape?: (chord: ShapeChord, from: HTMLElement, byPointer: boolean) => void;
-  /** Chart view: a tap on a bar goes to this second. Omitted: the bars are plain text. */
-  onJump?: (sec: number) => void;
+  /** Chart view: a tap on a bar goes to second `sec`; `midSec` is the bar's middle. Omitted: the bars are plain text. */
+  onJump?: ChordSheetProps['onJump'];
   /** Stage view: show the "tap a chord" line, where it fits beside the position. */
   shapeHint?: 'tap' | 'click' | null;
   /** Stage view: how much larger than asked the browser draws text (lib/play/text-scale.ts). */
@@ -322,17 +322,17 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
 
   const completedMessage = completedJobMessage(completedJobChords);
 
-  // Push the loaded observations into the shared `state.runs` so the render
-  // path below is identical to the live-capture one. Only `ready` carries
+  // The loaded chords, in the same shape as the live capture's. Read while rendering, not in an effect:
+  // an effect leaves one frame in which a song full of chords says it has none. Only `ready` carries
   // observations; loading / unavailable are rendered from `completedMessage`.
+  const loadedRuns = useMemo(
+    () => (isCompletedJobMode && completedJobChords.status === 'ready' ? observationsToRuns(completedJobChords.observations) : null),
+    [isCompletedJobMode, completedJobChords],
+  );
+  const heardRuns = loadedRuns ?? state.runs;
   useEffect(() => {
-    if (!isCompletedJobMode) return;
-    if (completedJobChords.status !== 'ready') return;
-    setState({
-      phase: 'capturing',
-      runs: observationsToRuns(completedJobChords.observations),
-    });
-  }, [isCompletedJobMode, completedJobChords]);
+    if (loadedRuns) setState({ phase: 'capturing', runs: [] });
+  }, [loadedRuns]);
 
   useEffect(() => {
     return () => {
@@ -469,18 +469,18 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
   // beat grid; the job's measured grid only (no pseudo-bars).
   const sectionStarts = useMemo(() => (sections ?? []).map((s) => s.startSec), [sections]);
   const runs = useMemo(
-    () => displayRuns(state.runs, { simplify, grid: beatGrid, anchors: sectionStarts, transpose, musicalKey }),
-    [simplify, state.runs, beatGrid, sectionStarts, transpose, musicalKey],
+    () => displayRuns(heardRuns, { simplify, grid: beatGrid, anchors: sectionStarts, transpose, musicalKey }),
+    [simplify, heardRuns, beatGrid, sectionStarts, transpose, musicalKey],
   );
-  const hasChordRuns = state.runs.some((r) => r.kind === 'chord');
+  const hasChordRuns = heardRuns.some((r) => r.kind === 'chord');
   useEffect(() => {
     onHasChords?.(hasChordRuns);
   }, [onHasChords, hasChordRuns]);
   // From the chords as shown (Simple or Detailed) before any capo, so picking one never changes the advice.
   // A string, so equal advice is not told twice.
   const capoAdvice = useMemo(
-    () => (onEasiestCapo ? JSON.stringify(easiestCapo(displayRuns(state.runs, { simplify, grid: beatGrid, anchors: sectionStarts }), musicalKey)) : 'null'),
-    [onEasiestCapo, simplify, state.runs, beatGrid, sectionStarts, musicalKey],
+    () => (onEasiestCapo ? JSON.stringify(easiestCapo(displayRuns(heardRuns, { simplify, grid: beatGrid, anchors: sectionStarts }), musicalKey)) : 'null'),
+    [onEasiestCapo, simplify, heardRuns, beatGrid, sectionStarts, musicalKey],
   );
   useEffect(() => {
     onEasiestCapo?.(JSON.parse(capoAdvice) as CapoAdvice | null);
@@ -831,9 +831,9 @@ const sheetMark: ChordSheetProps['mark'] = {
   bar: (isCur) => ({
     outline: isCur ? `2px solid ${CHORD_NOW}` : undefined,
   }),
+  // Colour only: a bolder name is wider, and could wrap and move the whole sheet while the song plays.
   chord: (isCurSlot) => ({
     color: isCurSlot ? CHORD_NOW : undefined,
-    fontWeight: isCurSlot ? 700 : undefined,
   }),
 };
 // 27C PR-2 (R01 I7): with NO current chord (the stems still loading, a paused engine

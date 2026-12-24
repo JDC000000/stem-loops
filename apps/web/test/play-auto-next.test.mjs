@@ -696,6 +696,22 @@ test('it starts behind another tab too: a set plays on while the musician looks 
   });
 });
 
+test('your part is muted: the next song counts one bar in, but behind another tab it starts at once', async () => {
+  for (const hidden of [false, true])
+    await scene({ sets: [listOf(song(1), song(2))], part: 'bass' }, async (t) => {
+      await toSecond(t);
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+      try {
+        await t.loaded();
+        assert.deepEqual(t.muted(), ['bass']);
+        assert.equal(t.status(), hidden ? 'playing' : 'ready');
+        assert.equal(t.q('count-in') === null, hidden);
+      } finally {
+        delete document.hidden;
+      }
+    });
+});
+
 test('it starts as Play would: the remembered part is muted, and the count-in counts when it is on', async () => {
   await scene({ sets: [listOf(song(1), song(2))], part: 'bass', countIn: true }, async (t) => {
     await toSecond(t);

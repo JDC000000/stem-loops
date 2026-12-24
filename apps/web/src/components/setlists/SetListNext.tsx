@@ -27,6 +27,7 @@ import {
 } from '@/lib/set-lists';
 import { NEXT_COUNT_SEC, REQUEST_MS, dropNext, openNext } from '@/lib/play/auto-next';
 import { songName } from '@/lib/song-title';
+import type { NextCardProps } from '@/components/play/EndCard';
 import { leaveInApp } from '@/lib/ui/back-to-close';
 import styles from './SetLists.module.css';
 
@@ -62,6 +63,10 @@ export interface SetListNextProps {
   readonly hold?: boolean;
   /** True from the song's end until it is clear that nothing starts by itself. */
   readonly onComing?: (coming: boolean) => void;
+  /** The song that is about to start by itself, for the player's card (EndCard.tsx NextCard); null: none. */
+  readonly onNext?: (next: NextCardProps | null) => void;
+  /** The card is on the screen: the row only says where you are. */
+  readonly cardShown?: boolean;
 }
 
 async function readSet(setId: string, signal: AbortSignal): Promise<SetListDetail | null> {
@@ -75,7 +80,7 @@ async function readSet(setId: string, signal: AbortSignal): Promise<SetListDetai
   }
 }
 
-export function SetListNext({ setId, jobId, onSet, ended = false, hold = false, onComing }: SetListNextProps) {
+export function SetListNext({ setId, jobId, onSet, ended = false, hold = false, onComing, onNext, cardShown = false }: SetListNextProps) {
   const [list, setList] = useState<SetListDetail | null | undefined>(undefined); // undefined: not read yet
   // What follows the song's end: 'read' the set again, then 'count', then 'open' until the next page is here; or 'stay'.
   const [after, setAfter] = useState<'read' | 'count' | 'open' | 'stay' | null>(null);
@@ -194,15 +199,24 @@ export function SetListNext({ setId, jobId, onSet, ended = false, hold = false, 
     return () => clearInterval(t);
   }, [counting, go]);
 
-  const stop = () => {
+  const stop = useCallback(() => {
     takeBack();
     setAfter('stay');
-  };
+  }, [takeBack]);
 
   const coming = after === 'read' || after === 'open' || (after === 'count' && nextJob !== null);
   useEffect(() => {
     onComing?.(coming);
   }, [coming, onComing]);
+
+  const onCard = nextJob !== null && (after === 'count' || after === 'open');
+  const cardLeft = after === 'open' ? 0 : counting ? left : null;
+  const nextSong = next ? songName(next.title).song : '';
+  const notice = list && at >= 0 ? skippedNotice(nextAfter(list.items, at).skipped) : '';
+  useEffect(() => {
+    onNext?.(onCard && href ? { song: nextSong, left: cardLeft, notice, href, onStop: stop, onNow: go } : null);
+  }, [onNext, onCard, href, nextSong, cardLeft, notice, stop, go]);
+  useEffect(() => () => onNext?.(null), [onNext]);
 
   // The next song is still being made: look again until it can open.
   const waiting = after === 'stay' && !!list && !!beingMadeNext(list.items, at);
@@ -231,6 +245,7 @@ export function SetListNext({ setId, jobId, onSet, ended = false, hold = false, 
       list={list}
       at={at}
       songEnded={ended}
+      bare={cardShown}
       countdown={counting || after === 'open' ? { left: after === 'open' ? 0 : left, onStop: stop, onNow: go } : null}
     />
   );
@@ -241,15 +256,19 @@ export function SetNextRow({
   list,
   at,
   songEnded = false,
-  countdown = null,
+  bare = false,
+  countdown: counting = null,
 }: {
   readonly list: SetListDetail;
   readonly at: number;
   readonly songEnded?: boolean;
+  /** Only where you are in the set. */
+  readonly bare?: boolean;
   /** The next song is about to start by itself; `left` 0: its page is opening. */
   readonly countdown?: { readonly left: number; readonly onStop: () => void; readonly onNow: () => boolean } | null;
 }) {
   const { next, skipped } = nextAfter(list.items, at);
+  const countdown = bare ? null : counting;
   const onlyChart = next !== null && chartOnly(next);
   const making = songEnded ? beingMadeNext(list.items, at) : null;
   const notice = skippedNotice(skipped);
@@ -270,6 +289,8 @@ export function SetNextRow({
               {`${countdown.left > 0 ? `Starts in ${countdown.left}` : 'Starting…'}${skipped > 0 ? ` · skipped ${skipped}` : ''}`}
             </span>
           </>
+        ) : bare ? (
+          where
         ) : onlyChart ? (
           <>
             {notice ? <span className={styles.nextNotice}>{notice} </span> : null}
@@ -299,7 +320,7 @@ export function SetNextRow({
           Stay here
         </button>
       ) : null}
-      {next ? (
+      {next && !bare ? (
         <a
           ref={link}
           className={styles.nextBtn}

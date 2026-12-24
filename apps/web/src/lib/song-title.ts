@@ -5,7 +5,7 @@
 // shown in Song info stays the full title.
 //
 // The rule is careful on purpose: only a title with exactly ONE " - " is split (a longer dash with
-// spaces counts too; one inside brackets, "(Live at the Forum - 1977)", is not a split). Anything else is shown as it is, whole.
+// spaces counts too; a last piece about the upload, " - Full Performance", is dropped first; one inside brackets, "(Live at the Forum - 1977)", is not a split). Anything else is shown as it is, whole.
 //
 // Pure and dependency-free, so src/lib/song-title.test.mjs loads it directly.
 
@@ -22,26 +22,39 @@ const TELLING = /^(?:official|lyrics?|audio|video|videoclip|visuali[sz]er|visual
 const YEAR = /^(?:19|20)\d\d$/;
 const TAIL = /\s*(?:\(([^()]*)\)|\[([^[\]]*)\])\s*$/;
 
+/** Whole last pieces, "Artist - Song - Full Performance", that say the same kind of thing. */
+const LAST_PIECES = new Set(['full performance', 'full song', 'full video', 'full version']);
+function aboutUpload(text: string): boolean {
+  const words = text.toLowerCase().split(/[\s,|/]+/).filter(Boolean);
+  return words.some((w) => TELLING.test(w)) && words.every((w) => UPLOAD_WORDS.has(w) || YEAR.test(w));
+}
+
 /** "(Official Music Video)", "[HD Remastered 2009]" go; "(Live at Wembley)", "(Acoustic)", "(feat. X)" stay. */
 function dropEndings(song: string): string {
   let s = song.trim();
   for (;;) {
     const m = TAIL.exec(s);
     if (!m) return s;
-    const words = (m[1] ?? m[2] ?? '').toLowerCase().split(/[\s,|/]+/).filter(Boolean);
-    const upload = words.some((w) => TELLING.test(w)) && words.every((w) => UPLOAD_WORDS.has(w) || YEAR.test(w));
     const rest = s.slice(0, m.index).trim();
-    if (!upload || !rest) return s;
+    if (!aboutUpload(m[1] ?? m[2] ?? '') || !rest) return s;
     s = rest;
   }
 }
 
 export function songName(title: string): SongName {
-  const full = title.trim();
-  const whole: SongName = { song: full, artist: null };
+  const stored = title.trim();
+  const whole: SongName = { song: stored, artist: null };
+  let full = stored;
   // Brackets blanked to the same length, so a place found here is the same place in the title.
   const outside = full.replace(/\([^()]*\)|\[[^[\]]*\]/g, (m) => '_'.repeat(m.length));
   const found = [...outside.matchAll(SEPARATOR)];
+  while (found.length > 1) {
+    const last = found[found.length - 1];
+    const piece = full.slice(last.index + last[0].length).trim();
+    if (!LAST_PIECES.has(piece.toLowerCase()) && !aboutUpload(piece)) break;
+    full = full.slice(0, last.index).trim();
+    found.pop();
+  }
   if (found.length !== 1) return whole;
   const at = found[0].index;
   const left = full.slice(0, at).trim();

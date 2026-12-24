@@ -32,6 +32,9 @@
   text-wrap: balance;
 }
 .sub { margin: 6px 0 0; font-size: 16px; line-height: 1.4; color: var(--text-secondary); overflow-wrap: anywhere; }
+.count { margin: 8px 0 0; font-size: 20px; line-height: 1.4; font-weight: var(--weight-medium); color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.heard { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.pair { margin-top: 28px; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .pill,
 .quiet {
   box-sizing: border-box;
@@ -76,7 +79,7 @@
 @media (min-width: 1024px) and (min-height: 500px) { .title { font-size: 40px; } }
 @media (max-height: 599px) {
   .title { font-size: 24px; }
-  .inner > .pill { margin-top: 12px; }
+  .inner > .pill, .pair { margin-top: 12px; }
   .sections { margin-top: 8px; }
   .quiet { margin-top: 2px; }
 }

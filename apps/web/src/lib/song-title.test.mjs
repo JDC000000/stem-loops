@@ -42,3 +42,11 @@ test('endings about the song stay', () => {
 test('a song that is nothing but such an ending keeps it', () => {
   is('India Arie - (Video)', '(Video)', 'India Arie');
 });
+
+test('a last piece about the upload goes; any other second dash leaves the title whole', () => {
+  is('Fleetwood Mac - Go Your Own Way (Live at the Forum, Los Angeles, 1977) - Full Performance', 'Go Your Own Way (Live at the Forum, Los Angeles, 1977)', 'Fleetwood Mac');
+  is('Queen - Radio Ga Ga - Official Video', 'Radio Ga Ga', 'Queen');
+  is('Queen - Radio Ga Ga - 2009 Remaster', 'Radio Ga Ga', 'Queen');
+  is('Queen - Radio Ga Ga (Official Video) - HD', 'Radio Ga Ga', 'Queen');
+  for (const t of ['CCR - Proud Mary - Live', 'Queen - Radio Ga Ga - Acoustic - HD']) is(t, t, null);
+});

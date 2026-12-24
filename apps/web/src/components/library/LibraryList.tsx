@@ -321,10 +321,20 @@ export function LibraryList({
   );
 }
 
+/** "Creedence Clearw… · A major": one line. The artist gives way, the facts never do, and the dot stays with them. */
+function SongMeta({ artist, facts }: { artist: string | null; facts: string | null | undefined }) {
+  if (!artist && !facts) return null;
+  return (
+    <span data-testid="song-meta" style={{ display: 'flex', minWidth: 0, maxWidth: '100%', whiteSpace: 'nowrap' }}>
+      {artist ? <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{artist}</span> : null}
+      {facts ? <span style={{ flex: 'none', whiteSpace: 'pre' }}>{artist ? ` \u00b7 ${facts}` : facts}</span> : null}
+    </span>
+  );
+}
+
 function LiveRow({ s }: { s: ListedSong }) {
   const chip = stateChip(s.state);
   const name = songName(s.label);
-  const facts = [name.artist, s.meta?.replace(/ (?=(major|minor)$)/, '\u00a0')].filter(Boolean).join(' \u00b7 ');
   return (
     <li>
       <a
@@ -345,14 +355,14 @@ function LiveRow({ s }: { s: ListedSong }) {
           <span className="jp-row-id" data-testid="song-title" style={{ fontSize: s.source === 'browser' ? 13 : 16 }}>
             {name.song}
           </span>
-          {chip || facts ? (
+          {chip || name.artist || s.meta ? (
             <span style={metaLine}>
               {chip ? (
                 <span className="jp-chip" data-testid="song-status" data-state={s.state}>
                   {chip}
                 </span>
               ) : null}
-              {facts ? <span data-testid="song-meta">{facts}</span> : null}
+              <SongMeta artist={name.artist} facts={s.meta} />
             </span>
           ) : null}
         </span>
@@ -377,7 +387,6 @@ function ExpiredRow({
   onRemove: (el: HTMLElement) => void;
 }) {
   const name = songName(s.label);
-  const facts = [name.artist, s.meta?.replace(/ (?=(major|minor)$)/, '\u00a0')].filter(Boolean).join(' \u00b7 ');
   return (
     <li data-testid="library-entry" data-entry={s.entryId ?? undefined}>
       <div
@@ -396,7 +405,7 @@ function ExpiredRow({
               <span className="jp-chip" data-testid="song-status" data-state="expired">
                 {AUDIO_EXPIRED}
               </span>
-              {facts ? <span data-testid="song-meta">{facts}</span> : null}
+              <SongMeta artist={name.artist} facts={s.meta} />
             </span>
           </span>
         </div>

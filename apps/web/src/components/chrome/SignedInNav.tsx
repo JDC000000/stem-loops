@@ -65,9 +65,6 @@ type Item = {
   /** The aria-current value when `match` holds; default "page". */
   current?: (p: string) => AriaCurrent | null;
   outlined?: true;
-  /** Download loops only: the tag shown beside the wordmark. Play along is what the site is, and its
-   *  current item in the bar already says it. */
-  product?: string;
   /** The phone label, when it differs from the desktop one (Play, Songs). */
   short?: string;
   /** Desktop only: not in the phone bar (it lives on /account and in the footer). */
@@ -124,7 +121,7 @@ export default function SignedInNav({ signedIn }: SignedInNavProps) {
     { label: 'Song library', short: 'Songs', href: '/history', match: isSongLibraryPath, current: songLibraryCurrent, ...(showAccount ? {} : { wideOnly: true as const }) },
     // Jon 2026-12-23: Song library comes second, before Download loops (Play along, Song library,
     // Download loops, Pricing, Account).
-    { label: 'Download loops', href: '/loops', match: (p) => p === '/loops' || p.startsWith('/loops/'), product: 'Download loops', wideOnly: true },
+    { label: 'Download loops', href: '/loops', match: (p) => p === '/loops' || p.startsWith('/loops/'), wideOnly: true },
     // P6 (Jon, 2026-11-17): Pricing is in the bar, signed in and out, on every
     // page including the landing. It belongs to neither product, so it carries
     // no `product` tag.
@@ -136,10 +133,8 @@ export default function SignedInNav({ signedIn }: SignedInNavProps) {
       : { label: 'Sign in', href: signInHref, match: (p) => p === '/login', outlined: true },
   ];
 
-  // Story 7.4: say which product you are in. On Play along the current item does, at every width.
-  // /loops has no phone item, so there the tag beside the wordmark says it (under the wordmark on a
-  // phone, signed-in-nav.css), and Story 8.4 holds at every width.
-  const product = items.find((it) => it.product && it.match(pathname))?.product ?? null;
+  // Story 7.4: the current item says which product you are in. On a phone, where Download loops has no item,
+  // the page's own heading does.
 
   return (
     <header className="sin-bar">
@@ -150,11 +145,6 @@ export default function SignedInNav({ signedIn }: SignedInNavProps) {
             <span className="sin-dash">-</span>
             <span className="sin-loops">loops</span>
           </a>
-          {product && (
-            <span className="sin-product" data-testid="sin-product" data-product={product}>
-              {product}
-            </span>
-          )}
         </div>
 
         <nav id="sin-menu" className="sin-nav" aria-label="Main">

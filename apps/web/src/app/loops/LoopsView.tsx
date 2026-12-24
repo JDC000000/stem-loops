@@ -58,7 +58,7 @@ import type { Job } from '@stem-loops/types';
 import { LoopResults } from '@/components/LoopResults';
 import { getStoredHistoryEntries } from '@/lib/history';
 import { jobLabel } from '@/lib/job-label';
-import { UPLOAD_AGAIN_LABEL, linksOffStep, otherWaysActions, uploadCostNote } from '@/lib/error-copy';
+import { UPLOAD_AGAIN_LABEL, failedJobMessage, linksOffStep, otherWaysActions, uploadCostNote } from '@/lib/error-copy';
 import { loadRetryInfo } from '@/lib/job-retry-info';
 import type { FailedSongOptions } from '@/lib/jobs/retry-policy';
 import { spellKey } from '@/lib/play/notation';
@@ -272,7 +272,8 @@ const isUpload = (job: LoadedJob): boolean => !job.youtube_url && !!job.original
 /** A song that did not finish: the button and the line of its own page (lib/error-copy.ts). */
 function FailedSong({ job, info }: { job: LoadedJob; info: FailedInfo | null | undefined }) {
   const upload = isUpload(job);
-  const why = songFailureLine(job.error_message_user) || 'This song didn’t finish splitting, so it has no loops.';
+  // The text of the song's own failed page, word for word but for "video" (songFailureLine).
+  const why = (job.error_code || job.error_message_user ? songFailureLine(failedJobMessage(job)) : null) || 'This song didn’t finish splitting, so it has no loops.';
   const options = info?.options ?? null;
   const next = upload
     ? { href: '/', label: UPLOAD_AGAIN_LABEL, testid: 'lp-new-song' }
@@ -298,8 +299,12 @@ function FailedSong({ job, info }: { job: LoadedJob; info: FailedInfo | null | u
       <p id="lp-failed-why" className="lp-quiet" role="status">
         {why}
         {step}
-        {cost ? ` ${cost}` : ''}
       </p>
+      {cost ? (
+        <p className="lp-quiet" data-testid="lp-failed-cost">
+          {cost}
+        </p>
+      ) : null}
     </div>
   );
 }

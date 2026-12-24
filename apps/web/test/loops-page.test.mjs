@@ -1160,14 +1160,14 @@ test('a failed song offers the button and the line of its own page, never "Paste
   const link = { ...doneJob(FRESH, []), status: 'failed', original_filename: null, youtube_url: 'https://youtu.be/x', error_message_user: "YouTube links aren't available right now. Upload the audio file instead." };
   const options = { upload_helps: true, upload: 'plan', credits: 0, links: 'off', monthly_left: true, resets_at: null, paid: false, can_buy: false };
   const cases = [
-    [link, { action: 'none', options }, 'Upload the file', '/#tool', /aren't available right now\. Upload the audio file instead\. An upload counts as 1 of your monthly songs\.$/],
-    [{ ...link, error_message_user: 'Something broke on our end.' }, { action: 'none', options }, 'Upload the file', '/#tool', /^Something broke on our end\. YouTube links are off right now, so upload the file to try again\. An upload counts/],
+    [link, { action: 'none', options }, 'Upload the file', '/#tool', /aren't available right now\. Upload the audio file instead\.$/, true],
+    [{ ...link, error_code: 'SEPARATION_FAILED', error_message_user: 'We could not split this song into parts. Please try again.' }, { action: 'none', options }, 'Upload the file', '/#tool', /^Something broke on our end\. Your song is fine\. YouTube links are off right now, so upload the file to try again\.$/, true],
     [link, { action: 'none', options: { ...options, upload: 'none' } }, 'Go to your songs', '/history', /instead\.$/],
     [link, { action: 'eligible', options }, 'Open song to retry', `/jobs/${FRESH}`, /instead\.$/],
     [link, null, 'Start a new song', '/', /instead\.$/],
     [{ ...link, youtube_url: null, original_filename: 'a.mp3' }, 'never asked', 'Upload again', '/', /instead\.$/],
   ];
-  for (const [job, info, label, href, line] of cases) {
+  for (const [job, info, label, href, line, costs = false] of cases) {
     const { deps } = harness({ songs: SONGS, jobs: { [FRESH]: { kind: 'ok', job } } });
     let answer;
     deps.fetchRetryInfo = () => {
@@ -1186,6 +1186,8 @@ test('a failed song offers the button and the line of its own page, never "Paste
       assert.equal(act.textContent, label);
       assert.equal(act.getAttribute('href'), href);
       assert.match(dom.find('#lp-failed-why').textContent, line);
+      // What it costs is a line of its own.
+      assert.equal(dom.find('[data-testid="lp-failed-cost"]')?.textContent ?? null, costs ? 'An upload counts as 1 of your monthly songs.' : null);
     });
   }
 });

@@ -65,7 +65,7 @@ const PART_NAME: Readonly<Record<string, string>> = {
 
 /** Round 3 (29C lane, R2 M2): the per-loop WAV icon button's name, "Download Bars 9-12 bass WAV".
  *  `title` is the loop's bars (loopTitles), so no two WAV names are the same. */
-export function wavName(loop: Pick<Loop, 'stem'> & Bars, title: string = barsTitle(loop, 1)): string {
+export function wavName(loop: Pick<Loop, 'stem'>, title: string): string {
   return `Download ${title} ${PART_NAME[loop.stem] ?? loop.stem} WAV`;
 }
 

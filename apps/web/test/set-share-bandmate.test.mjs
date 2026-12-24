@@ -102,10 +102,16 @@ test('signed out on a full set: "Already joined? Sign in" leaves the mark, so th
 });
 
 // ── pure ──────────────────────────────────────────────────────────────────────
-test('someone with a copy is told how many songs it does not have; a copy with all of them says nothing', async () => {
-  for (const [missing, want] of [[undefined, null], [1, /^This set has 1 song we can’t find in your copy\.$/], [2, /^This set has 2 songs we can’t find in your copy\.$/]]) {
+test('someone with a copy is told which songs it does not have; a copy with all of them says nothing', async () => {
+  for (const [missing, want] of [
+    [undefined, null],
+    [[], null],
+    [['Creep'], /^This set has 1 song we can’t find in your copy:Creep$/],
+    [['Creep', 'Offline'], /^This set has 2 songs we can’t find in your copy:Creep, Offline$/],
+    [['A', 'B', 'C', 'D', 'E'], /^This set has 5 songs we can’t find in your copy:A, B, C and 2 more$/],
+  ]) {
     await withDom(async (dom) => {
-      await dom.mount(React.createElement(JoinSet, { token: TOKEN, setName: 'x', songCount: 3, signedIn: true, mine: { id: MINE, own: false, missing } }));
+      await dom.mount(React.createElement(JoinSet, { token: TOKEN, setName: 'x', songCount: 3, signedIn: true, mine: { id: MINE, own: false }, missing }));
       const said = q(dom, 'copy-missing');
       if (want) assert.match(said.textContent, want);
       else assert.equal(said, null);
@@ -407,6 +413,38 @@ test('S3 ?join=1 without this browser’s mark (a passed-on or typed address) jo
       assert.equal(q(dom, 'join-cta').textContent, 'Play along with this set');
     } finally { f.restore(); await dom.unmountAll(); }
   }, { url: `http://localhost:3000/s/${TOKEN}?join=1` });
+});
+
+test('?join=1 without this browser’s mark does not send an owner or an earlier joiner away: their link shows', async () => {
+  for (const [mine, id] of [[{ id: SET, own: true }, 'open-own-set'], [{ id: MINE, own: false }, 'open-copy']]) {
+    await withDom(async (dom) => {
+      const f = stubFetch({});
+      const went = [];
+      try {
+        await dom.mount(React.createElement(JoinSet, { token: TOKEN, setName: 'x', songCount: 3, signedIn: true, mine, autoJoin: true, go: (h) => went.push(h) }));
+        await dom.act();
+        assert.deepEqual([went, f.calls], [[], []]);
+        assert.equal(q(dom, id).getAttribute('href'), `/sets/${mine.id}`);
+      } finally {
+        f.restore();
+        await dom.unmountAll();
+      }
+    });
+  }
+});
+
+test('the bar stays put on the song page (sticky=false) in every state, and only there', async () => {
+  for (const [id, props] of [['join-bar', {}], ['have-copy', { mine: { id: MINE, own: false } }], ['set-full', { full: true }]]) {
+    for (const [sticky, flat] of [[undefined, false], [true, false], [false, true]]) {
+      await withDom(async (dom) => {
+        await dom.mount(React.createElement(JoinSet, { token: TOKEN, setName: 'x', songCount: 3, signedIn: true, sticky, ...props }));
+        const classes = q(dom, id).className.split(' ');
+        assert.ok(classes.includes('bar'));
+        assert.equal(classes.includes('flat'), flat, `${id}, sticky=${sticky}`);
+        await dom.unmountAll();
+      });
+    }
+  }
 });
 
 test('S3 signed out with ?join=1 and a mark: no request; the link taps leave the mark, spent on first read', async () => {

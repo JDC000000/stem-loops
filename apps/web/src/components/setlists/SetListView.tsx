@@ -408,7 +408,9 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     // A bandmate's copy came here from its own view by "Edit this set": Done goes back there, with
     // focus on the set's name. A take-out that fails keeps this view, where its message shows.
     if (!next && latest.current?.from_share === true) {
-      if (pendingRef.current && !(await commitRemoval())) return;
+      // One already on its way (a second tap on Done, or the Undo time ran out) is waited for too.
+      const sent = pendingRef.current ? commitRemoval() : sendingRef.current;
+      if (sent && !(await sent)) return;
       setEditing(false);
       setBackFromEdit(true);
       setEditCopy(false);
@@ -462,7 +464,19 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
    */
   /** The latest keepalive take-out sent as the page went away or was hidden (reload waits for it). */
   const sentRef = useRef<Promise<Response | null> | null>(null);
-  const commitRemoval = async (away = false): Promise<SetListDetail | null> => {
+  /** The take-out being sent now, until its answer (and the reload after a refusal) is in. */
+  const sendingRef = useRef<Promise<SetListDetail | null> | null>(null);
+  const commitRemoval = (away = false): Promise<SetListDetail | null> => {
+    const sent = sendRemoval(away);
+    if (!away) {
+      sendingRef.current = sent;
+      void sent.finally(() => {
+        if (sendingRef.current === sent) sendingRef.current = null;
+      });
+    }
+    return sent;
+  };
+  const sendRemoval = async (away: boolean): Promise<SetListDetail | null> => {
     const p = pendingRef.current;
     if (!p) return latest.current;
     pendingRef.current = null;

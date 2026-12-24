@@ -240,6 +240,33 @@ for (const [w, h, percent] of [[320, 568, 130], [320, 568, 200], [390, 844, 200]
       }
     });
 
+// Up to 115 % the large-text layout is off, yet at 320 px a long name and the capo pill do not fit one row.
+for (const [w, h] of [[320, 568], [360, 800]])
+  for (const percent of [100, 112, 115])
+    test(`${w}x${h}, text at ${percent} %, the easiest capo beside a long chord name: the name is whole`, async () => {
+      const all = [];
+      for (const label of ['C#:hdim7/b5', 'G#:minmaj7', 'G#:min7/b7', 'G#:sus4(b7)']) {
+        const { ctx, page, errors } = await open([w, h], percent, SNAP, {}, false, HARD(label));
+        try {
+          assert.equal(await page.locator('[data-large-text]').count(), 0);
+          await page.tap('[data-testid="now-shape"]');
+          assert.ok(await page.$('[data-testid="shape-capo"]'), label);
+          await settle(page);
+          if (SHOTS) await page.screenshot({ path: `${SHOTS}/small-${w}-${percent}-${label.replace(/\W/g, '')}.png` });
+          const [name, cut] = await page.evaluate(() => {
+            const e = document.querySelector('[data-testid="shape-name"]');
+            return [e.textContent, e.scrollWidth - e.clientWidth];
+          });
+          if (cut > 0) all.push(`${name}: cut by ${cut} px`);
+          for (const f of await page.evaluate(faults, '[data-testid="shape-sheet"]')) all.push(`${name}: ${f}`);
+          assert.deepEqual(errors, []);
+        } finally {
+          await ctx.close();
+        }
+      }
+      assert.deepEqual(all, []);
+    });
+
 /** The controls whose centre is not theirs, once each is scrolled into view. */
 const unreachable = (sel) => [...document.querySelectorAll(sel)].filter((c) => {
   c.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
@@ -350,6 +377,9 @@ for (const vp of [[320, 568], [360, 800], [390, 844]])
       assert.match(await page.textContent('[data-testid="transport-loop-text"]'), /^Play mutes guitar · Looping /);
       assert.match(await page.textContent('[data-testid="transport-mix"]'), /muted/);
       assert.deepEqual(await page.evaluate(transportFaults), []);
+      // The browser also enlarges a line height given in px (18px to 36px), so the speed pill sets its own.
+      const lines = await page.$eval('[data-testid="transport-speed"]', (e) => parseFloat(getComputedStyle(e).lineHeight) / parseFloat(getComputedStyle(e).fontSize));
+      assert.ok(lines < 1.4, `the speed pill's line is ${lines} times its letters`);
     } finally {
       await ctx.close();
     }

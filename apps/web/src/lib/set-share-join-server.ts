@@ -73,7 +73,7 @@ const membershipSql = (listId: string, userId: string): string =>
     LIMIT 1`;
 
 /**
- * How many songs of the shared set a copy does not have. Copied items keep no pointer to the item
+ * The items of the shared set a copy does not have, in order (null: none). Copied items keep no pointer to the item
  * they came from, so a song is matched by what the copy kept: a link by its address, a demo or an
  * upload by its job or its title. In doubt a song counts as there: too few is better than telling
  * someone they lack a song they have. So not counted: a song that kept no link, job or title, and any
@@ -83,7 +83,7 @@ const membershipSql = (listId: string, userId: string): string =>
  */
 const missingSql = (listId: string, copyId: string): string => {
   const title = (song: string, job: string) => `lower(COALESCE(NULLIF(btrim(${song}.title), ''), btrim(${job}.title), ''))`;
-  return `SELECT count(*)::int
+  return `SELECT array_agg(theirs.item_id::text ORDER BY theirs.position)
      FROM public.set_list_songs theirs
      LEFT JOIN jobs tj ON tj.id = theirs.job_id
     WHERE theirs.set_list_id = ${listId}
@@ -110,7 +110,7 @@ const missingSql = (listId: string, copyId: string): string => {
  */
 export async function getSharedViewer(userId: string, token: unknown): Promise<SharedViewer> {
   if (!isShareToken(token)) return { mine: null, seat: false };
-  const r = await db.query<{ own_id: string | null; seat: boolean; copy_id: string | null; missing: number | null }>(
+  const r = await db.query<{ own_id: string | null; seat: boolean; copy_id: string | null; missing: string[] | null }>(
     `SELECT CASE WHEN src.user_id = $2::uuid THEN src.id::text END AS own_id, me.id IS NOT NULL AS seat, me.copy_id,
             CASE WHEN me.copy_id IS NOT NULL THEN (${missingSql('src.id', 'me.copy_id::uuid')}) END AS missing
        FROM public.set_list_shares link
@@ -121,8 +121,8 @@ export async function getSharedViewer(userId: string, token: unknown): Promise<S
   );
   const hit = r.rows[0];
   if (hit?.own_id) return { mine: { id: hit.own_id, own: true }, seat: false };
-  const missing = Number(hit?.missing ?? 0);
-  return { mine: hit?.copy_id ? { id: hit.copy_id, own: false, ...(missing > 0 ? { missing } : {}) } : null, seat: hit?.seat ?? false };
+  const missing = hit?.missing;
+  return { mine: hit?.copy_id ? { id: hit.copy_id, own: false, ...(missing ? { missing } : {}) } : null, seat: hit?.seat ?? false };
 }
 
 /** "JAMS", then "JAMS (2)", "JAMS (3)"...; the name gives way so the whole fits the 60 characters. */

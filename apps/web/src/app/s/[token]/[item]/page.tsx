@@ -1,4 +1,4 @@
-// /s/<token>/<item> — one song of a shared set: all its chords, with the previous and next
+// /s/<token>/<item>: one song of a shared set: all its chords, with the previous and next
 // song. An item that is not in that set is the same 404 as a bad token.
 import { notFound } from 'next/navigation';
 import { SharedChart } from '@/components/share/SharedChart';

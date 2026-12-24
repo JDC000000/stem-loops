@@ -716,7 +716,7 @@ export function completedJobMessage(result: PlayChordsResult): string | null {
 //
 // `positionSec` arrives at animation frequency, so everything here is pure,
 // allocation-free and better than O(n) per frame. The position-independent
-// parts of the render — the bars of the song, its duration — are memoised in the
+// parts of the render (the bars of the song, its duration) are memoised in the
 // component, so a new position rebuilds nothing over the runs. See the perf note
 // on `activeRunIndex`.
 

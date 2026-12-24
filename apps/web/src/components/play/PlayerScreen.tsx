@@ -662,7 +662,10 @@ export function PlayerScreen(props: ScreenProps) {
   const jumpRef = useRef<(sec: number, midSec: number) => void>(() => {});
   jumpRef.current = (sec, midSec) => {
     const loop = snapshot.loop;
-    const inLoop = loop !== null && midSec >= loop.startSec && midSec < loop.endSec;
+    // The song can end inside its last bar: then the middle of what is left of it. A bar line can also fall up to
+    // two beats after a section, so a middle right on a loop's edge belongs to the section before.
+    const mid = snapshot.durationSec > 0 ? Math.min(midSec, (sec + snapshot.durationSec) / 2) : midSec;
+    const inLoop = loop !== null && mid > loop.startSec + 0.001 && mid <= loop.endSec + 0.001;
     if (loop && !inLoop) applyRun({ ...shown, on: false });
     onSeek(loop && inLoop ? Math.max(sec, loop.startSec) : sec);
   };

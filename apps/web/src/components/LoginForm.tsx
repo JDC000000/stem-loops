@@ -5,6 +5,7 @@ import HCaptcha from '@hcaptcha/react-hcaptcha';
 import { createBrowserClient } from '@/lib/auth/supabase';
 import { AFTER_SIGN_IN, sanitizeReturnTo } from '@/lib/auth/return-to';
 import { PASSWORD_MIN_LENGTH, PASSWORD_RULE_TEXT, suggestEmailFix, validatePassword, validateSignupEmail } from '@/lib/auth/password-rules';
+import { InAppBrowserNote } from '@/components/InAppBrowserNote';
 import { PasswordField } from '@/components/PasswordField';
 import {
   appCopyError, authErrorMessage, isEmailNotConfirmed, loginErrorMessage,
@@ -389,6 +390,7 @@ export default function LoginForm({
         </div>
       )}
 
+      <InAppBrowserNote />
       {/* Google first and largest. It is the one lime action on the view while the email options
           are folded; once they are open the email form's own button takes the lime, and Google
           steps down to a plain secondary (still first and largest), so there is still exactly one

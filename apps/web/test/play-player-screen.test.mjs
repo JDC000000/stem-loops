@@ -787,6 +787,15 @@ test('P1.2 no chords: the section name large, bar/beat, "No chords for this song
 const keyHold = (dom, el) => dom.keydown('Enter', { target: el, shiftKey: true });
 const pointerTap = (dom, el) => dom.act(() => el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })));
 
+test('the one-time strip hint says click where the pointer is a mouse', async () => {
+  await withDom(async (dom) => {
+    globalThis.matchMedia = (q) => ({ matches: /pointer: fine/.test(q), addEventListener() {}, removeEventListener() {} });
+    try { globalThis.localStorage?.removeItem('sl.play.sectionHintSeen.v1'); } catch { /* none */ }
+    await dom.mount(React.createElement(EngineEcho, { calls: [] }));
+    assert.equal(dom.find('[data-testid="section-first-hint"]').textContent, 'Click to jump \u00b7 hold to loop');
+  });
+});
+
 test('D4 through the screen: tap jumps and plays, hold loops, hold another extends, tap the loop stops it, Loop button resumes, ⟲ restarts', async () => {
   await withDom(async (dom) => {
     setMedia(false);
@@ -1869,7 +1878,7 @@ test('P1.4 desktop (DOM): two columns, the mixer always visible with vertical fa
     assert.ok(aside.querySelector('[data-testid="desk-presets"]'));
     assert.equal(dom.find('[data-testid="transport-mix"]'), null);
     assert.equal(dom.find('[data-testid="mix-sheet"]'), null);
-    assert.ok([...aside.querySelectorAll('button')].some((b) => b.textContent === 'Show all chords'));
+    assert.ok([...aside.querySelectorAll('button')].some((b) => b.textContent === 'See all chords'));
     await dom.unmountAll();
   });
 });
@@ -2079,7 +2088,7 @@ test('#496: a song with no chords has no "See all chords" and no Capo in the ⋯
   });
 });
 
-test('#498: the desktop aside "Show all chords" shows only when the song has chords (same gate as the ⋯ items, #496)', async () => {
+test('#498: the desktop aside "See all chords" shows only when the song has chords (same gate as the ⋯ items, #496)', async () => {
   const asideButtons = (dom) => [...dom.find('aside[aria-labelledby="mix-h"]').querySelectorAll('button')].map((b) => b.textContent);
   globalThis.__noChords = true;
   try {
@@ -2087,7 +2096,7 @@ test('#498: the desktop aside "Show all chords" shows only when the song has cho
       setMedia(true);
       await dom.mount(React.createElement(Player.PlayerView, viewProps()));
       assert.equal(dom.find('[data-testid="player"]').dataset.layout, 'desktop');
-      assert.ok(!asideButtons(dom).includes('Show all chords'), asideButtons(dom).join(' | '));
+      assert.ok(!asideButtons(dom).includes('See all chords'), asideButtons(dom).join(' | '));
       assert.ok(dom.find('aside[aria-labelledby="mix-h"] [data-testid="desk-presets"]'), 'the rest of the aside is still there');
       await dom.unmountAll();
     });
@@ -2098,7 +2107,7 @@ test('#498: the desktop aside "Show all chords" shows only when the song has cho
   await withDom(async (dom) => {
     setMedia(true);
     await dom.mount(React.createElement(Player.PlayerView, viewProps()));
-    const btn = [...dom.find('aside[aria-labelledby="mix-h"]').querySelectorAll('button')].find((b) => b.textContent === 'Show all chords');
+    const btn = [...dom.find('aside[aria-labelledby="mix-h"]').querySelectorAll('button')].find((b) => b.textContent === 'See all chords');
     assert.ok(btn, 'with chords the aside offers the chord sheet');
     await dom.act(() => btn.click());
     assert.ok(dom.find('[data-testid="chart-sheet"]'), 'the chord sheet opened');

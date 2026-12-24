@@ -239,6 +239,9 @@
 .nextChart { display: flex; white-space: pre; }
 .nextChart > * { flex: 0 0 auto; }
 .nextChart > .nextTitle { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The next song is about to start: read from a music stand, so larger and brighter than the row's usual line. */
+.nextSoon { color: var(--text-primary); font-size: var(--text-md); line-height: 1.35; }
+.nextCount { display: block; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
 .nextBtn {
   flex: 0 0 auto;
   min-height: var(--touch-min);

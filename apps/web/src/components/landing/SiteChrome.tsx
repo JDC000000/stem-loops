@@ -30,9 +30,11 @@ export function SiteFooter({ onLanding = false }: { onLanding?: boolean }) {
     <footer className="site-footer">
       <div className="container footer-row">
         <p className="footer-line">stem-loops. Play along with any song.</p>
-        {/* The two products, as peers, the way the top nav lists them. */}
+        {/* The two products, as peers, with the Song library between them in the top nav's order.
+            The library is here because the signed-out phone bar has no room for it (29C). */}
         <nav className="footer-links" aria-label="Products">
           <a href="/">Play along</a>
+          <a href="/history">Song library</a>
           <a href="/loops">Download loops</a>
         </nav>
         {/* A4: signed in, the plans link is not in the phone top bar, so it is here (and on /account). */}

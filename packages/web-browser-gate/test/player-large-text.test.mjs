@@ -157,6 +157,19 @@ const faults = (scope) => {
   return [...new Set(out)];
 };
 
+for (const vp of [[320, 568], [390, 844], [1024, 768]])
+  test(`${vp.join('x')}, text at 200 %: the countdown to the next song of a set is whole`, async () => {
+    const { ctx, page, errors } = await open(vp, 200, { ...SNAP, status: 'ended' });
+    try {
+      await page.waitForSelector('[data-testid="set-next-stop"]');
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/large-${vp.join('x')}-next.png` });
+      assert.deepEqual(await page.evaluate(faults, '[data-testid="set-next-row"]'), []);
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
 for (const vp of [[390, 844], [360, 800], [1024, 768]]) {
   const tag = vp.join('x');
   const phone = vp[0] < 1024;

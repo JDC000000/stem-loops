@@ -165,7 +165,7 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
           if (b.x < x.row.x - 0.5 || b.r > x.row.r + 0.5 || b.b > x.row.b + 0.5) f.push(`${tag}: read mode: "${b.kind}" sticks out of its row`);
         }
         // "Make it again" has its own line: beside the name it would push the name out of the row.
-        if (x.buttons.length && x.buttons[0].y < x.titleB) f.push(`${tag}: read mode: "Make it again" is not under the name (${`${x.buttons[0].y} < ${x.titleB}`})`);
+        if (x.buttons.length && x.buttons[0].y < x.titleB) f.push(`${tag}: read mode: "Make it again" is not under the name (${x.buttons[0].y} < ${x.titleB})`);
         if (x.handle) f.push(`${tag}: read mode: "${x.title}" has a drag handle`);
         if (!x.posVisible) f.push(`${tag}: read mode: "${x.title}" shows no row number`);
         if (x.row.h < 44) f.push(`${tag}: read mode: "${x.title}" row is ${x.row.h.toFixed(1)}px tall`);

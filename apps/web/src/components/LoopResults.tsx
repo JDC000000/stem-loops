@@ -131,6 +131,15 @@ export function downloadingLine(phrase: string): string {
   return `${p.charAt(0).toUpperCase()}${p.slice(1)} downloading`;
 }
 
+/** Round 4 (design minor): after this long the finish line stops saying "downloading" (the
+ *  browser has had the ZIP for a while) and says what happened instead. */
+export const DOWNLOAD_SETTLED_MS = 8000;
+
+/** "ZIP of 48 loops started", "ZIP of 8 drum loops started": the finish line once it has settled. */
+export function startedLine(phrase: string): string {
+  return `ZIP of ${phrase.replace(/^all /, '')} started`;
+}
+
 /** "drums and bass", "drums, bass and keys". */
 export function partsList(stems: readonly string[]): string {
   const names = stems.map((s) => (STEM_LABEL[s] ?? s).toLowerCase());
@@ -271,6 +280,15 @@ export function LoopResults({
   // The choice that was last downloaded ("8 drum loops downloaded" until the choice changes).
   const [downloadedKey, setDownloadedKey] = useState<string | null>(null);
   const [announce, setAnnounce] = useState('');
+  // Bumped by every ZIP that started; DOWNLOAD_SETTLED_MS later the finish line says "started".
+  const [zipCount, setZipCount] = useState(0);
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    setSettled(false);
+    if (zipCount === 0) return;
+    const t = setTimeout(() => setSettled(true), DOWNLOAD_SETTLED_MS);
+    return () => clearTimeout(t);
+  }, [zipCount]);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const partsLabelId = useId();
   const quietId = useId();
@@ -385,6 +403,7 @@ export function LoopResults({
       try {
         await deps.zip(rows, title);
         setDownloadedKey(key);
+        setZipCount((n) => n + 1);
         setAnnounce(`${downloadingLine(words)}.`);
       } catch {
         setZipError('We could not build the ZIP. Try again.');
@@ -487,7 +506,7 @@ export function LoopResults({
   const inert = state.kind === 'making' || zippingNow || state.kind === 'none';
   const pct = state.kind === 'making' ? Math.round((state.done / Math.max(1, state.total)) * 100) : 0;
   const primary: React.ReactNode = blocked ? (
-    <a href="/" className="jp-primary lp-primary" data-testid="remake-song">
+    <a href="/" className="jp-primary lp-primary" data-testid="remake-song" aria-describedby={quietId}>
       Add this song again
     </a>
   ) : (
@@ -608,7 +627,7 @@ export function LoopResults({
               <svg className="lp-state-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
                 <path d="M3.5 8.5 6.5 11.5 12.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
-              {downloadingLine(phrase)}
+              {settled ? startedLine(phrase) : downloadingLine(phrase)}
             </p>
           )}
         </div>

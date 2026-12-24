@@ -225,6 +225,7 @@ test('24h: picking an old song shows Cut DISABLED with the plain reason, WITHOUT
     const remake = closed.querySelector('[data-testid="remake-song"]');
     assert.equal(remake.textContent, 'Add this song again');
     assert.equal(remake.getAttribute('href'), '/');
+    assert.equal(remake.getAttribute('aria-describedby'), 'lp-closed-why', 'the reason line describes the action (round 4 design minor)');
     const why = dom.find('#lp-closed-why').textContent;
     assert.match(why, /^This song expired on [A-Z][a-z]{2} \d{1,2}, and its audio was deleted\./);
     assert.equal(dom.find('#lp-job-h').textContent, 'Your song', 'the heading is the song name the list has');
@@ -463,15 +464,18 @@ for (const [name, mk] of [
       await dom.mount(React.createElement(LoopsView, { deps: mk(deps) }));
       await settle(dom);
       const t = (sel) => dom.find(sel).textContent.replace(/\s+/g, ' ').trim();
-      assert.equal(t('.lp-lede'), INTRO_LEDE);
+      // Round 4 (design minor): the signed-in empty state drops the lede; its one line says what to do.
+      const noLede = name === 'signed in';
+      if (noLede) assert.equal(dom.find('.lp-lede'), null, 'no lede over the signed-in empty state');
+      else assert.equal(t('.lp-lede'), INTRO_LEDE);
       const { LOOPS_RETENTION_NOTE } = await import('../src/lib/loops/availability.ts');
       assert.equal(t('.lp-head [data-testid="lp-window-note"]'), LOOPS_RETENTION_NOTE, 'the one retention line, in the intro');
       assert.doesNotMatch(dom.find('main').textContent, THREE_PLAN_RULE);
-      assert.equal(dom.findAll('.lp-head p').length, 2, 'lede and the retention line');
+      assert.equal(dom.findAll('.lp-head p').length, noLede ? 1 : 2, 'lede (not when signed in and empty) and the retention line');
       const words = [...dom.findAll('.lp-head p')].map((p) => p.textContent).join(' ').split(/\s+/).filter(Boolean).length;
       assert.ok(words <= 46, `intro ${words} words (design sign-off #15 gate: <= 46)`);
       // 26B (fable f15): the lede is shown too, not only present in the DOM.
-      for (let el = dom.find('.lp-lede'); el; el = el.parentElement) {
+      for (let el = noLede ? null : dom.find('.lp-lede'); el; el = el.parentElement) {
         assert.equal(el.hidden, false, `<${el.tagName.toLowerCase()}> around the lede is hidden (${name})`);
         assert.doesNotMatch(el.getAttribute('style') ?? '', /display:\s*none|visibility:\s*hidden/);
         assert.notEqual(el.getAttribute('aria-hidden'), 'true');
@@ -1139,6 +1143,10 @@ test('round 4 (Fable m1): a failed song says "song", and keeps the worker\u2019s
     const text = dom.find('[data-testid="lp-failed"]').textContent;
     assert.match(text, /That song is too long\. Pick a shorter one, or trim the audio and upload the file instead\./);
     assert.doesNotMatch(text, /video/i);
+    // round 4 (design minor): the reason line describes the one action
+    const act = dom.find('[data-testid="lp-failed"] a');
+    assert.equal(act.getAttribute('aria-describedby'), 'lp-failed-why');
+    assert.equal(dom.find('#lp-failed-why').textContent, text.slice(act.textContent.length));
   });
 });
 
@@ -1150,6 +1158,20 @@ test('round 3: the signed-in empty state has no example loop pack', async () => 
     await settle(dom);
     assert.ok(dom.find('[data-testid="lp-no-songs"]'));
     assert.equal(dom.find('[data-testid="lp-preview"]'), null);
+  });
+});
+
+test('round 4 (design minors): the signed-in empty state names "Play along", has no lede, and one retention line', async () => {
+  const LoopsView = await loadLoopsView();
+  const { deps } = harness();
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps: libraryDeps(deps, { kind: 'ok', songs: [] }) }));
+    await settle(dom);
+    const line = dom.find('[data-testid="lp-no-songs"] .lp-empty-line').textContent;
+    assert.match(line, /Play along/);
+    assert.doesNotMatch(dom.find('main').textContent, /home page/);
+    assert.equal(dom.find('.lp-lede'), null);
+    assert.equal(dom.findAll('[data-testid="lp-window-note"]').length, 1);
   });
 });
 

@@ -728,7 +728,8 @@ export default function LoopsView({
         <header className="lp-head">
           <h1 className="lp-h1">Download loops</h1>
           {/* 29C (CP-1): a promise with the verb, not a spec line. */}
-          <p className="lp-lede">Pick a song, choose the parts you want, and get one-bar WAV loops for your DAW.</p>
+          {/* Round 4 (design minor): no lede over the signed-in empty state; its one line says what to do. */}
+          {!(empty && libraryKind === 'ok') && <p className="lp-lede">Pick a song, choose the parts you want, and get one-bar WAV loops for your DAW.</p>}
           {/* Round 4 (B1b/M4): the one general retention line, while the list is the screen. With a
               song open it sits at the end of the song pane instead (one element, so a phone, where
               this column is hidden then, still shows it; design sign-off #15). */}
@@ -751,7 +752,7 @@ export default function LoopsView({
             </div>
           ) : empty ? (
             <div className="lp-empty" data-testid="lp-no-songs">
-              <p className="lp-empty-line">No songs yet. Paste a song on the home page and its loops will be ready here.</p>
+              <p className="lp-empty-line">No songs yet. Paste a song in Play along and its loops will be ready here.</p>
               <a href="/" className="jp-primary lp-primary lp-empty-cta" data-testid="lp-empty-cta">
                 Paste a song
               </a>
@@ -886,7 +887,7 @@ export default function LoopsView({
             </div>
           ) : view.kind === 'closed' ? (
             <div className="lp-state" data-testid="lp-closed" data-reason={view.reason}>
-              <a href="/" className="jp-primary lp-primary" data-testid="remake-song">
+              <a href="/" className="jp-primary lp-primary" data-testid="remake-song" aria-describedby="lp-closed-why">
                 Add this song again
               </a>
               <p id="lp-closed-why" className="lp-quiet">
@@ -908,15 +909,15 @@ export default function LoopsView({
                 // Round 2 (reviews M7): the label says what it does. The retry itself is not started
                 // from here: POST /api/jobs/:id/retry spends a song from the allowance, and the song
                 // page is where that is shown before the press.
-                <a href={`/jobs/${jobId}`} className="jp-primary lp-primary" data-testid="lp-retry">
+                <a href={`/jobs/${jobId}`} className="jp-primary lp-primary" data-testid="lp-retry" aria-describedby="lp-failed-why">
                   Open song to retry
                 </a>
               ) : (
-                <a href="/" className="jp-primary lp-primary" data-testid="lp-new-song">
+                <a href="/" className="jp-primary lp-primary" data-testid="lp-new-song" aria-describedby="lp-failed-why">
                   Paste a song
                 </a>
               )}
-              <p className="lp-quiet" role="status">
+              <p id="lp-failed-why" className="lp-quiet" role="status">
                 {songFailureLine(view.job.error_message_user) || 'This song didn’t finish splitting, so it has no loops.'}
               </p>
             </div>

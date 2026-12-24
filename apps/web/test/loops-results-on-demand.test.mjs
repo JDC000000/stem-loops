@@ -605,6 +605,7 @@ test('24h: a job past expires_at offers "Add this song again" in place of Downlo
     assert.ok(why, 'no explanation beside the action');
     assert.equal(why.getAttribute('data-reason'), 'expired');
     assert.match(why.textContent, /deleted/);
+    assert.ok(why.id && again.getAttribute('aria-describedby') === why.id, 'the reason line describes the action (round 4 design minor)');
     assert.ok(!dom.find('[data-testid="cut-explainer"]'));
     assert.deepEqual(calls.requestCut, []);
   });
@@ -1131,5 +1132,35 @@ test('round 4 (Sonnet M5): Download is offered, and the pressed ZIP starts, once
     await dom.act(async () => {});
     assert.equal(told.at(-1), false, 'making ends when the whole song is cut');
     assert.deepEqual(zipped, [['a']], 'no second download by itself');
+  });
+});
+
+test('round 4 (design minor): "48 loops downloading" becomes "ZIP of 48 loops started" after about 8 s, and a new ZIP starts the clock again', async () => {
+  const mod = await loadLoopResults();
+  const { LoopResults, DOWNLOAD_SETTLED_MS, startedLine } = mod;
+  assert.equal(DOWNLOAD_SETTLED_MS, 8000);
+  assert.equal(startedLine('all 48 loops'), 'ZIP of 48 loops started');
+  assert.equal(startedLine('8 drum loops'), 'ZIP of 8 drum loops started');
+  const zipped = [];
+  const deps = { requestCut: async () => {}, refresh: async () => {}, zip: async (rows) => zipped.push(rows.length) };
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopResults, { job: job([loop('a', 'drums', true), loop('b', 'bass', true)]), deps }));
+    const btn = dom.find('[data-testid="zip-loops"]');
+    await dom.act(() => btn.click());
+    await dom.act(async () => {});
+    const line = () => dom.find('[data-testid="lp-downloaded"]').textContent.trim();
+    assert.equal(line(), '2 loops downloading');
+    await dom.advance(DOWNLOAD_SETTLED_MS - 100);
+    assert.equal(line(), '2 loops downloading', 'not before the 8 s');
+    await dom.advance(200);
+    assert.equal(line(), 'ZIP of 2 loops started');
+    assert.equal(dom.find('[data-testid="lp-results-announce"]').textContent, '2 loops downloading.', 'the live region is not re-announced');
+    await dom.act(() => dom.find('[data-testid="zip-loops"]').click());
+    await dom.act(async () => {});
+    assert.equal(zipped.length, 2);
+    assert.equal(line(), '2 loops downloading', '"Download again" starts the clock again');
+    await dom.advance(DOWNLOAD_SETTLED_MS + 100);
+    assert.equal(line(), 'ZIP of 2 loops started');
+    await dom.unmountAll();
   });
 });

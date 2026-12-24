@@ -171,3 +171,34 @@ def test_silence_is_judged_on_the_whole_mix_and_a_fifth_of_the_part():
     assert stem_check.is_silent(fifth, 10, 15) is True
     quarter = {"other": np.array([1.0] * 23 + [0.0] * 9)}
     assert stem_check.is_silent(quarter, 10, 16) is False
+
+
+@pytest.mark.parametrize("lead", ["guitar", None])
+@pytest.mark.parametrize(
+    ("label", "confidence", "song_vocals", "name"),
+    [
+        ("solo", 0.59, 0.24, "instrumental"),  # the tune of an instrumental song
+        ("solo", 0.6, 0.24, "solo"),  # the model is sure
+        ("solo", 0.59, 0.25, "solo"),  # a sung song
+        ("instrumental", 0.9, 0.24, "instrumental"),
+    ],
+)
+def test_a_weak_solo_in_a_song_with_little_singing_is_instrumental(
+    lead, label, confidence, song_vocals, name
+):
+    sound = stem_check.PartSound(0.0, True, 0, 0.5, lead, song_vocals)
+    found = checked_name(label, confidence, sound)
+    kept = name == label
+    assert found == (name, confidence if kept else stem_check.GUESS_CONFIDENCE)
+
+
+def test_a_lead_makes_a_solo_only_in_a_sung_song():
+    for song_vocals, name in ((0.24, "instrumental"), (0.25, "solo")):
+        sound = stem_check.PartSound(0.0, True, 0, 0.5, "guitar", song_vocals)
+        assert checked_name("verse", 0.9, sound) == (name, 0.5)
+
+
+def test_the_share_of_the_song_that_is_sung_is_measured_over_the_whole_song():
+    quiet = {**FULL, "vocals": 0}
+    stems = _song(FULL, quiet, quiet, quiet, quiet)
+    assert part_sound(window_power(stems, SR), 20, 30).song_vocals == pytest.approx(0.2)

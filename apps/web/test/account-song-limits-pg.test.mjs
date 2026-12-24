@@ -20,7 +20,7 @@ else {
 }
 if (skip && process.env.CI) throw new Error(`CI=true but ${skip}`);
 
-const W = (globalThis.__acct = { user: null, ip: 'acct-ip', messages: [], inFlight: null, spend: null });
+const W = (globalThis.__acct = { user: null, ip: 'acct-ip', messages: [], broken: [], inFlight: null, recount: null, real: false, spend: null });
 let pool, m;
 if (!skip) {
   const { Pool } = require('pg');
@@ -35,11 +35,17 @@ if (!skip) {
       'app/api/set-lists/[id]/items/[item]/audio/route.ts', 'app/api/uploads/route.ts',
       'lib/demo-set-audio.ts', 'lib/admission.ts', 'lib/error-copy.ts', 'lib/upload-job-id.ts', 'lib/billing/entitlements.ts'],
     overrides: {
-      // Other suites' songs and costs share this database, so the two site-wide totals are set here;
-      // every other statement runs.
+      // Other suites' songs and costs share this database, so the two site-wide totals are set here
+      // (`recount`: what the count under the site-wide lock sees, when it differs), or, with
+      // `real`, counted for real over this suite's accounts. Every other statement runs.
       'lib/db.ts': `const W = globalThis.__acct;
         const q = (run) => (t, p) => {
-          if (/^SELECT COUNT\\(\\*\\)::int AS count FROM jobs WHERE status = ANY\\(\\$1\\)$/.test(String(t).trim())) return Promise.resolve({ rows: [{ count: W.inFlight ?? 0 }], rowCount: 1 });
+          const first = /^SELECT COUNT\\(\\*\\)::int AS count FROM jobs WHERE status = ANY\\(\\$1\\)$/.test(String(t).trim());
+          if (first || /AS site_in_flight FROM jobs/.test(String(t))) {
+            if (W.real) return run(String(t).replace('FROM jobs', "FROM (SELECT j.* FROM jobs j JOIN public.users u ON u.id = j.user_id WHERE u.email LIKE 'test-web-acct-limits-%') jobs"), p);
+            const n = (first ? null : W.recount) ?? W.inFlight ?? 0;
+            return Promise.resolve({ rows: [{ count: n, site_in_flight: n }], rowCount: 1 });
+          }
           if (/AS total\\s+FROM job_events/.test(String(t))) return Promise.resolve({ rows: [{ total: String(W.spend ?? 0) }], rowCount: 1 });
           return run(t, p);
         };
@@ -49,7 +55,7 @@ if (!skip) {
             catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); } } };`,
       'lib/auth/supabase.ts': 'export const getUser = async () => globalThis.__acct.user; export const deleteAuthUser = async () => {};',
       'lib/client-ip.ts': 'export const clientIpHashOf = () => globalThis.__acct.ip;',
-      'lib/jobs/stem-artifacts.ts': 'export const hasPlayableStems = async () => true;',
+      'lib/jobs/stem-artifacts.ts': 'export const hasPlayableStems = async (id) => !globalThis.__acct.broken.includes(id);',
       'lib/r2.ts': 'export const presignPut = async () => "https://r2.test/put"; export const mintSignedUrl = presignPut; export const mintPlayChordsSignedUrl = presignPut; export const readPlayChords = async () => null; export const r2 = {}; export const PLAY_CHORDS_SIGNED_URL_TTL_SEC = 60; export const PLAY_CHORDS_MAX_BYTES = 1;',
     },
     packages: {
@@ -80,7 +86,7 @@ after(async () => {
   await pool.end();
 });
 beforeEach(async () => {
-  Object.assign(W, { inFlight: null, spend: null, messages: [] });
+  Object.assign(W, { inFlight: null, recount: null, real: false, spend: null, messages: [], broken: [] });
   if (pool) await pool.query(`DELETE FROM public.upload_rate_events WHERE client_ip_hash LIKE 'spend-alert:%'`);
 });
 
@@ -140,6 +146,18 @@ const start = {
     const id = await song(u, { status: 'failed', error_code: 'DOWNLOAD_BLOCKED' });
     as(u);
     return m.retry.POST(req({}), ctx({ id }));
+  },
+};
+/** Every path, with the free re-paste of a done song whose stems are gone. */
+const everyStart = {
+  ...start,
+  're-paste': async (u) => {
+    const url = video();
+    const id = await song(u, { status: 'done', url });
+    await pool.query('INSERT INTO job_allowance_debits (job_id, user_id, allowance_period_start) VALUES ($1, $2, now())', [id, u.user_id]);
+    W.broken.push(id);
+    as(u);
+    return m.jobs.POST(req({ url }));
   },
 };
 const spentBy = async (u) => (await pool.query(
@@ -251,6 +269,83 @@ test('Free uses at most 70% of the places and of the 24 h budget, paid all of it
   } finally { delete process.env.ADMISSION_MAX_IN_FLIGHT; delete process.env.REPLICATE_SPEND_CEILING_USD; }
 });
 
+test('a paid account is measured against the whole of both limits on every path', { skip }, async () => {
+  for (const at of [{ inFlight: 14 }, { spend: 7 }]) {
+    for (const path of Object.keys(everyStart)) {
+      Object.assign(W, { inFlight: 0, spend: 0 }, at);
+      assert.equal((await everyStart[path](await account('pro'))).status, 201, `${JSON.stringify(at)} ${path}`);
+    }
+  }
+});
+
+test('Free starts at once from many accounts stay inside the Free share', { skip }, async () => {
+  await pool.query(`UPDATE jobs SET status = 'done' WHERE user_id IN (SELECT id FROM public.users WHERE email LIKE '${EMAIL_PREFIX}%')`);
+  W.real = true;
+  const filler = await account('pro');
+  for (let i = 0; i < 13; i += 1) await song(filler);
+  const ps = [];
+  for (let a = 0; a < 6; a += 1) {
+    const u = await account();
+    for (let i = 0; i < 3; i += 1) {
+      const ip = `acct-ip-${process.pid}-${++n}`;
+      ps.push(m.demo.makeDemoSongAudio(u.user_id, video(), () => ip));
+    }
+  }
+  const rs = await Promise.all(ps);
+  assert.equal(rs.filter((r) => r.status === 201).length, 1, rs.map((r) => r.status).join());
+  assert.ok(rs.every((r) => r.status === 201 || r.body.error_code === 'AT_CAPACITY'));
+  assert.equal((await start.link(await account('pro'))).status, 201);
+});
+
+test('the last Free place taken between the first check and the insert: 503 on every path, nothing spent; paid is not affected', { skip }, async () => {
+  Object.assign(W, { inFlight: 13, recount: 14 });
+  for (const path of Object.keys(everyStart)) {
+    const u = await account();
+    if (path === 'link') await pool.query('INSERT INTO trial_grants (user_id) VALUES ($1) ON CONFLICT DO NOTHING', [u.user_id]);
+    const r = await everyStart[path](u);
+    assert.deepEqual([r.status, r.body.error_code, r.headers['Retry-After']], [503, 'AT_CAPACITY', '120'], path);
+    assert.equal(await inProgress(u), 0);
+    const s = await spentBy(u);
+    assert.deepEqual([s.used, s.demos], [0, 0], path);
+    assert.equal(await count('SELECT count(*)::int AS n FROM job_allowance_debits WHERE user_id = $1 AND restored_at IS NOT NULL', [u.user_id]), 0, path);
+    assert.equal(await count('SELECT COALESCE(sum(songs_used), 0)::int AS n FROM trial_grants WHERE user_id = $1', [u.user_id]), 0, path);
+    assert.equal((await everyStart[path](await account('pro'))).status, 201, `paid ${path}`);
+  }
+});
+
+test('the same upload sent twice at once as the last Free place on the site: one song, both get its id', { skip }, async () => {
+  await pool.query(`UPDATE jobs SET status = 'done' WHERE user_id IN (SELECT id FROM public.users WHERE email LIKE '${EMAIL_PREFIX}%')`);
+  W.real = true;
+  const filler = await account('pro');
+  for (let i = 0; i < 13; i += 1) await song(filler);
+  const u = await account();
+  as(u);
+  const jobId = m.ids.mintUploadJobId(u.user_id);
+  const body = { jobId, uploadKey: `${jobId}/_input.mp3`, filename: 'a.mp3' };
+  const rs = await Promise.all([m.jobs.POST(req(body)), m.jobs.POST(req(body))]);
+  assert.deepEqual(rs.map((r) => r.body.id), [jobId, jobId]);
+  assert.deepEqual(rs.map((r) => r.status).sort(), [200, 201]);
+});
+
+test('a Free start waits a few seconds at most for the Free starts ahead of it; a paid start never waits', { skip, timeout: 30_000 }, async () => {
+  const [free, paid] = [await account(), await account('pro')];
+  const c = await pool.connect();
+  try {
+    await c.query('BEGIN');
+    await c.query(`SELECT pg_advisory_xact_lock(hashtextextended('free-starts', 0))`);
+    assert.equal((await start.link(paid)).status, 201);
+    const r = await start.link(free);
+    assert.deepEqual([r.status, r.body.error_code, r.headers['Retry-After']], [503, 'AT_CAPACITY', '120']);
+    assert.deepEqual([await inProgress(free), (await spentBy(free)).used], [0, 0]);
+  } finally { await c.query('ROLLBACK'); c.release(); }
+  assert.equal((await start.link(free)).status, 201);
+  // The timeouts end with the transaction: the pooled connections keep the server's own.
+  const cs = await Promise.all(Array.from({ length: 14 }, () => pool.connect()));
+  try {
+    for (const x of cs) assert.equal((await x.query(`SELECT current_setting('lock_timeout') AS v`)).rows[0].v, '0');
+  } finally { cs.forEach((x) => x.release()); }
+});
+
 test('spend alerts: one at 50% and one at 80%, once a day whichever instance sees it', { skip }, async () => {
   const instance = () => import(`${m.admissionUrl}?i=${++n}`);
   const [a, b] = [await instance(), await instance()];
@@ -265,8 +360,13 @@ test('spend alerts: one at 50% and one at 80%, once a day whichever instance see
   await see(await instance(), 11);
   assert.deepEqual(sent(), ['50', '80']);
   await pool.query(`UPDATE upload_rate_events SET created_at = now() - interval '25 hours' WHERE client_ip_hash LIKE 'spend-alert:%'`);
-  await see(await instance(), 6);
+  const now = Date.now;
+  Date.now = () => now() + 25 * 3600 * 1000;
+  try { await see(await instance(), 6); } finally { Date.now = now; }
   assert.deepEqual(sent(), ['50', '80', '50'], 'a new day');
+  const prints = W.messages.map((x) => x.o.fingerprint.join(' '));
+  assert.match(prints[0], /^spend-ceiling 50 \d{4}-\d\d-\d\d$/);
+  assert.equal(new Set(prints).size, 3, 'each day has its own Sentry issue');
 });
 
 test('upload links: 30 a day for Free and 300 for paid, counted per account; a refusal says when to come back', { skip }, async () => {

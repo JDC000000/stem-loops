@@ -299,7 +299,7 @@ class HookFailure {
 const json = (status: number, body: Record<string, unknown>, headers?: Record<string, string>): LinkJobResult =>
   headers ? { status, body, headers } : { status, body };
 
-// Thrown inside a tx to roll it back when the account has its most songs in progress.
+// Thrown inside a tx to roll it back when claimAccountSlot refuses the start.
 class SlotRefusal {
   constructor(readonly result: LinkJobResult) {}
 }
@@ -323,7 +323,7 @@ async function isPaidAccount(deps: LinkJobDeps, userId: string): Promise<boolean
   }
 }
 
-/** The songs-in-progress cap (lib/admission.ts claimAccountSlot): on every path, after the hook (an
+/** The songs-in-progress caps (lib/admission.ts claimAccountSlot): on every path, after the hook (an
  *  existing job is answered first) and right before the INSERT. */
 async function claimSlot(
   deps: LinkJobDeps, client: LinkJobTxClient, userId: string, paid: boolean, jobId: string,

@@ -363,11 +363,15 @@ export async function POST(request: NextRequest) {
             return r;
           });
       } catch (err) {
-        // The account has its most songs in progress: nothing was written.
+        // The account has its most songs in progress, or the site has no place left for a Free
+        // song: nothing was written.
         if (err instanceof StartRefused) {
           return NextResponse.json(
             { error_code: err.refusal.error_code, message: err.refusal.message },
-            { status: 429, headers: { 'Retry-After': String(err.refusal.retry_after_s) } },
+            {
+              status: err.refusal.error_code === 'AT_CAPACITY' ? 503 : 429,
+              headers: { 'Retry-After': String(err.refusal.retry_after_s) },
+            },
           );
         }
         // Lost the race for the last monthly song or credit: tx already rolled back.

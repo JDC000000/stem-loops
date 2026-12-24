@@ -70,8 +70,8 @@ Source of truth for job failure codes: `ALL_ERROR_CODES` in `apps/worker/src/wor
 | UPLOAD_TOO_LARGE | worker | The upload is over the size cap (200 MB) |
 | UPLOAD_TOO_LONG | worker | **Defined, no longer raised for length** (since 2026-11-14 long tracks are trimmed; TSD-V3-DELTA §12.5). Kept for old rows |
 | INTERNAL_ERROR | worker | Unexpected error; also an unmeasurable link track (`LinkUnmeasurableError`) |
-| RATE_LIMITED | web | Admission: per-client rate limit or spend ceiling, before a job exists (HTTP 429) |
-| AT_CAPACITY | web | Admission: global in-flight cap reached (HTTP 503 + Retry-After) |
+| RATE_LIMITED | web | Admission, before a job exists: per-client rate limit, the account's songs in progress or 24 h upload links, or the spend ceiling (Free: 70% of it) (HTTP 429) |
+| AT_CAPACITY | web | Admission: global in-flight cap reached (Free: 70% of it) (HTTP 503 + Retry-After) |
 
 Known drift (code, not this file): `ERROR_CODES` in `apps/worker/src/worker/models.py` lists 11 codes and lacks `UPLOAD_INVALID`, `UPLOAD_TOO_LARGE` and `UPLOAD_TOO_LONG`; the web `ERROR_COPY` map has no entry for those three (the job page shows the worker's stored message).
 

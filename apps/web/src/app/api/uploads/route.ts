@@ -18,7 +18,10 @@ const RATE_LIMIT_MSG = RATE_LIMITED_PER_CLIENT_MSG;
 const refuse = (r: Exclude<AdmissionResult, { allowed: true }>) =>
   NextResponse.json(
     { error_code: r.error_code, message: r.message },
-    { status: r.error_code === 'AT_CAPACITY' ? 503 : 429, headers: { 'Retry-After': String(r.retry_after_s) } },
+    {
+      status: r.error_code === 'AT_CAPACITY' ? 503 : 429,
+      headers: r.retry_after_s === undefined ? {} : { 'Retry-After': String(r.retry_after_s) },
+    },
   );
 
 // POST /api/uploads — validate an intended upload and return a presigned PUT URL.

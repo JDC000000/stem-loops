@@ -99,8 +99,11 @@ export function spendCeilingUsd(): number {
 // ─── The Free plan's share ──────────────────────────────────────────────────────────────
 // A Free start is refused once the site is at 70% of either global limit above, so paid plans
 // always have the rest. Measured against the TOTAL (everyone's songs, everyone's spend), which
-// needs no record of who was on which plan: Free work can never use more than 70%. Paid starts
-// are measured against the whole limit, unchanged. Both follow the live limits.
+// needs no record of who was on which plan. The songs are counted again under a site-wide lock
+// before a Free song is inserted (claimAccountSlot), so a Free start never takes the site past
+// 70% of the places. The spend is read once, before the start: it is what has been spent so far,
+// so songs already started can still take it past 70%. Paid starts are measured against the
+// whole limit, unchanged. Both follow the live limits.
 //
 // "Paid" is the plan the entitlement snapshot gives (lib/billing/entitlements.ts
 // effectivePlanCode): pro or studio, including a comped plan, a Stripe trial of a plan and the
@@ -317,11 +320,45 @@ export async function checkAccountInFlight(
   };
 }
 
+// How long a Free start waits for the site-wide lock before it is answered AT_CAPACITY, and how
+// long a transaction holding it may sit idle (a frozen instance) before the server ends it.
+const FREE_START_LOCK_TIMEOUT = '3s';
+const FREE_START_IDLE_TIMEOUT = '10s';
+
+/** Is there still a place in the Free plan's share? Free starts from every account are counted one
+ *  after another: the lock is held to COMMIT, so each count sees every earlier Free song. `jobId`
+ *  is not counted, as in checkAccountInFlight. The timeouts are for this transaction only and
+ *  also bound its later lock waits, so nothing holds the site-wide lock for long. */
+async function claimFreeShare(client: InFlightClient, jobId: string): Promise<AdmissionResult> {
+  await client.query(
+    `SELECT set_config('lock_timeout', $1, true), set_config('idle_in_transaction_session_timeout', $2, true)`,
+    [FREE_START_LOCK_TIMEOUT, FREE_START_IDLE_TIMEOUT],
+  );
+  try {
+    await client.query(`SELECT pg_advisory_xact_lock(hashtextextended('free-starts', 0))`);
+  } catch (err) {
+    // lock_not_available: many Free starts are ahead of this one. The caller rolls back.
+    if ((err as { code?: string } | null)?.code === '55P03') return AT_CAPACITY;
+    throw err;
+  }
+  const r = await client.query(
+    `SELECT COUNT(*)::int AS site_in_flight FROM jobs
+      WHERE status = ANY($1::text[]) AND id IS DISTINCT FROM $2::uuid`,
+    [IN_FLIGHT_STATUSES, jobId],
+  );
+  return (r.rows[0] as { site_in_flight: number }).site_in_flight >= freeMaxInFlight() ? AT_CAPACITY : ALLOWED;
+}
+
 /** The deciding check. Call it in the jobs-INSERT tx, as its own statement right before the INSERT
  *  (lockAnonIp above says why): it takes the per-user start lock of checkBurstLimit
  *  (lib/billing/rate-limit.ts, tag 'job_burst'), held to COMMIT, so one account's starts are
- *  counted one after another. LOCK ORDER: after the trial, retry and link-dedupe locks, before
- *  the quota and credit locks. checkBurstLimit's own tx takes nothing else, so there is no cycle. */
+ *  counted one after another. A Free start then takes the site-wide lock (claimFreeShare); a
+ *  paid start never does, so it never waits for other accounts. On a refusal the caller must
+ *  roll back.
+ *  LOCK ORDER: the trial, retry and link-dedupe locks, the per-user lock, the site-wide lock, then
+ *  the quota and credit locks. Everything taken after the site-wide lock belongs to one account,
+ *  whose other starts wait at the per-user lock and so do not hold it; checkBurstLimit's own tx
+ *  takes nothing else. So there is no cycle. */
 export async function claimAccountSlot(
   client: InFlightClient,
   userId: string,
@@ -329,7 +366,8 @@ export async function claimAccountSlot(
   jobId: string,
 ): Promise<AdmissionResult> {
   await client.query(`SELECT pg_advisory_xact_lock(hashtext($1 || ':' || $2::text))`, ['job_burst', userId]);
-  return checkAccountInFlight(userId, paid, jobId, client);
+  const own = await checkAccountInFlight(userId, paid, jobId, client);
+  return own.allowed && !paid ? claimFreeShare(client, jobId) : own;
 }
 
 // One Sentry alert when the 24 h spend passes 50% of the ceiling, and one at 80%. "Already sent"
@@ -352,7 +390,8 @@ async function alertOnSpend(total: number, ceiling: number): Promise<void> {
       Sentry.captureMessage(`song processing spend passed ${percent}% of the 24 h ceiling`, {
         level: percent >= 80 ? 'error' : 'warning',
         tags: { spend_alert: String(percent) },
-        fingerprint: ['spend-ceiling', String(percent)],
+        // The date makes each day's alert a new Sentry issue, so the new-issue rule notifies again.
+        fingerprint: ['spend-ceiling', String(percent), new Date(now).toISOString().slice(0, 10)],
         extra: { spent_usd: total, ceiling_usd: ceiling },
       });
     } catch (err) {

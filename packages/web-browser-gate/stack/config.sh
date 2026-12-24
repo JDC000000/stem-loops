@@ -17,6 +17,11 @@ export STACK_DB_URL=${STACK_DB_URL:-postgresql://migrator:migrator@$_pg_hostport
 export STACK_BUCKET=${STACK_BUCKET:-stem-loops-journeys}
 export STACK_WEB_PORT=${STACK_WEB_PORT:-3104}
 export STACK_GOTRUE_PORT=54321 STACK_S3_PORT=54322 STACK_REPLICATE_PORT=54323 STACK_KLANGIO_PORT=54324
+# The stand-in for Stripe and hCaptcha, and the second web server that has checkout switched on (stack.sh shop).
+export STACK_PAY_PORT=54325
+export STACK_SHOP_PORT=${STACK_SHOP_PORT:-$((STACK_WEB_PORT + 1))}
+export STACK_SHOP_URL=http://127.0.0.1:$STACK_SHOP_PORT
+export STACK_STRIPE_WEBHOOK_SECRET=whsec_local_journeys STACK_HCAPTCHA_SECRET=local-journeys-hcaptcha
 # The web app to serve. Default: this checkout's apps/web, built by up.sh.
 export STACK_WEB_DIR=${STACK_WEB_DIR:-$REPO_ROOT/apps/web}
 export GOTRUE_SECRET_FILE=$STACK_STATE/gotrue_secret
@@ -41,6 +46,30 @@ stack_assert_loopback_url() { # name url
     http://127.0.0.1:*|https://127.0.0.1:*|postgresql://*@127.0.0.1:*|postgresql://*@localhost:*) ;;
     *) echo "ABORT: $1 is not loopback" >&2; exit 1;;
   esac
+}
+# The whole environment of the web app (build and both servers): loopback configuration only, nothing from the calling shell.
+stack_web_env() {
+  WEB_ENV=(PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 NO_PROXY="$NO_PROXY" no_proxy="$no_proxy"
+    NEXT_TELEMETRY_DISABLED=1
+    NEXT_PUBLIC_SUPABASE_URL="http://127.0.0.1:$STACK_GOTRUE_PORT"
+    NEXT_PUBLIC_SUPABASE_ANON_KEY=local-dummy-anon-key SUPABASE_SERVICE_ROLE_KEY=local-dummy-service-key
+    DATABASE_URL="$STACK_DB_URL"
+    MINIO_ENDPOINT="http://127.0.0.1:$STACK_S3_PORT"
+    R2_ACCESS_KEY_ID=test R2_SECRET_ACCESS_KEY=test R2_BUCKET_NAME="$STACK_BUCKET" R2_ACCOUNT_ID=local
+    IP_HASH_KEY=local-ip-hash-key-0123456789abcdef HISTORY_COOKIE_KEY=local-history-cookie-key-0123456789
+    # The link box, as in production (j10 drives the link sign-in-first flow; /api/jobs link POSTs
+    # are intercepted there, so the server-side ALLOW_YOUTUBE_INPUT stays off in the stack).
+    NEXT_PUBLIC_ALLOW_YOUTUBE_INPUT=true
+    # The bot check: the journeys put a stand-in widget in the page (journeys/bot-check.mjs) and
+    # mock_payments.py verifies its tokens.
+    NEXT_PUBLIC_HCAPTCHA_SITE_KEY=local-journeys-site-key HCAPTCHA_SECRET_KEY="$STACK_HCAPTCHA_SECRET"
+    NEXT_PUBLIC_DEMO_ASSET_BASE=)
+}
+stack_start_web() { # name port [K=V ...]   (run in $STACK_WEB_DIR, after stack_web_env)
+  local name=$1 port=$2; shift 2
+  stack_start_bg "$name" env -i "${WEB_ENV[@]}" NODE_OPTIONS="--require $STACK_DIR/loopback-hosts.cjs" \
+    STACK_PAY_PORT="$STACK_PAY_PORT" STACK_GOTRUE_PORT="$STACK_GOTRUE_PORT" STACK_S3_PORT="$STACK_S3_PORT" \
+    "$@" ./node_modules/.bin/next start -H 127.0.0.1 -p "$port"
 }
 stack_assert_loopback_url STACK_PG_ADMIN_URL "$STACK_PG_ADMIN_URL"
 stack_assert_loopback_url STACK_DB_URL "$STACK_DB_URL"

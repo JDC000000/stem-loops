@@ -5,7 +5,8 @@ import os, socket, struct, sys
 E = os.environ
 PORTS = {int(E["STACK_GOTRUE_PORT"]): "fake-gotrue",
          int(E["STACK_S3_PORT"]): "moto-s3", int(E["STACK_REPLICATE_PORT"]): "replicate-mock",
-         int(E["STACK_KLANGIO_PORT"]): "klangio-mock(tls)", int(E["STACK_WEB_PORT"]): "web"}
+         int(E["STACK_KLANGIO_PORT"]): "klangio-mock(tls)", int(E["STACK_PAY_PORT"]): "payments-mock",
+         int(E["STACK_WEB_PORT"]): "web"}
 bad = 0
 for fn, fam in (("/proc/net/tcp", 4), ("/proc/net/tcp6", 6)):
     if not os.path.exists(fn):

@@ -60,6 +60,8 @@ export interface AddSongsProps {
   readonly inSet: readonly (string | null)[];
   /** Songs on their way into the set, also from an earlier opening. */
   readonly adding: readonly string[];
+  /** Why a song is not in the set, by its job: from adds since this opening, also of an earlier one's taps. */
+  readonly errors: Readonly<Record<string, string>>;
   /** The set takes no more songs. */
   readonly full: boolean;
   readonly onAdd: (song: AddableSong) => Promise<AddResult>;
@@ -74,11 +76,10 @@ export function AddSongs({ open, onClose, returnFocus, ...rest }: AddSongsProps)
 }
 
 /** Mounted by the open sheet, so every opening reads the library again. */
-function AddSongsBody({ onClose, inSet, adding, full, onAdd }: Omit<AddSongsProps, 'open' | 'returnFocus'>) {
+function AddSongsBody({ onClose, inSet, adding, errors, full, onAdd }: Omit<AddSongsProps, 'open' | 'returnFocus'>) {
   const [library, setLibrary] = useState<Library>({ kind: 'loading' });
   const [query, setQuery] = useState('');
   const [marks, setMarks] = useState<Readonly<Record<string, 'adding' | 'added' | 'already'>>>({});
-  const [errors, setErrors] = useState<Readonly<Record<string, string>>>({});
   const [said, setSaid] = useState('');
   const [reading, setReading] = useState(false);
   const done = useRef<HTMLButtonElement | null>(null);
@@ -126,13 +127,17 @@ function AddSongsBody({ onClose, inSet, adding, full, onAdd }: Omit<AddSongsProp
     setReading(false);
   };
 
+  /** The tail of the double tap that opened the sheet. */
+  const isTail = (e: ReactMouseEvent) => e.detail > 0 && Date.now() - listedAt.current < ADD_REPEAT_GUARD_MS;
+  const holdTail = (e: ReactMouseEvent) => {
+    if (isTail(e)) e.preventDefault();
+  };
   const add = async ({ song }: Row, e: ReactMouseEvent) => {
     const id = song.job_id;
-    if (e.detail > 0 && Date.now() - listedAt.current < ADD_REPEAT_GUARD_MS) return;
+    if (isTail(e)) return;
     if (sent.current.has(id) || adding.includes(id)) return;
     sent.current.add(id);
     setMarks((m) => ({ ...m, [id]: 'adding' }));
-    setErrors(({ [id]: _gone, ...others }) => others);
     setSaid('');
     const r = await onAdd(song);
     if (r.ok) {
@@ -142,7 +147,6 @@ function AddSongsBody({ onClose, inSet, adding, full, onAdd }: Omit<AddSongsProp
     }
     sent.current.delete(id);
     setMarks(({ [id]: _gone, ...others }) => others);
-    setErrors((e) => ({ ...e, [id]: r.message }));
   };
 
   const rows = library.kind === 'ok' ? library.rows : [];
@@ -168,7 +172,7 @@ function AddSongsBody({ onClose, inSet, adding, full, onAdd }: Omit<AddSongsProp
         {library.kind === 'signed_out' ? (
           <p className={styles.status} data-testid="set-add-signed-out">
             {library.message}{' '}
-            <a className={styles.textLink} href={`/login?return_to=${encodeURIComponent(here)}`}>
+            <a className={styles.textLink} href={`/login?return_to=${encodeURIComponent(here)}`} onClick={holdTail}>
               Sign in
             </a>
           </p>
@@ -188,7 +192,7 @@ function AddSongsBody({ onClose, inSet, adding, full, onAdd }: Omit<AddSongsProp
             <p className={styles.status} data-testid="set-add-none">
               {library.others ? 'No song in your library has audio right now. Make a new one, then add it here.' : 'No songs in your library yet. Make one, then add it here.'}
             </p>
-            <a className={kit.primary} href="/#tool" data-testid="set-add-new-song">
+            <a className={kit.primary} href="/#tool" onClick={holdTail} data-testid="set-add-new-song">
               + New song
             </a>
           </>

@@ -175,6 +175,15 @@ export const UNDO_MS = 6000;
 export const UNDO_REPEAT_GUARD_MS = 500;
 
 const NO_ANSWER = 'We could not reach stem-loops. Check your connection and try again.';
+const STILL_SAVING = 'Still saving. Try again.';
+type AddErrors = Readonly<Record<string, { title: string; message: string }>>;
+/** The page's one line for adds that failed: which song, or how many, and the latest reason. */
+const notInSet = (errors: AddErrors): string | null => {
+  const all = Object.values(errors);
+  const last = all.at(-1);
+  if (!last) return null;
+  return `${all.length === 1 ? `${last.title} is` : `${all.length} songs are`} not in this set. ${last.message}`;
+};
 export const MAKE_AGAIN = 'Make it again';
 export const MAKE_AGAIN_COST = 'Uses 1 of your monthly songs';
 
@@ -627,7 +636,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const moveNow = async (itemId: string, dir: 'up' | 'down', on: 'button' | 'toggle' = 'button') => {
     if (!list) return;
     if (busy) {
-      setNotice('Still saving. Try again.');
+      setNotice(STILL_SAVING);
       return;
     }
     // A pending take-out is sent first: the order PUT names every song the server has.
@@ -758,13 +767,18 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   };
 
   const openAdd = () => {
+    noteErrors({});
+    setNotice(null);
     if (pendingRef.current) void commitRemoval();
-    failedAdds.current = 0;
     setAddOpen(true);
+  };
+  const closeAdd = () => {
+    setAddOpen(false);
+    sayAdds();
   };
   const sendAdd = async ({ job_id, state: songState, source, title }: AddableSong): Promise<AddResult> => {
     try {
-      const res = await fetch(`${api}/songs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ job_id }) });
+      const res = await fetch(`${api}/songs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ job_id }), keepalive: true });
       const b = (await res.json().catch(() => null)) as { item_id?: string; message?: string } | null;
       if (!res.ok || !b?.item_id) return { ok: false, message: b?.message ?? 'We could not add that song. Please try again.' };
       const item_id = b.item_id;
@@ -784,13 +798,25 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   };
   /** One add at a time, in the order they were tapped: that is the order they get in the set. */
   const adds = useRef<Promise<unknown>>(Promise.resolve());
-  /** Tapped and not answered yet. The sheet may close first: the page then says so, and says if one fails. */
+  /** Tapped and not answered yet. The sheet may close first: the page then says so. */
   const [adding, setAdding] = useState<readonly string[]>([]);
-  /** Adds that failed since the sheet was last open. */
-  const failedAdds = useRef(0);
+  /** Adds that failed since the sheet last opened, by job. Kept here: the sheet that asked may be gone. */
+  const [addErrors, setAddErrors] = useState<AddErrors>({});
+  const errorsNow = useRef(addErrors);
+  const noteErrors = (next: AddErrors) => {
+    errorsNow.current = next;
+    setAddErrors(next);
+  };
+  /** The page's words for them, once the sheet no longer shows them on their rows. */
+  const sayAdds = () => {
+    const line = notInSet(errorsNow.current);
+    setNotice((n) => line ?? (n === STILL_SAVING ? null : n));
+  };
   const addOpenNow = useRef(addOpen);
   addOpenNow.current = addOpen;
   const addSong = (song: AddableSong): Promise<AddResult> => {
+    const { [song.job_id]: _again, ...others } = errorsNow.current;
+    noteErrors(others);
     setSongOps((n) => n + 1); // ↑ ↓ × and drag wait for it
     setAdding((ids) => [...ids, song.job_id]);
     unsent.current.add(song.job_id);
@@ -798,13 +824,12 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       .then(() => settled(edits))
       .then(() => {
         unsent.current.delete(song.job_id);
+        flushed.current.delete(song.job_id);
         return track(posts, sendAdd(song));
       })
       .then((r) => {
-        if (!r.ok && !addOpenNow.current) {
-          failedAdds.current += 1;
-          setNotice(`${failedAdds.current === 1 ? `${song.title} is` : `${failedAdds.current} songs are`} not in this set. ${r.message}`);
-        }
+        if (!r.ok) noteErrors({ ...errorsNow.current, [song.job_id]: { title: song.title, message: r.message } });
+        if (!addOpenNow.current) sayAdds();
         return r;
       })
       .finally(() => {
@@ -816,15 +841,28 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   };
   /** Adds still waiting for the one before them. Leaving the page sends them now; the server takes a second one of the same song as done. */
   const unsent = useRef(new Set<string>());
+  /** Those of them sent by leaving: hiding and then closing a page sends each once. */
+  const flushed = useRef(new Set<string>());
   useEffect(() => {
     const win = globalThis.window;
+    const doc = globalThis.document;
     const flush = () => {
       for (const job_id of unsent.current) {
+        if (flushed.current.has(job_id)) continue;
+        flushed.current.add(job_id);
         void fetch(`${api}/songs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ job_id }), keepalive: true }).catch(() => {});
       }
     };
+    // Hidden counts as leaving, as for a take-out (#798).
+    const onVisibility = () => {
+      if (doc?.visibilityState === 'hidden') flush();
+    };
     win?.addEventListener('pagehide', flush);
-    return () => win?.removeEventListener('pagehide', flush);
+    doc?.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      win?.removeEventListener('pagehide', flush);
+      doc?.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [api]);
 
   /** Make an expired link song's audio (it costs a song): why not, or null once the row has its new job. */
@@ -920,6 +958,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   }
 
   // A set joined from a bandmate's share link (29C S5): its own view, refreshed by the same load.
+  const addingLine = adding.length === 0 ? null : adding.length === 1 ? 'Adding 1 song…' : `Adding ${adding.length} songs…`;
   if (list.from_share === true && !editCopy)
     return (
       <BandmateSet
@@ -927,6 +966,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         part={readPart()}
         focusTitle={backFromEdit}
         onReload={rereadCopy}
+        news={addingLine ?? notInSet(addErrors)}
         onEdit={() => {
           setBackFromEdit(false);
           setEditCopy(true);
@@ -1003,7 +1043,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         </p>
       ) : null}
       <p className={styles.status} role="status" aria-live="polite" data-testid="set-notice">
-        {adding.length > 0 && !addOpen ? (adding.length === 1 ? 'Adding 1 song…' : `Adding ${adding.length} songs…`) : (notice ?? '')}
+        {addingLine && !addOpen && notice !== STILL_SAVING ? addingLine : (notice ?? '')}
       </p>
 
       {list.items.length === 0 ? (
@@ -1241,7 +1281,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       ) : null}
 
       {editable ? (
-        <AddSongs open={addOpen} onClose={() => setAddOpen(false)} returnFocus={() => addButton.current} inSet={list.items.map((it) => it.job_id)} adding={adding} full={!canAddSong(itemCount)} onAdd={addSong} />
+        <AddSongs open={addOpen} onClose={closeAdd} returnFocus={() => addButton.current} inSet={list.items.map((it) => it.job_id)} adding={adding} errors={Object.fromEntries(Object.entries(addErrors).map(([job, e]) => [job, e.message]))} full={!canAddSong(itemCount)} onAdd={addSong} />
       ) : null}
 
       <Sheet open={confirm} onClose={() => setConfirm(false)} labelledBy="delete-set-title" returnFocus={() => deleteButton.current} testId="set-delete-sheet">

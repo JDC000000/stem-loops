@@ -698,6 +698,9 @@ test('a set without one readable chart promises no chords, on either page, in an
     }
   }
   globalThis.__sharedViewer = null;
+  // No songs at all: nothing to say about their chords.
+  reset({ ...THREE, songs: [] });
+  assert.doesNotMatch(await render(SetPage, { token: TOKEN }), /shared-bare|There are no chords for/);
   // Signed out, the sign-up panel says the same, and with chords it says they come along.
   reset(THREE);
   const withChords = await SongPage({ params: Promise.resolve({ token: TOKEN, item: ITEM(1) }) });

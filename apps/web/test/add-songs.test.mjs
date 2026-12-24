@@ -429,12 +429,140 @@ test('add: leaving the page sends the adds that were still waiting, with keepali
     await tap(dom, addBtn(dom, 4));
     assert.deepEqual(f.sent(POST).map((c) => c.body.job_id), [JOB(3)]);
     await dom.act(async () => { dom.window.dispatchEvent(new dom.window.Event('pagehide')); });
-    assert.deepEqual(f.sent(POST).map((c) => [c.body.job_id, c.keepalive]), [[JOB(3), false], [JOB(4), true]]);
+    assert.deepEqual(f.sent(POST).map((c) => [c.body.job_id, c.keepalive]), [[JOB(3), true], [JOB(4), true]], 'the one on its way too');
+    await dom.act(async () => { dom.window.dispatchEvent(new dom.window.Event('pagehide')); });
+    assert.equal(f.sent(POST).length, 2, 'left twice (hidden, then closed): sent once');
     post.open(undefined);
     await settle(dom);
     assert.deepEqual(titles(dom), ['Wonderwall', 'Creep', 'Lola', 'my-take.wav'], 'a page that comes back has each once');
     assert.deepEqual(f.items.map((it) => it.title), titles(dom));
   });
+});
+
+test('add: hiding the page sends the waiting adds too (iPhone may never fire pagehide)', async () => {
+  const post = gate();
+  await withSet({ on: { [POST]: () => post.promise } }, async (dom, f) => {
+    await openSheet(dom);
+    await tap(dom, addBtn(dom, 3));
+    await tap(dom, addBtn(dom, 4));
+    const visibility = async (state) => {
+      Object.defineProperty(dom.window.document, 'visibilityState', { value: state, configurable: true });
+      await dom.act(async () => { dom.window.document.dispatchEvent(new dom.window.Event('visibilitychange')); });
+    };
+    await visibility('visible');
+    assert.equal(f.sent(POST).length, 1);
+    await visibility('hidden');
+    assert.deepEqual(f.sent(POST).map((c) => [c.body.job_id, c.keepalive]), [[JOB(3), true], [JOB(4), true]]);
+    post.open(undefined);
+    await settle(dom);
+  });
+});
+
+test('add: a failure is told wherever they are: on the row of a sheet opened again, then on the page; adding the song takes the words away', async () => {
+  let answer = gate();
+  await withSet({ on: { [POST]: () => answer.promise } }, async (dom, f) => {
+    const notice = () => id(dom, 'set-notice').textContent;
+    const error = () => pick(dom, 3).querySelector('[data-testid="set-add-song-error"]')?.textContent ?? null;
+    await openSheet(dom);
+    await tap(dom, addBtn(dom, 3));
+    await escape(dom);
+    assert.equal(notice(), 'Adding 1 song…');
+    await openSheet(dom);
+    await tap(dom, addBtn(dom, 3));
+    answer.open([409, { message: 'No.' }]);
+    await settle(dom);
+    assert.equal(f.sent(POST).length, 1, 'the tap on "Adding…" sent nothing more');
+    assert.deepEqual([offer(pick(dom, 3)), error()], ['Add', 'No.']);
+    await escape(dom);
+    assert.equal(notice(), 'Lola is not in this set. No.');
+
+    // Opened again, what was said is said; the song goes in, and the page no longer denies it.
+    await openSheet(dom);
+    assert.equal(error(), null);
+    answer = gate();
+    await tap(dom, addBtn(dom, 3));
+    await escape(dom);
+    answer.open(undefined);
+    await settle(dom);
+    assert.deepEqual(titles(dom), ['Wonderwall', 'Creep', 'Lola']);
+    assert.equal(notice(), '');
+  });
+});
+
+test('add: a move that has to wait for an add says so over "Adding…"; then the add is over, and a failure is told', async () => {
+  for (const [answer, said] of [[[409, { message: 'No.' }], 'Lola is not in this set. No.'], [undefined, '']]) {
+    const post = gate();
+    await withSet({ on: { [POST]: () => post.promise } }, async (dom) => {
+      const notice = () => id(dom, 'set-notice').textContent;
+      await tap(dom, id(dom, 'set-edit'));
+      await openSheet(dom);
+      await tap(dom, addBtn(dom, 3));
+      await escape(dom);
+      await dom.keydown('ArrowDown', { target: rows(dom)[0].querySelector('[data-move-toggle]') });
+      await dom.act();
+      assert.equal(notice(), 'Still saving. Try again.');
+      post.open(answer);
+      await settle(dom);
+      assert.equal(notice(), said);
+    });
+  }
+});
+
+test('add on a bandmate’s copy: back in its own view the page still says what is on its way and what failed; "Add 1 song" there reads the set only after it', async () => {
+  const post = gate();
+  const copy = { from_share: true, new_from_owner: { count: 1, titles: ['Late'], latest: '2026-12-23T10:00:00.000Z' } };
+  await withSet({ list: copy, on: { [POST]: () => post.promise, [`POST /api/set-lists/${LIST}/catch-up`]: () => [200, { added: [] }] } }, async (dom, f) => {
+    await tap(dom, id(dom, 'bandmate-edit'));
+    await openSheet(dom);
+    await tap(dom, addBtn(dom, 3));
+    await tap(dom, addBtn(dom, 4));
+    await escape(dom);
+    await tap(dom, id(dom, 'set-edit'));
+    const news = () => id(dom, 'bandmate-news').textContent;
+    assert.equal(news(), 'Adding 2 songs…');
+    const read = f.sent(GET).length;
+    await tap(dom, id(dom, 'catch-up-add'));
+    assert.equal(f.sent(GET).length, read, 'the read waits for the add');
+    post.open([409, { message: 'No.' }]);
+    await settle(dom);
+    assert.equal(f.sent(GET).length, read + 1);
+    assert.equal(news(), '2 songs are not in this set. No.');
+  });
+});
+
+test('add: the tail of a double tap on "+ Add songs" does not close a short sheet or follow its link; a held Enter does not open it again', async () => {
+  for (const [opts, link] of [[{ songs: [] }, 'set-add-new-song'], [{ on: { 'GET /api/library': () => [401, { message: 'Sign in.' }] } }, null]]) {
+    await withSet(opts, async (dom) => {
+      const real = Date.now;
+      let now = 1_000_000;
+      Date.now = () => now;
+      const held = (el) => {
+        const e = new dom.window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 });
+        // Only what the page itself holds back: happy-dom must not follow the link.
+        const stop = (x) => { stop.held = x.defaultPrevented; x.preventDefault(); };
+        dom.window.document.addEventListener('click', stop, { once: true });
+        el.dispatchEvent(e);
+        return stop.held;
+      };
+      try {
+        const enter = new dom.window.KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true });
+        id(dom, 'set-add').dispatchEvent(enter);
+        assert.equal(enter.defaultPrevented, true);
+        await openSheet(dom);
+        const a = link ? id(dom, link) : id(dom, 'set-add-signed-out').querySelector('a');
+        now += 499;
+        const back = id(dom, 'set-add-sheet-backdrop');
+        await dom.pointer('pointerdown', back, { pointerType: 'touch' });
+        await dom.act(() => back.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, detail: 1 })));
+        assert.ok(id(dom, 'set-add-sheet'), 'the sheet stays');
+        assert.equal(held(a), true);
+        now += 1;
+        assert.equal(held(a), false);
+      } finally {
+        Date.now = real;
+      }
+    });
+  }
 });
 
 test('add: a pointer tap in the first half second after the songs come up is the tail of the tap that opened the sheet; the keyboard is not held', async () => {

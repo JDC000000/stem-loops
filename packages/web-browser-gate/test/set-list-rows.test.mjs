@@ -625,11 +625,12 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
     assert.ok(browser && built, 'setup test did not run or failed');
     const f = [];
     let onAdd = 0;
-    for (const gap of [60, 250]) {
+    // A full library; one song (a short sheet: the second tap is beside it); none ("+ New song" leaves the page).
+    for (const [gap, count] of [[60, 12], [250, 12], [250, 1], [250, 0]]) {
       const ctx = await browser.newContext({ viewport: { width: w, height: h }, isMobile: true, hasTouch: true });
       const page = await ctx.newPage();
       const posts = [];
-      const songs = Array.from({ length: 12 }, (_, i) => ({ id: `k${i}`, title: `Library song ${i}`, status: 'done', youtube_url: `https://youtu.be/${i}`, created_at: '2026-12-01T00:00:00Z', expires_at: '2099-01-01T00:00:00Z' }));
+      const songs = Array.from({ length: count }, (_, i) => ({ id: `k${i}`, title: `Library song ${i}`, status: 'done', youtube_url: `https://youtu.be/${i}`, created_at: '2026-12-01T00:00:00Z', expires_at: '2099-01-01T00:00:00Z' }));
       await page.route('**/*', async (route) => {
         const u = new URL(route.request().url());
         const json = (o, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(o) });
@@ -645,7 +646,7 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
         if (u.pathname === `/api/set-lists/${LIST}`) return json({ list: { id: LIST, name: 'JAMS', is_demo: false, items: ITEMS } });
         return route.fulfill({ status: 404, body: '' });
       });
-      const tag = `${w}x${h} gap ${gap}`;
+      const tag = `${w}x${h} gap ${gap} library ${count}`;
       try {
         await page.goto('http://gate.test/');
         await page.waitForSelector('[data-testid="set-add"]', { timeout: 30000 });
@@ -659,9 +660,11 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
         await page.touchscreen.tap(...at);
         await page.waitForTimeout(700);
         if (posts.length) f.push(`${tag}: a double tap added ${posts}`);
-        if (!(await page.locator('[data-testid="set-add-list"]').isVisible())) f.push(`${tag}: the sheet is not open`);
+        if (page.url() !== 'http://gate.test/') f.push(`${tag}: a double tap went to ${page.url()}`);
+        if (!(await page.locator(`[data-testid="${count ? 'set-add-list' : 'set-add-new-song'}"]`).isVisible())) f.push(`${tag}: the sheet is not open`);
         const over = await page.evaluate(() => document.scrollingElement.scrollWidth - innerWidth);
         if (over > 0) f.push(`${tag}: with the sheet open the page scrolls sideways by ${over}px`);
+        if (count === 0) continue;
         await page.locator('[data-add]').first().tap();
         await page.waitForTimeout(200);
         if (posts.join() !== 'k0') f.push(`${tag}: a tap on Add sent ${posts}, want k0`);
@@ -669,7 +672,7 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
         await ctx.close();
       }
     }
-    process.stdout.write(`# ${w}x${h}: ${onAdd} of 2 second taps stood on an Add button\n`);
+    process.stdout.write(`# ${w}x${h}: ${onAdd} of 4 second taps stood on an Add button\n`);
     assert.deepEqual(f, []);
   });
 }

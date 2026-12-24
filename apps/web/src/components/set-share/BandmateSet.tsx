@@ -75,6 +75,8 @@ export interface BandmateSetProps {
   readonly focusTitle?: boolean;
   /** Read the set again (after songs were added to it, or can't be). If that fails, this page stays, without the offer. */
   readonly onReload?: () => Promise<void>;
+  /** Songs added in Edit that are still on their way, or did not get in. */
+  readonly news?: string | null;
 }
 
 const navigate = (href: string) => window.location.assign(href);
@@ -95,7 +97,7 @@ function cannotPlay(song: SetSong): string | null {
   return null;
 }
 
-export function BandmateSet({ list, part, go = navigate, swap = replacePage, onEdit, focusTitle = false, onReload }: BandmateSetProps) {
+export function BandmateSet({ list, part, go = navigate, swap = replacePage, onEdit, focusTitle = false, onReload, news }: BandmateSetProps) {
   // The open song by id: looked up in the list on every render, so the parent's reloads show
   // here too (a song that became ready plays; one that left the set goes back to the list).
   const [openId, setOpenId] = useState<string | null>(() => readSongParam(globalThis.location?.search));
@@ -421,6 +423,9 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
           {addError}
         </p>
       ) : null}
+      <p className={styles.added} role="status" data-testid="bandmate-news">
+        {news ?? ''}
+      </p>
       <p className={styles.added} role="status" data-testid="catch-up-status">
         {addedLine}
       </p>

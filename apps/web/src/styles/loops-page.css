@@ -75,6 +75,12 @@
   line-height: var(--leading-snug);
   max-width: 68ch;
 }
+/* Round 4 (B1b): with a song open, the one retention line closes the song pane, quietly. */
+.lp-job-note {
+  margin-top: 24px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+}
 .lp-muted {
   margin: 0;
   color: var(--text-muted);
@@ -340,7 +346,6 @@
   font-variant-numeric: tabular-nums;
 }
 .lp-song-artist { color: var(--text-secondary); }
-.lp-song-expiry { color: var(--text-muted); }
 /* round 2 (review minor 10): the exit link is in the meta colour, underlined, never the brightest item */
 .lp-to-player { font-size: 14px; color: var(--text-muted); }
 .lp-to-player:hover { color: var(--text-primary); }

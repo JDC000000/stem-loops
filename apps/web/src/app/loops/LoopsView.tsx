@@ -27,11 +27,11 @@
  * /loops with no id, and the viewer picks a song explicitly.
  *
  * THE WINDOW (Jon, 2026-11-14, amended 2026-11-15). Loops can be requested
- * only while the song is retained: 24 hours on Free (and for any song started
- * without an account); while subscribed plus 30 days on Pro and Studio
- * (lib/retention.ts). Older songs stay in the list, marked closed, and selecting
- * one shows a disabled Cut control with a plain explanation
- * (lib/loops/availability.ts).
+ * only while the song is retained (lib/retention.ts: FREE_RETENTION_HOURS for a
+ * song added under a free account, 24 hours for one started without an account,
+ * while subscribed plus 30 days on Pro and Studio). Older songs stay in the list,
+ * marked "Expired"; opening one says so (lib/loops/availability.ts). No song shows
+ * its own deletion date (Jon, 2026-11-30); one general line states the rule.
  *
  * WHERE THE LIST COMES FROM. This browser's history (localStorage, last 20, 24 h)
  * MERGED with the signed-in user's library (GET /api/library, owner-scoped on the
@@ -63,10 +63,9 @@ import { spellKey } from '@/lib/play/notation';
 import {
   LOOPS_CLOSED_SHORT,
   expiredOnLabel,
-  rowExpiryLabel,
   songFailureLine,
   expiresAtMsOf,
-  expiryLabel,
+  LOOPS_RETENTION_NOTE,
   jobIdFrom,
   loopsWindowEnd,
   loopsWindowOpen,
@@ -668,7 +667,6 @@ export default function LoopsView({
     : knownSong
       ? loopsWindowEnd({ expiresAtMs: knownSong.expiresAtMs, createdAtMs: knownSong.at })
       : null;
-  const songExpiry = view.kind === 'ready' || view.kind === 'processing' ? expiryLabel(songEndMs, now) : null;
   const notFound = view.kind === 'closed' && view.reason === 'not_found';
 
   const metaParts: string[] = [];
@@ -699,9 +697,16 @@ export default function LoopsView({
       <div className="lp-master">
         <header className="lp-head">
           <h1 className="lp-h1">Download loops</h1>
-          {/* 29C (CP-1): a promise with the verb, not a spec line. The retention rule moved to one
-              quiet line under the list. */}
+          {/* 29C (CP-1): a promise with the verb, not a spec line. */}
           <p className="lp-lede">Pick a song, choose the parts you want, and get one-bar WAV loops for your DAW.</p>
+          {/* Round 4 (B1b/M4): the one general retention line, while the list is the screen. With a
+              song open it sits at the end of the song pane instead (one element, so a phone, where
+              this column is hidden then, still shows it; design sign-off #15). */}
+          {!jobId && (
+            <p className="lp-note" data-testid="lp-window-note">
+              {LOOPS_RETENTION_NOTE}
+            </p>
+          )}
         </header>
 
         <section className="lp-songs" aria-labelledby="lp-songs-h">
@@ -729,11 +734,9 @@ export default function LoopsView({
                 const st = rowState(s);
                 const name = s.label || UNNAMED_SONG;
                 const { title, artist } = splitSongName(name);
-                // An open song shows its own expiry in place of state words (round 2, M8), and only
-                // within 72 h (round 3); the song head always shows it.
-                const open = st === 'ready' || st === 'make';
-                const expiry = open ? rowExpiryLabel(loopsWindowEnd({ expiresAtMs: s.expiresAtMs, createdAtMs: s.at }), now) : null;
-                const side = open ? expiry : ROW_STATE_COPY[st];
+                // Round 4 (code review M4): no row shows its own deletion date (lib/retention.ts, Jon
+                // 2026-11-30). An open row carries no words; the exceptions are said.
+                const side = ROW_STATE_COPY[st] || null;
                 // Round 3 (R2 minor 1 / m8): line 2 is the artist or nothing; a song without one is a
                 // one-line row (data-lines="1"), never a blank second line.
                 const meta = artist;
@@ -816,11 +819,6 @@ export default function LoopsView({
               <p className="lp-song-meta" data-testid="lp-song-meta">
                 {songArtist && <span className="lp-song-artist">{songArtist}</span>}
                 {metaParts.length > 0 && <span>{metaParts.join(' · ')}</span>}
-                {songExpiry && (
-                  <span className="lp-song-expiry" data-testid="lp-song-expiry">
-                    {songExpiry}
-                  </span>
-                )}
                 {(view.kind === 'ready' || view.kind === 'processing') && (
                   <a href={`/jobs/${jobId}`} className="lp-link lp-to-player">
                     Open in the player
@@ -919,6 +917,11 @@ export default function LoopsView({
               />
             )
           ) : null}
+          {!notFound && view.kind !== 'loading' && (
+            <p className="lp-note lp-job-note" data-testid="lp-window-note">
+              {LOOPS_RETENTION_NOTE}
+            </p>
+          )}
         </section>
       ) : hasSongs && !nextSong ? (
         <section className="lp-job lp-job-none" aria-label="No song open" data-testid="lp-pick-hint">

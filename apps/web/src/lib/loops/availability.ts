@@ -20,7 +20,7 @@
 //
 // Erasable-syntax only, and no `@/` imports, so node's type stripping can run
 // its tests directly (test/loops-page.test.mjs).
-import { RETENTION_MS } from '../retention.ts';
+import { FREE_RETENTION_HOURS, PAID_RETENTION_GRACE_DAYS, RETENTION_MS } from '../retention.ts';
 
 /** How long after a FREE song is split its loops can be cut. Same as Free retention, by design. */
 export const LOOPS_WINDOW_MS = RETENTION_MS;
@@ -102,34 +102,26 @@ export function jobIdFrom(input: string | null | undefined): string | null {
   return m ? m[0].toLowerCase() : null;
 }
 
-/** Past this far ahead, no expiry is shown: a demo song (2099) or a long paid library. */
-export const EXPIRY_SHOWN_WITHIN_MS = 120 * 24 * 60 * 60 * 1000;
+/** "24 hours", "7 days": whole days when the hours divide into them. */
+export function retentionWords(hours: number): string {
+  if (hours % 24 === 0) {
+    const d = hours / 24;
+    return `${d} ${d === 1 ? 'day' : 'days'}`;
+  }
+  return `${hours} ${hours === 1 ? 'hour' : 'hours'}`;
+}
 
 /**
- * 29C loops redesign, round 2 (review M8 / M3): the song's OWN deadline, in place of the general
- * three-plan rule. `endMs` is loopsWindowEnd() (the server's retained-until when known). Under a
- * day: "Expires in 9 h" (or "in 40 min"); later: "Expires Dec 30" in the visitor's zone. Null when
- * unknown, already past (the row says "Expired") or more than EXPIRY_SHOWN_WITHIN_MS away.
+ * Round 4 (code review B1b / M4): the ONE retention line of the signed-in /loops page, small and
+ * muted. No song shows its own deletion date or countdown (lib/retention.ts, Jon 2026-11-30): a
+ * subscriber's songs are kept while they subscribe, and a per-song date read as a deadline to them.
+ * Built from lib/retention.ts so it cannot drift: FREE_RETENTION_HOURS for a song added under a free
+ * account (from FREE_7D_CUTOVER), PAID_RETENTION_GRACE_DAYS after a paid plan ends. Design sign-off
+ * #15 (packages/web-browser-gate/test/library-loops-header-fit.test.mjs) pins "Download what you
+ * want to keep." in it, seen with and without a song open.
  */
-export function expiryLabel(endMs: number | null | undefined, nowMs: number = Date.now()): string | null {
-  if (typeof endMs !== 'number' || !Number.isFinite(endMs)) return null;
-  const left = endMs - nowMs;
-  if (left <= 0 || left > EXPIRY_SHOWN_WITHIN_MS) return null;
-  const HOUR = 60 * 60 * 1000;
-  if (left < HOUR) return `Expires in ${Math.max(1, Math.floor(left / 60000))} min`;
-  if (left < 24 * HOUR) return `Expires in ${Math.floor(left / HOUR)} h`;
-  return `Expires ${new Date(endMs).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
-}
-
-/** Round 3 (29C lane, R2 minor 2 / m7): a LIST ROW shows its expiry only this close to it. The
- *  song head always shows it (expiryLabel). */
-export const ROW_EXPIRY_WITHIN_MS = 72 * 60 * 60 * 1000;
-
-/** The list row's expiry: expiryLabel() when the song ends within ROW_EXPIRY_WITHIN_MS, else null. */
-export function rowExpiryLabel(endMs: number | null | undefined, nowMs: number = Date.now()): string | null {
-  if (typeof endMs !== 'number' || !Number.isFinite(endMs) || endMs - nowMs > ROW_EXPIRY_WITHIN_MS) return null;
-  return expiryLabel(endMs, nowMs);
-}
+export const LOOPS_RETENTION_NOTE =
+  `Songs you add on Free are kept ${retentionWords(FREE_RETENTION_HOURS)}; on Pro and Studio, while you subscribe plus ${PAID_RETENTION_GRACE_DAYS} days. Download what you want to keep.`;
 
 /**
  * Round 3 (R2 minor 10 / m4): the worker's failure line says "video"; this page says "song". A first

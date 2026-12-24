@@ -58,8 +58,8 @@ export type LibrarySong = {
   /** A demo song (migration 040): kept until DEMO_RETAINED_UNTIL; the page labels it a demo (no countdown, #602). */
   is_demo: boolean;
   /**
-   * 29C loops redesign: every loop of the song is already cut, so /loops can say "Loops ready"
-   * (else "Ready to make loops") without opening each song. Read-only; no schema change.
+   * 29C loops redesign: every loop of the song is already cut. /loops uses it to pick the song it
+   * opens by itself on a wide screen (loops ready first) without opening each song. Read-only.
    */
   loops_cut: boolean;
 };

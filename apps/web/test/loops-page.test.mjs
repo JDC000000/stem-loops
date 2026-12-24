@@ -178,10 +178,10 @@ const NO_RUNNING_AGO = /\bsplit\b[^·]*\bago\b|\bago\b|just now/i;
 // "Ready to make loops"; a closed one "Expired"; a failed one "Didn’t finish".
 // Round 2: an open row says no state words, only its own expiry (or nothing); clockText folds
 // both into OPEN so the open/closed gates below read the same.
-const EXPIRY_RE = /^Expires (in \d+ (h|min)|[A-Z][a-z]{2} \d{1,2})$/;
+// Round 4 (code review M4): no row shows an expiry at all (lib/retention.ts, Jon 2026-11-30).
 const clockText = (row) => {
   const t = row.querySelector('[data-testid="lp-song-state"]')?.textContent;
-  return t === undefined || EXPIRY_RE.test(t) ? OPEN : t;
+  return t === undefined ? OPEN : t;
 };
 const OPEN = '(open: its own expiry, or nothing)';
 const CLOSED = 'Expired';
@@ -443,7 +443,9 @@ const INTRO_LEDE = 'Pick a song, choose the parts you want, and get one-bar WAV 
 // 29C (CP-1): the retention rule is one quiet line under the list, not bold, not in the header.
 // Round 2 (reviews M8/M3): the general three-plan rule is DELETED (it was also wrong: signed-in Free
 // songs keep 7 days now, lib/retention.ts). Each song shows its own expiry instead.
-const THREE_PLAN_RULE = /24 hours on Free|while you subscribe plus 30 days/;
+// Round 4 (code review B1b / M4): ONE general line is back, true this time (lib/retention.ts:
+// FREE_RETENTION_HOURS), and no song shows its own date. The old false wording stays banned.
+const THREE_PLAN_RULE = /24 hours on Free/;
 const FOOT = 'Splitting a song does not change who owns it; see the terms.';
 
 // #344: an anonymous job gets no library row, so no state may promise one; the copy is the
@@ -454,7 +456,7 @@ for (const [name, mk] of [
   ['library unreadable', (d) => libraryDeps(d, { kind: 'error' })],
   ['no library dep', (d) => d],
 ]) {
-  test(`copy (#15, #344): ${name}, a ~40-word intro with no general retention rule`, async () => {
+  test(`copy (#15, #344): ${name}, a ~40-word intro with the one true retention line`, async () => {
     const LoopsView = await loadLoopsView();
     const { deps } = harness();
     await withDom(async (dom) => {
@@ -462,9 +464,12 @@ for (const [name, mk] of [
       await settle(dom);
       const t = (sel) => dom.find(sel).textContent.replace(/\s+/g, ' ').trim();
       assert.equal(t('.lp-lede'), INTRO_LEDE);
-      assert.equal(dom.find('[data-testid="lp-window-note"]'), null, 'no general retention rule');
+      const { LOOPS_RETENTION_NOTE } = await import('../src/lib/loops/availability.ts');
+      assert.equal(t('.lp-head [data-testid="lp-window-note"]'), LOOPS_RETENTION_NOTE, 'the one retention line, in the intro');
       assert.doesNotMatch(dom.find('main').textContent, THREE_PLAN_RULE);
-      assert.equal(dom.findAll('.lp-head p').length, 1, 'one intro paragraph');
+      assert.equal(dom.findAll('.lp-head p').length, 2, 'lede and the retention line');
+      const words = [...dom.findAll('.lp-head p')].map((p) => p.textContent).join(' ').split(/\s+/).filter(Boolean).length;
+      assert.ok(words <= 46, `intro ${words} words (design sign-off #15 gate: <= 46)`);
       // 26B (fable f15): the lede is shown too, not only present in the DOM.
       for (let el = dom.find('.lp-lede'); el; el = el.parentElement) {
         assert.equal(el.hidden, false, `<${el.tagName.toLowerCase()}> around the lede is hidden (${name})`);
@@ -501,35 +506,37 @@ for (const [name, songs] of [['with songs', SONGS], ['no songs', []]]) {
   });
 }
 
-// R1 (#609), round 2: the deadline is said where the user downloads: the open song's head shows
-// ITS OWN expiry; no general rule anywhere. A closed song says the day it expired instead.
-for (const [name, opts, pick, want] of [
-  ['ready, preselected', { songs: SONGS, jobs: { [FRESH]: { kind: 'ok', job: doneJob(FRESH, [loopRow('a', false)]) } } }, null, 'Expires in 22 h'],
-  ['all cut, preselected', { songs: SONGS, jobs: { [FRESH]: { kind: 'ok', job: doneJob(FRESH, [loopRow('a', true)]) } } }, null, 'Expires in 22 h'],
-  ['ready, picked from the list', { songs: SONGS, jobs: { [FRESH]: { kind: 'ok', job: doneJob(FRESH, [loopRow('a', false)]) } } }, 0, 'Expires in 22 h'],
-  ['closed (swept), preselected', { songs: [{ id: FRESH, at: NOW - 23 * HOUR }] }, null, null],
-  ['old song, picked from the list', { songs: SONGS }, 1, null],
+// Round 4 (code review B1b / M4): no song shows its own deadline, not in the head and not on a row,
+// whatever its plan (a subscriber's monthly deadline read "Expires Feb 22"). One general line says
+// the rule, with or without a song open, and keeps "Download what you want to keep." (sign-off #15).
+for (const [name, opts, pick] of [
+  ['ready, preselected', { songs: SONGS, jobs: { [FRESH]: { kind: 'ok', job: doneJob(FRESH, [loopRow('a', false)]) } } }, null],
+  ['all cut, preselected', { songs: SONGS, jobs: { [FRESH]: { kind: 'ok', job: doneJob(FRESH, [loopRow('a', true)]) } } }, null],
+  ['ready, picked from the list', { songs: SONGS, jobs: { [FRESH]: { kind: 'ok', job: doneJob(FRESH, [loopRow('a', false)]) } } }, 0],
+  ['paid-length deadline (45 days)', { songs: SONGS, jobs: { [FRESH]: { kind: 'ok', job: { ...doneJob(FRESH, [loopRow('a', false)]), expires_at: new Date(NOW + 45 * 24 * HOUR).toISOString() } } } }, null],
+  ['closed (swept), preselected', { songs: [{ id: FRESH, at: NOW - 23 * HOUR }] }, null],
+  ['old song, picked from the list', { songs: SONGS }, 1],
 ]) {
-  test(`R1 #609 round 2: with a song open (${name}) its own deadline is shown, and no general rule`, async () => {
+  test(`round 4 M4: with a song open (${name}) no per-song deadline shows, and the one retention line does`, async () => {
     const LoopsView = await loadLoopsView();
+    const { LOOPS_RETENTION_NOTE } = await import('../src/lib/loops/availability.ts');
     const { deps } = harness(opts);
     await withDom(async (dom) => {
       await dom.mount(React.createElement(LoopsView, { deps, initialJobId: pick === null ? FRESH : undefined }));
       await settle(dom);
+      assert.equal(dom.findAll('[data-testid="lp-window-note"]').length, 1, 'one retention line');
       if (pick !== null) {
         await dom.act(() => dom.findAll('[data-testid="lp-song"]')[pick].click());
         await settle(dom);
       }
       assert.ok(dom.find('[data-testid="lp-closed"]') || dom.find('[data-testid="loop-results"]'), 'no song view opened');
-      assert.doesNotMatch(dom.find('main').textContent, THREE_PLAN_RULE);
-      const exp = dom.find('[data-testid="lp-song-expiry"]');
-      if (want) {
-        // doneJob's expires_at is 2026-11-15T10:00Z: 22 h after NOW. The job's (server) deadline wins.
-        assert.equal(exp?.textContent, want);
-      } else {
-        assert.equal(exp, null, 'a closed song has no "Expires in"');
-        assert.match(dom.find('#lp-closed-why').textContent, /expired on|deleted/);
-      }
+      assert.equal(dom.find('[data-testid="lp-song-expiry"]'), null);
+      assert.doesNotMatch(dom.find('main').textContent, /Expires\b/);
+      const notes = dom.findAll('[data-testid="lp-window-note"]');
+      assert.equal(notes.length, 1, 'still one retention line, now in the song pane');
+      assert.ok(dom.find('[data-testid="lp-job"]').contains(notes[0]));
+      assert.equal(notes[0].textContent, LOOPS_RETENTION_NOTE);
+      assert.match(notes[0].textContent, /Download what you want to keep\.$/);
     });
   });
 }
@@ -890,16 +897,16 @@ test('round 3: no clock time on any row; line 2 is the artist or nothing (a one-
       const when = (r) => r.querySelector('[data-testid="lp-song-when"]')?.textContent ?? null;
       const side = (r) => r.querySelector('[data-testid="lp-song-state"]')?.textContent ?? null;
       assert.equal(when(rows[0]), 'The Royal Sundowners');
-      assert.equal(side(rows[0]), 'Expires in 20 h');
+      assert.equal(side(rows[0]), null, 'round 4: no expiry on a row');
       assert.equal(rows[0].getAttribute('data-lines'), '2');
       assert.equal(when(rows[1]), null, 'no artist: no second line');
       assert.equal(rows[1].getAttribute('data-lines'), '1', 'the row collapses to one line');
-      assert.equal(side(rows[1]), 'Expires in 20 h');
+      assert.equal(side(rows[1]), null);
       assert.equal(when(rows[2]), null, 'round 3: no "Added" date either');
       assert.equal(rows[2].getAttribute('data-lines'), '1');
       assert.equal(side(rows[2]), 'Expired');
       for (const r of rows) assert.doesNotMatch(r.textContent, /\d{1,2}:\d{2}|[AP]M\b/);
-      assert.equal(rows[0].getAttribute('aria-label'), 'Offline — The Royal Sundowners, Expires in 20 h');
+      assert.equal(rows[0].getAttribute('aria-label'), 'Offline — The Royal Sundowners');
     }),
   );
 });
@@ -921,8 +928,8 @@ test('round 2: rows show a state only when it is an exception; "Ready to make lo
     const rows = dom.findAll('[data-testid="lp-song"]');
     assert.doesNotMatch(dom.find('main').textContent, /Ready to make loops|Loops ready/);
     assert.equal(rows[0].querySelector('[data-testid="lp-song-state"]'), null, 'far-off deadline (a demo): nothing');
-    assert.equal(rows[1].querySelector('[data-testid="lp-song-state"]'), null, 'round 3: 5 days away is not shown on a row');
-    assert.match(rows[2].querySelector('[data-testid="lp-song-state"]').textContent, /^Expires [A-Z][a-z]{2} \d{1,2}$/, 'within 72 h: shown');
+    assert.equal(rows[1].querySelector('[data-testid="lp-song-state"]'), null, '5 days away: nothing');
+    assert.equal(rows[2].querySelector('[data-testid="lp-song-state"]'), null, 'round 4: within 72 h, nothing either');
   });
 });
 
@@ -995,7 +1002,7 @@ test('29C ST-1: a song still splitting re-reads the library every 10 s until it 
   await withDom(async (dom) => {
     await dom.mount(React.createElement(LoopsView, { deps }));
     await settle(dom);
-    const state = () => dom.find('[data-testid="lp-song-state"]').textContent.trim();
+    const state = () => dom.find('[data-testid="lp-song-state"]')?.textContent.trim();
     assert.equal(state(), 'Still splitting…');
     assert.equal(reads, 1);
     const poll = live().find((t) => t.ms === PROCESSING_POLL_MS);
@@ -1003,7 +1010,7 @@ test('29C ST-1: a song still splitting re-reads the library every 10 s until it 
     status = 'done';
     await fire(dom, poll);
     assert.equal(reads, 2);
-    assert.match(state(), /^Expires in \d+ h$/, 'once split, the row shows its own expiry, no state words');
+    assert.equal(state(), undefined, 'once split, the row says nothing (no state words, no expiry)');
     assert.equal(live().filter((t) => t.ms === PROCESSING_POLL_MS).length, 0, 'the poll stops once nothing is splitting');
   });
 });
@@ -1089,7 +1096,7 @@ test('round 2: while the open song is making loops its row says "Making loops…
     assert.equal(st(), 'Making loops…');
     assert.equal(dom.find('[data-testid="lp-song"]').getAttribute('data-state'), 'making');
     await dom.act(() => props.onMakingChange(false));
-    assert.match(st(), /^Expires in \d+ h$/);
+    assert.equal(st(), undefined);
   });
 });
 

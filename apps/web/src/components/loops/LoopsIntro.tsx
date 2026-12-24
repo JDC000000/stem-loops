@@ -13,15 +13,9 @@
 
 import LoopPackPreview from "./LoopPackPreview";
 import { FREE_RETENTION_HOURS } from "@/lib/retention";
+import { retentionWords } from "@/lib/loops/availability";
 
-/** "24 hours", "7 days": whole days when the hours divide into them. */
-export function retentionWords(hours: number): string {
-  if (hours % 24 === 0) {
-    const d = hours / 24;
-    return `${d} ${d === 1 ? "day" : "days"}`;
-  }
-  return `${hours} ${hours === 1 ? "hour" : "hours"}`;
-}
+export { retentionWords };
 
 /** 29C round 3 (reviews R2 major 1 / M3): the retention line, built from lib/retention.ts so it
  *  cannot drift. Only the signed-in Free rule is stated: a song added under a free account (on or

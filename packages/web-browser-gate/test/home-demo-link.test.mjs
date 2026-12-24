@@ -303,6 +303,23 @@ test('a slow load that fails, without reduced motion, after the visitor scrolled
   }
 });
 
+test('an old /#demo link, without reduced motion, and a load that fails: the error is on screen', async () => {
+  assert.ok(shipped, 'home page bundle (first test) failed');
+  for (const [w, h] of [[320, 568], [390, 844]]) {
+    const { ctx, page } = await openServed(shipped, w, h, { failSlow: true, motion: 'no-preference', hash: '#demo' });
+    try {
+      // The button at the very bottom of the screen: the message under the card starts off screen.
+      await page.evaluate(() => document.querySelector('[data-testid="home-demo-play"]').scrollIntoView({ block: 'end', behavior: 'instant' }));
+      await page.click('[data-testid="home-demo-play"]');
+      await page.waitForSelector('[data-testid="home-demo-error"]', { timeout: 10000 });
+      await page.waitForTimeout(600);
+      assert.ok(await onScreen(page, 'home-demo-error'), `${w}x${h}: the error is on screen`);
+    } finally {
+      await ctx.close();
+    }
+  }
+});
+
 test('a slow load that fails while the visitor has moved focus elsewhere: focus stays where they put it', async () => {
   assert.ok(shipped, 'home page bundle (first test) failed');
   const { ctx, page } = await openServed(shipped, 390, 844, { failSlow: true });

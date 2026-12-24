@@ -117,3 +117,10 @@ def test_health_endpoint_reports_both_states_and_leaks_no_dsn(
         body = response.text + str(dict(response.headers))
         for secret in (FAKE_DSN, "publickey000", "o0.ingest.sentry.io"):
             assert secret not in body
+
+
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"])
+def test_the_api_docs_pages_are_not_served(path: str) -> None:
+    client = TestClient(app)
+    assert client.get(path).status_code == 404
+    assert client.get("/health").status_code == 200

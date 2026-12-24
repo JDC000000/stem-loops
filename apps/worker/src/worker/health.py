@@ -28,7 +28,8 @@ from fastapi import FastAPI
 
 from .fetch_canary import canary_state
 
-app = FastAPI(title="stem-loops-worker")
+# One public route, /health: no API docs pages and no schema.
+app = FastAPI(title="stem-loops-worker", docs_url=None, redoc_url=None, openapi_url=None)
 
 
 def sentry_state() -> str:

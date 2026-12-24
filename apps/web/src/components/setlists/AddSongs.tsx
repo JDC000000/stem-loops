@@ -19,7 +19,7 @@ import styles from './SetLists.module.css';
 /** What the set's own row needs once the song is in it (what GET /api/set-lists/:id will say). */
 export type AddableSong = Pick<SetListItem, 'source' | 'title'> & { job_id: string; state: 'ready' | 'processing' };
 /** `already`: the set had this link under another job, so nothing changed. */
-export type AddResult = { ok: true; already?: true } | { ok: false; message: string };
+export type AddResult = { ok: true; already?: true } | { ok: false; message: string; unknown?: true };
 
 /** Search shows from this many songs. */
 export const SEARCH_FROM = 8;

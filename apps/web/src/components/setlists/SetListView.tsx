@@ -177,13 +177,16 @@ export const UNDO_REPEAT_GUARD_MS = 500;
 
 const NO_ANSWER = 'We could not reach stem-loops. Check your connection and try again.';
 const STILL_SAVING = 'Still saving. Try again.';
-type AddErrors = Readonly<Record<string, { title: string; message: string }>>;
-/** The page's one line for adds that failed: which song, or how many, and the latest reason. */
+/** `unknown`: no answer came, so the server may have it. */
+type AddErrors = Readonly<Record<string, { title: string; message: string; unknown?: true }>>;
+/** The page's one line for adds that failed: which songs, or how many, and the latest reason. */
 const notInSet = (errors: AddErrors): string | null => {
   const all = Object.values(errors);
   const last = all.at(-1);
   if (!last) return null;
-  return `${all.length === 1 ? `${last.title} is` : `${all.length} songs are`} not in this set. ${last.message}`;
+  const which = all.length > 2 ? `${all.length} songs` : all.map((e) => e.title).join(' and ');
+  if (all.some((e) => e.unknown)) return `We don’t know if ${which} got into this set. ${last.message}`;
+  return `${which} ${all.length === 1 ? 'is' : 'are'} not in this set. ${last.message}`;
 };
 export const MAKE_AGAIN = 'Make it again';
 export const MAKE_AGAIN_COST = 'Uses 1 of your monthly songs';
@@ -384,12 +387,12 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     [api],
   );
   /**
-   * Read a bandmate's copy again after "Add songs", without ever taking the page away: if it fails, the
-   * set stays as it was, without the offer. from_share is kept, as a copy whose shared set is gone can
-   * read as an ordinary set, and that view would drop what the page is saying.
+   * Read the set again without ever taking the page away: if that fails, it stays as it was. from_share is
+   * kept, as a copy whose shared set is gone can read as an ordinary set, and that view would drop what the
+   * page is saying.
    */
-  const rereadCopy = () => track(edits, rereadNow());
-  const rereadNow = async () => {
+  const reread = (gone?: Pick<SetListDetail, 'new_from_owner'>) => track(edits, rereadNow(gone));
+  const rereadNow = async (gone?: Pick<SetListDetail, 'new_from_owner'>) => {
     if (posts.current.size > 0) await settled(posts); // an add on its way must not be read over
     let next: SetListDetail | undefined;
     try {
@@ -399,10 +402,14 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       /* no answer */
     }
     setState((s) => {
-      if (next) return { kind: 'ok', list: { ...next, from_share: true } };
-      return s.kind === 'ok' ? { kind: 'ok', list: { ...s.list, new_from_owner: undefined } } : s;
+      if (s.kind !== 'ok') return s;
+      return { kind: 'ok', list: next ? { ...next, ...(s.list.from_share ? { from_share: true as const } : {}) } : { ...s.list, ...gone } };
     });
   };
+  /** A bandmate's copy after "Add songs": the offer goes, also when the read fails. */
+  const rereadCopy = () => reread({ new_from_owner: undefined });
+  const rereadRef = useRef(reread);
+  rereadRef.current = reread;
 
   /** Orders, take-outs and re-reads on their way: an add or "Make it again" is sent after them. */
   const edits = useRef(new Set<Promise<unknown>>());
@@ -794,7 +801,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       );
       return { ok: true };
     } catch {
-      return { ok: false, message: NO_ANSWER };
+      return { ok: false, message: NO_ANSWER, unknown: true };
     }
   };
   /** One add at a time, in the order they were tapped: that is the order they get in the set. */
@@ -815,6 +822,16 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   };
   const addOpenNow = useRef(addOpen);
   addOpenNow.current = addOpen;
+  // A song the list turns out to have (a lost answer, the owner's copy of it) is no longer said to be missing.
+  const listed = list?.items;
+  useEffect(() => {
+    const rest = Object.fromEntries(Object.entries(addErrors).filter(([job]) => !listed?.some((it) => it.job_id === job)));
+    if (Object.keys(rest).length === Object.keys(addErrors).length) return;
+    const before = notInSet(addErrors);
+    errorsNow.current = rest;
+    setAddErrors(rest);
+    setNotice((n) => (n === before ? notInSet(rest) : n));
+  }, [listed, addErrors]);
   const addSong = (song: AddableSong): Promise<AddResult> => {
     const { [song.job_id]: _again, ...others } = errorsNow.current;
     noteErrors(others);
@@ -829,7 +846,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         return track(posts, sendAdd(song));
       })
       .then((r) => {
-        if (!r.ok) noteErrors({ ...errorsNow.current, [song.job_id]: { title: song.title, message: r.message } });
+        if (!r.ok) noteErrors({ ...errorsNow.current, [song.job_id]: { title: song.title, message: r.message, unknown: r.unknown } });
         if (!addOpenNow.current) sayAdds();
         return r;
       })
@@ -854,9 +871,19 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         void fetch(`${api}/songs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ job_id }), keepalive: true }).catch(() => {});
       }
     };
-    // Hidden counts as leaving, as for a take-out (#798).
+    // Hidden counts as leaving, as for a take-out (#798), but most hidden pages come back: an order still being
+    // saved goes first then, as the server would refuse it with a song more in the set.
+    let sentWhileHidden = false;
     const onVisibility = () => {
-      if (doc?.visibilityState === 'hidden') flush();
+      if (doc?.visibilityState === 'hidden') {
+        if (unsent.current.size === 0 || edits.current.size > 0) return;
+        flush();
+        sentWhileHidden = true;
+      } else if (sentWhileHidden) {
+        sentWhileHidden = false;
+        // Sent together, they can stand in another order than they were tapped: show the server's.
+        void adds.current.then(() => rereadRef.current());
+      }
     };
     win?.addEventListener('pagehide', flush);
     doc?.addEventListener('visibilitychange', onVisibility);

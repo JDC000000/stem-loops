@@ -275,6 +275,15 @@ test('All chords while a part loops: a bar inside the loop keeps it, a bar outsi
   });
 });
 
+test('the chord being played is amber, no other is', async () => {
+  // Its bar's amber edge: chord-sheet-tap.test.mjs, in a browser (happy-dom drops `outline`).
+  await withPlayer({ status: 'playing', positionSec: 5 }, async (dom) => {
+    const amber = (el) => el.getAttribute('style') ?? '';
+    assert.match(amber(bars(dom)[2].children[0]), /color: ?var\(--chord-now/);
+    bars(dom).forEach((b, i) => { if (i !== 2) assert.doesNotMatch(b.outerHTML, /chord-now/, `bar ${i + 1}`); });
+  });
+});
+
 test('the CSS keeps the sizes the sheet promises: bars 48 px, names never under 14 px', () => {
   const css = readFileSync(join(WEB, 'src/components/ChordSheet.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.match(css.match(/\.bar \{[^}]*\}/)[0], /min-height: 48px;/);

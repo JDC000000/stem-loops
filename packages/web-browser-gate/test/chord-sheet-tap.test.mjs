@@ -34,6 +34,7 @@ const esbuild = require('esbuild');
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB = resolve(process.env.CHORD_GATE_SRC ?? join(HERE, '../../../apps/web'));
 const MIN_BAR = 44; // a literal, not the component's own number
+const AMBER = 'rgb(245, 158, 11)'; // --chord-now, as the browser reports it
 const VIEWPORTS = [[320, 568], [360, 800], [390, 844], [844, 390], [768, 1024], [1024, 768], [1280, 800], [1440, 900]];
 
 const FONT_DIR = join(dirname(require.resolve('@fontsource/inter/package.json')), 'files');
@@ -193,7 +194,7 @@ function measureSheet() {
   const bars = [...sheet.querySelectorAll('[data-testid^="sheet-bar-"]')].map((b) => {
     const r = b.getBoundingClientRect();
     return {
-      id: b.dataset.testid, tag: b.tagName, label: b.getAttribute('aria-label') ?? '', current: b.getAttribute('aria-current') === 'true',
+      id: b.dataset.testid, tag: b.tagName, label: b.getAttribute('aria-label') ?? '', current: b.getAttribute('aria-current') === 'true', edge: getComputedStyle(b).outlineStyle === 'none' ? '' : `${getComputedStyle(b).outlineWidth} ${getComputedStyle(b).outlineColor}`,
       names: [...b.children].map((c) => c.textContent), x: r.left, y: r.top, w: r.width, h: r.height,
     };
   });
@@ -265,6 +266,9 @@ function checkMark(m, song, pos, f, ctx) {
   const heard = `sheet-bar-${song.cells.findLastIndex((c) => c.start <= pos)}`;
   const marked = m.bars.filter((b) => b.current);
   if (marked.length !== 1 || marked[0].id !== heard) f.push(`marked ${marked.map((b) => b.id).join(', ') || 'nothing'}, heard ${heard} @ ${ctx}`);
+  // The mark is the stage's: a 2px amber edge (--chord-now), on that bar alone.
+  const edged = m.bars.filter((b) => b.edge === `2px ${AMBER}`);
+  if (edged.length !== 1 || !edged[0].current) f.push(`the amber edge is on ${edged.map((b) => b.id).join(', ') || 'no bar'}; the marked bar has "${marked[0]?.edge}" @ ${ctx}`);
   inView(m, marked, f, ctx);
 }
 

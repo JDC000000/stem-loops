@@ -77,17 +77,18 @@ const site = (rule) => `${GLOBAL_ANCHOR}\n${rule}`;
 // `file` is the file the anchor lives in. Each mutation edits exactly one.
 const MUTATIONS = [
   // ---- a name that does not fit its bar --------------------------------------
-  { name: 'name-never-wraps', file: SHEET_CSS, anchor: CHORD_RULE, to: chordRule('white-space: nowrap;') },
-  { name: 'site-button-nowrap', file: CSS, anchor: GLOBAL_ANCHOR, to: site('button span{white-space:nowrap}') },
+  // (nowrap alone is no fault: a <wbr> still breaks, so every name still fits.)
+  { name: 'names-too-big', file: SHEET_CSS, anchor: CHORD_RULE, to: chordRule('white-space: nowrap; font-size: 24px;') },
+  { name: 'site-button-big-and-nowrap', file: CSS, anchor: GLOBAL_ANCHOR, to: site('button span{white-space:nowrap;font-size:24px}') },
   { name: 'bar-a-quarter-as-tall', file: SHEET_CSS, anchor: '  min-height: 48px;', to: '  height: 12px;' },
   { name: 'fixed-bar-height', file: SHEET_CSS, anchor: '  min-height: 48px;', to: '  height: 48px;' },
   { name: 'names-share-one-spot', file: SHEET_CSS, anchor: CHORD_RULE, to: chordRule('position: absolute;') },
   // ---- a name broken in the middle of a word ---------------------------------
   { name: 'no-break-before-the-bass-note', file: TSX, anchor: '{i > 0 ? <wbr /> : null}', to: '{null}' },
   { name: 'name-breaks-anywhere', file: SHEET_CSS, anchor: CHORD_RULE, to: chordRule('word-break: break-all;') },
-  { name: 'long-names-stay-big', file: SHEET_CSS, anchor: DENSE_RULE, to: ".bar[aria-current='true']" },
-  // `bare-b`: a wrapper that sets every name bold, so it is wider than the bar was made for.
-  { name: 'bare-b', file: TSX, anchor: NAME, to: '<b style={{ letterSpacing: \'0.08em\' }}><ChordName text={n} /></b>' },
+  { name: 'long-names-get-bigger', file: SHEET_CSS, anchor: DENSE_RULE, to: DENSE_RULE.replace('14px', '26px') },
+  // `bare-b`: a wrapper that sets every name bold and spaced out, so it is wider than the bar was made for.
+  { name: 'bare-b', file: TSX, anchor: NAME, to: '<b style={{ letterSpacing: \'0.5em\' }}><ChordName text={n} /></b>' },
   // ---- a name too small, too faint or in the wrong face ----------------------
   { name: 'long-names-10px', file: SHEET_CSS, anchor: DENSE_RULE, to: DENSE_RULE.replace('14px', '10px') },
   { name: 'faint-names', file: SHEET_CSS, anchor: PLAIN_BAR, to: '  background: var(--bg-elevated);\n  color: #555;' },

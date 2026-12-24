@@ -158,14 +158,14 @@ test('copy: no line about shared songs and free songs (Jon has not decided), no 
 });
 
 // ── S3: join ──────────────────────────────────────────────────────────────────
-test('S3 signed out: the lime action opens sign-up with the set in view; both ways in come back and join', async () => {
+test('S3 signed out: the lime action opens sign-up; both ways in come back and join', async () => {
   await withDom(async (dom) => {
     const f = stubFetch({});
     try {
       await dom.mount(React.createElement(JoinSet, { token: TOKEN, setName: 'Friday at the Fox', songCount: 12, signedIn: false }));
       assert.equal(q(dom, 'join-cta').textContent, 'Get this set, free');
       await tap(dom, q(dom, 'join-cta'));
-      assert.match(q(dom, 'join-signup').textContent, /Friday at the Fox · 12 songs/);
+      assert.match(q(dom, 'join-signup').textContent, /^Get this set in your account/, 'the panel opens with its heading, no line in capitals over it');
       assert.equal(q(dom, 'join-signup-link').getAttribute('href'), ui.signupWithJoin(TOKEN));
       assert.equal(q(dom, 'join-signin-link').getAttribute('href'), ui.signinWithJoin(TOKEN));
       assert.deepEqual(f.calls, [], 'nothing is asked of the server while signed out');

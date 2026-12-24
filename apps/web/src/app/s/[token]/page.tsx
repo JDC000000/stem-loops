@@ -73,7 +73,7 @@ export default async function SharedSetPage(props: {
       )}
       {/* With no songs there is nothing to join, but the owner and earlier joiners still get to their own set. */}
       {set.songs.length > 0 || viewer.mine ? (
-        <JoinSet token={token} setName={set.name} songCount={set.songs.length} chords={chords} {...viewer} autoJoin={autoJoin} />
+        <JoinSet token={token} setName={set.name} chords={chords} {...viewer} autoJoin={autoJoin} />
       ) : null}
     </main>
   );

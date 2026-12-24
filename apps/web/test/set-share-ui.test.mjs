@@ -74,7 +74,7 @@ const byShare = (dom, k) => dom.find(`[data-share="${k}"]`);
 const byId = (dom, id) => dom.find(`[data-testid="${id}"]`);
 const click = (dom, el) => dom.act(async () => { el.click(); });
 const sheetOpen = (dom) => !byId(dom, 'set-share-sheet').closest('[hidden]');
-const closeShare = (dom) => click(dom, dom.find('[data-testid="set-share"] button[aria-label="Close"]'));
+const closeShare = (dom) => click(dom, dom.find('[data-testid="set-share"] [data-testid="share-close"]'));
 /** ShareSet on its own, with its sheet open (closed, it is hidden and nobody can tap it). */
 const openShare = (props) => React.createElement(ShareSet, { open: true, onClose: () => {}, listId: LIST, name: 'JAMS', ...props });
 const API = `/api/set-lists/${LIST}/share`;
@@ -692,7 +692,7 @@ test('/s/<token>: songs in order, each opening its chart; a song without chords 
 test('a set without one readable chart promises no chords, on either page, in any state; one Ready song is enough to say there are chords', async () => {
   const bare = (full) => ({ name: 'Copy of a copy', full, songs: THREE.songs.map((s) => ({ ...s, available: false })) });
   const promise = /with any chords we have|read its chords|see its chords|with (its |the )?chords/;
-  const NONE = /There are no chords for|shared-bare|made again there/;
+  const NONE = /There are no chords for|shared-bare|from a link there/;
   for (const viewer of [null, { user_id: 'someone' }]) {
     for (const full of [false, true]) {
       for (const [Page, params] of [[SetPage, { token: TOKEN }], [SongPage, { token: TOKEN, item: ITEM(1) }]]) {
@@ -700,9 +700,12 @@ test('a set without one readable chart promises no chords, on either page, in an
         reset(bare(full));
         const html = await render(Page, params);
         assert.doesNotMatch(html, promise);
-        assert.match(html, full
+        // One song's page, signed out, makes no second offer in words over its button (its panel says what a song uses).
+        if (Page === SongPage && !viewer && !full) {
+          assert.ok(html.includes('data-testid="join-cta"') && !html.includes('join-lead'));
+        } else assert.match(html, full
           ? /This set is full: 6 people have joined, the most a set allows\. You can still see its song names here\.</
-          : /in the same order\. A song from a link can be made again there\. Each one you don’t have yet uses one of your monthly songs\.</);
+          : /Get this set in (a free|your) account and make each song from a link there\. Each new song uses 1 of your monthly songs\.</);
         // Said once: over the list on the set page (not on every row), on the song itself on its page.
         assert.equal((html.match(/There are no chords for these songs right now\./g) ?? []).length, Page === SetPage ? 1 : 0);
         assert.equal((html.match(/Chords aren’t available for this song right now\./g) ?? []).length, Page === SetPage ? 0 : 1);
@@ -799,7 +802,7 @@ test('both shared pages name the songs an earlier joiner’s copy lacks, as the 
   }
 });
 
-test('/s/<token>/<item>: the join action knows who is looking: signed in posts the join, signed out opens sign-up with the set', async () => {
+test('/s/<token>/<item>: the join action knows who is looking: signed in posts the join, signed out opens sign-up', async () => {
   for (const viewer of [{ user_id: 'someone' }, null]) {
     reset(THREE);
     globalThis.__sharedViewer = viewer;
@@ -814,7 +817,7 @@ test('/s/<token>/<item>: the join action knows who is looking: signed in posts t
           assert.ok(f.calls.includes(`POST /api/s/${TOKEN}/join`), 'signed in: the tap joins');
         } else {
           assert.ok(!f.calls.some((c) => c.startsWith('POST')), 'signed out: nothing is posted');
-          assert.match(dom.find('[data-testid="join-signup"]').textContent, /Friday gig · 3 songs/);
+          assert.match(dom.find('[data-testid="join-signup"]').textContent, /^Get this set in your account/);
         }
       } finally {
         f.restore();
@@ -846,8 +849,12 @@ test('both shared pages say what is true for the person looking: owner, earlier 
       globalThis.__sharedViewer = viewer;
       globalThis.__sharedMine = mine;
       const html = await render(Page, params).finally(() => { globalThis.__sharedViewer = null; });
-      assert.deepEqual(all.filter((id) => html.includes(`data-testid="${id}"`)).sort(), [...shown].sort(), who);
-      assert.ok(html.includes(text), `${who}: ${text}`);
+      // One song's page, signed out: the button alone makes the offer, with no line that makes it again.
+      const once = who === 'signed out' && Page === SongPage;
+      const want = once ? ['join-cta'] : shown;
+      assert.deepEqual(all.filter((id) => html.includes(`data-testid="${id}"`)).sort(), [...want].sort(), who);
+      if (once) assert.equal((html.match(/free/g) ?? []).length, 1, 'the offer is made once');
+      assert.ok(html.includes(once ? 'Get this set, free' : text), `${who}: ${text}`);
       if (href) assert.ok(html.includes(`href="${href}"`), `${who}: ${href}`);
       assert.ok(!html.includes('—'), who);
       assert.doesNotMatch(html, /\d+ (free )?songs? a month/, `${who}: never how many songs the free plan gives`);
@@ -1067,7 +1074,8 @@ test('a link that opens nothing says so in its own 404, without saying which rea
   assert.match(html, /<h1[^>]*>This link doesn’t open anything<\/h1>/);
   assert.match(html, /It may have been turned off, it may not be complete, or the song was taken out of the set\. Ask the person who sent it for a new link\./);
   // The same place as on a full set, and the one lime action; the demo is the quiet one, and the only one that needs no account.
-  assert.match(html, /<a class="primary" href="\/signup\?return_to=%2F%23tool"[^>]*>Play your own songs, free<\/a><a class="textLink quietLink" href="\/demo\/[a-z-]+"[^>]*>Or try a demo song<\/a><p[^>]*>Only the demo needs no account\.<\/p>/);
+  assert.match(html, /<a class="primary" href="\/signup\?return_to=%2F%23tool"[^>]*>Play your own songs, free<\/a><a class="textLink quietLink" href="\/demo\/[a-z-]+"[^>]*>Or try a demo song, no account<\/a><\/div>/);
+  assert.doesNotMatch(html, /Only the demo/);
   assert.equal((html.match(/class="primary"/g) ?? []).length, 1);
   assert.ok(!html.includes('—'));
   assert.equal(NotFound.length, 0, 'it is given nothing, so a dead link and one that never existed read the same');
@@ -1322,4 +1330,14 @@ test('on a bandmate’s copy Done closes a song’s Up and Down: Edit again star
       await dom.unmountAll();
     }
   });
+});
+
+test('every sheet is closed by "Close" in words; "Done" is only the button that ends adding songs or editing', () => {
+  const src = (f) => readFileSync(join(WEB, 'src/components', f), 'utf8');
+  for (const f of ['setlists/ShareSet.tsx', 'setlists/AddToSetList.tsx', 'play/ChordShapeSheet.tsx', 'play/MixSheet.tsx', 'play/SpeedSheet.tsx', 'play/PartSheet.tsx', 'play/PlayerScreen.tsx']) {
+    assert.match(src(f), /\n\s*Close\n|>Close</, `${f}: no Close`);
+    assert.doesNotMatch(src(f), /\n\s*Done\n|>Done<|\n\s*×\n|>×</, `${f}: another word or a × closes it`);
+  }
+  assert.match(src('setlists/ShareSet.tsx'), /\n\s*Turn off link\n/);
+  assert.doesNotMatch(src('setlists/ShareSet.tsx'), /\n\s*Turn off\n/);
 });

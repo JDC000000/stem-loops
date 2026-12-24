@@ -18,9 +18,8 @@ export default function SharedLinkNotFound() {
           {PLAY_OWN}
         </a>
         <a className={`${styles.textLink} ${shareStyles.quietLink}`} href={demoHref(DEMO_SONGS[0].slug)} data-testid="dead-link-demo">
-          Or try a demo song
+          Or try a demo song, no account
         </a>
-        <p className={shareStyles.note}>Only the demo needs no account.</p>
       </div>
     </main>
   );

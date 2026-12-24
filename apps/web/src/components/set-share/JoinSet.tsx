@@ -1,8 +1,7 @@
 'use client';
 
 // S3 (and the join itself): the bottom of both shared pages, /s/<token> and /s/<token>/<item>. One lime action,
-// "Get this set, free" or, signed in, "Add to my set lists". Signed out, it opens the sign-up panel with the set's name still
-// on screen; the tap on either way in leaves a one-time mark for this set in this browser, and
+// "Get this set, free" or, signed in, "Add to my set lists". Signed out, it opens the sign-up panel; the tap on either way in leaves a one-time mark for this set in this browser, and
 // both come back to /s/<token>?join=1. The page joins by itself only when that mark is there, so
 // an address with ?join=1 that was passed on, typed or opened elsewhere joins nobody: it just
 // shows the button. Signed in, the button joins (POST /api/s/<token>/join, 30B's route), asks S4
@@ -49,7 +48,6 @@ import {
   missingSongs,
   signinWithJoin,
   signupWithJoin,
-  songCount,
   takeJoinMark,
 } from './set-share-ui';
 
@@ -63,10 +61,12 @@ type Phase =
 export interface JoinSetProps {
   readonly token: string;
   readonly setName: string;
-  readonly songCount: number;
   readonly signedIn: boolean;
   /** false: not one song of this set shows chords (its page says so per song), so none are promised. */
   readonly chords?: boolean;
+  /** On one song's page, signed out: the button and its panel make the offer, with no line over them that
+      makes it a second time. */
+  readonly oneOffer?: boolean;
   /** The viewer's own set (own) or the copy they already have. Null: neither, or signed out. */
   readonly mine?: Pick<NonNullable<SharedViewer['mine']>, 'id' | 'own'> | null;
   /** The names of the set's songs that copy does not have. */
@@ -81,7 +81,7 @@ export interface JoinSetProps {
 
 const navigate = (href: string) => window.location.assign(href);
 
-export function JoinSet({ token, setName, songCount: count, signedIn, chords = true, mine = null, missing = [], full = false, autoJoin = false, go = navigate }: JoinSetProps) {
+export function JoinSet({ token, setName, signedIn, chords = true, oneOffer = false, mine = null, missing = [], full = false, autoJoin = false, go = navigate }: JoinSetProps) {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const busy = useRef(false);
   const live = useRef(true);
@@ -184,9 +184,6 @@ export function JoinSet({ token, setName, songCount: count, signedIn, chords = t
   if (phase.kind === 'signup') {
     return (
       <section ref={signupPanel} className={styles.join} aria-labelledby="join-title" data-testid="join-signup">
-        <p className={styles.kicker}>
-          {setName} · {songCount(count)}
-        </p>
         <h2 className={`${styles.joinTitle} ${styles.focusHead}`} id="join-title" ref={signupTitle} tabIndex={-1}>
           {JOIN_TITLE}
         </h2>
@@ -254,9 +251,11 @@ export function JoinSet({ token, setName, songCount: count, signedIn, chords = t
 
   return (
     <div className={styles.bar} data-testid="join-bar">
-      <p className={styles.lead} data-testid="join-lead">
-        {signedIn ? (chords ? JOIN_LEAD_SIGNED_IN : JOIN_LEAD_SIGNED_IN_NO_CHORDS) : chords ? JOIN_LEAD : JOIN_LEAD_NO_CHORDS}
-      </p>
+      {oneOffer && !signedIn ? null : (
+        <p className={styles.lead} data-testid="join-lead">
+          {signedIn ? (chords ? JOIN_LEAD_SIGNED_IN : JOIN_LEAD_SIGNED_IN_NO_CHORDS) : chords ? JOIN_LEAD : JOIN_LEAD_NO_CHORDS}
+        </p>
+      )}
       <button ref={cta} type="button" className={styles.primary} onClick={tap} aria-disabled={joining || undefined} data-testid="join-cta">
         {signedIn ? JOIN_CTA_SIGNED_IN : JOIN_CTA}
       </button>

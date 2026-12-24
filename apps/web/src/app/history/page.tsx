@@ -3,8 +3,8 @@
 import { useState, useEffect } from 'react';
 import { getHistoryEntries } from '@/lib/history';
 import {
-  freeClockShown,
   historyRetentionNote,
+  LIBRARY_NOTE_LINK,
   listedSongs,
   type LibraryEntryRow,
   type LibraryRow,
@@ -154,7 +154,7 @@ export default function HistoryPage() {
       ) : songs.length === 0 && lib.kind === 'error' ? null : songs.length === 0 ? (
         <StarterSongs newSongInHeader={signedIn} />
       ) : (
-        <LibraryList songs={songs} freeClock={freeClockShown(lib.kind, plan)} newSongInHeader={signedIn} />
+        <LibraryList songs={songs} newSongInHeader={signedIn} />
       )}
       {lib.kind === 'ok' && lib.truncated && (
         <p style={{ color: 'var(--text-muted)' }}>Showing your newest 500 songs.</p>
@@ -163,7 +163,16 @@ export default function HistoryPage() {
           warning), above the demo sets; not between the tabs and the search. */}
       {retentionNote !== null && (
         <p className={kit.meta} style={{ marginTop: 16, fontSize: 13 }} data-testid="history-retention-note">
-          {retentionNote}
+          {retentionNote.endsWith(LIBRARY_NOTE_LINK) ? (
+            <>
+              {retentionNote.slice(0, -LIBRARY_NOTE_LINK.length)}
+              <a href="/loops" data-testid="history-note-loops" style={{ color: 'inherit', textDecoration: 'underline', textUnderlineOffset: 3 }}>
+                {LIBRARY_NOTE_LINK}
+              </a>
+            </>
+          ) : (
+            retentionNote
+          )}
         </p>
       )}
       {(lib.kind === 'ok' || lib.kind === 'signed_out') && (

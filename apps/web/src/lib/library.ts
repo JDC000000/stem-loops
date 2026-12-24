@@ -260,7 +260,9 @@ export const REMOVE_NOTE = 'Its link, title, BPM and key are deleted. This can�
  * One line only: the full policy (what is kept, Pro and Studio's 30 days) is on
  * /help (components/landing/faq.tsx) and /pricing (lib/pricing-copy.ts RETENTION).
  */
-export const LIBRARY_NOTE_SIGNED_IN = 'On Free, audio is deleted after 7 days. Download what you want to keep.';
+/** The part of the Free note that is a link to Download loops, once per page (no line under every row). */
+export const LIBRARY_NOTE_LINK = 'Download what you want to keep.';
+export const LIBRARY_NOTE_SIGNED_IN = `On Free, audio is deleted after 7 days. ${LIBRARY_NOTE_LINK}`;
 export const LIBRARY_NOTE_SIGNED_OUT = 'Files are deleted after 24 hours.';
 
 /** The paid plan codes (lib/billing/types.ts PlanCode minus 'free'; plans.code, migrations 013/034). */
@@ -315,39 +317,4 @@ export function historyRetentionNote(lib: LibraryReadKind, plan: PlanRead): stri
   if (lib !== 'ok') return LIBRARY_NOTE_SIGNED_OUT;
   if (plan.kind === 'pending') return null;
   return libraryRetentionNote(true, plan.kind === 'known' ? plan.code : null);
-}
-
-// ── row extras (29B walk FINDINGS row 14) ──
-// A Free viewer read "Download what you want to keep" above a row that said only "A minor":
-// no date and no download control. An own, ready song now carries "Audio kept until <date>"
-// (Free only: the date the server deletes its audio, `expires_at`; a date, not a countdown) and
-// a "Download loops" link to /loops?job=<id> (the page the nav's "Download loops" opens; the
-// job page's link uses the same ?job= preselect, app/loops/page.tsx).
-
-export const DOWNLOAD_LOOPS_LABEL = 'Download loops';
-
-/** True when /history shows the signed-in Free note: the rows then carry the kept-until date. */
-export function freeClockShown(lib: LibraryReadKind, plan: PlanRead): boolean {
-  return historyRetentionNote(lib, plan) === LIBRARY_NOTE_SIGNED_IN;
-}
-
-/** An own song of this account whose audio is ready (not a demo, not a browser-only id). */
-function ownReady(s: ListedSong): s is ListedSong & { id: string } {
-  return s.source === 'library' && !s.isDemo && s.state === 'ready' && typeof s.id === 'string' && /^[0-9a-f-]{36}$/i.test(s.id);
-}
-
-/** "/loops?job=<id>" for an own ready song, else null (no link). */
-export function loopsHref(s: ListedSong): string | null {
-  return ownReady(s) ? `/loops?job=${encodeURIComponent(s.id)}` : null;
-}
-
-/**
- * "Audio kept until Dec 31" for an own ready song on Free, else null (paid, unknown deadline,
- * a demo, a browser-only entry, or one that is processing or failed). `timeZone` is for tests;
- * the browser's own zone otherwise.
- */
-export function keptUntilLine(s: ListedSong, free: boolean, timeZone?: string): string | null {
-  if (!free || !ownReady(s) || typeof s.expiresAtMs !== 'number' || !Number.isFinite(s.expiresAtMs)) return null;
-  const day = new Intl.DateTimeFormat('en-US', { timeZone, month: 'short', day: 'numeric' }).format(s.expiresAtMs);
-  return `Audio kept until ${day}`;
 }

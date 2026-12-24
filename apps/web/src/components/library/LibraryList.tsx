@@ -17,7 +17,6 @@ import { StarterSongs } from '@/components/library/StarterSongs';
 import { noteStemRetention } from '@/lib/play/stem-cache';
 import {
   AUDIO_EXPIRED,
-  DOWNLOAD_LOOPS_LABEL,
   REMAKE_BUSY_LABEL,
   REMAKE_COST,
   REMAKE_LABEL,
@@ -25,8 +24,6 @@ import {
   SORT_LABELS,
   UPLOAD_AGAIN_LABEL,
   filterSongs,
-  keptUntilLine,
-  loopsHref,
   readLastOpened,
   sortSongs,
   stateChip,
@@ -127,13 +124,10 @@ const metaLine: React.CSSProperties = {
 export function LibraryList({
   songs,
   deps = browserLibraryDeps,
-  freeClock = false,
   newSongInHeader = true,
 }: {
   songs: ListedSong[];
   deps?: LibraryListDeps;
-  /** The viewer is on Free (lib/library.ts freeClockShown): own ready rows show "Audio kept until <date>". */
-  freeClock?: boolean;
   /** False when the page header shows no "+ New song" (signed out, failed read): the empty panel then links to it. */
   newSongInHeader?: boolean;
 }) {
@@ -291,7 +285,7 @@ export function LibraryList({
                 }}
               />
             ) : (
-              <LiveRow key={s.key} s={s} freeClock={freeClock} />
+              <LiveRow key={s.key} s={s} />
             ),
           )}
         </ul>
@@ -343,13 +337,11 @@ function SongMeta({ artist, facts }: { artist: string | null; facts: string | nu
   );
 }
 
-function LiveRow({ s, freeClock }: { s: ListedSong; freeClock: boolean }) {
+function LiveRow({ s }: { s: ListedSong }) {
   const chip = stateChip(s.state);
-  const kept = keptUntilLine(s, freeClock);
-  const loops = loopsHref(s);
   const name = songName(s.label);
   return (
-    <li style={{ display: 'flex', flexDirection: 'column' }}>
+    <li>
       <a
         href={`/jobs/${s.id}`}
         className="jp-row"
@@ -380,19 +372,6 @@ function LiveRow({ s, freeClock }: { s: ListedSong; freeClock: boolean }) {
           ) : null}
         </span>
       </a>
-      {/* 29B walk row 14: the download the Free note asks for, one tap from the row, and on Free
-          the DATE its audio is kept until (a date, not a countdown). A sibling of the row's link
-          (a link cannot hold a link); one 44 px line under the row, wrapping on a narrow phone. */}
-      {loops || kept ? (
-        <span style={{ ...metaLine, columnGap: 12, rowGap: 0, padding: '0 0 0 10px' }} data-testid="song-extras">
-          {loops ? (
-            <a href={loops} data-testid="song-download-loops" aria-label={`${DOWNLOAD_LOOPS_LABEL}: ${s.label}`} style={{ ...textBtn, display: 'inline-flex', alignItems: 'center', fontSize: 13 }}>
-              {DOWNLOAD_LOOPS_LABEL}
-            </a>
-          ) : null}
-          {kept ? <span data-testid="song-kept">{kept}</span> : null}
-        </span>
-      ) : null}
     </li>
   );
 }

@@ -310,6 +310,36 @@ for (const vp of [[1024, 500], [1024, 625], [1280, 800], [1366, 625]])
     }
   });
 
+// Review R1 of #1131 (m1, m4, m5): a window resized with the card up places it as opening there
+// would (its old place is not kept), and below the computer query the card has no inline top left.
+test('1024x625 resized to 1280x800, then to 1000x800: the card goes where it opens there', async () => {
+  const frames = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r)))));
+  const fresh = await open(browser, built, [1280, 800]);
+  let want;
+  try {
+    await fresh.show({ kind: 'ready' }, ready());
+    want = (await fresh.page.evaluate(measure)).box;
+  } finally {
+    await fresh.ctx.close();
+  }
+  const { ctx, page, errors, show } = await open(browser, built, [1024, 625]);
+  try {
+    await show({ kind: 'ready' }, ready());
+    const small = (await page.evaluate(measure)).box;
+    assert.notDeepEqual(small[1], want[1], 'the two sizes place the card at one top, so this proves nothing');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await frames(page);
+    assert.deepEqual((await page.evaluate(measure)).box, want, 'the card kept a place from the smaller window');
+    await page.setViewportSize({ width: 1000, height: 800 });
+    await frames(page);
+    assert.equal(await page.$eval('[data-testid="start-card"]', (c) => c.style.top), '', 'the card kept its computer top below the query');
+    assert.equal(await page.locator('[data-testid="phone-hero"][data-covered]').count(), 0, 'the big chord is still covered below the query');
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});
+
 test('320x568 with the text twice as big: the card stays clear of the controls and every choice can be reached', async () => {
   const { ctx, page, errors, show } = await open(browser, built, [320, 568]);
   try {

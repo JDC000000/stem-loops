@@ -818,12 +818,12 @@ export default function Player({
     [jobId],
   );
   // 29C: the loop trainer's own steps (and putting the earlier speed back). Not
-  // written as the song's remembered speed: only a pick in the ⋯ menu is.
+  // written as the song's remembered speed, and not logged as a speed_change:
+  // only a pick in the ⋯ menu is either.
   const onTrainerSpeed = useCallback((rate: number) => {
     const engine = engineRef.current;
     if (!engine?.setPlaybackRate) return;
     engine.setPlaybackRate(rate);
-    practiceEvents.speed(rate);
     if (engine.canChangeSpeed === false) setSpeedAvailable(false);
   }, []);
 

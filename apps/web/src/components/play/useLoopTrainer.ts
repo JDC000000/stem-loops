@@ -2,8 +2,8 @@
 /**
  * Loop trainer wiring (29C): feeds lib/play/loop-trainer.ts the engine snapshot
  * on every render (the player re-renders per frame) and applies each new step
- * through `onTrainerSpeed`: the engine rate is set and the change is logged, but
- * the step is NOT saved as the song's remembered speed (that is `onSpeed`, the
+ * through `onTrainerSpeed`: the engine rate is set, but the step is NOT saved as
+ * the song's remembered speed nor logged as a speed_change (that is `onSpeed`, the
  * ⋯ menu's speed buttons, which call `manualSpeed()` first and so turn the
  * trainer off; a manual pick is remembered as before).
  *

@@ -1,0 +1,17 @@
+/* The site footer (components/landing/SiteChrome.tsx SiteFooter). Moved out of landing.css
+   (29B walk, FINDINGS row 8) so pages outside the landing group (/login, /pricing, /history)
+   show the same footer with its Terms and Privacy links. globals.css loads this on every route.
+   The three base rules landing.css gives its own pages (.container, p, .ic) are restated here,
+   scoped to the footer, so the footer looks the same wherever it is mounted. */
+.site-footer { margin-top: var(--sl-section); border-top: 1px solid var(--border-default); background: var(--bg-nav); padding-block: var(--space-6); }
+.site-footer .container { width: 100%; max-width: calc(var(--sl-container) + 2 * var(--sl-gutter)); margin-inline: auto; padding-inline: var(--sl-gutter); }
+.site-footer p { margin: 0; }
+.site-footer .ic { width: 24px; height: 24px; flex: none; }
+.footer-row { display: flex; flex-wrap: wrap; gap: var(--space-4); column-gap: var(--space-8); align-items: center; justify-content: flex-start; }
+.footer-line { color: var(--text-muted); font-size: var(--text-md); }
+.footer-links { display: flex; flex-wrap: wrap; gap: 0 var(--space-4); }
+.footer-links a { color: var(--text-secondary); font-size: var(--text-md); min-height: var(--h-control); display: inline-flex; align-items: center; text-underline-offset: 4px; }
+.footer-links a:hover { color: var(--text-primary); }
+.back-top { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--h-control); margin-left: auto; color: var(--text-secondary); font-size: var(--text-md); text-decoration: none; border-radius: var(--radius-md); }
+.back-top:hover { color: var(--text-primary); text-decoration: underline; text-underline-offset: 4px; }
+.back-top .ic { width: 20px; height: 20px; }

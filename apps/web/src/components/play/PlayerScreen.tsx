@@ -118,6 +118,14 @@ export function showSignUpCard(o: { href: string | null; dismissed: boolean; pla
 export const FROM_START = 'Start from the beginning';
 export const DETECTED_NOTE = 'Tempo and key are detected automatically and can be off.';
 export const NO_CHORDS_LINE = 'No chords for this song.';
+/** Says why there are no chords for as long as the stage without chords is there. Draws nothing. */
+function ReportNoChords({ why, onWhy }: { readonly why: string; readonly onWhy: (why: string | null) => void }) {
+  useEffect(() => {
+    onWhy(why);
+    return () => onWhy(null);
+  }, [why, onWhy]);
+  return null;
+}
 /** The "Tap a chord" hint is gone once a chord has been tapped on this device. */
 export const SHAPE_HINT_SEEN_KEY = 'sl.play.shapeHintSeen.v1';
 /** The chord area is never squeezed below this by the shape sheet (its CSS floor, .chords). */
@@ -698,9 +706,12 @@ export function PlayerScreen(props: ScreenProps) {
   // moved there. A visitor's demo and the next song of a set (it starts by itself) open at 0:00.
   const remembers = !signUpHref && !onBack;
   const [resume, setResume] = useState<(ResumePoint & { readonly jobId: string; readonly waiting: boolean }) | null>(null);
+  // The engine was told to go there and still says 0:00: that is not "back at the beginning".
+  const opening = useRef(false);
   // Before the effect below that takes the set's request to start: it must still be there to see.
   useLayoutEffect(() => {
     const p = remembers && !willStart(jobId) ? readResume(jobId) : null;
+    opening.current = false;
     setResume(p && { ...p, jobId, waiting: true });
   }, [jobId, remembers]);
   // `placeOf`: the song that the engine's position belongs to. The first render of a new song still has
@@ -714,6 +725,7 @@ export function PlayerScreen(props: ScreenProps) {
     // The sections as they are now: a corrected song may have moved the line it was saved at.
     const at = sections[sectionAt(sections, resume.atSec)]?.startSec ?? 0;
     if (at > 0 && at < snapshot.durationSec && snapshot.positionSec === 0 && snapshot.status === 'ready') {
+      opening.current = true;
       onSeek(at);
       setResume({ ...resume, atSec: at, waiting: false });
     } else setResume(null);
@@ -734,7 +746,8 @@ export function PlayerScreen(props: ScreenProps) {
   const hereName = hereIdx >= 0 ? names[hereIdx] : '';
   const hereAt = hereIdx > 0 ? sections[hereIdx].startSec : 0;
   useEffect(() => {
-    if (hereIdx < 0) return;
+    if (hereIdx < 0 || (opening.current && hereIdx === 0 && snapRef.current.positionSec === 0)) return;
+    opening.current = false;
     writeResume(jobId, snapshot.status === 'ended' ? null : { atSec: hereAt, name: hereName });
   }, [jobId, hereIdx, hereAt, hereName, snapshot.status]);
 
@@ -748,6 +761,8 @@ export function PlayerScreen(props: ScreenProps) {
   const [pendingStart, setPendingStart] = useState<{ jobId: string; part: Part | null; armed: boolean; auto?: true } | null>(null);
   // The song has been heard on this page: until then the next start counts one bar.
   const [heard, setHeard] = useState(false);
+  // Why there are no chords, while the stage says so (ReportNoChords): the start card covers the stage, so it says it.
+  const [noChordsWhy, setNoChordsWhy] = useState<string | null>(null);
   // The song became ready while nobody was looking, so it did not start: the card says so.
   const [startMissed, setStartMissed] = useState(false);
   // `jobId` is not a dependency: on a song change the old song's "playing" must not count for the new one.
@@ -786,7 +801,8 @@ export function PlayerScreen(props: ScreenProps) {
   // The player's own part is out, or the next Play takes it out: they are the one who comes in.
   const playsAlong = firstPlayPart !== null || (part !== null && snapshot.stems.some((s) => s.name === part && s.availability === 'ready' && s.muted));
   // "Tap to resume sound" only brings the sound back: the start after it is the first one.
-  const firstCount = (!heard || resumed) && !snapshot.audioBlocked && playsAlong;
+  // Never while the song plays: a tap on a section then only moves it.
+  const firstCount = !playingNow && (!heard || resumed) && !snapshot.audioBlocked && playsAlong;
   const beginStart = (p: Part | null) => {
     // The whole song means every part: a mix remembered from earlier in this tab is put back first.
     applyOps(p ? presetOps('mine', p, snapshot.stems) : resetOps(snapshot.stems));
@@ -1270,7 +1286,8 @@ export function PlayerScreen(props: ScreenProps) {
         </span>
       ) : null}
       <p className={styles.noChordsLine}>{NO_CHORDS_LINE}</p>
-      {reason ? (
+      <ReportNoChords why={reason ?? NO_CHORDS_LINE} onWhy={setNoChordsWhy} />
+      {reason && !startShown ? (
         // Why (the provider's own copy: never "failed for this track"; a load
         // failure says to refresh). A status, not live chatter: it appears once.
         <p className={styles.noChordsReason} role="status" data-testid="completed-job-message">
@@ -1321,6 +1338,7 @@ export function PlayerScreen(props: ScreenProps) {
         </PartLine>
       }
       loopName={runOn && shown.run ? runName(names, shown.run) : null}
+      loopSpoken={runOn && shown.run ? runName(names, shown.run, true) : null}
       loopState={sections.length === 0 ? 'disabled' : shown.on ? 'on' : 'off'}
       onToggleLoop={onToggleLoop}
       playButtonRef={coming ? undefined : playButtonRef}
@@ -1590,6 +1608,7 @@ export function PlayerScreen(props: ScreenProps) {
           progress={phase.kind === 'loading' ? loadingProgress(phase) : null}
           missing={notice ? (noticeParts(notice)?.[0] ?? null) : null}
           missed={startMissed && playable}
+          noChords={noChordsWhy}
           areaRef={chordsRef}
           largeText={textScale > 1}
           onStart={onStart}

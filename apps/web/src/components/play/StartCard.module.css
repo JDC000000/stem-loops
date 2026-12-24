@@ -73,6 +73,8 @@
 /* Large text: the sentence stands under the parts, clear of the X. */
 .text.after { margin: 0; padding-right: 0; }
 .why { margin: 0; font-size: 13px; line-height: 1.35; color: var(--text-secondary); }
+/* Over the fade of a card that scrolls, so it is never dimmed. */
+.noChords { position: relative; z-index: 1; background: var(--bg-elevated); }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .part,
 .quiet {

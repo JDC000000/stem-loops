@@ -227,6 +227,15 @@ export default async function run() {
       return t && !/Loading chords/.test(t);
     }, null, { timeout: 30_000 }).catch(() => {});
     const msg = await page.locator('[data-testid="completed-job-message"]').innerText().catch(() => '');
+    // First open, "What do you play?" still up: a person can read the reason now, not only after closing it.
+    const inSight = await page.evaluate(() => {
+      const e = document.querySelector('[data-testid="completed-job-message"]');
+      if (!e) return false;
+      const r = e.getBoundingClientRect();
+      const at = document.elementFromPoint(r.left + 5, r.top + r.height / 2);
+      return !!at && e.contains(at) && r.top >= 0 && r.bottom <= innerHeight;
+    });
+    j.check('at cap: the reason is on the screen at first open, nothing over it', inSight, `card up=${await page.locator('[data-testid="start-card"]').count()}`);
     j.check('at cap: job still finishes with a player', done, cid);
     j.step('at cap: chord-area copy', 'info', msg);
     j.check('at cap: chord copy does not blame the track ("failed for this track")', msg.length > 0 && !/Loading chords/.test(msg) && !/failed for this track/i.test(msg), msg || '(no message)');

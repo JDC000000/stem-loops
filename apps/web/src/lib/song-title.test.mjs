@@ -20,6 +20,21 @@ test('a dash inside brackets is not a split', () => {
   is('Proud Mary (Live - 1970)', 'Proud Mary (Live - 1970)', null);
 });
 
+test('a second half that only names a version is not the song: the song stays', () => {
+  for (const v of ['Acoustic', 'Live', 'Live 1977', 'Unplugged', 'Remastered 2015', '2015 Remaster', 'Karaoke Version', 'Acoustic Version', 'Radio Edit', 'Instrumental', 'Demo', 'Take 2', 'Guitar Cover', 'Remix', 'Official Video', 'Full Performance', 'HD', 'Acoustic (Official Video)'])
+    is(`Wonderwall - ${v}`, 'Wonderwall', null);
+  is('Wonderwall (Official Video) - acoustic', 'Wonderwall', null);
+});
+
+test('a version with a place keeps the whole title; a song that only starts like a version is a song', () => {
+  for (const t of ['Hotel California - Live at the Forum', 'Creep - Live from London 1994']) is(t, t, null);
+  is('Oasis - Live Forever', 'Live Forever', 'Oasis');
+  is('Wings - Live and Let Die', 'Live and Let Die', 'Wings');
+  is('Ella Fitzgerald - Take Five', 'Take Five', 'Ella Fitzgerald');
+  is('India Arie - Video', 'Video', 'India Arie');
+  is('Bill Withers - Cover Me', 'Cover Me', 'Bill Withers');
+});
+
 test('a missing side or a track number is not an artist', () => {
   for (const t of ['- Proud Mary', 'Proud Mary -', '01 - Proud Mary.mp3']) is(t, t, null);
 });

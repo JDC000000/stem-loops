@@ -20,7 +20,7 @@ const graph = buildModuleGraph({
   entries: ['components/play/Player.tsx', 'components/play/StartCard.tsx'],
   overrides: {
     'components/ChordOverlay.tsx': `import { createElement } from 'react';
-      export const ChordOverlay = () => createElement('div', { 'data-testid': 'chord-overlay' });
+      export const ChordOverlay = (p) => createElement('div', { 'data-testid': 'chord-overlay' }, p.view === 'stage' && globalThis.__noChords ? p.emptyStage(globalThis.__noChords.why) : null);
       export default ChordOverlay;`,
     'lib/play/report-failure.ts': 'export function reportDegradedLoad() {} export function reportStemFetchFailure() {}',
     // The engine: state and calls live on globalThis.__startRig (set per test).
@@ -791,6 +791,58 @@ test('Pause on the lock screen or headphones during a count cancels it, and the 
       await t.dom.act(() => t.rig.media.onPause());
       assert.equal(t.status(), 'ready', `${what}: pause while playing is as before`);
     });
+  }
+});
+
+test('after "Tap to resume sound" a tap or a hold on a section only moves the playing song: no pause, no count', async () => {
+  for (const what of ['a tap on a part', 'a long press on a part', 'Shift+Enter on a part'])
+    await scene({ part: 'guitar', loops: TWO_PARTS }, async (t) => {
+      await t.finish();
+      await t.dom.act(() => t.rig.engine.block());
+      await t.tap('transport-play'); // the sound is back; the first real Play is still to come
+      assert.equal(t.status(), 'playing');
+      const before = t.rig.calls.filter((c) => c === 'engine.pause').length;
+      await STARTS[what](t);
+      assert.equal(t.beat(), null, what);
+      assert.equal(t.status(), 'playing', what);
+      assert.equal(t.rig.calls.filter((c) => c === 'engine.pause').length, before, `${what}: never paused`);
+      assert.deepEqual(t.muted(), ['guitar'], what);
+      // That first Play still counts its bar.
+      await t.dom.act(() => t.rig.engine.pause());
+      await t.tap('transport-play');
+      assert.equal(t.beat(), '4', what);
+    });
+});
+
+test('a song without chords: the card that covers the stage says why, once; closed, the stage says all of it', async () => {
+  const long = 'Chord detection wasn\u2019t run for this song. Your stems and loops are unaffected, and chords may be added later.';
+  try {
+    for (const [why, said] of [
+      [long, 'Chord detection wasn\u2019t run for this song.'],
+      ['We couldn\u2019t load the chords. Refresh the page to try again.', 'We couldn\u2019t load the chords. Refresh the page to try again.'],
+      [null, 'No chords for this song.'],
+    ]) {
+      globalThis.__noChords = { why };
+      await scene({}, async (t) => {
+        await t.finish();
+        const line = t.dom.findAll('[data-testid="completed-job-message"]');
+        assert.equal(line.length, 1, 'said once');
+        assert.ok(t.q('start-card').contains(line[0]), 'on the card, not under it');
+        assert.equal(line[0].getAttribute('role'), 'status');
+        assert.equal(line[0].textContent, said);
+        assert.equal(line[0].closest('.body'), null, 'outside the part that scrolls');
+        await t.tap('start-close');
+        assert.equal(t.q('completed-job-message')?.textContent ?? null, why, 'the stage has the whole reason again');
+      });
+    }
+    globalThis.__noChords = null;
+    await scene({}, async (t) => {
+      await t.finish();
+      assert.ok(t.q('start-card'));
+      assert.equal(t.q('completed-job-message'), null, 'a song with chords says nothing');
+    });
+  } finally {
+    delete globalThis.__noChords;
   }
 });
 

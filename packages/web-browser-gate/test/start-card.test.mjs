@@ -7,6 +7,7 @@
 //   * it covers no transport control, nothing outside the chord stage;
 //   * it does not move when the song becomes ready, and neither do the controls under it;
 //   * whoever has said what they play never sees it: the line by Play says it instead;
+//   * a song without chords: the card says why, whole and in sight, at every size, without a scroll;
 //   * neither the page nor the player scrolls; every target is >= 44x44;
 //   * an open sheet (Song info) covers the card;
 //   * text at twice the size (320 wide): the card scrolls inside itself and still covers no control.
@@ -85,7 +86,7 @@ async function bundle() {
   return { js: js.text, css: nextCss(res) };
 }
 
-async function open(browser, built, [width, height], part = null) {
+async function open(browser, built, [width, height], part = null, chords = CHORDS) {
   const phone = width < 1000;
   const ctx = await browser.newContext({ viewport: { width, height }, isMobile: phone, hasTouch: phone });
   if (part) await ctx.addInitScript((p) => localStorage.setItem('sl.play.part.v1', p), part);
@@ -104,6 +105,7 @@ async function open(browser, built, [width, height], part = null) {
       });
     if (u.pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
     if (u.pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
+    if (u.pathname.endsWith('/play-chords') && !chords) return route.fulfill({ status: 500, body: 'no' });
     if (u.pathname.endsWith('/play-chords')) return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ signed_url: '/signed.json', expires_in_sec: 60 }) });
     if (u.pathname === '/signed.json') return route.fulfill({ contentType: 'application/json', body: JSON.stringify(CHORDS) });
     return route.fulfill({ status: 404, body: 'not found' });
@@ -115,7 +117,8 @@ async function open(browser, built, [width, height], part = null) {
   };
   await show(LOADING, IDLE);
   if (!part) await page.waitForSelector('[data-testid="start-card"]', { timeout: 30000 });
-  await page.waitForFunction(() => /[A-G]/.test(document.querySelector('[data-testid="player-harmony-track"]').textContent), null, { timeout: 30000 });
+  if (!chords) await page.waitForSelector('[data-testid="no-chords"]', { state: 'attached', timeout: 30000 });
+  else await page.waitForFunction(() => /[A-G]/.test(document.querySelector('[data-testid="player-harmony-track"]').textContent), null, { timeout: 30000 });
   return { ctx, page, errors, show };
 }
 
@@ -235,6 +238,33 @@ for (const vp of SIZES) {
     }
   });
 }
+
+for (const vp of SIZES)
+  test(`${vp.join('x')}: no chords: the reason is on the card, whole, at first open`, async () => {
+    const { ctx, page, errors, show } = await open(browser, built, vp, null, null);
+    try {
+      const reason = () => page.evaluate(() => {
+        const all = [...document.querySelectorAll('[data-testid="completed-job-message"]')];
+        const r = all[0]?.getBoundingClientRect();
+        const c = document.querySelector('[data-testid="start-card"]').getBoundingClientRect();
+        // Every line of it can be hit: nothing lies over it and nothing cuts it.
+        const seen = !!r && [2, r.height / 2, r.height - 2].every((y) => all[0].contains(document.elementFromPoint(r.left + 4, r.top + y)));
+        return { count: all.length, text: all[0]?.textContent, seen, inCard: !!r && r.top >= c.top && r.bottom <= c.bottom + 0.5 };
+      });
+      const want = { count: 1, text: 'We couldn\u2019t load the chords. Refresh the page to try again.', seen: true, inCard: true };
+      for (const [name, phase, snap] of [['loading', LOADING, IDLE], ['ready', { kind: 'ready' }, ready()], ['missing', { kind: 'ready' }, ready(['keys', 'vocals'])]]) {
+        await show(phase, snap);
+        assert.deepEqual(await reason(), want, name);
+        // The smallest phone with parts missing as well: the choices scroll a little, the reason does not.
+        await check(page, `${vp.join('x')}-why-${name}`, { bigText: vp[0] === 320 && name === 'missing' });
+      }
+      await page.click('[data-testid="start-close"]');
+      assert.equal(await page.locator('[data-testid="no-chords"] [data-testid="completed-job-message"]').isVisible(), true, 'closed: the stage says it');
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
 
 test('320x568 with the text twice as big: the card stays clear of the controls and every choice can be reached', async () => {
   const { ctx, page, errors, show } = await open(browser, built, [320, 568]);

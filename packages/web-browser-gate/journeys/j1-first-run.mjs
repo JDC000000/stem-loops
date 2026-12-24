@@ -2,7 +2,7 @@
 // landing → real file input upload → job page through its states → player with 6 stems →
 // chords visible → mixer mute / solo / volume (checked on the engine's GainNode targets) →
 // on-demand loop cut → loop plays → loop WAV download → ZIP.
-import { GAIN_PROBE, Journey, mintUser, newContext, sleep, uploadViaLanding } from './lib.mjs';
+import { GAIN_PROBE, Journey, closeStartCard, mintUser, newContext, sleep, uploadViaLanding } from './lib.mjs';
 import { recentListsUploadByTitle } from './recent-label.mjs';
 
 export const id = 'j1-first-run';
@@ -60,6 +60,16 @@ export default async function run() {
 
     // Chords — Slice 1a: the chord STAGE is the screen (Now/Next + two bar
     // lines); the whole song's chord sheet is one tap away ("See all chords" on desktop).
+    // First open: the start card asks what you play. The bars go on under it, whole; closed, the stage is all there.
+    const underCard = await page.locator('[data-testid="start-card"]').waitFor({ timeout: 30_000 })
+      .then(() => page.locator('[data-testid^="phone-line-"]:visible').first().waitFor({ timeout: 30_000 }))
+      .then(() => page.evaluate(() => {
+        const card = document.querySelector('[data-testid="start-card"]').getBoundingClientRect();
+        const lines = [...document.querySelectorAll('[data-testid^="phone-line-"]')].filter((e) => getComputedStyle(e).visibility !== 'hidden').map((e) => e.getBoundingClientRect());
+        return { lines: lines.length, clear: lines.every((r) => r.top >= card.bottom && r.bottom <= innerHeight) };
+      }), () => null);
+    j.check('first open: "What do you play?" is asked, with whole lines of chords under it', !!underCard && underCard.lines > 0 && underCard.clear, JSON.stringify(underCard));
+    j.check('the start card closes', await closeStartCard(page));
     const nowName = page.locator('[data-testid="phone-chords"] [data-testid="playhead-now-name"]').first();
     const stageOk = await nowName.waitFor({ state: 'visible', timeout: 30_000 }).then(() => true, () => false);
     const slotLabels = stageOk ? await page.locator('[data-testid^="phone-slot-"]').evaluateAll((els) => els.slice(0, 6).map((e) => e.getAttribute('aria-label'))) : [];

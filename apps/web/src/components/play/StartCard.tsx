@@ -25,6 +25,20 @@ export const withoutLabel = (p: Part): string => `Play without ${partLabel(p).to
 export const pendingText = (p: Part | null): string =>
   p ? `Starting without ${partLabel(p).toLowerCase()} as soon as the song is ready.` : 'Starting as soon as the song is ready.';
 
+/**
+ * Why there are no chords, in the card: its first sentence, and the next ones while it stays about two
+ * lines on a phone ("Refresh the page to try again."). The stage says all of it once the card is gone.
+ */
+export function shortWhy(why: string): string {
+  const [first, ...rest] = why.split(/(?<=[.!?]) (?=[A-Z])/);
+  let said = first;
+  for (const s of rest) {
+    if (said.length + 1 + s.length > 75) break;
+    said += ` ${s}`;
+  }
+  return said;
+}
+
 export interface StartCardState {
   readonly phaseKind: string;
   /** Stems in hand while loading. 0 = the audio may have expired: show nothing yet. */
@@ -67,6 +81,8 @@ export interface StartCardProps {
   /** "Keys and Other are not available for this song.", when stems are missing. */
   readonly missing: string | null;
   readonly missed: boolean;
+  /** Why the song has no chords. The card covers the stage that says it, so it stands here meanwhile. */
+  readonly noChords?: string | null;
   /** The chord area: the card is never taller than it, so it cannot reach the section strip or the transport. */
   readonly areaRef: RefObject<HTMLElement | null>;
   /** Text drawn larger than asked: the parts come first, the sentence after them. */
@@ -76,7 +92,7 @@ export interface StartCardProps {
   readonly onClose: () => void;
 }
 
-export function StartCard({ pending, stems, canCount, progress, missing, missed, areaRef, largeText = false, onStart, onCancel, onClose }: StartCardProps) {
+export function StartCard({ pending, stems, canCount, progress, missing, missed, noChords = null, areaRef, largeText = false, onStart, onCancel, onClose }: StartCardProps) {
   const cardRef = useRef<HTMLElement | null>(null);
   const mode = pending ? 'pending' : 'pick';
 
@@ -285,6 +301,12 @@ export function StartCard({ pending, stems, canCount, progress, missing, missed,
             </button>
           </>
         )}
+        {/* Outside the part that scrolls: it is read at first open at every size. */}
+        {noChords ? (
+          <p className={`${styles.why} ${styles.noChords}`} role="status" data-testid="completed-job-message">
+            {shortWhy(noChords)}
+          </p>
+        ) : null}
       </section>
     </div>
   );

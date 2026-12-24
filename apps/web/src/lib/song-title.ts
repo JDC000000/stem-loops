@@ -5,7 +5,7 @@
 // shown in Song info stays the full title.
 //
 // The rule is careful on purpose: only a title with exactly ONE " - " is split (a longer dash with
-// spaces counts too; a last piece about the upload, " - Full Performance", is dropped first; one inside brackets, "(Live at the Forum - 1977)", is not a split). Anything else is shown as it is, whole.
+// spaces counts too; a last piece about the upload, " - Full Performance", is dropped first; a second half that only names a version, "Wonderwall - Acoustic", leaves the song; one inside brackets, "(Live at the Forum - 1977)", is not a split). Anything else is shown as it is, whole.
 //
 // Pure and dependency-free, so src/lib/song-title.test.mjs loads it directly.
 
@@ -24,6 +24,15 @@ const TAIL = /\s*(?:\(([^()]*)\)|\[([^[\]]*)\])\s*$/;
 
 /** Whole last pieces, "Artist - Song - Full Performance", that say the same kind of thing. */
 const LAST_PIECES = new Set(['full performance', 'full song', 'full video', 'full version']);
+
+/** "Wonderwall - Acoustic", "Hotel California - Live 1977": the second half names a version of the song, not the song. */
+const VERSION = /^(?:live|acoustic|unplugged|demo|cover|karaoke|instrumental|remix(?:ed)?|remaster(?:ed)?|backing track|(?:radio|single|album|extended) (?:edit|version|mix)|(?:live|acoustic|unplugged|demo|karaoke|instrumental|cover) version|(?:guitar|piano|bass|drum|acoustic) cover|(?:live|acoustic) session|take \d+)(?: (?:19|20)\d\d)?$/i;
+/** "Live at Wembley": a version too, but the place is worth reading, so the title stays whole. */
+const LIVE_SOMEWHERE = /^(?:recorded )?live (?:at|from|in|on)\b/i;
+/** A song can be called "Video" (India Arie); two words, or a word like "HD", cannot be mistaken. */
+const isVersion = (text: string): boolean =>
+  VERSION.test(text) || LAST_PIECES.has(text.toLowerCase()) || (aboutUpload(text) && !/^(?:video|audio|lyrics?|visuali[sz]ation)$/i.test(text));
+
 function aboutUpload(text: string): boolean {
   const words = text.toLowerCase().split(/[\s,|/]+/).filter(Boolean);
   return words.some((w) => TELLING.test(w)) && words.every((w) => UPLOAD_WORDS.has(w) || YEAR.test(w));
@@ -61,5 +70,7 @@ export function songName(title: string): SongName {
   const right = full.slice(at + found[0][0].length).trim();
   // "01 - Proud Mary.mp3": a track number is not an artist.
   if (!left || !right || /^\d+$/.test(left)) return whole;
+  if (LIVE_SOMEWHERE.test(right)) return whole;
+  if (isVersion(dropEndings(right))) return { song: dropEndings(left), artist: null };
   return { song: dropEndings(right), artist: left };
 }

@@ -1045,6 +1045,7 @@ test('P2.1: a loop handed in by the engine shows as the matching run', () => {
   const h = ssr({ snapshot: snap({ loop: { startSec: 9, endSec: 66 } }) });
   assert.equal((h.match(/aria-pressed="true"/g) || []).length >= 2, true);
   assert.match(h, /data-testid="transport-loop"[^>]*>(?:(?!<\/button>).)*Section 2 \u2192 Section 3/);
+  assert.match(h, /aria-label="Loop Section 2 to Section 3"[^>]*data-testid="transport-loop"/);
 });
 
 // ═══ P1.3 — the Mix sheet ═══════════════════════════════════════════════════

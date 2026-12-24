@@ -127,6 +127,19 @@ test('while the song loads the chords already stand at that place, and nothing i
   });
 });
 
+test('the saved place is not lost while the engine still says 0:00 on its way there', async () => {
+  const asked = [];
+  await scene({ before: () => remember('job-1', 47), props: { onSeek: (s) => asked.push(s) } }, async (t) => {
+    assert.deepEqual(asked, [47]);
+    assert.equal(t.state().positionSec, 0, 'told to go there, not there yet');
+    assert.equal(place()['job-1']?.at, 47, 'a page closed now still remembers it');
+    await t.set({ positionSec: 47 });
+    assert.equal(place()['job-1'].at, 47);
+    await t.set({ positionSec: 0 });
+    assert.deepEqual(place(), {}, 'back at the beginning by hand: forgotten, as before');
+  });
+});
+
 test('a visitor\'s demo and the home page\'s demo open at 0:00 and leave no trace', async () => {
   for (const props of [{ signUpHref: '/signup' }, { onBack: () => {} }])
     await scene({ before: () => remember('job-1', 47), props }, async (t) => {

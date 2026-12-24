@@ -52,7 +52,7 @@ function server({ items = items2(), songs = LIBRARY(), entries = [], truncated =
     const method = init.method ?? 'GET';
     const body = init.body ? JSON.parse(init.body) : null;
     const key = `${method} ${url}`;
-    st.calls.push({ key, body });
+    st.calls.push({ key, body, keepalive: init.keepalive === true });
     const special = await on[key]?.(body);
     if (special === OFFLINE) throw new TypeError('Failed to fetch');
     let [status, out] = special ?? [200, {}];
@@ -368,6 +368,141 @@ test('a page restored while an add is on its way reads the list only after it, s
     await settle(dom);
     assert.equal(f.sent(GET).length, 2);
     assert.deepEqual(titles(dom), ['Wonderwall', 'Creep', 'Lola']);
+  });
+});
+
+test('an add tapped while a restored page is still reading the list waits for that read, so the read can’t wipe the new song', async () => {
+  const read = gate();
+  let reads = 0;
+  await withSet({ on: { [GET]: () => (reads++ === 0 ? undefined : read.promise) } }, async (dom, f) => {
+    await dom.act(async () => { dom.window.dispatchEvent(Object.assign(new dom.window.Event('pageshow'), { persisted: true })); });
+    await settle(dom);
+    assert.equal(f.sent(GET).length, 2, 'the restore reads the list');
+    await openSheet(dom);
+    await tap(dom, addBtn(dom, 3));
+    assert.equal(f.sent(POST).length, 0, 'the add waits for the read');
+    read.open([200, { list: { id: LIST, name: 'JAMS', is_demo: false, items: items2() } }]);
+    await settle(dom);
+    assert.equal(f.sent(POST).length, 1);
+    assert.deepEqual(titles(dom), ['Wonderwall', 'Creep', 'Lola']);
+  });
+});
+
+test('"Make it again" tapped while a restored page is still reading the list waits for that read, so the row stays Processing', async () => {
+  const read = gate();
+  let reads = 0;
+  await withSet({ on: { [GET]: () => (reads++ === 0 ? undefined : read.promise), [AUDIO(2)]: () => [201, { id: JOB(9), status: 'queued' }] } }, async (dom, f) => {
+    await dom.act(async () => { dom.window.dispatchEvent(Object.assign(new dom.window.Event('pageshow'), { persisted: true })); });
+    await settle(dom);
+    await tap(dom, id(dom, 'set-make-again'));
+    assert.equal(f.sent(AUDIO(2)).length, 0, 'it waits for the read');
+    read.open([200, { list: { id: LIST, name: 'JAMS', is_demo: false, items: items2() } }]);
+    await settle(dom);
+    assert.equal(f.sent(AUDIO(2)).length, 1);
+    assert.equal(rows(dom)[1].dataset.state, 'processing');
+  });
+});
+
+test('add: an add that fails after the sheet closed says so on the page; while any is on its way the page says that', async () => {
+  const post = gate();
+  await withSet({ on: { [POST]: () => post.promise } }, async (dom) => {
+    await openSheet(dom);
+    await tap(dom, addBtn(dom, 3));
+    await tap(dom, addBtn(dom, 4));
+    await escape(dom);
+    assert.equal(id(dom, 'set-notice').textContent, 'Adding 2 songs…');
+    await openSheet(dom);
+    assert.deepEqual([offer(pick(dom, 3)), offer(pick(dom, 4))], ['Adding…', 'Adding…'], 'opened again, it knows');
+    await escape(dom);
+    post.open([409, { message: 'A set list holds up to 200 songs.' }]);
+    await settle(dom);
+    assert.equal(id(dom, 'set-notice').textContent, '2 songs are not in this set. A set list holds up to 200 songs.');
+    assert.deepEqual(titles(dom), ['Wonderwall', 'Creep']);
+  });
+});
+
+test('add: leaving the page sends the adds that were still waiting, with keepalive', async () => {
+  const post = gate();
+  await withSet({ on: { [POST]: () => post.promise } }, async (dom, f) => {
+    await openSheet(dom);
+    await tap(dom, addBtn(dom, 3));
+    await tap(dom, addBtn(dom, 4));
+    assert.deepEqual(f.sent(POST).map((c) => c.body.job_id), [JOB(3)]);
+    await dom.act(async () => { dom.window.dispatchEvent(new dom.window.Event('pagehide')); });
+    assert.deepEqual(f.sent(POST).map((c) => [c.body.job_id, c.keepalive]), [[JOB(3), false], [JOB(4), true]]);
+    post.open(undefined);
+    await settle(dom);
+    assert.deepEqual(titles(dom), ['Wonderwall', 'Creep', 'Lola', 'my-take.wav'], 'a page that comes back has each once');
+    assert.deepEqual(f.items.map((it) => it.title), titles(dom));
+  });
+});
+
+test('add: a pointer tap in the first half second after the songs come up is the tail of the tap that opened the sheet; the keyboard is not held', async () => {
+  await withSet({}, async (dom, f) => {
+    const real = Date.now;
+    let now = 1_000_000;
+    Date.now = () => now;
+    const point = async (el) => { await dom.act(async () => { el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, detail: 1 })); }); await settle(dom); };
+    try {
+      await openSheet(dom);
+      now += 499;
+      await point(addBtn(dom, 3));
+      assert.equal(f.sent(POST).length, 0);
+      now += 1;
+      await point(addBtn(dom, 3));
+      assert.equal(f.sent(POST).length, 1);
+      await escape(dom);
+      await openSheet(dom);
+      await tap(dom, addBtn(dom, 4)); // detail 0
+      assert.equal(f.sent(POST).length, 2);
+      const held = new dom.window.KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true });
+      id(dom, 'set-add-done').dispatchEvent(held);
+      assert.equal(held.defaultPrevented, true, 'a held Enter does not press Done');
+    } finally {
+      Date.now = real;
+    }
+  });
+});
+
+test('add: a set with 200 songs says once that it is full, and offers no Add', async () => {
+  const items = Array.from({ length: 200 }, (_, i) => ({ item_id: `x${i}`, position: i, source: 'link', title: `Song ${i}`, state: 'ready', job_id: `y${i}` }));
+  await withSet({ items }, async (dom) => {
+    await openSheet(dom);
+    assert.equal(id(dom, 'set-add-full').textContent, 'This set is full: a set holds up to 200 songs. Take one out to add another.');
+    assert.equal(dom.findAll('[data-add]').length, 0);
+    assert.equal(picks(dom).length, 3, 'the songs still show');
+  });
+});
+
+test('add: a link the set already plays under another job reads "In this set", not "Added"', async () => {
+  await withSet({ on: { [POST]: () => [200, { item_id: ITEM(1), added: false }] } }, async (dom) => {
+    await openSheet(dom);
+    await tap(dom, addBtn(dom, 3));
+    assert.equal(offer(pick(dom, 3)), 'In this set');
+    assert.equal(id(dom, 'set-add-said').textContent, 'Lola is in this set already.');
+    assert.deepEqual(titles(dom), ['Wonderwall', 'Creep']);
+    assert.equal(globalThis.__setAdds.n, 0);
+  });
+});
+
+test('an order dropped by a drag is saved before an add', async () => {
+  const put = gate();
+  await withSet({ on: { [PUT]: () => put.promise } }, async (dom, f) => {
+    await tap(dom, id(dom, 'set-edit'));
+    rows(dom).forEach((r, i) => dom.stubRect(r, { top: 100 + 60 * i, height: 52, left: 0, width: 360 }));
+    const h = rows(dom)[0].querySelector('[data-testid="set-drag"]');
+    await dom.pointer('pointerdown', h, { clientX: 20, clientY: 126 });
+    await dom.pointer('pointermove', h, { clientX: 20, clientY: 200 });
+    await dom.pointer('pointerup', h, { clientX: 20, clientY: 200 });
+    await settle(dom);
+    assert.equal(f.sent(PUT).length, 1, 'the drag sent its order');
+    await openSheet(dom);
+    await tap(dom, addBtn(dom, 3));
+    assert.equal(f.sent(POST).length, 0);
+    put.open(undefined);
+    await settle(dom);
+    assert.deepEqual(f.items.map((it) => it.title), ['Creep', 'Wonderwall', 'Lola']);
+    assert.deepEqual(titles(dom), ['Creep', 'Wonderwall', 'Lola']);
   });
 });
 

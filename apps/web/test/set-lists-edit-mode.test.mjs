@@ -953,7 +953,7 @@ test('#7 the mode line is visually hidden, and Edit is a neutral 44px control (n
   assert.doesNotMatch(css, /#a3e635|--accent/);
   // UI audit 12-23: Edit, Share and Rename are the kit's ghost pills in its action row
   // (components/ui/PageKit.module.css): a wrapping flex row whose pills never touch, 44px tall,
-  // no lime (lime is only the row's one .primary: Play the set, or Done while editing; the
+  // no lime (lime is only the row's one .primary: Play the set, and none while editing; the
   // classes on the buttons are checked in the next test).
   const kit = read('src/components/ui/PageKit.module.css').replace(/\/\*[\s\S]*?\*\//g, '');
   const rules = (sel) => [...kit.matchAll(new RegExp(`\\n${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`, 'g'))].map((m) => m[1]);
@@ -971,7 +971,7 @@ test('#7 the mode line is visually hidden, and Edit is a neutral 44px control (n
 });
 
 
-test('#7 lime is one button: Play the set, or Done while editing; Edit, Share and Rename stay neutral', async () => {
+test('#7 lime is one button, Play the set; Edit, Done, Share and Rename stay neutral', async () => {
   await withDom(async (dom) => {
     const f = stubServer(items3());
     try {
@@ -980,7 +980,7 @@ test('#7 lime is one button: Play the set, or Done while editing; Edit, Share an
       const classes = () => [...dom.findAll('[data-testid="set-actions"] > *')].map((x) => [x.textContent, x.getAttribute('class')]);
       assert.deepEqual(classes(), [['Play the set', 'primary'], ['Share', 'secondary'], ['Edit', 'secondary']]);
       await dom.act(() => edit(dom).click());
-      assert.deepEqual(classes(), [['Done', 'primary'], ['Rename', 'secondary']]);
+      assert.deepEqual(classes(), [['Done', 'secondary'], ['Rename', 'secondary']]);
     } finally {
       f.restore();
       await dom.unmountAll();

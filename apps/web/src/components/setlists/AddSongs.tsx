@@ -8,19 +8,27 @@
 // Only songs with audio, or with audio on its way: the add route takes no others. A song that
 // failed and a library entry whose audio is gone are left out.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react';
 import { Sheet } from '@/components/play/Sheet';
 import { kit } from '@/components/ui/PageKit';
 import { demoForJobId } from '@/lib/demo-catalog';
 import { filterSongs, listedSongs, type LibraryEntryRow, type LibraryRow, type ListedSong } from '@/lib/library';
-import { itemStateLabel, type SetListItem } from '@/lib/set-lists';
+import { MAX_SET_LIST_SONGS, itemStateLabel, type SetListItem } from '@/lib/set-lists';
 import styles from './SetLists.module.css';
 
 /** What the set's own row needs once the song is in it (what GET /api/set-lists/:id will say). */
 export type AddableSong = Pick<SetListItem, 'source' | 'title'> & { job_id: string; state: 'ready' | 'processing' };
-export type AddResult = { ok: true } | { ok: false; message: string };
+/** `already`: the set had this link under another job, so nothing changed. */
+export type AddResult = { ok: true; already?: true } | { ok: false; message: string };
 
 /** Search shows from this many songs. */
 export const SEARCH_FROM = 8;
+/** The songs come up under the finger that opened the sheet: a tap this soon is the tail of that double tap. */
+export const ADD_REPEAT_GUARD_MS = 500;
+/** Enter held on "+ Add songs" or "Done" must not open and close the sheet over and over. */
+export const noRepeat = (e: ReactKeyboardEvent) => {
+  if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
+};
 export const LIBRARY_FAILED = 'We could not load your song library. Check your connection and try again.';
 
 type Row = { listed: ListedSong; song: AddableSong };
@@ -50,22 +58,26 @@ export interface AddSongsProps {
   readonly returnFocus?: () => HTMLElement | null;
   /** The jobs the set plays now. */
   readonly inSet: readonly (string | null)[];
+  /** Songs on their way into the set, also from an earlier opening. */
+  readonly adding: readonly string[];
+  /** The set takes no more songs. */
+  readonly full: boolean;
   readonly onAdd: (song: AddableSong) => Promise<AddResult>;
 }
 
 export function AddSongs({ open, onClose, returnFocus, ...rest }: AddSongsProps) {
   return (
-    <Sheet open={open} onClose={onClose} labelledBy="add-songs-title" returnFocus={returnFocus} testId="set-add-sheet">
+    <Sheet open={open} onClose={onClose} labelledBy="add-songs-title" returnFocus={returnFocus} testId="set-add-sheet" backdropHoldMs={ADD_REPEAT_GUARD_MS}>
       <AddSongsBody onClose={onClose} {...rest} />
     </Sheet>
   );
 }
 
 /** Mounted by the open sheet, so every opening reads the library again. */
-function AddSongsBody({ onClose, inSet, onAdd }: Omit<AddSongsProps, 'open' | 'returnFocus'>) {
+function AddSongsBody({ onClose, inSet, adding, full, onAdd }: Omit<AddSongsProps, 'open' | 'returnFocus'>) {
   const [library, setLibrary] = useState<Library>({ kind: 'loading' });
   const [query, setQuery] = useState('');
-  const [marks, setMarks] = useState<Readonly<Record<string, 'adding' | 'added'>>>({});
+  const [marks, setMarks] = useState<Readonly<Record<string, 'adding' | 'added' | 'already'>>>({});
   const [errors, setErrors] = useState<Readonly<Record<string, string>>>({});
   const [said, setSaid] = useState('');
   const [reading, setReading] = useState(false);
@@ -73,6 +85,8 @@ function AddSongsBody({ onClose, inSet, onAdd }: Omit<AddSongsProps, 'open' | 'r
   const retry = useRef<HTMLButtonElement | null>(null);
   /** Songs whose Add was tapped, until it fails: one request per tap, however fast the taps. */
   const sent = useRef(new Set<string>());
+  /** When the songs came up. */
+  const listedAt = useRef(0);
   const inSetNow = useRef(inSet);
   inSetNow.current = inSet;
 
@@ -94,6 +108,7 @@ function AddSongsBody({ onClose, inSet, onAdd }: Omit<AddSongsProps, 'open' | 'r
     if (signal?.aborted) return;
     // "Try again" goes with the error: focus must not go with it.
     if (next.kind !== 'error' && retry.current && globalThis.document?.activeElement === retry.current) done.current?.focus();
+    listedAt.current = Date.now();
     setLibrary(next);
   }, []);
   useEffect(() => {
@@ -111,17 +126,18 @@ function AddSongsBody({ onClose, inSet, onAdd }: Omit<AddSongsProps, 'open' | 'r
     setReading(false);
   };
 
-  const add = async ({ song }: Row) => {
+  const add = async ({ song }: Row, e: ReactMouseEvent) => {
     const id = song.job_id;
-    if (sent.current.has(id)) return;
+    if (e.detail > 0 && Date.now() - listedAt.current < ADD_REPEAT_GUARD_MS) return;
+    if (sent.current.has(id) || adding.includes(id)) return;
     sent.current.add(id);
     setMarks((m) => ({ ...m, [id]: 'adding' }));
     setErrors(({ [id]: _gone, ...others }) => others);
     setSaid('');
     const r = await onAdd(song);
     if (r.ok) {
-      setMarks((m) => ({ ...m, [id]: 'added' }));
-      setSaid(`Added ${song.title}.`);
+      setMarks((m) => ({ ...m, [id]: r.already ? 'already' : 'added' }));
+      setSaid(r.already ? `${song.title} is in this set already.` : `Added ${song.title}.`);
       return;
     }
     sent.current.delete(id);
@@ -140,7 +156,7 @@ function AddSongsBody({ onClose, inSet, onAdd }: Omit<AddSongsProps, 'open' | 'r
         <h2 id="add-songs-title" className={styles.sheetTitle}>
           Add songs
         </h2>
-        <button ref={done} type="button" className={kit.secondary} onClick={onClose} data-autofocus data-testid="set-add-done">
+        <button ref={done} type="button" className={kit.secondary} onClick={onClose} onKeyDown={noRepeat} data-autofocus data-testid="set-add-done">
           Done
         </button>
       </div>
@@ -177,6 +193,11 @@ function AddSongsBody({ onClose, inSet, onAdd }: Omit<AddSongsProps, 'open' | 'r
             </a>
           </>
         ) : null}
+        {full && rows.length > 0 ? (
+          <p className={styles.status} data-testid="set-add-full">
+            This set is full: a set holds up to {MAX_SET_LIST_SONGS} songs. Take one out to add another.
+          </p>
+        ) : null}
         {rows.length >= SEARCH_FROM ? (
           <input
             type="search"
@@ -198,7 +219,7 @@ function AddSongsBody({ onClose, inSet, onAdd }: Omit<AddSongsProps, 'open' | 'r
           <ul className={`${styles.list} ${styles.surface} ${styles.addList}`} data-testid="set-add-list">
             {shown.map((r) => {
               const id = r.song.job_id;
-              const mark = marks[id];
+              const mark = marks[id] ?? (adding.includes(id) ? 'adding' : undefined);
               const detail = [itemStateLabel(r.song.state), r.listed.meta].filter(Boolean).join(' · ');
               return (
                 <li key={id} className={`${styles.row} ${styles.wrapRow}`} data-testid="set-add-song" data-job={id}>
@@ -210,10 +231,10 @@ function AddSongsBody({ onClose, inSet, onAdd }: Omit<AddSongsProps, 'open' | 'r
                   </span>
                   {!mark && inSet.includes(id) ? (
                     <span className={styles.inSet}>In this set</span>
-                  ) : (
+                  ) : full && !mark ? null : (
                     // Never `disabled`, and the same button throughout: it keeps the focus.
-                    <button type="button" className={kit.secondary} aria-disabled={mark ? true : undefined} onClick={() => void add(r)} data-add="">
-                      {mark === 'added' ? 'Added' : mark === 'adding' ? 'Adding…' : 'Add'}
+                    <button type="button" className={kit.secondary} aria-disabled={mark ? true : undefined} onClick={(e) => void add(r, e)} data-add="">
+                      {mark === 'added' ? 'Added' : mark === 'already' ? 'In this set' : mark === 'adding' ? 'Adding…' : 'Add'}
                       <span className={styles.srOnly}> {r.listed.label}</span>
                     </button>
                   )}

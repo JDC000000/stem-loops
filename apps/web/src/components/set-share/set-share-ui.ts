@@ -24,7 +24,7 @@ export const JOIN_LEAD_SIGNED_IN = 'Keep the set in your account and play along.
 /** Over the songs when not one of them shows chords: said once, instead of on every row. */
 export const SET_NO_CHORDS = 'There are no chords for these songs right now.';
 /** The join then: what it gives, and what a song costs. An uploaded song can't be made again, so it names links only. */
-const REMAKE_NOTE = 'There you can make a song from a link again, with its chords. Each one you don’t have yet uses one of your monthly songs.';
+const REMAKE_NOTE = 'A song from a link can be made again there. Each one you don’t have yet uses one of your monthly songs.';
 export const JOIN_LEAD_NO_CHORDS = `Get these songs in a free account, in the same order. ${REMAKE_NOTE}`;
 export const JOIN_LEAD_SIGNED_IN_NO_CHORDS = `Get these songs in your account, in the same order. ${REMAKE_NOTE}`;
 /** Instead of the join: the owner's link to their own set, and an earlier joiner's own copy. */
@@ -105,7 +105,7 @@ export function primaryAction(songs: readonly SetSong[]): { song: SetSong; label
   return song ? { song, label: PLAY_SET } : null;
 }
 /** Under the set's name while any song has chords but no audio. */
-export const COPY_HINT = 'Chords now. Open a song to get its audio.';
+export const COPY_HINT = 'You can read the chords now. Open a song to get its audio.';
 /** With some songs ready as well: the play mark on a row is what tells them apart. */
 export const COPY_HINT_MIXED = 'Songs marked ▶ play now. Open another to get its audio.';
 export const OPENING = 'Getting this song ready…';

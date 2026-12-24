@@ -438,7 +438,7 @@ const ALLOW = {
   'src/lib/kept-chords-server.ts': [2, 'server log lines (a read, check or delete that failed); never shown'],
   'src/app/api/set-lists/[id]/route.ts': [0, 'code names only'],
   'src/app/api/set-lists/[id]/songs/route.ts': [0, 'code names only'],
-  'src/components/set-share/set-share-ui.ts': [10, 'a shared set is its chord charts: the lines that say a set has none right now, that a song made again gets its own, the "No chords here right now" row, the join line, the "Tap a song to see its chords" line (shown only when a song has a chart), the "Chords now" line on a copy (shown only when a chart was copied) and the chart view notes (29C S3/S5)'],
+  'src/components/set-share/set-share-ui.ts': [9, 'a shared set is its chord charts: the lines that say a set has none right now, the "No chords here right now" row, the join line, the "Tap a song to see its chords" line (shown only when a song has a chart), the "You can read the chords now" line on a copy (shown only when a chart was copied) and the chart view notes (29C S3/S5)'],
   'src/components/set-share/BandmateSet.tsx': [3, 'the member chords route for a copied chart, and the two checks of the "chords" row kind that pick the line over a copy\'s songs (29C S5)'],
   'src/lib/demo-sets.ts': [3, 'deleting a demo set copy takes away the chords that came with it, and sharing it does not pass them on: warnings, not promises'],
   'src/lib/demo-sets-server.ts': [1, 'the SQL that reads the worker\'s chords marker: not copy'],

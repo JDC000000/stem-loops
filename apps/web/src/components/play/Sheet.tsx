@@ -167,7 +167,7 @@ export function Sheet({ open, onClose, labelledBy, children, keepMounted = false
       onClick={(e) => {
         const armed = pressedBackdrop.current;
         pressedBackdrop.current = false;
-        if (modal && armed && e.target === e.currentTarget && Date.now() - openedAt.current >= backdropHoldMs) close.current();
+        if (modal && armed && e.target === e.currentTarget && (backdropHoldMs <= 0 || Date.now() - openedAt.current >= backdropHoldMs)) close.current();
       }}
     >
       <div

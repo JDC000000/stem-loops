@@ -89,13 +89,14 @@ import {
   playHref,
   type SetListDetail,
   type SetListItem,
+  canAddSong,
 } from '@/lib/set-lists';
 import { DEMO_PLAY_NOTE, deleteCopyNote, isDemoSetSongTitle, shareCopyNote } from '@/lib/demo-sets';
 import { NO_LINK, NO_LINK_MSG, itemAudioApi, type MakeAudioResponse } from '@/lib/set-share-join';
 import { practiceEvents } from '@/lib/practice-events';
 import { SHARE_COPY_NOTE } from '@/lib/set-share';
 import { ShareSet } from './ShareSet';
-import { AddSongs, type AddResult, type AddableSong } from './AddSongs';
+import { AddSongs, noRepeat, type AddResult, type AddableSong } from './AddSongs';
 import { BandmateSet } from '@/components/set-share/BandmateSet';
 import { readPart } from '@/lib/play/presets';
 import { PLAY_SET } from '@/components/set-share/set-share-ui';
@@ -377,7 +378,9 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
    * set stays as it was, without the offer. from_share is kept, as a copy whose shared set is gone can
    * read as an ordinary set, and that view would drop what the page is saying.
    */
-  const rereadCopy = async () => {
+  const rereadCopy = () => track(edits, rereadNow());
+  const rereadNow = async () => {
+    if (posts.current.size > 0) await settled(posts); // an add on its way must not be read over
     let next: SetListDetail | undefined;
     try {
       const res = await fetch(api, { cache: 'no-store' });
@@ -756,6 +759,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
 
   const openAdd = () => {
     if (pendingRef.current) void commitRemoval();
+    failedAdds.current = 0;
     setAddOpen(true);
   };
   const sendAdd = async ({ job_id, state: songState, source, title }: AddableSong): Promise<AddResult> => {
@@ -764,6 +768,8 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       const b = (await res.json().catch(() => null)) as { item_id?: string; message?: string } | null;
       if (!res.ok || !b?.item_id) return { ok: false, message: b?.message ?? 'We could not add that song. Please try again.' };
       const item_id = b.item_id;
+      // The set plays this link under another job already: nothing changed, and the sheet says so.
+      if (latest.current?.items.some((it) => it.item_id === item_id && it.job_id && it.job_id !== job_id)) return { ok: true, already: true };
       practiceEvents.setListAdd(); // KPI board, as in AddToSetList
       // 200: the set had it already, which this page may not know (another tab), or under a job that is gone.
       patchItems((items) =>
@@ -778,15 +784,48 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   };
   /** One add at a time, in the order they were tapped: that is the order they get in the set. */
   const adds = useRef<Promise<unknown>>(Promise.resolve());
+  /** Tapped and not answered yet. The sheet may close first: the page then says so, and says if one fails. */
+  const [adding, setAdding] = useState<readonly string[]>([]);
+  /** Adds that failed since the sheet was last open. */
+  const failedAdds = useRef(0);
+  const addOpenNow = useRef(addOpen);
+  addOpenNow.current = addOpen;
   const addSong = (song: AddableSong): Promise<AddResult> => {
-    setSongOps((n) => n + 1); // the sheet may close first: ↑ ↓ × and drag wait for it
+    setSongOps((n) => n + 1); // ↑ ↓ × and drag wait for it
+    setAdding((ids) => [...ids, song.job_id]);
+    unsent.current.add(song.job_id);
     const added = adds.current
       .then(() => settled(edits))
-      .then(() => track(posts, sendAdd(song)))
-      .finally(() => setSongOps((n) => n - 1));
+      .then(() => {
+        unsent.current.delete(song.job_id);
+        return track(posts, sendAdd(song));
+      })
+      .then((r) => {
+        if (!r.ok && !addOpenNow.current) {
+          failedAdds.current += 1;
+          setNotice(`${failedAdds.current === 1 ? `${song.title} is` : `${failedAdds.current} songs are`} not in this set. ${r.message}`);
+        }
+        return r;
+      })
+      .finally(() => {
+        setSongOps((n) => n - 1);
+        setAdding((ids) => ids.filter((x) => x !== song.job_id));
+      });
     adds.current = added;
     return added;
   };
+  /** Adds still waiting for the one before them. Leaving the page sends them now; the server takes a second one of the same song as done. */
+  const unsent = useRef(new Set<string>());
+  useEffect(() => {
+    const win = globalThis.window;
+    const flush = () => {
+      for (const job_id of unsent.current) {
+        void fetch(`${api}/songs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ job_id }), keepalive: true }).catch(() => {});
+      }
+    };
+    win?.addEventListener('pagehide', flush);
+    return () => win?.removeEventListener('pagehide', flush);
+  }, [api]);
 
   /** Make an expired link song's audio (it costs a song): why not, or null once the row has its new job. */
   const sendMakeAgain = async (it: SetListItem): Promise<string | null> => {
@@ -811,7 +850,8 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       return NO_ANSWER;
     }
   };
-  /** Songs whose "Make it again" is on its way: one request per tap, however fast the taps. */
+  /** Songs whose "Make it again" is on its way: one request per tap, however fast the taps. The tail of a slow
+   *  double tap can land on the row's new link instead: it opens the page that says how far the song is. */
   const making = useRef(new Set<string>());
   const makeAgain = async (it: SetListItem) => {
     const key = it.item_id;
@@ -927,7 +967,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
             <button
               ref={editButton}
               type="button"
-              className={editing && itemCount > 0 ? kit.primary : kit.secondary}
+              className={kit.secondary}
               data-testid="set-edit"
               aria-controls={itemCount > 0 ? 'set-items-list' : undefined}
               onClick={toggleEditing}
@@ -963,7 +1003,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         </p>
       ) : null}
       <p className={styles.status} role="status" aria-live="polite" data-testid="set-notice">
-        {notice ?? ''}
+        {adding.length > 0 && !addOpen ? (adding.length === 1 ? 'Adding 1 song…' : `Adding ${adding.length} songs…`) : (notice ?? '')}
       </p>
 
       {list.items.length === 0 ? (
@@ -973,7 +1013,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
           </p>
           {/* An empty set's one next step, so it is the lime one ("Done" gives it up). */}
           {editable ? (
-            <button ref={addButton} type="button" className={kit.primary} data-testid="set-add" onClick={openAdd}>
+            <button ref={addButton} type="button" className={kit.primary} data-testid="set-add" onClick={openAdd} onKeyDown={noRepeat}>
               + Add songs
             </button>
           ) : null}
@@ -1176,7 +1216,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         </ol>
       )}
       {editable && itemCount > 0 ? (
-        <button ref={addButton} type="button" className={styles.addRow} data-testid="set-add" onClick={openAdd}>
+        <button ref={addButton} type="button" className={styles.addRow} data-testid="set-add" onClick={openAdd} onKeyDown={noRepeat}>
           + Add songs
         </button>
       ) : null}
@@ -1200,7 +1240,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       ) : null}
 
       {editable ? (
-        <AddSongs open={addOpen} onClose={() => setAddOpen(false)} returnFocus={() => addButton.current} inSet={list.items.map((it) => it.job_id)} onAdd={addSong} />
+        <AddSongs open={addOpen} onClose={() => setAddOpen(false)} returnFocus={() => addButton.current} inSet={list.items.map((it) => it.job_id)} adding={adding} full={!canAddSong(itemCount)} onAdd={addSong} />
       ) : null}
 
       <Sheet open={confirm} onClose={() => setConfirm(false)} labelledBy="delete-set-title" returnFocus={() => deleteButton.current} testId="set-delete-sheet">

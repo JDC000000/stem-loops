@@ -538,7 +538,7 @@ test('a set joined from a share link (from_share) shows the bandmate view (29C S
   });
 });
 
-test('a bandmate’s copy: "Edit" opens the controls in edit mode, copied charts are not dimmed under the "Chords now" line, and Done goes back (30B play test #6)', async () => {
+test('a bandmate’s copy: "Edit" opens the controls in edit mode, copied charts are not dimmed under the line about them, and Done goes back (30B play test #6)', async () => {
   const id = LIST;
   await withDom(async (dom) => {
     const items = [
@@ -551,7 +551,7 @@ test('a bandmate’s copy: "Edit" opens the controls in edit mode, copied charts
       await dom.mount(React.createElement(SetListView, { id }));
       await dom.act();
       // One line under the name, not a chip per row.
-      assert.equal(byId(dom, 'bandmate-hint').textContent, 'Chords now. Open a song to get its audio.');
+      assert.equal(byId(dom, 'bandmate-hint').textContent, 'You can read the chords now. Open a song to get its audio.');
       assert.equal(byId(dom, 'bandmate-chip'), null);
       await dom.act(async () => { dom.find('[data-testid="bandmate-edit"]').click(); });
       assert.ok(dom.find('[data-testid="set-view"]'));
@@ -608,8 +608,8 @@ test('/s/<token>: songs in order, each opening its chart; a song without chords 
 
 test('a set without one readable chart promises no chords, on either page, in any state; one Ready song is enough to say there are chords', async () => {
   const bare = (full) => ({ name: 'Copy of a copy', full, songs: THREE.songs.map((s) => ({ ...s, available: false })) });
-  const promise = /with any chords we have|read its chords|see its chords/;
-  const NONE = /There are no chords for|shared-bare|from a link again/;
+  const promise = /with any chords we have|read its chords|see its chords|with (its |the )?chords/;
+  const NONE = /There are no chords for|shared-bare|made again there/;
   for (const viewer of [null, { user_id: 'someone' }]) {
     for (const full of [false, true]) {
       for (const [Page, params] of [[SetPage, { token: TOKEN }], [SongPage, { token: TOKEN, item: ITEM(1) }]]) {
@@ -619,7 +619,7 @@ test('a set without one readable chart promises no chords, on either page, in an
         assert.doesNotMatch(html, promise);
         assert.match(html, full
           ? /This set is full: 6 people have joined, the most a set allows\. You can still see its song names here\.</
-          : /in the same order\. There you can make a song from a link again, with its chords\. Each one you don’t have yet uses one of your monthly songs\.</);
+          : /in the same order\. A song from a link can be made again there\. Each one you don’t have yet uses one of your monthly songs\.</);
         // Said once: over the list on the set page (not on every row), on the song itself on its page.
         assert.equal((html.match(/There are no chords for these songs right now\./g) ?? []).length, Page === SetPage ? 1 : 0);
         assert.equal((html.match(/Chords aren’t available for this song right now\./g) ?? []).length, Page === SetPage ? 0 : 1);

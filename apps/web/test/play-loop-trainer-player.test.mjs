@@ -31,7 +31,8 @@ const graph = buildModuleGraph({
     'lib/play/device-support.ts': `
       export const LIGHT_AUDIO_NOTE = 'Lower audio quality here.';
       export function readDeviceSignals() { return {}; }
-      export function playbackProfile() { return { backgroundOutput: false, decodeSampleRate: 48000, reason: null }; }`,
+      export function playbackProfile() { return { backgroundOutput: false, decodeSampleRate: 48000, reason: null }; }
+      export function demoDecodeLanes() { return 1; }`,
     'lib/play/background-audio.ts': `
       export function createBackgroundOutput() { return null; }
       export function routeLatencySec() { return 0; }

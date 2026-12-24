@@ -42,6 +42,7 @@ All three reviewers chose **C** as the right design, but **C as first built fail
 | "bar 55" was an absolute count, and bar numbers could be negative. | The card now reads **"Chorus 2 · bar 3/16"**: numbered per section and 1-based. Silent count-in and tail bars are not drawn. |
 | Contrast | The current chord is on L30 (≥5.0:1 on every hue), others on L26 (≥6.2:1). Bar numbers sit in their own strip above the chords (≥4.5:1). Inactive beat dots are at α .5 (≥3:1). |
 | ARIA | `aria-current` is set on the current bar and on the current chord. Each bar is `role=group`, labelled "Bar 3 of 16, Chorus 2". A chord's accessible name **starts with its visible text** ("Em7 (E:min7), 2 beats — edit"). There is no `aria-live`. |
+| ARIA, loop trainer (29C) | The one exception: the loop trainer's polite live region ("Up to 90%") exists only while the trainer has been started (on, or just finished). By default the screen has no live region (P1.2). |
 | Tests | There are 21 unit tests for the new helpers in `ChordPhone.helpers.ts` and `beatGridFromLoops`. The Chromium gate covers the sweep, the loop, the gap, no tempo and 3/4. All **27 mutants** were each seen to fail it, including the 8 that survived the old gate. The #212 chip-fit gate and the #274 size gate are unchanged and green. |
 
 ## Re-review at `1c09f22` (combined Opus review 4): 87 / 86 / 87, FAIL on 3 blockers, now fixed

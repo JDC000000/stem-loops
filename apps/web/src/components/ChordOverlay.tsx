@@ -265,7 +265,7 @@ export interface ChordOverlayProps extends Partial<ChordPlayheadProps> {
    */
   onShape?: (chord: ShapeChord, from: HTMLElement, byPointer: boolean) => void;
   /** Stage view: show the "tap a chord" line, where it fits beside the position. */
-  shapeHint?: boolean;
+  shapeHint?: 'tap' | 'click' | null;
   /** Stage view: how much larger than asked the browser draws text (lib/play/text-scale.ts). */
   textScale?: number;
 }
@@ -284,6 +284,7 @@ export interface NowNext {
 }
 
 export const SHAPE_HINT = 'Tap a chord to see how to play it';
+export const SHAPE_HINT_MOUSE = 'Click a chord to see how to play it';
 
 export { observationsToRuns };
 
@@ -322,7 +323,7 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
   onEasiestCapo,
   playing = false,
   onShape,
-  shapeHint = false,
+  shapeHint = null,
   textScale = 1,
 }) => {
   // The chord editor exists only when someone consumes its picks (see the
@@ -1648,7 +1649,7 @@ interface PhoneChordsProps {
   onOpen: ((v: { run: OverlayRun; idx: number }) => void) | null;
   onNowNext?: (v: NowNext | null) => void;
   onShape?: ChordOverlayProps['onShape'];
-  shapeHint?: boolean;
+  shapeHint?: 'tap' | 'click' | null;
   /** The stage's height (stage view); 0 = unknown, nothing grows. */
   heightPx?: number;
   textScale?: number;
@@ -1914,7 +1915,7 @@ const Countdown: FC<{ cd: CountdownState; reduceMotion: boolean; textScale: numb
   );
 };
 
-const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx, widthPx, loop, onOpen, onNowNext, heightPx = 0, beatGrid = null, onShape, shapeHint = false, textScale = 1 }) => {
+const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx, widthPx, loop, onOpen, onNowNext, heightPx = 0, beatGrid = null, onShape, shapeHint = null, textScale = 1 }) => {
   const reduceMotion = useReducedMotion();
   const shortPortrait = useShortPortrait();
   const bars = model.mode === 'bars';
@@ -2149,7 +2150,7 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
         {/* In the position row's empty half, so it takes no height; left out where it does not fit. */}
         {shapeHint && onShape && (where.length * 9 + SHAPE_HINT_PX) * textScale <= widthPx ? (
           <span style={shapeHintStyle} data-testid="shape-hint">
-            {SHAPE_HINT}
+            {shapeHint === 'click' ? SHAPE_HINT_MOUSE : SHAPE_HINT}
           </span>
         ) : null}
       </div>

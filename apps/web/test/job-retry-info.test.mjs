@@ -344,6 +344,7 @@ const stubs = {
   '@/components/JobProgress': el('JobProgress'),
   '@/components/ProcessingHeading': el('ProcessingHeading'),
   'next/link': put('next-link.mjs', `export default function Link() { return null; }`),
+  '@/lib/play/early-manifest': put('early-manifest.mjs', `export const requestManifestEarly = () => {};`),
   '@/lib/retention': put('retention.mjs', `export const formatExpiresIn = () => ''; export const isDemoRow = () => false;`),
   '@/lib/job-poll': put('job-poll.mjs', toJs(read('src/lib/job-poll.ts'))),
   '@/lib/error-copy': put('error-copy.mjs', toJs(read('src/lib/error-copy.ts'))),

@@ -33,12 +33,21 @@ test('PlayerView forwards its props to PlayerScreen, which feeds the latency int
 
 test('Player wires onSpeed into PlayerView only while speedAvailable (#383)', () => {
   assert.match(src, /const onSpeed = useCallback\(/);
-  assert.match(view, /\{\.\.\.\(speedAvailable \? \{ onSpeed \} : \{\}\)\}/);
+  // 29C: with the loop trainer's own speed path (not remembered), on the same condition.
+  assert.match(view, /\{\.\.\.\(speedAvailable \? \{ onSpeed, onTrainerSpeed \} : \{\}\)\}/);
 });
 
 test('the onSpeed handler sets the engine rate, persists it, and hides Speed when the engine cannot change it', () => {
   const h = src.slice(src.indexOf('const onSpeed = useCallback('), src.indexOf('P1.2 — Screen Wake Lock'));
   assert.match(h, /engine\.setPlaybackRate\(rate\)/);
   assert.match(h, /writeSpeed\(jobId, rate\)/);
+  assert.match(h, /canChangeSpeed === false\) setSpeedAvailable\(false\)/);
+});
+
+test('29C: the loop trainer speed path sets the rate but neither remembers nor logs it', () => {
+  const h = src.slice(src.indexOf('const onTrainerSpeed = useCallback('), src.indexOf('P1.2 — Screen Wake Lock'));
+  assert.ok(h.length > 0 && src.includes('const onTrainerSpeed = useCallback('));
+  assert.match(h, /engine\.setPlaybackRate\(rate\)/);
+  assert.doesNotMatch(h, /writeSpeed|practiceEvents/);
   assert.match(h, /canChangeSpeed === false\) setSpeedAvailable\(false\)/);
 });

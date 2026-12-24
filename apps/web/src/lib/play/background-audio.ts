@@ -82,6 +82,8 @@ export interface BackgroundOutput {
   ensurePlaying(): void;
   /** True while the mix is going through the `<audio>` element. */
   readonly routed: boolean;
+  /** Who hears about an external pause from now on: the next song's player (lib/play/auto-next.ts). */
+  onExternalPause(cb: () => void): void;
   dispose(): void;
 }
 
@@ -113,11 +115,14 @@ export function createBackgroundOutput(
   /** Set while WE are pausing the element, so its 'pause' event is not "external". */
   let selfPausing = false;
   let disposed = false;
+  let externalPause = opts.onExternalPause;
+  /** The context `bus` belongs to. */
+  let builtFor: AudioContext | null = null;
 
   const onElementPause = () => {
     if (selfPausing || disposed || !want) return;
     want = false;
-    opts.onExternalPause?.();
+    externalPause?.();
   };
 
   /** Point the bus at the speakers directly. Sound over background playback, always. */
@@ -157,6 +162,10 @@ export function createBackgroundOutput(
   return {
     createOutput(ctx: AudioContext): AudioNode {
       const c = ctx as unknown as StreamCapableContext;
+      // The next song's engine on the same context: the same bus and element, which a tap has
+      // already started. A new element would need a tap of its own on an iPhone.
+      if (bus && builtFor === ctx) return bus;
+      builtFor = ctx;
       // #545: the engine rebuilds its context when iOS will not resume the old
       // one; the previous element and bus belong to that context. Let them go
       // quietly (not an external pause), and keep `want`.
@@ -245,6 +254,9 @@ export function createBackgroundOutput(
     get routed() {
       return routed;
     },
+    onExternalPause(cb) {
+      externalPause = cb;
+    },
     dispose() {
       if (disposed) return;
       disposed = true;
@@ -273,6 +285,7 @@ export function createBackgroundOutput(
       }
       element = null;
       bus = null;
+      builtFor = null;
       streamDest = null;
       routed = false;
     },

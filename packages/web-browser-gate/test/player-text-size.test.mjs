@@ -260,7 +260,7 @@ async function openPlayer(browser, built, width, positionSec, height = 900, { no
 
 /** Open the full chord chart (Slice 1a: a sheet) — the aside's button on desktop, the ⋯ menu on a phone. */
 async function openChart(page, width) {
-  if (width >= 1024) await page.click('aside button:has-text("Show all chords")');
+  if (width >= 1024) await page.click('aside button:has-text("See all chords")');
   else {
     await page.click('[data-testid="player-more"]');
     await page.click('#player-menu button:has-text("See all chords")');

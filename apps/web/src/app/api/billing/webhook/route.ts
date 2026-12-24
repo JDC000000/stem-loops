@@ -1020,12 +1020,12 @@ async function handleBillingEvent(
         welcomeSent,
       );
       if (!change) return;
-      if (
-        change.kind === 'active' &&
-        !change.resumed &&
-        (await welcomedForSubscription(subUserId, sub.createdAt))
-      ) {
-        return;
+      if (change.kind === 'active' && !change.resumed) {
+        let welcomed = true; // also when there is no answer in time
+        await emailBestEffort('welcomed_at', async () => {
+          welcomed = await welcomedForSubscription(subUserId, sub.createdAt);
+        });
+        if (welcomed) return;
       }
       if (change.kind === 'ending') {
         await emailBestEffort('plan_ending', () =>

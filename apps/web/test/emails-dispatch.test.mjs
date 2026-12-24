@@ -434,3 +434,12 @@ test('#816 a database that answers leaves no timer behind, and one that fails la
     assert.deepEqual(unhandled, []);
   } finally { process.off('unhandledRejection', on); }
 });
+
+test('#816 a welcomed_at read that fails (not a timeout) still sends the welcome', async (t) => {
+  const mod = await loadDispatch();
+  const { db } = await import(dbStub({}));
+  const real = db.query;
+  t.mock.method(db, 'query', (text, params) => (/SELECT welcomed_at/.test(text) ? Promise.reject(new Error('column "welcomed_at" does not exist')) : real(text, params)));
+  assert.equal(await mod.sendWelcomeIfFirstTime(USER, { plan_code: 'pro' }), true);
+  assert.equal(globalThis.__sent.length, 1);
+});

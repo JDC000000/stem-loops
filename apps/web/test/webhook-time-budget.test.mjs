@@ -166,7 +166,7 @@ test('#816 the read before the "plan ended" email hangs: 200, and the plan is en
   assert.equal(state.subscriptions[0].status, 'canceled');
 });
 
-for (const [spent, seconds, asked] of [[45, 55, 1], [56, 56, 0]]) {
+for (const [spent, seconds, asked] of [[45, 55, 1], [55, 55, 0], [56, 56, 0]]) {
   test(`#816 ${spent} s already spent on the payment: the answer goes out at ${seconds} s`, async (t) => {
     const { state, post } = await silentEmails(t, { during: () => t.mock.timers.tick(spent * 1000) });
     h.subs.sub_test_1 = sub();
@@ -196,4 +196,13 @@ test('#816 an email step that ends in time leaves no timer behind', async (t) =>
   const waits = set.mock.calls.filter((c) => c.arguments[1] > 14_000 && c.arguments[1] <= 15_000);
   assert.equal(waits.length, 1);
   assert.ok(clear.mock.calls.some((c) => c.arguments[0] === waits[0].result));
+});
+
+test('#816 the welcomed_at read before the "active" email hangs: 200, and the plan is recorded', async (t) => {
+  const { state, post } = await silentEmails(t);
+  const { query } = globalThis.__routeDb;
+  t.mock.method(globalThis.__routeDb, 'query', (sql, p) => (/SELECT welcomed_at FROM users/.test(sql) ? new Promise(() => {}) : query(sql, p)));
+  assert.deepEqual(await post('customer.subscription.created', sub()), { status: 200, seconds: 30 }, 'welcome, then the welcomed_at read: 15 s each');
+  assert.deepEqual(globalThis.__asked, ['sendWelcomeIfFirstTime']);
+  assert.equal(state.subscriptions[0].status, 'active');
 });

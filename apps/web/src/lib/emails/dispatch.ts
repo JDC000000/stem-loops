@@ -103,8 +103,7 @@ async function shouldSendWelcome(userId: string): Promise<boolean> {
     return !res.rows[0]?.welcomed_at;
   } catch (err) {
     // No answer in time: we do not know, so do not greet a subscriber again.
-    // The webhook then sends "your plan is active" (R4) instead, and
-    // welcomed_at stays NULL.
+    // welcomed_at stays NULL: a later event can still send the welcome.
     if (err instanceof DbWaitExpired) {
       console.warn('[emails] shouldSendWelcome:', err.message);
       return false;

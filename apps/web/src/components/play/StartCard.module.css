@@ -208,6 +208,10 @@
   .anchor { max-width: none; margin: 0; }
   .card { right: auto; margin: 0; width: calc(55% - 24px); max-width: calc(100% - 300px); }
 }
+/* A short phone on its side, and no chords: the reason takes the sentence's place, so every choice stays in view. */
+@media (orientation: landscape) and (max-height: 400px) {
+  .card:has(.noChords) .text { display: none; }
+}
 /* A small portrait phone (320x568): tighter, so the whole card fits above the section strip. */
 @media (max-height: 599px) and (max-width: 559px) {
   .card { top: 4px; gap: 6px; padding: 6px 10px 8px; }

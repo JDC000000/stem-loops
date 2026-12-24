@@ -30,12 +30,14 @@ export const pendingText = (p: Part | null): string =>
  * lines on a phone ("Refresh the page to try again."). The stage says all of it once the card is gone.
  */
 export function shortWhy(why: string): string {
-  const [first, ...rest] = why.split(/(?<=[.!?]) (?=[A-Z])/);
+  const [first, ...rest] = why.replace(/([.!?]) (?=[A-Z])/g, '$1\n').split('\n'); // no lookbehind: Safari before 16.4 cannot read one
   let said = first;
   for (const s of rest) {
     if (said.length + 1 + s.length > 75) break;
     said += ` ${s}`;
   }
+  // The one later sentence that saves a song of the month is always said.
+  if (!/uploading it again/i.test(said) && /uploading it again won\u2019t help/i.test(why)) said += ' Uploading it again won\u2019t help.';
   return said;
 }
 
@@ -105,7 +107,7 @@ export function StartCard({ pending, stems, canCount, progress, missing, missed,
     const b = bodyRef.current;
     setMore(!!b && b.scrollHeight - b.scrollTop - b.clientHeight > 4);
   };
-  useEffect(readMore, [maxHeight, mode, largeText, missing, missed]);
+  useEffect(readMore, [maxHeight, mode, largeText, missing, missed, noChords]);
   // A passive effect: the chord area comes later in the tree, so its ref is set only by then.
   useEffect(() => {
     const area = areaRef.current;
@@ -232,6 +234,12 @@ export function StartCard({ pending, stems, canCount, progress, missing, missed,
 
   const sentence = <p className={largeText ? `${styles.text} ${styles.after}` : styles.text}>{text}</p>;
 
+  const whyNoChords = noChords ? (
+    <p className={largeText && mode === 'pick' ? styles.why : `${styles.why} ${styles.noChords}`} role="status" data-testid="completed-job-message">
+      {shortWhy(noChords)}
+    </p>
+  ) : null;
+
   return (
     <div className={styles.anchor}>
       <section
@@ -293,6 +301,7 @@ export function StartCard({ pending, stems, canCount, progress, missing, missed,
                   {START_WHOLE}
                 </button>
               </div>
+              {largeText ? whyNoChords : null}
             </div>
             <button type="button" className={styles.close} onClick={onClose} aria-label={START_CLOSE} data-testid="start-close">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" focusable="false">
@@ -301,12 +310,8 @@ export function StartCard({ pending, stems, canCount, progress, missing, missed,
             </button>
           </>
         )}
-        {/* Outside the part that scrolls: it is read at first open at every size. */}
-        {noChords ? (
-          <p className={`${styles.why} ${styles.noChords}`} role="status" data-testid="completed-job-message">
-            {shortWhy(noChords)}
-          </p>
-        ) : null}
+        {/* Outside the part that scrolls, so it is read at first open. Large text: inside it, or it would leave the choices no room. */}
+        {largeText && mode === 'pick' ? null : whyNoChords}
       </section>
     </div>
   );

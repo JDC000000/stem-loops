@@ -5,7 +5,9 @@
 //     part, no tempo, the count-in toggle, a second visit, a load error, a new song, focus;
 //   * the real engine and click sink: prime() opens ONE context in the tap and load() reuses it.
 import { test } from 'node:test';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import assert from './helpers/dom-assert.mjs';
 
 import { buildModuleGraph } from './helpers/module-graph.mjs';
@@ -14,6 +16,7 @@ import { COUNT_IN_KEY, createClickSink } from '../src/lib/play/count-in.ts';
 import { MIXER_MEMORY_KEY_PREFIX } from '../src/lib/auth/sign-out-tabs.ts';
 import { PART_STORAGE_KEY } from '../src/lib/play/presets.ts';
 import { WebAudioPlayEngine } from '../src/lib/play/engine.ts';
+import { unavailableMessage } from '../src/components/ChordOverlay.helpers.ts';
 
 const graph = buildModuleGraph({
   name: 'play-start-card',
@@ -844,6 +847,23 @@ test('a song without chords: the card that covers the stage says why, once; clos
   } finally {
     delete globalThis.__noChords;
   }
+});
+
+test('the reason on the card: its first sentence, more while it is short, and always that uploading again will not help', () => {
+  const say = (reason) => Card.shortWhy(unavailableMessage(reason));
+  assert.equal(say('too_long'), 'Chords aren\u2019t available for this song: chord detection supports songs up to 5 minutes.');
+  assert.equal(say('too_short'), 'Chords aren\u2019t available for this song: it\u2019s too short for chord detection.');
+  assert.equal(say('provider_failed'), 'Chord detection didn\u2019t return a result for this song. Uploading it again won\u2019t help.');
+  assert.equal(say('not_attempted'), 'Chord detection wasn\u2019t run for this song.');
+  assert.equal(say('load_failed'), 'We couldn\u2019t load the chords. Refresh the page to try again.');
+  assert.equal(say(null), 'No chords are available for this song.');
+});
+
+test('no regex lookbehind in the web source: Safari before 16.4 refuses the whole script file that holds one', () => {
+  const src = fileURLToPath(new URL('../src/', import.meta.url));
+  const files = readdirSync(src, { recursive: true }).filter((f) => /\.(?:[jt]sx?|mjs)$/.test(f) && !/\.test\./.test(f));
+  assert.ok(files.length > 100, `${files.length} files read`);
+  assert.deepEqual(files.filter((f) => /\(\?<[=!]/.test(readFileSync(join(src, f), 'utf8'))), []);
 });
 
 test('a tap or hold on a section during a running count cuts it and starts its own, with the part still out', async () => {

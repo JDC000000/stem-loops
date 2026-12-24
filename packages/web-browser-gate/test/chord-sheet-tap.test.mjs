@@ -80,7 +80,7 @@ const SONGS = [
 ].map((s) => {
   const song = { ...s, ...songOf(s.bars, s.bpm) };
   const at = (bar) => song.grid.anchorSec + bar * 4 * song.grid.beatSec;
-  // Two parts (the player calls them Part 1 and Part 2), so the sheet has headings between its lines.
+  // Two parts (the player calls them Section 1 and Section 2), so the sheet has headings between its lines.
   const sections = [
     { label: 'verse', name: 'Verse', startSec: 0, endSec: at(4) },
     { label: 'chorus', name: 'Chorus', startSec: at(4), endSec: song.durationSec },
@@ -224,12 +224,12 @@ function check(m, song, pos, f, ctx, mode) {
     if (b.w < MIN_BAR || b.h < MIN_BAR) f.push(`${b.id} is ${b.w.toFixed(1)}x${b.h.toFixed(1)}px < ${MIN_BAR} @ ${ctx}`);
     if (b.x < m.sheet.l - 0.5 || b.x + b.w > m.sheet.r + 0.5) f.push(`${b.id} spans ${b.x.toFixed(1)}-${(b.x + b.w).toFixed(1)}, outside the sheet @ ${ctx}`);
     if (merged) {
-      if (b.names.length !== 1 || !/^Chord \d+, Part [12]: /.test(b.label)) f.push(`${b.id} shows ${b.names.join(' ')} and is called "${b.label}" @ ${ctx}`);
+      if (b.names.length !== 1 || !/^Chord \d+, Section [12]: /.test(b.label)) f.push(`${b.id} shows ${b.names.join(' ')} and is called "${b.label}" @ ${ctx}`);
       continue;
     }
     // Its spoken name says where it is: bars and chords are counted inside their part.
     const [n, of, part] = i < part1 ? [i + 1, part1, 1] : [i + 1 - part1, cells.length - part1, 2];
-    const place = song.word === 'Bar' ? `Bar ${n} of ${of}, Part ${part}: ` : `Chord ${n}, Part ${part}: `;
+    const place = song.word === 'Bar' ? `Bar ${n} of ${of}, Section ${part}: ` : `Chord ${n}, Section ${part}: `;
     if (!b.label.startsWith(place)) f.push(`${b.id} is called "${b.label}", want "${place}" @ ${ctx}`);
     const want = cells[i]?.names.map(rootOf) ?? [];
     const right = b.names.length === want.length && b.names.every((x, k) => x.startsWith(want[k]));
@@ -247,7 +247,7 @@ function check(m, song, pos, f, ctx, mode) {
   // Read line by line, left to right, the bars are in the order they are heard.
   const reading = [...m.bars].sort((a, b) => (Math.abs(a.y - b.y) > 1 ? a.y - b.y : a.x - b.x));
   reading.forEach((b, i) => { if (b !== m.bars[i]) f.push(`${b.id} is read in place ${i + 1} @ ${ctx}`); });
-  if (!(m.headings.length === 2 && /^Part 1 /.test(m.headings[0]) && /^Part 2 /.test(m.headings[1]))) f.push(`headings are ${JSON.stringify(m.headings)} @ ${ctx}`);
+  if (!(m.headings.length === 2 && /^Section 1 /.test(m.headings[0]) && /^Section 2 /.test(m.headings[1]))) f.push(`headings are ${JSON.stringify(m.headings)} @ ${ctx}`);
   if (!m.close) f.push(`no Close button @ ${ctx}`);
   else if (!m.close.hit || m.close.w < MIN_BAR || m.close.h < MIN_BAR) f.push(`Close is ${m.close.w}x${m.close.h}, reachable: ${m.close.hit} @ ${ctx}`);
   if (merged) {

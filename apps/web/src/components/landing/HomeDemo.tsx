@@ -17,47 +17,14 @@
 // The player is a fixed, full-screen layer on purpose: on a phone it IS the P1 screen,
 // which was designed to fit 390×844 and 360×800 portrait without turning the phone. Its
 // back arrow, and the browser's Back, close the layer in place and return focus to the Play button.
-import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { DEMO_SONGS, type DemoSong } from '@/lib/demo-catalog';
 import { trackEvent } from '@/lib/analytics';
+import { hasSessionCookie } from '@/lib/session-hint';
+import { DEMO_ERROR, pickDemoJob, warmUp, type DemoLayerComponent, type Warm } from './demo-loader';
 import { Ic } from './Icons';
 import { DEMO_OPEN_EVENT } from '@/lib/home-switch';
 import { useBackToClose } from '@/lib/ui/back-to-close';
-
-type LayerComponent = ComponentType<{ jobId: string; onClose: () => void }>;
-
-/** What GET /api/demos returns per song (lib/demo-songs.ts DemoJob). */
-interface ApiDemo {
-  readonly id: string;
-  readonly slug: string | null;
-}
-
-const DEMOS_TIMEOUT_MS = 10_000;
-
-interface Warm {
-  readonly mod: Promise<{ default: LayerComponent }>;
-  readonly demos: Promise<readonly ApiDemo[] | null>;
-}
-
-/** The player's code and the demos' ids, held for the next tap. A failure is dropped, so the tap asks again. */
-function warmUp(ref: { current: Warm | null }): Warm {
-  if (ref.current) return ref.current;
-  const warm: Warm = {
-    mod: import('./DemoPlayerLayer'),
-    // A request that hangs must not leave a later tap on "Opening the player…" for good.
-    demos: fetch('/api/demos', { signal: AbortSignal.timeout?.(DEMOS_TIMEOUT_MS) }).then(async (res) => {
-      const body = (await res.json().catch(() => null)) as { demos?: ApiDemo[] } | null;
-      return res.ok ? body?.demos ?? null : null;
-    }),
-  };
-  ref.current = warm;
-  const drop = () => {
-    if (ref.current === warm) ref.current = null;
-  };
-  warm.mod.catch(drop);
-  warm.demos.then((d) => d?.length || drop(), drop);
-  return warm;
-}
 
 const savesData = (): boolean =>
   (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData === true;
@@ -75,16 +42,7 @@ type State =
 // artist, BPM and key, not the title), not by a second big "Lucky Ticket". The switch card's "Open the full song" link lands here.
 export const DEMO_KICKER = 'No account needed';
 export const DEMO_HEADING = 'Play a full song';
-export const DEMO_ERROR = 'The demo song didn’t load. Check your connection and try again.';
-
-/**
- * Which demo job to open for the chosen song: the catalogued row for its slug, or — when
- * that song is not available (e.g. a test stack whose demo row is not one of the three) —
- * the first playable demo. Null when there is none.
- */
-export function pickDemoJob(demos: readonly ApiDemo[], slug: string): string | null {
-  return (demos.find((d) => d.slug === slug) ?? demos[0])?.id ?? null;
-}
+export { DEMO_ERROR, pickDemoJob };
 
 export function factsLine(song: DemoSong): string {
   return `${song.artist} · ${song.bpm} BPM · ${song.musicalKey}`;
@@ -97,7 +55,7 @@ export function factsLine(song: DemoSong): string {
 export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {}) {
   const [chosen, setChosen] = useState<DemoSong>(DEMO_SONGS[0]);
   const [state, setState] = useState<State>({ kind: 'poster' });
-  const [Layer, setLayer] = useState<LayerComponent | null>(null);
+  const [Layer, setLayer] = useState<DemoLayerComponent | null>(null);
   const playRef = useRef<HTMLButtonElement | null>(null);
   const restoreFocus = useRef(false);
   // The link this open came from ("Open the full song"), or null for a tap on Play itself.
@@ -238,7 +196,7 @@ export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {})
           {DEMO_ERROR}
         </p>
       ) : null}
-      {state.kind === 'open' && Layer ? <Layer jobId={state.jobId} onClose={close} /> : null}
+      {state.kind === 'open' && Layer ? <Layer jobId={state.jobId} onClose={close} signedIn={hasSessionCookie(document.cookie)} /> : null}
     </section>
   );
 }

@@ -15,9 +15,9 @@
  * WHAT WAS REUSED FROM PR #208 (closed 2026-11-12). #208 built /loops with a
  * BROWSER cutter (Opus stems decoded and sliced in JS). Jon held it for the
  * server-side cut, which then landed as #211, and #208 was closed. Kept from it:
- * the route shape (gated server page + client body + one-line chrome layout),
- * the picker (this browser's songs plus a paste field, nothing auto-selected),
- * and the page-level CSS. Dropped: the whole browser cutter (lib/loops/cut.ts,
+ * the route shape (gated server page + client body + one-line chrome layout)
+ * and the page-level CSS. (The paste field it also had was deleted in 29C round 2:
+ * every song a signed-in user can open is already in the list; ?job= still works.) Dropped: the whole browser cutter (lib/loops/cut.ts,
  * plan.ts, wav.ts), because it is a second loop implementation of lower
  * quality than the one that now exists.
  *
@@ -47,7 +47,9 @@
  *   - Narrower: the list and the song are two states of one screen. Picking a song replaces the
  *     list with the song, which has "All songs" at its top.
  * history.pushState makes the browser Back button return to the list (WF-5). A ?job= deep link
- * opens straight into the song. Focus moves to the song heading; the page scrolls only when that
+ * opens straight into the song. Round 2: at 1024px and wider, with no ?job=, the newest song with
+ * loops ready (else the newest whose loops can be made) opens by itself (replaceState, no focus
+ * move), so the right pane is never an empty "pick a song" box. Focus moves to the song heading; the page scrolls only when that
  * heading is off screen. A polite live region says when the loops have loaded.
  */
 
@@ -761,9 +763,11 @@ export default function LoopsView({
       {jobId ? (
         <section className="lp-job" aria-labelledby="lp-job-h" data-testid="lp-job" data-view={view.kind}>
           <div className="lp-job-head">
-            <button type="button" className="lp-back" onClick={backToList} data-testid="lp-back">
-              <span aria-hidden="true">←</span> All songs
-            </button>
+            {!notFound && (
+              <button type="button" className="lp-back" onClick={backToList} data-testid="lp-back">
+                <span aria-hidden="true">←</span> All songs
+              </button>
+            )}
             <h2 id="lp-job-h" className="lp-song-title" tabIndex={-1} ref={jobHeadingRef}>
               {notFound ? 'Song not found' : songTitle}
             </h2>

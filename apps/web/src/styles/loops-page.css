@@ -354,7 +354,7 @@
     margin-right: calc(-1 * var(--sl-gutter, 16px));
     padding: 8px var(--sl-gutter, 16px) 12px;
   }
-  .lp-dock[data-stuck='true'] { gap: 8px; padding-top: 6px; padding-bottom: 10px; }
+  .lp-dock[data-stuck='true'] { gap: 4px; padding-top: 2px; padding-bottom: 10px; }
   .lp-dock[data-stuck='true'] .lp-parts { display: none; }
   .lp-dock[data-stuck='true'] .lp-primary { min-height: 44px; }
 }
@@ -432,35 +432,6 @@
 .lp-busy:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-}
-.lp-parts-note { margin-top: -4px; }
-.loop-results > .lp-parts-label { margin-bottom: -12px; }
-@media (max-width: 1023px) {
-  .lp-dock {
-    position: sticky;
-    top: 0;
-    z-index: 5;
-    margin: 0 calc(-1 * var(--sl-gutter, 16px));
-    padding: 8px var(--sl-gutter, 16px) 12px;
-    background: var(--bg-page);
-    border-bottom: 1px solid var(--border-subtle);
-  }
-}
-@media (min-width: 1024px) {
-  .lp-dock {
-    position: sticky;
-    top: 0;
-    z-index: 5;
-    padding: 8px 0 12px;
-    background: var(--bg-page);
-  }
-}
-.lp-parts { display: flex; flex-direction: column; gap: 8px; }
-.lp-parts-label {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: 14px;
-  font-weight: 600;
 }
 .lp-parts-note {
   margin: 0;
@@ -596,11 +567,9 @@
   cursor: pointer;
 }
 .lp-again:hover { color: var(--text-primary); }
-@media (min-width: 640px) {
-  .lp-action:has(.lp-done) { flex-direction: row; align-items: center; gap: 20px; }
-}
+.lp-action:has(.lp-done) { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0 20px; }
 /* "Drag any loop into your DAW" means nothing on a touch screen (reviews m5/minor 2) */
-@media (hover: none) {
+@media (hover: none), (pointer: coarse) {
   .lp-drag-hint { display: none; }
 }
 
@@ -640,7 +609,7 @@
 
 /* loops, grouped by part */
 .loop-results { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.lp-group { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.lp-group { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
 .lp-group-h {
   /* sticks under the stuck dock, so mid-list the part is always named (review M6) */
   position: sticky;

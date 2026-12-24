@@ -2,6 +2,8 @@
 // mounted as one small layout per subtree rather than one route group.
 import type { Metadata } from 'next';
 import SignedInChrome from '@/components/chrome/SignedInChrome';
+import { IconSprite } from '@/components/landing/Icons';
+import { SiteFooter } from '@/components/landing/SiteChrome';
 import { pageFor } from '@/lib/seo/pages';
 import { pageMetadata } from '@/lib/seo/meta';
 
@@ -28,6 +30,10 @@ export default function PricingLayout({ children }: { children: React.ReactNode 
     <>
       <SignedInChrome />
       {children}
+      {/* 29B walk (FINDINGS row 8): the site footer the home, help and legal pages show, so the
+          Terms and Privacy links are here too. The sprite holds its "up" icon. */}
+      <IconSprite />
+      <SiteFooter />
     </>
   );
 }

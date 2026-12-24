@@ -168,7 +168,6 @@
   box-shadow: inset 2px 0 0 var(--text-primary);
 }
 .lp-song:focus-visible,
-.lp-input:focus-visible,
 .lp-secondary:focus-visible,
 .lp-cut:focus-visible {
   outline: 2px solid var(--accent);
@@ -208,9 +207,10 @@
   text-align: right;
 }
 .lp-state-icon { width: 14px; height: 14px; flex: 0 0 auto; }
-.lp-song[data-state='ready'] .lp-song-state { color: var(--text-primary); font-weight: 600; }
-.lp-song[data-state='make'] .lp-song-state { color: var(--text-secondary); }
-.lp-song[data-state='splitting'] .lp-song-state { color: var(--text-muted); }
+.lp-song[data-state='ready'] .lp-song-state,
+.lp-song[data-state='make'] .lp-song-state { color: var(--text-muted); font-weight: 400; }
+.lp-song[data-state='splitting'] .lp-song-state,
+.lp-song[data-state='making'] .lp-song-state { color: var(--text-secondary); }
 .lp-song[data-state='failed'] .lp-song-state { color: var(--status-failed); }
 .lp-song[data-state='expired'] .lp-song-state { color: var(--text-label); }
 /* rows that cannot give loops are quieter */
@@ -233,61 +233,6 @@
   line-height: 1.45;
 }
 
-/* "Have a song link?": a quiet disclosure under the list (PA-6) */
-.lp-paste-box { margin: 0; }
-.lp-paste-sum {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  color: var(--text-secondary);
-  font-size: 14px;
-  cursor: pointer;
-  list-style: none;
-}
-.lp-paste-sum::-webkit-details-marker { display: none; }
-.lp-paste-sum::after {
-  content: '';
-  width: 6px;
-  height: 6px;
-  margin-left: 2px;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  transform: rotate(45deg) translate(-2px, -2px);
-}
-.lp-paste-box[open] .lp-paste-sum::after { transform: rotate(-135deg) translate(-2px, -2px); }
-.lp-paste-sum:hover { color: var(--text-primary); }
-.lp-paste {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 4px;
-}
-.lp-paste-label {
-  color: var(--text-muted);
-  font-size: var(--text-md);
-}
-.lp-paste-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.lp-input {
-  flex: 1 1 200px;
-  min-width: 0;
-  min-height: 44px;
-  padding: 0 12px;
-  border: 1px solid var(--border-control, #737373);
-  border-radius: 6px;
-  background: var(--bg-elevated);
-  color: var(--text-primary);
-  font-size: var(--text-lg); /* 16px: stops iOS zooming the page on focus */
-}
-.lp-field-error {
-  margin: 0;
-  color: var(--text-primary);
-  font-size: var(--text-md);
-}
 .lp-secondary {
   min-height: 44px;
   padding: 0 18px;
@@ -311,7 +256,13 @@
 }
 .lp-skeleton-chips { flex-direction: row; flex-wrap: wrap; }
 .lp-skeleton-chips > span { width: 96px; height: 44px; border-radius: var(--radius-full); }
-.lp-skeleton-cta > span { width: 220px; height: 48px; }
+@media (max-width: 639px) {
+  .lp-skeleton-chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .lp-skeleton-chips > span { width: auto; }
+}
+.lp-skeleton-label > span { width: 96px; height: 20px; }
+.lp-skeleton-cta > span { width: 260px; height: 48px; }
+@media (max-width: 639px) { .lp-skeleton-cta > span { width: 100%; } }
 
 /* ── the open song ───────────────────────────────────────────────────────── */
 .lp-job-head {
@@ -369,7 +320,9 @@
   font-variant-numeric: tabular-nums;
 }
 .lp-song-artist { color: var(--text-secondary); }
-.lp-to-player { font-size: 14px; color: var(--text-secondary); }
+.lp-song-expiry { color: var(--text-muted); }
+/* round 2 (review minor 10): the exit link is in the meta colour, underlined, never the brightest item */
+.lp-to-player { font-size: 14px; color: var(--text-muted); }
 .lp-to-player:hover { color: var(--text-primary); }
 
 .lp-pick-line {
@@ -380,14 +333,107 @@
 .lp-job-none { gap: 20px; padding-top: 8px; }
 .lp-next { align-self: flex-start; max-width: 100%; }
 
-/* the actions block: parts + the one primary. Sticks to the top on narrow screens. */
+/* the actions block: parts + the one primary. Sticks to the top at every width. When stuck it
+   collapses (LoopResults sets data-stuck and gives the room back as margin-bottom, so nothing jumps):
+     phone/tablet: one line (song name + "Parts: Drums ▾") over the primary; the chips hide.
+     desktop: the song name replaces the "Choose parts" line; the chips and primary stay. */
+.loop-results > .lp-dock-sentinel { height: 1px; margin-bottom: -17px; }
 .lp-dock {
+  position: sticky;
+  top: 0;
+  z-index: 5;
   display: flex;
   flex-direction: column;
   gap: 16px;
+  background: var(--bg-page);
 }
-.lp-dock + .lp-quiet,
-.lp-dock + .lp-parts-note { margin-top: -4px; }
+.lp-dock + .lp-quiet { margin-top: -4px; }
+@media (max-width: 1023px) {
+  .lp-dock {
+    margin-left: calc(-1 * var(--sl-gutter, 16px));
+    margin-right: calc(-1 * var(--sl-gutter, 16px));
+    padding: 8px var(--sl-gutter, 16px) 12px;
+  }
+  .lp-dock[data-stuck='true'] { gap: 8px; padding-top: 6px; padding-bottom: 10px; }
+  .lp-dock[data-stuck='true'] .lp-parts { display: none; }
+  .lp-dock[data-stuck='true'] .lp-primary { min-height: 44px; }
+}
+@media (min-width: 1024px) {
+  .lp-dock { padding: 8px 0 12px; }
+  .lp-dock[data-stuck='true'] { gap: 12px; }
+  .lp-dock[data-stuck='true'] .lp-parts-head { display: none; }
+  .lp-dock-summary { display: none; }
+}
+.lp-dock[data-stuck='true'] { border-bottom: 1px solid var(--border-subtle); }
+.lp-dock-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+.lp-dock-song {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 600;
+}
+.lp-dock-summary {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 0 2px 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.lp-dock-summary:hover { color: var(--text-primary); }
+.lp-parts { display: flex; flex-direction: column; gap: 8px; }
+.lp-parts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: -6px;
+}
+@media (min-width: 640px) {
+  .lp-parts-head { justify-content: flex-start; gap: 16px; }
+}
+.lp-parts-label {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 14px;
+  font-weight: 600;
+}
+/* "Clear" / "Select all": a quiet text button, never lime (review M2) */
+.lp-allnone {
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 14px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+.lp-allnone:hover { color: var(--text-primary); }
+.lp-allnone:focus-visible,
+.lp-dock-summary:focus-visible,
+.lp-again:focus-visible,
+.lp-chip:focus-visible,
+.lp-busy:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.lp-parts-note { margin-top: -4px; }
 .loop-results > .lp-parts-label { margin-bottom: -12px; }
 @media (max-width: 1023px) {
   .lp-dock {
@@ -445,7 +491,7 @@
   cursor: pointer;
   white-space: nowrap;
 }
-.lp-chip:hover:not(:disabled) { background: var(--bg-hover); }
+.lp-chip:hover { background: var(--bg-hover); }
 /* the mark is the chip's checkbox, in its stem hue: hollow off, filled with a tick on */
 .lp-chip-mark {
   position: relative;
@@ -479,15 +525,8 @@
   font-variant-numeric: tabular-nums;
 }
 .lp-chip[aria-pressed='true'] .lp-chip-n { color: var(--text-secondary); }
-.lp-chip:disabled {
-  border-style: dashed;
-  border-color: var(--border-strong);
-  color: var(--text-label);
-  cursor: not-allowed;
-}
-/* 29C: a part not made has no box to tick (an empty box read as "pressable, not chosen"). */
-.lp-chip:disabled .lp-chip-mark { display: none; }
-
+/* round 2: older songs show only the parts they were made with; no disabled chips. */
+.lp-inline-link { display: inline; min-height: 0; padding: 0; margin: 0; }
 .lp-action { display: flex; flex-direction: column; gap: 8px; }
 .lp-primary {
   display: inline-flex;
@@ -511,6 +550,59 @@
 }
 .lp-primary[aria-busy='true'] { cursor: progress; }
 .lp-primary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* The primary while it cannot be pressed (making, preparing the ZIP, no part chosen): NEUTRAL, never
+   lime (lime means "press me"), with the progress fill inside it (review M4d). */
+.lp-busy {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--border-control);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: progress;
+}
+.lp-busy:disabled { cursor: not-allowed; color: var(--text-muted); }
+.lp-busy-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: color-mix(in srgb, var(--text-primary) 16%, var(--bg-elevated));
+  transition: width 400ms ease;
+}
+.lp-busy-text { position: relative; }
+/* the finish moment: a quiet confirmation in place of the button, and "Download again" */
+.lp-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 16px;
+  font-weight: 600;
+}
+.lp-again {
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 14px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+.lp-again:hover { color: var(--text-primary); }
+@media (min-width: 640px) {
+  .lp-action:has(.lp-done) { flex-direction: row; align-items: center; gap: 20px; }
+}
+/* "Drag any loop into your DAW" means nothing on a touch screen (reviews m5/minor 2) */
+@media (hover: none) {
+  .lp-drag-hint { display: none; }
+}
 
 .lp-progress {
   position: relative;
@@ -550,6 +642,12 @@
 .loop-results { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .lp-group { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
 .lp-group-h {
+  /* sticks under the stuck dock, so mid-list the part is always named (review M6) */
+  position: sticky;
+  top: var(--lp-dock-h, 0px);
+  z-index: 4;
+  min-height: 40px;
+  background: var(--bg-page);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -569,7 +667,6 @@
   font-size: 13px;
   font-weight: 400;
 }
-.lp-empty-loops { padding: 8px 0; }
 
 /* ── empty state and loop-pack preview ───────────────────────────────────── */
 .lp-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; }
@@ -592,38 +689,26 @@
 }
 .lp-preview-row {
   display: grid;
-  grid-template-columns: 28px 96px minmax(0, 1fr) auto;
+  grid-template-columns: 96px minmax(0, 1fr);
   align-items: center;
-  gap: 12px;
-  padding: 12px 14px;
+  gap: 16px;
+  padding: 12px 16px;
 }
 .lp-preview-row + .lp-preview-row { border-top: 1px solid var(--border-subtle); }
-.lp-preview-play {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 1px var(--border-control);
-  position: relative;
-}
-.lp-preview-play::after {
-  content: '';
-  position: absolute;
-  left: 11px;
-  top: 9px;
-  border-left: 8px solid var(--text-secondary);
-  border-top: 5px solid transparent;
-  border-bottom: 5px solid transparent;
-}
 .lp-preview-text { display: flex; flex-direction: column; min-width: 0; }
-.lp-preview-part { color: var(--text-primary); font-size: 14px; font-weight: 600; }
+.lp-preview-part { color: var(--text-secondary); font-size: 14px; font-weight: 600; }
 .lp-preview-section { color: var(--text-muted); font-size: 13px; }
-.lp-preview-wave { width: 100%; height: 24px; fill: var(--stem); }
-.lp-preview-wav {
-  padding: 4px 8px;
-  border: 1px solid var(--border-control);
-  border-radius: var(--radius-md);
-  color: var(--text-secondary);
+.lp-preview-wave { width: 100%; height: 24px; fill: var(--stem); opacity: 0.8; }
+/* round 2 (reviews minor 6 / M7c): a picture, not a player: no play or WAV controls, and a tag */
+.lp-preview-tag {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--bg-elevated);
+  color: var(--text-muted);
   font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
 .lp-preview-cap { color: var(--text-muted); font-size: 13px; line-height: 1.4; }
 
@@ -678,7 +763,11 @@
   .lp-progress-indet .lp-progress-fill { animation: none; }
   .lp-progress-fill { transition: none; }
 }
+@media (prefers-reduced-motion: reduce) {
+  .lp-busy-fill { transition: none; }
+}
 @media (forced-colors: active) {
+  .lp-busy-fill { background: Highlight; }
   .lp-chip[aria-pressed='true'] { border-width: 3px; border-color: Highlight; }
   .lp-song[aria-current='true'] { border-left: 4px solid Highlight; }
 }

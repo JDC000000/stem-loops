@@ -8,8 +8,8 @@ import '@/styles/loop-card.css';
 
 type LoopWithUrl = Loop & { signed_url?: string | null };
 
-/** Below this width a card is a compact ~72px row (loop-card.css uses the same breakpoint). */
-export const COMPACT_MAX_PX = 639;
+/** The waveform's height: every loop is a compact ~72px row at every width (loop-card.css, 29C round 2). */
+export const WAVE_PX = 24;
 
 /** "Intro", "Verse 1": the section name as the loop's visible title. */
 const sectionOf = (loop: Pick<Loop, 'section_label'>): string => (loop.section_label || '').trim() || 'Loop';
@@ -57,12 +57,10 @@ export function LoopCard({ loop, n = 1 }: { loop: LoopWithUrl; n?: number }) {
       const WaveSurfer = (await import('wavesurfer.js')).default;
       if (cancelled || !waveRef.current) return;
       const el = waveRef.current;
-      const compact = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-        && window.matchMedia(`(max-width: ${COMPACT_MAX_PX}px)`).matches;
       // the canvas cannot read var(): resolve the card's stem colours to rgb() first
       const ws = WaveSurfer.create({
         container: el,
-        height: compact ? 24 : 48,
+        height: WAVE_PX,
         ...resolveWaveColors(el),
         cursorColor: 'transparent',
         interact: false,
@@ -103,7 +101,8 @@ export function LoopCard({ loop, n = 1 }: { loop: LoopWithUrl; n?: number }) {
 
       <div className="lc-body">
         <p className="lc-title">
-          <span className="lc-n">{n}</span>
+          {/* round 2 (reviews): no loop number digit; the section name is what tells loops apart,
+              and the number stays in the controls' names ("Play bass loop 2, Verse 1"). */}
           <span className="lc-section">{sectionOf(loop)}</span>
         </p>
         <div ref={waveRef} className="loop-card-waveform" aria-hidden="true" />

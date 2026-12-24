@@ -61,7 +61,9 @@ import { loadRetryInfo } from '@/lib/job-retry-info';
 import { spellKey } from '@/lib/play/notation';
 import {
   LOOPS_CLOSED_SHORT,
+  expiredOnLabel,
   expiresAtMsOf,
+  expiryLabel,
   jobIdFrom,
   loopsWindowEnd,
   loopsWindowOpen,
@@ -133,7 +135,14 @@ export interface LoopsViewDeps {
   subscribeUrl?(fn: (id: string | null) => void): () => void;
   /** What GET /api/jobs/:id/retry offers a failed song (`action`), or null. Optional: absent offers nothing. */
   fetchRetryAction?(id: string, signal?: AbortSignal): Promise<string | null>;
+  /** True at 1024px and wider (master/detail), where a song opens by itself. Optional: absent = never. */
+  isWide?(): boolean;
+  /** Set ?job= WITHOUT a history entry (the desktop auto-open). Optional: absent leaves the address bar. */
+  replaceUrl?(id: string): void;
 }
+
+/** The width from which /loops is master/detail and opens a song by itself (loops-page.css). */
+export const WIDE_MIN_PX = 1024;
 
 /** How often a song that is still splitting is re-read, in ms (its row and its open view). */
 export const PROCESSING_POLL_MS = 10 * 1000;
@@ -223,6 +232,14 @@ export const productionDeps: LoopsViewDeps = {
     }
   },
   back: () => window.history.back(),
+  isWide: () => typeof window.matchMedia === 'function' && window.matchMedia(`(min-width: ${WIDE_MIN_PX}px)`).matches,
+  replaceUrl: (id) => {
+    try {
+      window.history.replaceState({ lpJob: id }, '', `/loops?job=${id}`);
+    } catch {
+      /* the view still works without the address bar following it */
+    }
+  },
   subscribeUrl: (fn) => {
     const on = () => fn(jobIdFrom(new URLSearchParams(window.location.search).get('job') ?? ''));
     window.addEventListener('popstate', on);
@@ -288,10 +305,9 @@ function knownWindowClosed(
   return !loopsWindowOpen({ expiresAtMs: known.expiresAtMs, createdAtMs: known.at }, nowMs);
 }
 
-/** "Nov 30, 3:40 PM" in the visitor's own zone: to the minute, so two songs that share a name
- *  ("YouTube song") are told apart by when they were added. No running "N hours ago" (design D9, audit #3). */
-export const addedAtLabel = (ms: number): string =>
-  new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+/** "Nov 30" in the visitor's own zone. Round 2 (reviews): the date only, no clock time; shown only
+ *  on a row with no artist and no expiry to show. No running "N hours ago" (design D9, audit #3). */
+export const addedAtLabel = (ms: number): string => new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 
 /** A song with nothing to name it by. Never a slice of its id (design audit #12). */
 const UNNAMED_SONG = 'Your song';
@@ -307,29 +323,27 @@ export function splitSongName(label: string): { title: string; artist: string | 
   return { title: label.slice(0, i).trim(), artist: artist || null };
 }
 
-/** A list row's state, in plain words (inventory PA-2, CP-2, ST-1). */
-export type RowState = 'ready' | 'make' | 'splitting' | 'failed' | 'expired';
+/**
+ * A list row's state. Round 2 (reviews: show only exceptions): a song whose loops can be got
+ * ('ready': all cut; 'make': not yet) carries no state words, only its own expiry. The exceptions
+ * are said in plain words (inventory PA-2, CP-2, ST-1).
+ */
+export type RowState = 'ready' | 'make' | 'making' | 'splitting' | 'failed' | 'expired';
 export const ROW_STATE_COPY: Readonly<Record<RowState, string>> = {
-  ready: 'Loops ready',
-  make: 'Ready to make loops',
+  ready: '',
+  make: '',
+  making: 'Making loops…',
   splitting: 'Still splitting…',
   failed: 'Didn’t finish',
   expired: 'Expired',
 };
 
 function RowIcon({ state }: { state: RowState }) {
-  if (state === 'splitting') {
+  if (state === 'splitting' || state === 'making') {
     return (
       <svg className="lp-state-icon lp-spin" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
         <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeOpacity="0.3" strokeWidth="2" />
         <path d="M8 2a6 6 0 0 1 6 6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-      </svg>
-    );
-  }
-  if (state === 'ready') {
-    return (
-      <svg className="lp-state-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-        <path d="M3.5 8.5 6.5 11.5 12.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
     );
   }
@@ -348,8 +362,6 @@ export default function LoopsView({
 }) {
   const [songs, setSongs] = useState<SongEntry[] | null>(null);
   const [jobId, setJobId] = useState<string | null>(initialJobId);
-  const [paste, setPaste] = useState('');
-  const [pasteError, setPasteError] = useState(false);
   const [view, setView] = useState<View>(initialJobId ? { kind: 'loading' } : { kind: 'none' });
   const [attempt, setAttempt] = useState(0);
   // Songs a pick showed to have failed, so their rows say so too.
@@ -360,6 +372,8 @@ export default function LoopsView({
   const [listTick, setListTick] = useState(0);
   const [retryAction, setRetryAction] = useState<string | null>(null);
   const [announce, setAnnounce] = useState('');
+  // Songs whose loops are being made right now (told by the open song's LoopResults).
+  const [makingIds, setMakingIds] = useState<readonly string[]>([]);
 
   // localStorage only exists in the browser, so it is read in an effect, the
   // same shape as app/history/page.tsx. The library is merged in when it answers.
@@ -389,7 +403,7 @@ export default function LoopsView({
     return (deps.setTimer ?? scheduleTimer)(() => setListTick((t) => t + 1), PROCESSING_POLL_MS);
   }, [anySplitting, deps, songs]);
 
-  // Bumped only by a user pick (song row, valid paste). The reveal effect
+  // Bumped only by a user pick (a song row). The reveal effect
   // below keys on it alone (not on songs, library, view or job id), so first
   // load from ?job=, "Try again", the library answering late and view changes
   // never move focus or scroll.
@@ -564,6 +578,7 @@ export default function LoopsView({
     if (s.failed === true || failedIds.includes(s.id)) return 'failed';
     if (!loopsWindowOpen({ expiresAtMs: s.expiresAtMs, createdAtMs: s.at }, now)) return 'expired';
     if (s.processing === true) return 'splitting';
+    if (makingIds.includes(s.id)) return 'making';
     const known = cutKnown[s.id] ?? s.loopsCut;
     return known ? 'ready' : 'make';
   };
@@ -594,6 +609,14 @@ export default function LoopsView({
     );
   }, [view, songTitle]);
 
+  const onMakingChange = useCallback(
+    (on: boolean) => {
+      if (!jobId) return;
+      setMakingIds((ids) => (on ? (ids.includes(jobId) ? ids : [...ids, jobId]) : ids.includes(jobId) ? ids.filter((x) => x !== jobId) : ids));
+    },
+    [jobId],
+  );
+
   const onLoopsChange = useCallback(
     (rows: readonly { cut_at?: string | null }[]) => {
       if (!jobId || rows.length === 0) return;
@@ -603,17 +626,34 @@ export default function LoopsView({
     [jobId],
   );
 
+  // The open song's own deadline: the job's (server) expires_at, else the list's.
+  const songEndMs = viewJob?.expires_at
+    ? expiresAtMsOf(viewJob.expires_at)
+    : knownSong
+      ? loopsWindowEnd({ expiresAtMs: knownSong.expiresAtMs, createdAtMs: knownSong.at })
+      : null;
+  const songExpiry = view.kind === 'ready' || view.kind === 'processing' ? expiryLabel(songEndMs, now) : null;
+  const notFound = view.kind === 'closed' && view.reason === 'not_found';
+
   const metaParts: string[] = [];
   if (viewJob?.bpm) metaParts.push(`${Math.round(viewJob.bpm)} BPM`);
   if (viewJob?.musical_key) metaParts.push(spellKey(viewJob.musical_key)?.text ?? viewJob.musical_key);
 
   const hasSongs = songs !== null && list.length > 0;
-  // The newest song whose loops can be got now (the list is newest first).
-  const nextSong = list.find((s) => {
-    const st = rowState(s);
-    return st === 'ready' || st === 'make';
-  });
+  // The song to open by itself on a wide screen (round 2, reviews M1/M5): the newest with its
+  // loops ready, else the newest whose loops can be made (the list is newest first).
+  const nextSong = list.find((s) => rowState(s) === 'ready') ?? list.find((s) => rowState(s) === 'make');
   const empty = songs !== null && list.length === 0;
+  const nextId = nextSong?.id ?? null;
+
+  // Desktop never shows an empty pane: with no ?job= it opens nextSong, without a history entry,
+  // without moving focus or scrolling, and without an announcement.
+  useEffect(() => {
+    if (jobId || !nextId || !deps.isWide?.()) return;
+    pushedRef.current = false;
+    setJobId(nextId);
+    deps.replaceUrl?.(nextId);
+  }, [jobId, nextId, deps]);
 
   return (
     <main className="lp-wrap" data-mode={jobId ? 'song' : 'list'} data-empty={empty ? 'true' : undefined}>
@@ -652,6 +692,11 @@ export default function LoopsView({
                 const st = rowState(s);
                 const name = s.label || UNNAMED_SONG;
                 const { title, artist } = splitSongName(name);
+                // An open song shows its own expiry in place of state words (round 2, M8).
+                const open = st === 'ready' || st === 'make';
+                const expiry = open ? expiryLabel(loopsWindowEnd({ expiresAtMs: s.expiresAtMs, createdAtMs: s.at }), now) : null;
+                const side = open ? expiry : ROW_STATE_COPY[st];
+                const meta = artist ?? (expiry ? null : `Added ${addedAtLabel(s.at)}`);
                 const metaId = `lp-meta-${s.id}`;
                 const selected = jobId === s.id;
                 return (
@@ -664,8 +709,8 @@ export default function LoopsView({
                       data-state={st}
                       data-open={String(st !== 'failed' && st !== 'expired')}
                       aria-current={selected ? 'true' : undefined}
-                      aria-label={`${name}, ${ROW_STATE_COPY[st]}`}
-                      aria-describedby={metaId}
+                      aria-label={side ? `${name}, ${side}` : name}
+                      aria-describedby={meta ? metaId : undefined}
                       onClick={(e) => {
                         if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
                         e.preventDefault();
@@ -678,14 +723,18 @@ export default function LoopsView({
                     >
                       <span className="lp-song-text">
                         <span className="lp-song-id">{title}</span>
-                        <span className="lp-song-when" id={metaId} data-testid="lp-song-when">
-                          {artist ?? `Added ${addedAtLabel(s.at)}`}
+                        {meta && (
+                          <span className="lp-song-when" id={metaId} data-testid="lp-song-when">
+                            {meta}
+                          </span>
+                        )}
+                      </span>
+                      {side && (
+                        <span className="lp-song-state" data-testid="lp-song-state" aria-hidden="true">
+                          <RowIcon state={st} />
+                          {side}
                         </span>
-                      </span>
-                      <span className="lp-song-state" data-testid="lp-song-state">
-                        <RowIcon state={st} />
-                        {ROW_STATE_COPY[st]}
-                      </span>
+                      )}
                       <span className="lp-chev" aria-hidden="true">
                         ›
                       </span>
@@ -696,51 +745,6 @@ export default function LoopsView({
             </ul>
           )}
 
-          {songs !== null && (
-            <p className="lp-window" data-testid="lp-window-note">
-              Loops stay while your song does: 24 hours on Free, while you subscribe plus 30 days on Pro and Studio.
-            </p>
-          )}
-
-          <details className="lp-paste-box" open={pasteError || undefined}>
-            <summary className="lp-paste-sum">Have a song link?</summary>
-            <form
-              className="lp-paste"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const id = jobIdFrom(paste);
-                setPasteError(id === null);
-                if (id) pick(id);
-              }}
-            >
-              <label className="lp-paste-label" htmlFor="lp-paste-input">
-                Paste the link to a song’s page
-              </label>
-              <div className="lp-paste-row">
-                <input
-                  id="lp-paste-input"
-                  className="lp-input"
-                  value={paste}
-                  onChange={(e) => {
-                    setPaste(e.target.value);
-                    setPasteError(false);
-                  }}
-                  placeholder="https://stem-loops.com/jobs/…"
-                  spellCheck={false}
-                  aria-invalid={pasteError}
-                  aria-describedby={pasteError ? 'lp-paste-error' : undefined}
-                />
-                <button type="submit" className="lp-secondary">
-                  Open
-                </button>
-              </div>
-              {pasteError && (
-                <p id="lp-paste-error" className="lp-field-error" role="alert">
-                  That does not look like a song link. Copy it from the address bar of the song&apos;s page.
-                </p>
-              )}
-            </form>
-          </details>
         </section>
 
         <footer className="lp-foot">
@@ -761,12 +765,17 @@ export default function LoopsView({
               <span aria-hidden="true">←</span> All songs
             </button>
             <h2 id="lp-job-h" className="lp-song-title" tabIndex={-1} ref={jobHeadingRef}>
-              {songTitle}
+              {notFound ? 'Song not found' : songTitle}
             </h2>
-            {(songArtist || metaParts.length > 0 || viewJob) && (
+            {!notFound && (songArtist || metaParts.length > 0 || viewJob) && (
               <p className="lp-song-meta" data-testid="lp-song-meta">
                 {songArtist && <span className="lp-song-artist">{songArtist}</span>}
                 {metaParts.length > 0 && <span>{metaParts.join(' · ')}</span>}
+                {songExpiry && (
+                  <span className="lp-song-expiry" data-testid="lp-song-expiry">
+                    {songExpiry}
+                  </span>
+                )}
                 {(view.kind === 'ready' || view.kind === 'processing') && (
                   <a href={`/jobs/${jobId}`} className="lp-link lp-to-player">
                     Open in the player
@@ -779,7 +788,13 @@ export default function LoopsView({
           {view.kind === 'loading' ? (
             <div className="lp-loading" data-testid="lp-loading">
               <span className="lp-sr">Loading…</span>
+              <div className="lp-skeleton lp-skeleton-label" aria-hidden="true">
+                <span />
+              </div>
               <div className="lp-skeleton lp-skeleton-chips" aria-hidden="true">
+                <span />
+                <span />
+                <span />
                 <span />
                 <span />
                 <span />
@@ -788,13 +803,34 @@ export default function LoopsView({
                 <span />
               </div>
             </div>
+          ) : notFound ? (
+            <div className="lp-state" data-testid="lp-closed" data-reason="not_found">
+              <a
+                href="/loops"
+                className="jp-primary lp-primary"
+                data-testid="lp-to-list"
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                  e.preventDefault();
+                  pick(null);
+                  setReturnTick((n) => n + 1);
+                }}
+              >
+                All songs
+              </a>
+              <p id="lp-closed-why" className="lp-quiet">
+                {LOOPS_CLOSED_SHORT.not_found}
+              </p>
+            </div>
           ) : view.kind === 'closed' ? (
             <div className="lp-state" data-testid="lp-closed" data-reason={view.reason}>
               <a href="/" className="jp-primary lp-primary" data-testid="remake-song">
-                Make this song again
+                Add this song again
               </a>
               <p id="lp-closed-why" className="lp-quiet">
-                {LOOPS_CLOSED_SHORT[view.reason]}
+                {view.reason === 'expired' && expiredOnLabel(songEndMs)
+                  ? `This song expired on ${expiredOnLabel(songEndMs)}, and its audio was deleted. Adding it again counts as a new song.`
+                  : LOOPS_CLOSED_SHORT[view.reason]}
               </p>
             </div>
           ) : view.kind === 'error' ? (
@@ -807,8 +843,11 @@ export default function LoopsView({
           ) : view.kind === 'failed' ? (
             <div className="lp-state" data-testid="lp-failed">
               {retryAction === 'eligible' ? (
+                // Round 2 (reviews M7): the label says what it does. The retry itself is not started
+                // from here: POST /api/jobs/:id/retry spends a song from the allowance, and the song
+                // page is where that is shown before the press.
                 <a href={`/jobs/${jobId}`} className="jp-primary lp-primary" data-testid="lp-retry">
-                  Try again
+                  Open song to retry
                 </a>
               ) : (
                 <a href="/" className="jp-primary lp-primary" data-testid="lp-new-song">
@@ -817,7 +856,6 @@ export default function LoopsView({
               )}
               <p className="lp-quiet" role="status">
                 {view.job.error_message_user?.trim() || 'This song didn’t finish splitting, so it has no loops.'}
-                {retryAction === 'eligible' ? ' Try again opens the song, where you can start it once more.' : ''}
               </p>
             </div>
           ) : view.kind === 'processing' ? (
@@ -841,41 +879,22 @@ export default function LoopsView({
                 key={view.job.id}
                 job={{ ...view.job, title: view.job.title || view.job.original_filename || undefined }}
                 closed={knownWindowClosed(list, jobId, libraryKind, now) ? 'expired' : view.closed}
+                songName={songTitle}
                 onLoopsChange={onLoopsChange}
+                onMakingChange={onMakingChange}
               />
             )
           ) : null}
         </section>
-      ) : hasSongs ? (
+      ) : hasSongs && !nextSong ? (
         <section className="lp-job lp-job-none" aria-label="No song open" data-testid="lp-pick-hint">
-          {/* 29C (PA-1; Jon's delete rule): the example loop pack that sat here showed play buttons
-              that did nothing, beside a list of the user's REAL songs. It is replaced by the one
-              useful action: open the newest song that has loops to get. Desktop only (on a phone
-              this pane is hidden while the list shows). */}
-          {nextSong ? (
-            <>
-              <p className="lp-pick-line">Pick a song on the left, or start here:</p>
-              <a
-                href={`/loops?job=${nextSong.id}`}
-                className="jp-primary lp-primary lp-next"
-                data-testid="lp-next-song"
-                onClick={(e) => {
-                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-                  e.preventDefault();
-                  pick(nextSong.id);
-                }}
-              >
-                Open {splitSongName(nextSong.label || UNNAMED_SONG).title}
-              </a>
-            </>
-          ) : (
-            <>
-              <p className="lp-pick-line">None of these songs has loops to get right now.</p>
-              <a href="/" className="jp-primary lp-primary lp-next" data-testid="lp-next-song">
-                Paste a song
-              </a>
-            </>
-          )}
+          {/* Round 2 (reviews M1/M5): a song with loops to get opens by itself on a wide screen, so this
+              pane shows only when none can be opened. Desktop only (on a phone it is hidden while the
+              list shows). */}
+          <p className="lp-pick-line">None of these songs has loops to get right now.</p>
+          <a href="/" className="jp-primary lp-primary lp-next" data-testid="lp-next-song">
+            Paste a song
+          </a>
         </section>
       ) : null}
     </main>

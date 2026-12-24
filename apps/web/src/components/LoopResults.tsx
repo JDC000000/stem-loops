@@ -1,27 +1,38 @@
 'use client';
 
 /**
- * One song's loops on /loops: choose parts, make them, download them (29C loops redesign).
+ * One song's loops on /loops: choose parts, then ONE press gets them (29C loops redesign).
  *
  * Top to bottom, every action at the TOP (Jon: no primary actions at the bottom):
- *   1. "Choose parts": six stem chips, multi-select (role=group, aria-pressed). Every part that
- *      was made starts selected; a part this song was not made with is a disabled chip that says
- *      "Not made for this song" (older songs, made before PR 1133 gave every song all six).
- *   2. ONE lime primary whose label follows the state, scoped to the chosen parts:
- *      "Make 24 loops" → "Making loops… 12 of 24" (with a progress bar) → "Download 24 loops (ZIP)".
- *   3. One quiet line: "24-bit WAV, one bar each. Drag any loop into your DAW."
- *   4. The loops, grouped by part under h3 headings, chosen parts only.
- * On a phone, 1 and 2 stick to the top while the loops scroll (loops-page.css `.lp-dock`).
+ *   1. "Choose parts": a chip per part the song was MADE with (multi-select, aria-pressed), and one
+ *      quiet text button on the label line: "Clear" when every part is chosen, else "Select all".
+ *      The last choice is remembered in this browser (localStorage); a remembered part the song does
+ *      not have falls back to all. An older song made with fewer parts gets no dead chips, only one
+ *      line: "This song has drums and bass only. Add it again to get all six parts."
+ *   2. ONE primary, "Download 8 drum loops" / "Download all 48 loops" (round 2, review M1: one press
+ *      for one intent). If the loops are not made yet, the press makes them: the button turns
+ *      NEUTRAL and unpressable with the progress inside it, "Making loops… 14 of 48", and when making
+ *      finishes the ZIP of the chosen parts downloads by itself. Then a polite live region says
+ *      "8 drum loops downloaded" and a quiet "Download again" link stays.
+ *   3. One quiet line: "24-bit WAV, one bar each. Drag any loop into your DAW." (the drag sentence is
+ *      hidden on touch screens: loops-page.css `.lp-drag-hint`).
+ *   4. The loops, grouped by part under h3 headings that stick under the dock, chosen parts only.
+ * The parts and the primary stick to the top while the loops scroll (`.lp-dock`). When stuck it
+ * collapses (phone: one line with the song name and a "Parts: Drums" summary, then the primary;
+ * desktop: the song name replaces the "Choose parts" line, and a hairline edge appears). The space it
+ * gives up is put back as a bottom margin, so the loops never jump.
+ *
+ * RESUME (review M4). A return visit while loops are being made reads GET /api/jobs/:id/loops
+ * `request.status`; queued or running starts in "Making loops…" and polls. Nothing downloads by
+ * itself on a resumed visit: only a press in this visit does that.
  *
  * THE CUT IS WHOLE-SONG. POST /api/jobs/:id/loops takes no body and writes one loop_requests row
- * per job; worker/loop_cutter.py then cuts every uncut loop of that job. There is no way to ask
- * for some stems only without a column on loop_requests (a database change) and a worker filter.
- * So "Make" cuts the whole song, while the button counts, the progress and the ZIP follow the
- * chosen parts only; and as soon as every chosen loop is cut, Download is offered even if other
- * parts are still being made.
+ * per job; worker/loop_cutter.py then cuts every uncut loop of that job. So the progress counts the
+ * whole song, and the ZIP holds the chosen parts once the whole cut is done. Cutting only some parts
+ * needs a column on loop_requests (a database change): not done (CHANGES.md).
  */
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Job, Loop } from '@stem-loops/types';
 import { LoopCard } from '@/components/LoopCard';
 import { downloadLoopPack } from '@/lib/zipLoops';
@@ -47,9 +58,6 @@ export const STEM_LABEL: Readonly<Record<string, string>> = {
   other: 'Other',
 };
 
-/** The disabled chip's reason, for a part this song was not made with. */
-export const NOT_MADE_COPY = 'Not made for this song';
-
 /** How often the retention window is re-checked while the page is open, in ms. */
 export const WINDOW_CHECK_MS = 30 * 1000;
 
@@ -57,6 +65,9 @@ export const WINDOW_CHECK_MS = 30 * 1000;
 export const CUT_POLL_MS = 2500;
 /** Stop polling a cut that has not finished after this long, and say so. */
 export const CUT_POLL_MAX_MS = 10 * 60 * 1000;
+
+/** Where the last choice of parts is remembered (this browser only). */
+export const PARTS_STORAGE_KEY = 'sl-loops-parts';
 
 type LoopRow = Loop & { signed_url?: string | null };
 
@@ -77,19 +88,66 @@ export function partsMade(requested: readonly string[] | null | undefined, loops
   return STEM_ORDER.filter((s) => (req ? req.has(s) || fromRows.has(s) : fromRows.has(s)));
 }
 
-/** The primary action's state, from the chosen loops. Pure so tests can read it without a DOM. */
+/**
+ * The parts chosen when a song opens: the remembered choice, in STEM_ORDER, when every remembered
+ * part is in this song; otherwise (nothing remembered, an empty choice, or a part this song does not
+ * have) every part it was made with.
+ */
+export function initialParts(remembered: readonly string[] | null | undefined, made: readonly string[]): string[] {
+  if (!Array.isArray(remembered) || remembered.length === 0) return [...made];
+  if (remembered.some((s) => !made.includes(s))) return [...made];
+  return STEM_ORDER.filter((s) => remembered.includes(s));
+}
+
+/** "8 drum loops", "1 bass loop", "8 loops from Other": one part's loops, by name. */
+function onePartLoops(stem: string, n: number): string {
+  const noun: Record<string, string> = { drums: 'drum', bass: 'bass', guitar: 'guitar', keys: 'keys', vocals: 'vocal' };
+  if (stem in noun) return `${n} ${noun[stem]} ${n === 1 ? 'loop' : 'loops'}`;
+  return `${plural(n, 'loop', 'loops')} from ${STEM_LABEL[stem] ?? stem}`;
+}
+
+/**
+ * What the chosen loops are called, the primary's words: one part by name ("8 drum loops"), every
+ * part of a song with several ("all 48 loops"), else a count ("24 loops").
+ */
+export function chosenLoopsPhrase(chosenStems: readonly string[], made: readonly string[], n: number): string {
+  if (chosenStems.length === 1) return onePartLoops(chosenStems[0], n);
+  if (made.length > 1 && chosenStems.length === made.length) return `all ${n} loops`;
+  return plural(n, 'loop', 'loops');
+}
+
+/** "drums and bass", "drums, bass and keys". */
+export function partsList(stems: readonly string[]): string {
+  const names = stems.map((s) => (STEM_LABEL[s] ?? s).toLowerCase());
+  if (names.length <= 1) return names.join('');
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
+/** The stuck dock's one-line summary of the choice: "Parts: All", "Parts: Drums, Bass", "Parts: 3 of 6". */
+export function partsSummary(chosenStems: readonly string[], made: readonly string[]): string {
+  if (chosenStems.length === 0) return 'Parts: none';
+  if (chosenStems.length === made.length) return 'Parts: All';
+  if (chosenStems.length <= 2) return `Parts: ${chosenStems.map((s) => STEM_LABEL[s] ?? s).join(', ')}`;
+  return `Parts: ${chosenStems.length} of ${made.length}`;
+}
+
+/** The primary action's state. Pure so tests can read it without a DOM. */
 export type PrimaryState =
   | { kind: 'none' }
-  | { kind: 'make'; count: number }
-  | { kind: 'making'; done: number; total: number }
-  | { kind: 'download'; count: number };
+  /** One press: downloads now when `ready`, else makes the loops first. `count` = chosen loops. */
+  | { kind: 'get'; count: number; ready: boolean }
+  /** Whole-song progress (the worker cuts the whole song). */
+  | { kind: 'making'; done: number; total: number };
 
-export function primaryState(chosen: readonly Pick<LoopRow, 'cut_at'>[], cutting: boolean): PrimaryState {
+export function primaryState(
+  chosen: readonly Pick<LoopRow, 'cut_at'>[],
+  all: readonly Pick<LoopRow, 'cut_at'>[],
+  making: boolean,
+): PrimaryState {
   if (chosen.length === 0) return { kind: 'none' };
-  const done = chosen.filter(isCut).length;
-  if (done === chosen.length) return { kind: 'download', count: done };
-  if (cutting) return { kind: 'making', done, total: chosen.length };
-  return { kind: 'make', count: chosen.length - done };
+  const allDone = all.filter(isCut).length;
+  if (making && allDone < all.length) return { kind: 'making', done: allDone, total: all.length };
+  return { kind: 'get', count: chosen.length, ready: chosen.every(isCut) };
 }
 
 export interface LoopResultsDeps {
@@ -102,9 +160,14 @@ export interface LoopResultsDeps {
   refresh: (jobId: string) => Promise<LoopRow[] | null | void>;
   /** The ZIP. Injectable so a test need not drive a real Blob/anchor. */
   zip: typeof downloadLoopPack;
+  /** GET /api/jobs/:id/loops `request.status` (the latest request), or null. Optional: absent never resumes. */
+  readRequest?: (jobId: string) => Promise<string | null>;
+  /** The remembered choice of parts. Optional: absent remembers nothing. */
+  loadParts?: () => string[] | null;
+  saveParts?: (parts: readonly string[]) => void;
 }
 
-const defaultDeps: LoopResultsDeps = {
+export const defaultDeps: LoopResultsDeps = {
   requestCut: async (jobId) => {
     const res = await fetch(`/api/jobs/${jobId}/loops`, { method: 'POST' });
     if (!res.ok) throw new Error(`cut request failed: ${res.status}`);
@@ -120,6 +183,32 @@ const defaultDeps: LoopResultsDeps = {
     return Array.isArray(body?.loops) ? (body.loops as LoopRow[]) : null;
   },
   zip: downloadLoopPack,
+  readRequest: async (jobId) => {
+    try {
+      const res = await fetch(`/api/jobs/${jobId}/loops`, { cache: 'no-store' });
+      if (!res.ok) return null;
+      const body = (await res.json().catch(() => null)) as { request?: { status?: unknown } | null } | null;
+      const s = body?.request?.status;
+      return typeof s === 'string' ? s : null;
+    } catch {
+      return null;
+    }
+  },
+  loadParts: () => {
+    try {
+      const v: unknown = JSON.parse(window.localStorage.getItem(PARTS_STORAGE_KEY) ?? 'null');
+      return Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string') : null;
+    } catch {
+      return null;
+    }
+  },
+  saveParts: (parts) => {
+    try {
+      window.localStorage.setItem(PARTS_STORAGE_KEY, JSON.stringify(parts));
+    } catch {
+      /* private mode: the choice is just not remembered */
+    }
+  },
 };
 
 export function LoopResults({
@@ -127,21 +216,26 @@ export function LoopResults({
   deps = defaultDeps,
   closed = null,
   now = Date.now,
+  songName,
   onLoopsChange,
+  onMakingChange,
 }: {
   job: Job & { title?: string | null; requested_stems?: string[] | null };
   deps?: LoopResultsDeps;
   /**
-   * A reason the Make control must be off that the CALLER knows and this
-   * component cannot (e.g. the job kept no stems). The retention window is
-   * checked here, from `job.expires_at`, so a page left open past it turns off
-   * by itself.
+   * A reason making must be off that the CALLER knows and this component cannot (e.g. the job
+   * kept no stems). The retention window is checked here, from `job.expires_at`, so a page left
+   * open past it turns off by itself.
    */
   closed?: LoopsClosedReason | null;
   /** Clock seam for tests. */
   now?: () => number;
-  /** Told the loop rows whenever they change (the page's list row says "Loops ready" once all are cut). */
+  /** The song's short name, shown in the dock once it is stuck. Absent: the job title. */
+  songName?: string;
+  /** Told the loop rows whenever they change (the page's list row knows once all are cut). */
   onLoopsChange?: (loops: readonly LoopRow[]) => void;
+  /** Told when making starts or stops (the page's list row says "Making loops…"). */
+  onMakingChange?: (making: boolean) => void;
 }) {
   // Rows read by the cut poll win over the props once there are any.
   const [fresh, setFresh] = useState<LoopRow[] | null>(null);
@@ -152,25 +246,35 @@ export function LoopResults({
   const cutStarted = useRef<number | null>(null);
   const [zipping, setZipping] = useState(false);
   const [zipError, setZipError] = useState<string | null>(null);
-  const [cutting, setCutting] = useState(false);
+  const [making, setMaking] = useState(false);
   const [cutError, setCutError] = useState<string | null>(null);
+  // A press in THIS visit: download by itself when making finishes.
+  const wantZip = useRef(false);
+  // The choice that was last downloaded ("8 drum loops downloaded" until the choice changes).
+  const [downloadedKey, setDownloadedKey] = useState<string | null>(null);
+  const [announce, setAnnounce] = useState('');
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const partsLabelId = useId();
   const quietId = useId();
 
   const made = useMemo(() => partsMade(job.requested_stems, loops), [job.requested_stems, loops]);
-  // Every part that was made starts chosen. A part is a key here, so a chip's state survives the poll.
-  const [chosen, setChosen] = useState<readonly string[]>(made);
-  const chosenSet = useMemo(() => new Set(chosen.filter((s) => made.includes(s))), [chosen, made]);
+  // A part is a key here, so a chip's state survives the poll.
+  const [chosen, setChosen] = useState<readonly string[]>(() => initialParts(deps.loadParts?.() ?? null, made));
+  const chosenStems = useMemo(() => made.filter((s) => chosen.includes(s)), [chosen, made]);
   const countByStem = useMemo(() => {
     const m = new Map<string, number>();
     for (const l of loops) m.set(l.stem, (m.get(l.stem) ?? 0) + 1);
     return m;
   }, [loops]);
+  // Counts on the chips only when they tell the parts apart (six "8"s are noise).
+  const showCounts = new Set(made.map((s) => countByStem.get(s) ?? 0)).size > 1;
 
   useEffect(() => {
     onLoopsChange?.(loops);
   }, [loops, onLoopsChange]);
+  useEffect(() => {
+    onMakingChange?.(making);
+  }, [making, onMakingChange]);
 
   // Jon, 2026-11-14: loops can be requested only while the song is kept.
   // Re-checked on a slow tick so a page left open across the line disables
@@ -190,10 +294,12 @@ export function LoopResults({
   // row has bytes to offer; an uncut one has no signed URL (the API withholds
   // it) and must not be presented as a download.
   const pending = loops.filter((l) => !isCut(l)).length;
-  const chosenLoops = useMemo(() => loops.filter((l) => chosenSet.has(l.stem)), [loops, chosenSet]);
+  const chosenLoops = useMemo(() => loops.filter((l) => chosenStems.includes(l.stem)), [loops, chosenStems]);
   const chosenCut = useMemo(() => chosenLoops.filter(isCut), [chosenLoops]);
-  const state = primaryState(chosenLoops, cutting);
+  const state = primaryState(chosenLoops, loops, making);
   const title = job.title || '';
+  const chosenKey = chosenStems.join(',');
+  const phrase = chosenLoopsPhrase(chosenStems, made, chosenLoops.length);
 
   useEffect(
     () => () => {
@@ -202,12 +308,32 @@ export function LoopResults({
     [],
   );
 
+  // RESUME (review M4): a cut already queued or running when the song opens starts in "Making".
+  useEffect(() => {
+    if (pending === 0 || closedReason || !deps.readRequest) return;
+    let live = true;
+    deps.readRequest(job.id).then(
+      (s) => {
+        if (!live || (s !== 'queued' && s !== 'running')) return;
+        cutStarted.current = Date.now();
+        setMaking(true);
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+    // Once per song: a later poll must not re-ask.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [job.id]);
+
   // Once a cut is running, nothing pushes the finished rows here — poll until
   // the refresh brings them in. `pending` reaching 0 ends it via the re-render.
   useEffect(() => {
-    if (!cutting || pending === 0) return;
+    if (!making || pending === 0) return;
     if (cutStarted.current !== null && Date.now() - cutStarted.current > CUT_POLL_MAX_MS) {
-      setCutting(false);
+      setMaking(false);
+      wantZip.current = false;
       setCutError('This is taking longer than usual. Reload the page in a few minutes to check on your loops.');
       return;
     }
@@ -225,156 +351,258 @@ export function LoopResults({
       live = false;
       if (timer.current) clearTimeout(timer.current);
     };
-  }, [cutting, pending, deps, job.id, pollTick]);
+  }, [making, pending, deps, job.id, pollTick]);
 
+  const doZip = useCallback(
+    async (rows: LoopRow[], words: string, key: string) => {
+      setZipError(null);
+      setZipping(true);
+      try {
+        await deps.zip(rows, title);
+        setDownloadedKey(key);
+        setAnnounce(`${words.charAt(0).toUpperCase()}${words.slice(1)} downloaded.`);
+      } catch {
+        setZipError('We could not build the ZIP. Try again.');
+      } finally {
+        setZipping(false);
+      }
+    },
+    [deps, title],
+  );
+
+  // Making finished: stop, and if the press was in this visit, download the chosen parts.
   useEffect(() => {
-    if (pending === 0) setCutting(false);
-  }, [pending]);
+    if (pending !== 0 || !making) return;
+    setMaking(false);
+    if (wantZip.current) {
+      wantZip.current = false;
+      if (chosenCut.length > 0) void doZip(chosenCut, phrase, chosenKey);
+    } else if (chosenCut.length > 0) {
+      setAnnounce(`${phrase.charAt(0).toUpperCase()}${phrase.slice(1)} ready.`);
+    }
+  }, [pending, making, chosenCut, phrase, chosenKey, doZip]);
 
-  const onCut = useCallback(async () => {
-    if (closedReason || cutting) return;
+  const onPress = useCallback(async () => {
+    if (zipping || making) return;
+    if (state.kind !== 'get') return;
+    if (state.ready) {
+      await doZip(chosenCut, phrase, chosenKey);
+      return;
+    }
+    if (closedReason) return;
     setCutError(null);
-    setCutting(true);
+    setMaking(true);
+    wantZip.current = true;
     cutStarted.current = Date.now();
     try {
       await deps.requestCut(job.id);
     } catch {
-      setCutting(false);
+      setMaking(false);
+      wantZip.current = false;
       setCutError('We could not start making your loops. Try again.');
     }
-  }, [deps, job.id, closedReason, cutting]);
+  }, [zipping, making, state, doZip, chosenCut, phrase, chosenKey, closedReason, deps, job.id]);
 
-  async function onZip() {
-    if (zipping) return;
-    setZipError(null);
-    setZipping(true);
-    try {
-      await deps.zip(chosenCut, title);
-    } catch {
-      setZipError('We could not build the ZIP. Try again.');
-    } finally {
-      setZipping(false);
+  const choose = (next: readonly string[]) => {
+    setChosen(next);
+    if (next.length > 0) deps.saveParts?.(STEM_ORDER.filter((s) => next.includes(s)));
+  };
+  const toggle = (stem: string) => choose(chosenStems.includes(stem) ? chosenStems.filter((s) => s !== stem) : [...chosenStems, stem]);
+  const allChosen = chosenStems.length === made.length;
+
+  // ── the sticky dock: stuck or not, its height, and the room it gives back ──────────────────
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const dockRef = useRef<HTMLDivElement>(null);
+  const firstChipRef = useRef<HTMLButtonElement>(null);
+  const [stuck, setStuck] = useState(false);
+  const fullH = useRef(0);
+  const [comp, setComp] = useState(0);
+  const [dockH, setDockH] = useState(0);
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(([e]) => setStuck(!e.isIntersecting && e.boundingClientRect.top < 0), { threshold: 0 });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    const d = dockRef.current;
+    if (!d) return;
+    const h = d.offsetHeight;
+    if (!stuck) {
+      fullH.current = h;
+      setComp(0);
+    } else {
+      setComp(Math.max(0, fullH.current - h));
     }
-  }
+    setDockH(h);
+  }, [stuck, chosenKey, state.kind, downloadedKey, made.length]);
 
-  const toggle = (stem: string) =>
-    setChosen((cur) => (cur.includes(stem) ? cur.filter((s) => s !== stem) : [...cur, stem]));
-
-  // A closed song (past its window, or kept no stems) cannot be cut. Its already-cut loops stay
+  // A closed song (past its window, or kept no stems) cannot be made. Its already-cut loops stay
   // downloadable unless the song itself is gone (expired).
-  const blocked = closedReason !== null && (state.kind === 'make' || state.kind === 'making' || closedReason === 'expired');
+  const blocked = closedReason !== null && ((state.kind === 'get' && !state.ready) || state.kind === 'making' || closedReason === 'expired');
+  const downloaded = downloadedKey !== null && downloadedKey === chosenKey && state.kind === 'get' && state.ready && !zipping;
 
   let primary: React.ReactNode;
   if (blocked) {
     primary = (
       <a href="/" className="jp-primary lp-primary" data-testid="remake-song">
-        Make this song again
+        Add this song again
       </a>
     );
-  } else if (state.kind === 'download') {
+  } else if (state.kind === 'making') {
+    const pct = Math.round((state.done / Math.max(1, state.total)) * 100);
     primary = (
       <button
         type="button"
-        onClick={onZip}
-        aria-disabled={zipping || undefined}
-        aria-busy={zipping}
+        onClick={onPress}
+        aria-disabled="true"
+        aria-busy="true"
         aria-describedby={quietId}
-        className="jp-primary lp-primary"
-        data-testid="zip-loops"
-      >
-        {zipping ? `Preparing ${plural(state.count, 'loop', 'loops')}…` : `Download ${plural(state.count, 'loop', 'loops')} (ZIP)`}
-      </button>
-    );
-  } else if (state.kind === 'make' || state.kind === 'making') {
-    const making = state.kind === 'making';
-    primary = (
-      <button
-        type="button"
-        onClick={onCut}
-        aria-disabled={making || undefined}
-        aria-busy={making}
-        aria-describedby={quietId}
-        className="jp-primary lp-primary"
+        className="lp-primary lp-busy"
         data-testid="cut-loops"
       >
-        {making ? `Making loops… ${state.done} of ${state.total}` : `Make ${plural(state.count, 'loop', 'loops')}`}
+        <span className="lp-busy-fill" style={{ width: `${pct}%` }} aria-hidden="true" />
+        <span className="lp-busy-text">
+          Making loops… {state.done} of {state.total}
+        </span>
+      </button>
+    );
+  } else if (state.kind === 'get' && zipping) {
+    primary = (
+      <button type="button" aria-disabled="true" aria-busy="true" className="lp-primary lp-busy" data-testid="zip-loops">
+        <span className="lp-busy-text">Preparing {phrase}…</span>
+      </button>
+    );
+  } else if (downloaded) {
+    primary = (
+      <p className="lp-done" data-testid="lp-downloaded">
+        <svg className="lp-state-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+          <path d="M3.5 8.5 6.5 11.5 12.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        {phrase.charAt(0).toUpperCase() + phrase.slice(1)} downloaded
+      </p>
+    );
+  } else if (state.kind === 'get') {
+    primary = (
+      <button
+        type="button"
+        onClick={onPress}
+        aria-describedby={quietId}
+        className="jp-primary lp-primary"
+        data-testid={state.ready ? 'zip-loops' : 'cut-loops'}
+      >
+        Download {phrase}
       </button>
     );
   } else {
     primary = (
-      <button type="button" className="jp-primary lp-primary" disabled data-testid="no-parts">
-        Choose at least one part
+      <button type="button" className="lp-primary lp-busy" disabled data-testid="no-parts">
+        <span className="lp-busy-text">Choose at least one part</span>
       </button>
     );
   }
 
-  const shownStems = made.filter((s) => chosenSet.has(s));
+  const shownStems = chosenStems;
+  const dockStyle = { marginBottom: comp || undefined } as React.CSSProperties;
 
   return (
-    <div className="loop-results" data-testid="loop-results">
-      <p className="lp-parts-label" id={partsLabelId}>
-        Choose parts
+    <div className="loop-results" data-testid="loop-results" style={{ ['--lp-dock-h' as string]: `${dockH}px` }}>
+      <p className="lp-sr" role="status" aria-live="polite" data-testid="lp-results-announce">
+        {announce}
       </p>
-      <div className="lp-dock" data-testid="lp-dock">
-        <div className="lp-parts">
-          <div className="lp-chips" role="group" aria-labelledby={partsLabelId} data-testid="lp-parts">
-            {STEM_ORDER.map((s) => {
-              const isMade = made.includes(s);
+      <div ref={sentinelRef} className="lp-dock-sentinel" aria-hidden="true" />
+      <div ref={dockRef} className="lp-dock" data-testid="lp-dock" data-stuck={stuck ? 'true' : undefined} style={dockStyle}>
+        {stuck && (
+          <div className="lp-dock-bar" data-testid="lp-dock-bar">
+            <span className="lp-dock-song">{songName || title}</span>
+            <button
+              type="button"
+              className="lp-dock-summary"
+              data-testid="lp-dock-summary"
+              onClick={() => {
+                const s = sentinelRef.current;
+                if (s) window.scrollTo({ top: Math.max(0, s.getBoundingClientRect().top + window.scrollY - 96) });
+                // the chips show again once the dock un-sticks (the observer answers a frame later)
+                setTimeout(() => firstChipRef.current?.focus({ preventScroll: true }), 80);
+              }}
+            >
+              {partsSummary(chosenStems, made)}
+              <span aria-hidden="true"> ▾</span>
+            </button>
+          </div>
+        )}
+        <div className="lp-parts" role="group" aria-labelledby={partsLabelId} data-testid="lp-parts">
+          <div className="lp-parts-head">
+            <p className="lp-parts-label" id={partsLabelId}>
+              Choose parts
+            </p>
+            {made.length > 1 && (
+              <button
+                type="button"
+                className="lp-allnone"
+                data-testid="lp-allnone"
+                onClick={() => choose(allChosen ? [] : made)}
+              >
+                {allChosen ? 'Clear' : 'Select all'}
+              </button>
+            )}
+          </div>
+          <div className="lp-chips">
+            {made.map((s, i) => {
               const n = countByStem.get(s) ?? 0;
               return (
                 <button
                   key={s}
+                  ref={i === 0 ? firstChipRef : undefined}
                   type="button"
                   className="lp-chip"
                   data-stem={s}
                   data-testid="lp-chip"
-                  aria-pressed={isMade ? chosenSet.has(s) : false}
-                  disabled={!isMade}
-                  aria-label={isMade ? `${STEM_LABEL[s]}, ${plural(n, 'loop', 'loops')}` : `${STEM_LABEL[s]}, ${NOT_MADE_COPY.toLowerCase()}`}
-                  title={isMade ? undefined : NOT_MADE_COPY}
+                  aria-pressed={chosenStems.includes(s)}
+                  aria-label={`${STEM_LABEL[s]}, ${plural(n, 'loop', 'loops')}`}
                   onClick={() => toggle(s)}
                 >
                   <span className="lp-chip-mark" aria-hidden="true" />
                   <span className="lp-chip-name">{STEM_LABEL[s]}</span>
-                  <span className="lp-chip-n">{isMade ? n : '–'}</span>
+                  {showCounts && <span className="lp-chip-n">{n}</span>}
                 </button>
               );
             })}
           </div>
+          {made.length > 0 && made.length < STEM_ORDER.length && (
+            <p className="lp-parts-note" data-testid="lp-not-made">
+              This song has {partsList(made)} only.{' '}
+              <a href="/" className="lp-link lp-inline-link">
+                Add it again
+              </a>{' '}
+              to get all six parts.
+            </p>
+          )}
         </div>
         <div className="lp-action">
           {primary}
-          {state.kind === 'making' && !blocked && (
-            <div
-              className="lp-progress"
-              role="progressbar"
-              aria-label="Making loops"
-              aria-valuemin={0}
-              aria-valuemax={state.total}
-              aria-valuenow={state.done}
-              data-testid="cut-progress"
-            >
-              <span className="lp-progress-fill" style={{ width: `${Math.round((state.done / Math.max(1, state.total)) * 100)}%` }} />
-            </div>
+          {downloaded && (
+            <button type="button" className="lp-again" data-testid="download-again" onClick={() => void doZip(chosenCut, phrase, chosenKey)}>
+              Download again
+            </button>
           )}
         </div>
       </div>
 
-      {made.length < STEM_ORDER.length && (
-        <p className="lp-parts-note" data-testid="lp-not-made">
-          {NOT_MADE_COPY}: {STEM_ORDER.filter((s) => !made.includes(s)).map((s) => STEM_LABEL[s].toLowerCase()).join(', ')}. It
-          was split into fewer parts when it was added.
-        </p>
-      )}
       {blocked ? (
         <p className="lp-quiet" id={quietId} role="status" data-testid="cut-closed" data-reason={closedReason ?? ''}>
           {LOOPS_CLOSED_SHORT[closedReason as LoopsClosedReason]}
         </p>
       ) : (
         <p className="lp-quiet" id={quietId} data-testid="cut-explainer">
-          {state.kind === 'making'
-            ? 'This takes about a minute. Stay on this page or come back later: your loops will be here.'
-            : '24-bit WAV, one bar each. Drag any loop into your DAW.'}
+          {state.kind === 'making' ? (
+            'This takes about a minute. You can leave and come back: your loops will be here.'
+          ) : (
+            <>
+              24-bit WAV, one bar each.<span className="lp-drag-hint"> Drag any loop into your DAW.</span>
+            </>
+          )}
         </p>
       )}
       {zipError && (
@@ -405,9 +633,6 @@ export function LoopResults({
           </section>
         );
       })}
-      {state.kind === 'make' && !blocked && chosenCut.length === 0 && (
-        <p className="lp-muted lp-empty-loops">Your loops will appear here, grouped by part.</p>
-      )}
     </div>
   );
 }

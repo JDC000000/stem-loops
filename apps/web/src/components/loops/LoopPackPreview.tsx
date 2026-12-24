@@ -2,9 +2,10 @@
 //
 // 29C loops redesign (inventory ST-7, ST-8): the empty state, the signed-out page and the
 // desktop "nothing picked yet" pane all showed text only, so a new visitor never saw the
-// product. This shows three example rows in the same shape the real list uses (stem hue on
-// the waveform only, a quiet WAV tag), with a one-line caption. Decorative rows are
-// aria-hidden; the caption carries the meaning.
+// product. This shows three example rows (part, section, a waveform in the stem hue) under an
+// "Example" tag, with a one-line caption. Round 2 (reviews minor 6 / M7c): a picture, not a
+// player: no play circles and no WAV tags, which looked pressable and did nothing. Decorative
+// rows are aria-hidden; the tag and caption carry the meaning.
 //
 // Server-safe: no hooks, no client JS, so LoopsIntro (a server component) can render it.
 
@@ -25,13 +26,13 @@ function bars(seed: number): number[] {
   return out;
 }
 
-export default function LoopPackPreview({ caption = 'Example loop pack: one-bar 24-bit WAVs for each part, ready for your DAW.' }: { caption?: string }) {
+export default function LoopPackPreview({ caption = 'What you get: one-bar 24-bit WAVs for each part, ready for your DAW.' }: { caption?: string }) {
   return (
     <figure className="lp-preview" data-testid="lp-preview">
+      <span className="lp-preview-tag">Example</span>
       <div className="lp-preview-rows" aria-hidden="true">
         {ROWS.map((r) => (
           <div key={r.stem} className="lp-preview-row" data-stem={r.stem}>
-            <span className="lp-preview-play" />
             <span className="lp-preview-text">
               <span className="lp-preview-part">{r.part}</span>
               <span className="lp-preview-section">{r.section}</span>
@@ -41,7 +42,6 @@ export default function LoopPackPreview({ caption = 'Example loop pack: one-bar 
                 <rect key={i} x={i * 4} y={12 - h * 11} width="2.4" height={h * 22} rx="1" />
               ))}
             </svg>
-            <span className="lp-preview-wav">WAV</span>
           </div>
         ))}
       </div>

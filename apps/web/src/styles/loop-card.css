@@ -1,36 +1,35 @@
 /* loop-card.css: one loop on /loops (components/LoopCard.tsx). Consumes design tokens.
- * 29C loops redesign: a card with its waveform on a computer; on a phone (<640px) a compact
- * ~72px row: Play, the loop's name over a small waveform, WAV. BPM and key are said once in the
- * song header, not on every card (inventory CP-5, MD-4). */
+ * 29C loops redesign, round 2 (reviews M5/m2): a compact ~72px row at EVERY width: Play, the loop's
+ * section name over a small 24px waveform, WAV. One column on a phone, two from 640px. The 260px
+ * desktop cards are gone. BPM and key are said once in the song header, not on every row (CP-5). */
 .loop-grid {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 12px;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  grid-template-columns: minmax(0, 1fr);
+  column-gap: 32px;
+  border-top: 1px solid var(--border-subtle);
+}
+@media (min-width: 640px) {
+  .loop-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 0; }
+  .loop-grid > .loop-card:nth-child(-n + 2) { border-top: 1px solid var(--border-subtle); }
 }
 .loop-card {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-areas:
-    'body body body'
-    'play . wav';
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  grid-template-areas: 'play body wav';
   align-items: center;
-  gap: 10px 8px;
-  padding: 12px;
+  gap: 12px;
+  min-height: 72px;
+  padding: 10px 0;
   min-width: 0;
-  background: var(--bg-card);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md, 4px);
-  /* stem colour as data: a 2px band in the stem's hue across the top of the card, the way a
-     DAW clip carries its track colour (inset, so no box changes) */
-  box-shadow: inset 0 2px 0 var(--stem, transparent);
+  border-bottom: 1px solid var(--border-subtle);
 }
 .loop-card[draggable='true'] { cursor: grab; }
 .loop-card .play-btn { grid-area: play; }
 .loop-card .btn-download-wav { grid-area: wav; }
-.lc-body { grid-area: body; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.lc-body { grid-area: body; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .lc-title {
   display: flex;
   align-items: baseline;
@@ -39,11 +38,6 @@
   min-width: 0;
   font-size: 14px;
   line-height: 1.3;
-}
-.lc-n {
-  color: var(--text-label);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
 }
 .lc-section {
   color: var(--text-primary);
@@ -56,7 +50,7 @@
 
 .loop-card-waveform {
   width: 100%;
-  min-height: 48px;
+  min-height: 24px;
   background: var(--wf-bg, #0e0e0e);
   border-radius: var(--radius-sm, 2px);
 }
@@ -122,27 +116,9 @@
   .play-btn, .btn-download-wav { transition: none; }
 }
 
-/* Phone: compact ~72px rows, Play | name over a small waveform | WAV. */
-@media (max-width: 639px) {
-  .loop-grid { grid-template-columns: 1fr; gap: 0; border-top: 1px solid var(--border-subtle); }
-  .loop-card {
-    grid-template-columns: 44px minmax(0, 1fr) auto;
-    grid-template-areas: 'play body wav';
-    gap: 12px;
-    min-height: 72px;
-    padding: 10px 0;
-    background: transparent;
-    border: 0;
-    border-bottom: 1px solid var(--border-subtle);
-    border-radius: 0;
-    box-shadow: none;
-  }
-  .lc-body { gap: 4px; }
-  .loop-card-waveform { min-height: 24px; }
-  .play-btn { width: 44px; padding: 0; border-radius: 50%; }
-  .play-btn .lc-btn-text { display: none; }
-  .btn-download-wav { padding: 0 12px; }
-}
+.play-btn { width: 44px; padding: 0; border-radius: 50%; }
+.play-btn .lc-btn-text { display: none; }
+.btn-download-wav { padding: 0 12px; }
 
 /* No horizontal overflow on any viewport. Not `overflow-x: hidden`: that would make the results a
    scroll container and break the sticky parts-and-action dock inside them. */

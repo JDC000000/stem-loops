@@ -184,6 +184,9 @@ export interface LinkJobDeps {
   captureException: (err: unknown) => unknown;
   /** QA-64: called with recordAllowanceDebit()'s result (false = migration 042 missing). */
   noteAllowanceDebitRecorded: (recorded: boolean) => void;
+  /** Drops the caller's 30 s entitlement snapshot once a new job has committed, so Account
+   *  shows the song just spent (lib/billing/entitlements.ts invalidateEntitlement). */
+  invalidateEntitlement: (userId: string) => void;
 }
 
 export interface LinkJobHookContext {
@@ -293,7 +296,10 @@ export async function createAuthedLinkJob(
   deps: LinkJobDeps,
 ): Promise<LinkJobResult> {
   try {
-    return await run(input, deps);
+    const r = await run(input, deps);
+    // 201 is a new job, after its tx committed: jobs_used or a trial song may have changed.
+    if (r.status === 201) deps.invalidateEntitlement(input.user.user_id);
+    return r;
   } catch (err) {
     if (err instanceof HookFailure) throw err.err;
     throw err;

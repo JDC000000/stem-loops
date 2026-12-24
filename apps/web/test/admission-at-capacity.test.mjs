@@ -93,7 +93,8 @@ const stub = {
   ent: dataUrl(`
     export class EntitlementError extends Error {}
     export const getEntitlementSnapshot = async () => ({}); export const enforceEntitlement = async () => ({ snapshot: { plan_code: 'pro', jobs_quota: 100, credits_remaining: 0 } });
-    export const FREE_QUOTA_EXHAUSTED_MESSAGE = 'stub'; export const billingEnforced = () => false;`),
+    export const FREE_QUOTA_EXHAUSTED_MESSAGE = 'stub'; export const billingEnforced = () => false;
+    export const invalidateEntitlement = () => {};`),
   trial: dataUrl(`export const consumeTrialInTx = async () => ({ ok: false });`),
   credits: dataUrl(`export const consumeCreditInTx = async () => {};`),
 };

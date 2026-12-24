@@ -62,6 +62,7 @@ function world(o = {}) {
     trialLimit: o.trialLeft ?? 0,
     debits: [],
     burst: [],
+    invalidated: [],
   };
   const log = [];
   let seq = 0;
@@ -164,6 +165,8 @@ function world(o = {}) {
     },
     captureException: (e) => { log.push('captureException'); st.captured = e; },
     noteAllowanceDebitRecorded: () => {},
+    // 29B row 4: which user's 30 s entitlement snapshot was dropped, and the last step before it.
+    invalidateEntitlement: (id) => { st.invalidated.push({ id, after: log.at(-1) }); },
   };
   // The hooks a caller (B3) would pass: same user + canonical URL = the same song.
   const hooks = {
@@ -438,6 +441,28 @@ test('an unexpected trial failure is reported and falls through (unchanged)', wi
   assert.equal(r.status, 201);
   assert.ok(w.log.includes('captureException'));
   assert.deepEqual(w.st.debits, [{ id: 'job-1', trialSong: false }]);
+}));
+
+// ── 29B row 4: Account shows the song just spent ────────────────────────────────────────────
+
+for (const [name, opts] of [['trial', { trialLeft: 2 }], ['Free allowance', {}], ['paid', { plan: 'pro' }]]) {
+  test(`${name} branch: a new job drops ONLY the caller's entitlement snapshot, after COMMIT`, withYoutube(async () => {
+    const w = world(opts);
+    const r = await w.tap(w.hooks);
+    assert.equal(r.status, 201);
+    assert.deepEqual(w.st.invalidated, [{ id: USER.user_id, after: 'COMMIT' }]);
+  }));
+}
+
+test('nothing spent, nothing dropped: a reused job (200) and refusals keep the snapshot', withYoutube(async () => {
+  const w = world({ jobsUsed: 4 });
+  assert.equal((await w.tap(w.hooks)).status, 201);
+  w.st.invalidated.length = 0;
+  assert.equal((await w.tap(w.hooks)).status, 200); // the same song again: no new debit
+  assert.equal((await w.tap({ url: 'not a link' })).status, 400);
+  const full = world({ jobsUsed: 5 });
+  assert.equal((await full.tap()).status, 402);
+  assert.deepEqual([...w.st.invalidated, ...full.st.invalidated], []);
 }));
 
 // ── the lib's copies of the route's input constants stay equal ───────────────────────────────

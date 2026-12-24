@@ -350,6 +350,38 @@ test('a link found on after the sheet opened: focus goes from "Create link" to "
   });
 });
 
+test('QA R7: a turn-off refused with 401 after the sheet was closed says the link is still on, with Sign in (no "Please try again")', async () => {
+  await withDom(async (dom) => {
+    const had = globalThis.fetch;
+    let answer;
+    const items = [{ item_id: ITEM(2), position: 0, source: 'link', title: 'Offline', state: 'ready', job_id: 'j2' }];
+    globalThis.fetch = (url, init = {}) => {
+      if (init.method === 'DELETE') return new Promise((resolve) => { answer = () => resolve({ ok: false, status: 401, json: async () => ({ error_code: 'AUTH_REQUIRED', message: 'Sign in to change your set lists.' }) }); });
+      const body = String(url).endsWith('/share') ? { share: { path: `/s/${TOKEN}` } } : { list: { id: LIST, name: 'X', is_demo: false, items } };
+      return Promise.resolve({ ok: true, status: 200, json: async () => body });
+    };
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST }));
+      await dom.act();
+      await click(dom, byId(dom, 'set-share-top'));
+      await click(dom, byShare(dom, 'off'));
+      await click(dom, byShare(dom, 'confirm'));
+      await closeShare(dom);
+      assert.ok(!sheetOpen(dom));
+      await dom.act(async () => { answer(); });
+      await dom.act();
+      assert.ok(sheetOpen(dom));
+      const said = byId(dom, 'set-share-message');
+      assert.equal(said.textContent, 'You were signed out, so your link is still on.Sign in');
+      assert.equal(said.querySelector('a').getAttribute('href'), `/login?return_to=/sets/${LIST}`);
+      assert.equal(dom.window.document.activeElement, said, 'so it is read out');
+    } finally {
+      globalThis.fetch = had;
+      await dom.unmountAll();
+    }
+  });
+});
+
 test('a turn-off that fails after the sheet was closed opens it again: the link may still be on (own set; a bandmate’s copy, also after opening a song or Edit)', async () => {
   for (const [from_share, over] of [[false, 'delete'], [false, 'rename'], [false, 'add'], [true, 'list'], [true, 'song'], [true, 'edit']]) {
     await withDom(async (dom) => {
@@ -641,7 +673,8 @@ test('a bandmate’s copy: "Edit" opens the controls in edit mode, copied charts
       await dom.mount(React.createElement(SetListView, { id }));
       await dom.act();
       // One line under the name, not a chip per row.
-      assert.equal(byId(dom, 'bandmate-hint').textContent, 'You can read the chords now. Open a song to get its audio.');
+      // QA R3 (12-24): one of the two readable songs is an upload, which can never get audio here.
+      assert.equal(byId(dom, 'bandmate-hint').textContent, 'You can read the chords now. Open a song to see if you can get its audio.');
       assert.equal(byId(dom, 'bandmate-chip'), null);
       await dom.act(async () => { dom.find('[data-testid="bandmate-edit"]').click(); });
       assert.ok(dom.find('[data-testid="set-view"]'));

@@ -123,7 +123,9 @@ export const HCAPTCHA_HOSTS: readonly string[] = [
  * the landing demo clips play without CSP violations.
  */
 function mediaSrcHosts(): string[] {
-  const hosts = ["'self'", 'https://*.r2.cloudflarestorage.com'];
+  // blob: lets the upload form read a picked file's length locally (lib/upload-duration.ts) for the
+  // "longer than 5 minutes" note; without it the browser blocks the check (29B QA R4).
+  const hosts = ["'self'", 'blob:', 'https://*.r2.cloudflarestorage.com'];
   const r2Public = process.env.R2_PUBLIC_HOST;
   if (r2Public) hosts.push(`https://${r2Public}`);
   const demo = demoOrigin();
@@ -206,7 +208,7 @@ export function isSharePath(pathname: string): boolean {
 // ──────────────────────── session refresh ────────────────────────
 
 /**
- * The one path that skips the session refresh (#534). The sign-out route reads the session itself,
+ * One of two paths that skip the session refresh (#534; the other is HEALTH_PATH). The sign-out route reads the session itself,
  * inside its own 7 s deadline (#514), and clears the auth cookies whatever Supabase does. Running
  * the unbounded `getUser()` here first would hold sign-out for as long as Supabase hangs, before
  * that deadline even starts. Exact match only: every other path, `/api/auth/*` included, still
@@ -214,6 +216,12 @@ export function isSharePath(pathname: string): boolean {
  * (same-origin) check lives in the route, not here. Exported for the unit test only.
  */
 export const SIGNOUT_PATH = '/api/auth/signout';
+
+/**
+ * The uptime check (app/api/health): it has no session, and it must answer while Supabase Auth is slow or down.
+ * Exact match only, as above; the security headers are still stamped.
+ */
+export const HEALTH_PATH = '/api/health';
 
 // ──────────────────────── admin gate (/admin) ────────────────────────
 
@@ -325,8 +333,8 @@ export async function middleware(request: NextRequest) {
   // return null and callers will handle it. This is intentional: a
   // middleware that throws takes down the whole site. Security headers
   // still get stamped so the fallback response is not header-naked.
-  // Sign-out takes the same path: no Supabase client, no network call (#534).
-  if (!url || !anonKey || request.nextUrl.pathname === SIGNOUT_PATH) {
+  // Sign-out (#534) and the uptime check take the same path: no Supabase client, no network call.
+  if (!url || !anonKey || request.nextUrl.pathname === SIGNOUT_PATH || request.nextUrl.pathname === HEALTH_PATH) {
     const bare = NextResponse.next({ request });
     applySecurityHeaders(bare, isSharePath(request.nextUrl.pathname));
     return bare;

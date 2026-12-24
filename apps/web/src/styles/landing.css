@@ -312,6 +312,8 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .switch-play { flex-shrink: 0; width: 52px; height: 52px; border-radius: var(--radius-full); border: 1.5px solid var(--text-secondary); background: transparent; color: var(--text-primary); display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .switch-play .ic { width: 24px; height: 24px; }
 .switch-play[aria-busy="true"] { cursor: progress; opacity: 0.7; }
+/* 29B R11: tapped before the page was ready (lib/home-switch.ts): looks busy until it starts. */
+html.switch-early-tap .switch-play { cursor: progress; opacity: 0.7; }
 .switch-toggle { flex: 1; min-width: 0; display: flex; padding: 4px; height: 54px; border-radius: var(--radius-full); border: 1px solid var(--border-control); background: var(--bg-elevated); }
 .switch-toggle button { flex: 1; min-width: 0; border: 0; border-radius: var(--radius-full); background: transparent; color: var(--text-muted); font: inherit; font-size: var(--text-md); font-weight: 600; cursor: pointer; }
 .switch-toggle button[aria-pressed="true"] { background: var(--text-secondary); color: var(--text-inverse); }

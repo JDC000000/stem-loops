@@ -689,12 +689,15 @@ export function unavailableMessage(reason: ChordUnavailableReason): string {
       // it promises no date.
       return 'Chord detection wasn\u2019t run for this song. The parts still play, and chords may be added later.';
     case 'load_failed':
-      return 'We couldn\u2019t load the chords. Refresh the page to try again.';
+      return CHORDS_LOAD_FAILED;
     default:
       // No artifact and no recorded reason. Don't guess a cause.
       return `No chords are available for this song. Chord detection works on songs up to ${MAX_TRACK_MIN} minutes and can fail on others. The parts still play.`;
   }
 }
+
+/** The chords may exist but could not be fetched (network / 5xx). */
+export const CHORDS_LOAD_FAILED = 'We couldn\u2019t load the chords. Refresh the page to try again.';
 
 export const NO_CHORDS_FOUND = 'No chords were detected in this song.';
 

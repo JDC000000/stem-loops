@@ -8,6 +8,9 @@
 //     done and still kept. A song that has expired or been deleted is simply not answered: no card.
 //   * the part: lib/play/presets.ts readPart() (localStorage). The player reads the same key when
 //     it opens, so the Play link needs no part parameter: same browser, same part.
+//   * a song still being made (29B QA R2): the route also answers the user's newest job that is
+//     queued or working (not a demo, still kept). It comes FIRST: "Your song is being made" and
+//     "Open it" to its waiting page, so Back from there does not invite sending it twice.
 //   * where in the song: lib/play/resume.ts (localStorage, written by the player). None: the card
 //     says "Your last song", because it would open at the start.
 //
@@ -70,7 +73,9 @@ export function clampWeekStart(raw: string | null | undefined, nowMs: number): n
 
 /** The route's answer. `song` null: nothing to pick up (none owned, done and kept). */
 export type PickUpSong = { id: string; label: string };
-export type PickUpResponse = { song: PickUpSong | null; minutes_this_week: number };
+/** `making`: the user's newest song still being made (label null: no title or file name yet). */
+export type PickUpMaking = { id: string; label: string | null };
+export type PickUpResponse = { song: PickUpSong | null; making?: PickUpMaking | null; minutes_this_week: number };
 
 /** Copy. Plain words; no competitor names. */
 export const PICK_UP_KICKER = 'Pick up where you left off';
@@ -78,6 +83,10 @@ export const PICK_UP_KICKER = 'Pick up where you left off';
 export const PICK_UP_KICKER_START = 'Your last song';
 export const PICK_UP_PLAY = 'Play';
 export const PICK_UP_CONTINUE = 'Continue';
+/** A song still being made (29B QA R2): shown in place of the last song, so it is not sent twice. */
+export const PICK_UP_MAKING_KICKER = 'Your song is being made';
+export const PICK_UP_MAKING_OPEN = 'Open it';
+export const PICK_UP_MAKING_TITLE = 'Your song';
 
 export const partLine = (part: Part): string => `Your part: ${partLabel(part)}`;
 
@@ -92,6 +101,8 @@ export type PickUpView = {
   /** Null when no part is remembered: the line is left out. */
   part: string | null;
   href: string;
+  /** True: a song still being made, not the last song played. */
+  making?: boolean;
 };
 
 /** What the card shows, or null when there is nothing to show. */
@@ -102,6 +113,21 @@ export const PICK_UP_EXPECTED_CLASS = 'pick-up-expected';
 
 export function pickUpView(res: unknown, part: Part | null, resumeOf: (jobId: string) => ResumePoint | null = () => null): PickUpView | null {
   const r = res as Partial<PickUpResponse> | null | undefined;
+  const making = r?.making;
+  if (making && isJobId(making.id)) {
+    const label = typeof making.label === 'string' && making.label.trim() ? making.label.trim() : PICK_UP_MAKING_TITLE;
+    const n = songName(label);
+    return {
+      kicker: PICK_UP_MAKING_KICKER,
+      title: n.song,
+      artist: n.artist,
+      place: null,
+      action: PICK_UP_MAKING_OPEN,
+      part: null,
+      href: `/jobs/${encodeURIComponent(making.id)}`,
+      making: true,
+    };
+  }
   const song = r?.song;
   if (!song || !isJobId(song.id)) return null;
   const title = typeof song.label === 'string' && song.label.trim() ? song.label.trim() : 'Your last song';

@@ -1041,16 +1041,18 @@ const STAIRWAY = 'Led Zeppelin - Stairway to Heaven (Remastered)';
 // unchanged). The title is one line for every title there and here, so one number per viewport
 // and state. F♯m7 at 320x568 was 56px at e387e32 (below the 72px floor, #924); #993 PR-26 (Jon
 // 12-16, option A: the chord type is set smaller and raised when the whole name does not fit)
-// raises it to 72px. Every other cell is still e387e32's.
+// raises it to 72px. The fixed chord row (Jon's card 2026-12-24) sets F♯m7 at 390 and 412 smaller
+// beside Next, where it moved the bars before, and the finer steps set four cells larger.
+// Every other cell is still e387e32's.
 const NOW_E387 = {
   // The one phone under its old size (C 96, loading 120): the named buttons take their row from it.
-  '320x568': { 'F♯m7': 72, C: 72, loading: 72 },
+  '320x568': { 'F♯m7': 72, C: 80, loading: 80 },
   '375x667': { 'F♯m7': 72, C: 120, loading: 120 },
-  '390x844': { 'F♯m7': 96, C: 120, loading: 120 },
-  '390x664': { 'F♯m7': 72, C: 120, loading: 120 },
-  '390x720': { 'F♯m7': 96, C: 120, loading: 120 },
-  '412x664': { 'F♯m7': 72, C: 120, loading: 120 },
-  '412x915': { 'F♯m7': 120, C: 120, loading: 120 },
+  '390x844': { 'F♯m7': 80, C: 120, loading: 120 },
+  '390x664': { 'F♯m7': 80, C: 120, loading: 120 },
+  '390x720': { 'F♯m7': 80, C: 120, loading: 120 },
+  '412x664': { 'F♯m7': 88, C: 120, loading: 120 },
+  '412x915': { 'F♯m7': 88, C: 120, loading: 120 },
 };
 const TITLE_M = () => {
   const h1 = document.querySelector('[data-testid="player-title"]');
@@ -1114,7 +1116,7 @@ for (const vp of R6_PHONES) {
         if (title === LONG_TITLE && !(m.scrollW > m.clientW)) f.push(`${t}: the 69-char title is not cut (${m.clientW}/${m.scrollW}px), so this case does not test the cut`);
         const was = NOW_E387[tag]?.[st.name];
         if (!(was > 0)) f.push(`${t}: no e387e32 Now size recorded (measured ${m.nowPx}px)`);
-        else if (m.nowPx !== was) f.push(`${t}: Now is ${m.nowPx}px, not ${was}px as at e387e32`);
+        else if (m.nowPx !== was) f.push(`${t}: Now is ${m.nowPx}px, not ${was}px as recorded`);
         // The transport (seek, times, restart, Play, Loop) is wholly on screen, with no scroll.
         // While the stems load it stands there already, Play not yet to be pressed: nothing moves
         // when the song is ready.

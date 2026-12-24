@@ -96,6 +96,7 @@ import {
   NOW_NEXT_GAP_PX,
   NOW_SIZES,
   RAISED_SCALE,
+  raisedWidthPx,
   nameWidthPx,
   nowFitCandidates,
   nowFitWidthPx,
@@ -856,6 +857,9 @@ const NEXT_PX = 44;
 const GROWN_NEXT_PX = 64;
 /** Next on a stage too short for a 44px one (a phone on its side). */
 const SHORT_NEXT_PX = 32;
+/** On a stage narrower than this (a 320px phone) a long name beside Next may go under NOW_FLOOR_PX, down to this size. */
+const SMALL_STAGE_PX = 300;
+const SMALL_STAGE_FLOOR_PX = 56;
 /** Now keeps at least this before the NEXT bar line, then smaller steps (v4.0 1.2). */
 const NOW_FLOOR_PX = 72;
 /** The stage's bar background: past, coming and current. */
@@ -1184,21 +1188,11 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
   const grownNextPx = wide ? 2 * WIDE_NEXT_PX : GROWN_NEXT_PX;
   const curH = curBox?.h ?? 0;
   const bothH = curH + (nextBox ? nextBox.h + LINE_GAP_PX : 0);
-  const ladder = wide ? WIDE_NOW_SIZES : TALLER_NOW_SIZES;
+  const fullLadder: readonly number[] = wide ? WIDE_NOW_SIZES : TALLER_NOW_SIZES;
   const nextLabelH = Math.ceil(14 * 1.3 * textScale);
   // Larger text (lib/play/text-scale.ts): the words around the chords grow, so their rows do. The
   // chord names are already as large as the stage allows: they are drawn at the size chosen here.
   const wordsH = Math.ceil((textScale - 1) * (20 + COUNTDOWN_ROW_PX));
-  // THE LADDER (review of #333, rounds 1 and 2). Now >= 72px comes first,
-  // then the NEXT bar line, then Next's own size:
-  //   for Now >= 72, then (only if nothing fits) Now < 72:
-  //     with the NEXT line, then with the current line only:
-  //       Next 44px reserving its last-beat growth, then 44px not growing,
-  //       then 32px (not wide stages);
-  //         lines at full height, then squeezed x0.8 (a line holding a
-  //         wrapped name is never squeezed).
-  // `need` counts the Next column where it is taller than Now (a small Now on
-  // a short screen), so the estimate is the real height.
   // How far a line may squeeze: to MIN_LINE_SCALE, but never so far that a
   // name no longer fits its slot (the drawn name is fontPx x 1.2 tall; a name
   // wrapped onto two lines is never squeezed).
@@ -1209,29 +1203,84 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
       for (const x of c.slots) k = Math.max(k, x.wrap ? 1 : Math.min(1, (x.fontPx * 1.2 + 1) / x.h));
     return k;
   };
+  // The big name's row has ONE height for the whole song on a phone: the largest size any of its chords
+  // can take over the song's tallest bar lines. A wide name (F♯m, C♯m7) is set smaller in that row,
+  // Next stays at its right, and the bars under it never move.
+  const names = useMemo(() => Array.from(new Set(runs.filter((r) => r.kind === 'chord').map((r) => leadSheetSymbol(r)))), [runs]);
+  // The tallest line as laid out for every chord that can be the current one in it, squeezed as far as it may be.
+  const tallest = useMemo(() => {
+    let least = 0;
+    if (!wide)
+      for (const l of model.lines)
+        for (const i of new Set([-1, ...l.cells.flatMap((c) => model.cells[c].slots.map((x) => x.runIndex))])) {
+          const box = layoutLine(model, runs, l, widthPx, i);
+          least = Math.max(least, Math.ceil(box.h * minScale(box)));
+        }
+    return least;
+  }, [wide, model, runs, widthPx]);
+  const songPx = useMemo(() => {
+    if (wide || !(heightPx > 0)) return 0;
+    const besideA = nameWidthPx('A', NEXT_PX, 1.12);
+    const largest = (linesPx: number) =>
+      Math.max(0, ...names.map((n) => nowFitCandidates(n, widthPx - 4, besideA, fullLadder).find((c) => c.lines.length === 1 && !c.nextBelow && stageChromePx(c.px, false) + wordsH + linesPx <= heightPx)?.px ?? 0));
+    const both = largest(model.lines.length > 1 ? 2 * tallest + LINE_GAP_PX : tallest);
+    // Not even 72 over two lines: 72 over the one being played.
+    const px = both >= NOW_FLOOR_PX ? both : Math.min(NOW_FLOOR_PX, largest(tallest));
+    return px >= NOW_FLOOR_PX ? px : 0;
+  }, [wide, heightPx, widthPx, names, fullLadder, wordsH, tallest, model]);
+  // The smallest phones with large text: 72 and one line of bars do not both fit, and 72 wins (#993 option C).
+  // Then it is so for the whole song, so the bars never come and go between two chords.
+  const noBars = shortPortrait && !wide && heightPx > 0 && !songPx && stageChromePx(NOW_FLOOR_PX, false) + wordsH <= heightPx;
+  const ladder = songPx ? fullLadder.filter((px) => px <= songPx) : fullLadder;
+  // THE LADDER (review of #333, rounds 1 and 2). Now >= 72px comes first,
+  // then the NEXT bar line, then Next's own size:
+  //   for Now >= 72, then (only if nothing fits) Now < 72:
+  //     with the NEXT line, then with the current line only:
+  //       Next 44px reserving its last-beat growth, then 44px not growing,
+  //       then 44px with its chord type raised, then 32px the same two ways (not wide stages);
+  //         lines at full height, then squeezed x0.8 (a line holding a
+  //         wrapped name is never squeezed).
+  // `need` counts the Next column where it is taller than Now (a small Now on
+  // a short screen), so the estimate is the real height.
   const kC = minScale(curBox);
   const kN = minScale(nextBox);
-  const configs: readonly (readonly [number, number])[] = wide
+  // On a phone a wide Next beside a wide Now keeps its size too: its chord type is set raised, as Now's is.
+  const configs: readonly (readonly [number, number, boolean?])[] = wide
     ? [[WIDE_NEXT_PX, grownNextPx], [WIDE_NEXT_PX, WIDE_NEXT_PX]]
-    : [[NEXT_PX, grownNextPx], [NEXT_PX, NEXT_PX], [SHORT_NEXT_PX, SHORT_NEXT_PX]];
-  const sizedFor = (nowName: string, nextName: string) => configs.map(([basePx, belowPx]) => {
-    const w = nx ? Math.max(nameWidthPx(whenText, 14 * textScale, 0.975), nameWidthPx(nextName, basePx, 1.12)) : 0;
-    const colH = nextLabelH + Math.ceil(basePx * 1.1) + 6;
-    const need = (f: NowFit, lines: number) =>
-      stageChromePx(f.lines.length * f.px, !nx) +
-      wordsH +
-      (!nx ? 0 : f.nextBelow ? Math.ceil(belowPx * 1.1) + 6 + NEXT_BELOW_GAP_PX : Math.max(0, colH - Math.ceil(f.lines.length * f.px * 1.05))) +
-      lines;
-    const cands = nowFitCandidates(nowName, widthPx - 4, w, ladder);
-    return { basePx, belowPx, need, cands };
-  });
+    : [[NEXT_PX, grownNextPx], [NEXT_PX, NEXT_PX], [NEXT_PX, NEXT_PX, true], [SHORT_NEXT_PX, SHORT_NEXT_PX], [SHORT_NEXT_PX, SHORT_NEXT_PX, true]];
+  const sizedFor = (nowName: string, nextName: string) => {
+    const all = configs.map(([basePx, belowPx, nextRaised = false]) => {
+      const w = nx ? Math.max(nameWidthPx(whenText, 14 * textScale, 0.975), (nextRaised ? raisedWidthPx : nameWidthPx)(nextName, basePx, 1.12)) : 0;
+      const colH = nextLabelH + Math.ceil(basePx * 1.1) + 6;
+      const need = (f: NowFit, lines: number) =>
+        stageChromePx(f.lines.length * f.px, !nx) +
+        wordsH +
+        (!nx ? 0 : f.nextBelow ? Math.ceil(belowPx * 1.1) + 6 + NEXT_BELOW_GAP_PX : Math.max(0, colH - Math.ceil(f.lines.length * f.px * 1.05))) +
+        lines;
+      return { basePx, belowPx, nextRaised, need, cands: nowFitCandidates(nowName, widthPx - 4, w, ladder) };
+    });
+    if (wide || (!songPx && widthPx >= SMALL_STAGE_PX && textScale === 1)) return all;
+    // On a phone Next stays beside Now, so the bars stay where they are. Only a name that cannot be
+    // 72 there (C♯m7♭5 before B♭maj7), or 56 on the narrowest phones, sends Next under it, as before.
+    const besideFrom = widthPx < SMALL_STAGE_PX ? SMALL_STAGE_FLOOR_PX : songPx ? NOW_FLOOR_PX : 0;
+    const beside = all.map((z) => ({ ...z, cands: z.cands.filter((c) => !c.nextBelow && c.px >= besideFrom) })).filter((z) => z.cands.length > 0);
+    // Next gives way to 32 only where Now could not be 72 beside it at 44.
+    const atFull = beside.filter((z) => z.basePx === NEXT_PX);
+    const kept = atFull.some((z) => z.cands.some((c) => c.px >= NOW_FLOOR_PX)) && textScale === 1 && songPx ? atFull : beside;
+    return kept.length ? kept : all;
+  };
   const sized = sizedFor(nowText, nextText);
-  type Pick = { fit: NowFit; both: boolean; /** false: no bar lines (#993 option C). */ cur?: boolean; need: (f: NowFit, lines: number) => number; squeeze: [number, number] | null; basePx: number; belowPx: number };
+  type Pick = { fit: NowFit; both: boolean; /** false: no bar lines (#993 option C). */ cur?: boolean; need: (f: NowFit, lines: number) => number; squeeze: [number, number] | null; basePx: number; belowPx: number; nextRaised: boolean };
   const pickLayout = (): Pick => {
     const first = sized[0];
     if (!(heightPx > 0)) {
       const plain = first.cands.find((c) => c.px <= (wide ? WIDE_NOW_SIZES[0] : NOW_PX)) ?? first.cands[first.cands.length - 1];
-      return { fit: plain, both: !!nextBox, need: first.need, squeeze: null, basePx: first.basePx, belowPx: first.belowPx };
+      return { fit: plain, both: !!nextBox, need: first.need, squeeze: null, basePx: first.basePx, belowPx: first.belowPx, nextRaised: first.nextRaised };
+    }
+    if (noBars) {
+      const fits = sized.flatMap((z) => z.cands.filter((c) => z.need(c, 0) <= heightPx).map((c) => ({ z, c })));
+      const top = fits.reduce<(typeof fits)[number] | null>((m, f) => (!m || f.c.px > m.c.px ? f : m), null);
+      if (top) return { fit: top.c, both: false, cur: false, need: top.z.need, squeeze: null, basePx: top.z.basePx, belowPx: top.z.belowPx, nextRaised: top.z.nextRaised };
     }
     // `cb` is the current line's box; #993 option C asks it for each chord of the line,
     // laid out as that chord would be when it is the current one.
@@ -1245,7 +1294,7 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
     // #993: plain vs raised is chosen by chooseNowLayout (now-fit.ts).
     const search = (big: boolean, raisedOk: boolean): Pick | null => {
       const r = big && lineNoLines ? null : searchLines(sized, big, raisedOk);
-      if (r || !big || !raisedOk || !shortPortrait) return r;
+      if (r || !big || !raisedOk || !shortPortrait || songPx) return r;
       // #993 (29C, Jon's card 2026-12-19, option C): on the smallest phones (320x568, the
       // Simple view's two-row bar line) Now could not reach 72 even with the NEXT line
       // dropped. Now >= 72 wins over the bar line: only after the plain AND the raised
@@ -1258,7 +1307,7 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
     const noLines = (zs: typeof sized): Pick | null => {
       for (const z of zs) {
         const f = z.cands.find((c) => c.px >= NOW_FLOOR_PX && z.need(c, 0) <= heightPx);
-        if (f) return { fit: f, both: false, cur: false, need: z.need, squeeze: null, basePx: z.basePx, belowPx: z.belowPx };
+        if (f) return { fit: f, both: false, cur: false, need: z.need, squeeze: null, basePx: z.basePx, belowPx: z.belowPx, nextRaised: z.nextRaised };
       }
       return null;
     };
@@ -1266,7 +1315,9 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
       const kc = cb === curBox ? kC : minScale(cb);
       for (const both of [true, false]) {
         if (both && !nextBox) continue;
-        for (const z of zs)
+        // Under 72 beside Next: the Next size that leaves the big name the most room.
+        const order = big || wide ? zs : [...zs].sort((p, q) => (q.cands.find((c) => !!c.raised === raisedOk)?.px ?? 0) - (p.cands.find((c) => !!c.raised === raisedOk)?.px ?? 0));
+        for (const z of order)
           for (const sq of [false, true]) {
             if (sq && (both ? kc >= 1 && kN >= 1 : kc >= 1)) continue;
             const h = heights(both, sq, cb);
@@ -1275,10 +1326,10 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
             if (!f) continue;
             // Room kept for Next's last-beat growth never makes Now smaller: without it, at the
             // same Next and the same lines, Now may be a step larger.
-            const still = zs.find((y) => y.basePx === z.basePx && y.belowPx < z.belowPx);
+            const still = zs.find((y) => y.basePx === z.basePx && y.belowPx < z.belowPx && y.nextRaised === z.nextRaised);
             const g = still && fitIn(still);
             const [y, fit] = still && g && g.px > f.px ? [still, g] : [z, f];
-            return { fit, both, need: y.need, squeeze: sq ? [kC, both ? kN : 1] : null, basePx: y.basePx, belowPx: y.belowPx };
+            return { fit, both, need: y.need, squeeze: sq ? [kC, both ? kN : 1] : null, basePx: y.basePx, belowPx: y.belowPx, nextRaised: y.nextRaised };
           }
       }
       return null;
@@ -1288,7 +1339,7 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
     // not get Now >= 72 with a bar line (plain or raised), the whole line is shown
     // without bar lines. It can only change where the line changes anyway.
     const lineRuns = curBox ? Array.from(new Set(curBox.cells.flatMap((c) => c.slots.map((x) => x.runIndex)))).filter((i) => runs[i] !== undefined) : [];
-    const lineNoLines = shortPortrait && lineRuns.some((i) => {
+    const lineNoLines = shortPortrait && !songPx && lineRuns.some((i) => {
       const own = i === activeIdx;
       const cb = own ? curBox : layoutLine(model, runs, model.lines[line], widthPx, i);
       const zs = own ? sized : sizedFor(leadSheetSymbol(runs[i]), nextText);
@@ -1309,7 +1360,7 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
           const n = z.need(c, h);
           if (n < bestNeed || (n === bestNeed && best && c.px > best.fit.px)) {
             bestNeed = n;
-            best = { fit: c, both: false, need: z.need, squeeze: kC < 1 ? [kC, 1] : null, basePx: z.basePx, belowPx: z.belowPx };
+            best = { fit: c, both: false, need: z.need, squeeze: kC < 1 ? [kC, 1] : null, basePx: z.basePx, belowPx: z.belowPx, nextRaised: z.nextRaised };
           }
         }
       return best;
@@ -1317,9 +1368,6 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
     return chooseNowLayout(search, fallback)!;
   };
   const picked = pickLayout();
-  // The room for the big name is the song's, not the chord's: the largest size any of its chords can
-  // take here. So the beat bar and the bars under it stay where they are when a longer name comes.
-  const names = useMemo(() => Array.from(new Set(runs.filter((r) => r.kind === 'chord').map((r) => leadSheetSymbol(r)))), [runs]);
   const nextPx = picked.basePx;
   const belowPx = picked.belowPx;
   const fit = picked.fit;
@@ -1328,14 +1376,26 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
   const showCur = picked.cur !== false;
   const linesH = !showCur ? 0 : showNext ? bothH : curH;
   const nowPx = fit.lines.length * fit.px;
+  // The same on a computer, for the bar lines on screen.
   const roomPx = useMemo(() => {
     if (!(heightPx > 0) || !showCur) return 0;
+    if (!wide) return songPx;
     const w = nameWidthPx('A', NEXT_PX, 1.12);
     const best = Math.max(0, ...names.map((n) => nowFitCandidates(n, widthPx - 4, w, ladder).find((c) => c.lines.length === 1 && !c.nextBelow && stageChromePx(c.px, false) + wordsH + linesH <= heightPx)?.px ?? 0));
     return best;
-  }, [names, heightPx, widthPx, ladder, wordsH, linesH, showCur]);
+  }, [names, heightPx, widthPx, ladder, wordsH, linesH, showCur, wide, songPx]);
+  /** The row's height for the whole song: its largest name, or the Next column where that is taller. */
+  const roomRowPx = Math.max(Math.ceil(roomPx * 1.05), wide || !roomPx ? 0 : nextLabelH + Math.ceil(NEXT_PX * 1.1) + 6);
+  const padTo = (rowPx: number) => Math.max(0, roomRowPx - rowPx);
+  const besideRowPx = Math.max(Math.ceil(nowPx * 1.05), nextLabelH + Math.ceil(nextPx * 1.1) + 6);
+  const squeezed = picked.squeeze;
+  const drawnLinesH = squeezed ? Math.ceil(curH * squeezed[0] + (showNext && nextBox ? nextBox.h * squeezed[1] + LINE_GAP_PX : 0)) : linesH;
   /** Empty height over a name smaller than the song's largest. */
-  const nowPad = nx && !fit.nextBelow && fit.px >= NOW_FLOOR_PX ? Math.max(0, Math.ceil(roomPx * 1.05) - Math.ceil(nowPx * 1.05)) : 0;
+  const nowPad = !nx || fit.nextBelow || !showCur
+    ? 0
+    : wide
+      ? fit.px >= NOW_FLOOR_PX ? padTo(Math.ceil(nowPx * 1.05)) : 0
+      : Math.min(padTo(besideRowPx), Math.max(0, heightPx - need(fit, drawnLinesH)));
   // How far Next may grow WITHOUT moving anything or touching Now: its column
   // keeps one fixed height on every beat (the bars below never jump); beside
   // Now it gets the width Now left and stays inside Now's own height; below
@@ -1345,16 +1405,17 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
   const roomH = fit.nextBelow ? belowPx : Math.floor((fit.lines.length * fit.px * 1.05 - nextLabelH - 6) / 1.1);
   let nextGrowPx = nextPx;
   for (let px = grownNextPx; px > nextPx; px -= 2) {
-    if (px <= roomH && nameWidthPx(nextText, px, 1.12) <= roomW) {
+    if (px <= roomH && (picked.nextRaised ? raisedWidthPx : nameWidthPx)(nextText, px, 1.12) <= roomW) {
       nextGrowPx = px;
       break;
     }
   }
+  const nextSplit = picked.nextRaised ? splitRaised(nextText) : null;
   const nextNowPx = cd.lastBeat ? nextGrowPx : nextPx;
-  const sq = picked.squeeze;
+  const sq = squeezed;
   // Spare height goes to the bars, once Now has its 72px (it is Now's first): more lines of them
   // where they stay tall, then taller ones. Nothing is left as an empty band over them.
-  const grows = !sq && fit.px >= NOW_FLOOR_PX && heightPx > 0;
+  const grows = !sq && (fit.px >= NOW_FLOOR_PX || (songPx > 0 && showNext)) && heightPx > 0;
   const linesRoom = heightPx - need(fit, 0) - nowPad;
   const coming = curBox && nextBox && showNext ? [curBox, nextBox, ...laterBoxes.map((l) => l.box)] : [];
   const nLines = grows ? linesThatFit(coming, linesRoom, LINE_GAP_PX) : coming.length > 1 ? 2 : 1;
@@ -1410,7 +1471,7 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
           {`Now ${nowSpoken}.${nextRun ? ` ${spokenWhen} ${nextSpoken}.` : ''}`}
         </p>
       ) : null}
-      <div style={{ display: 'flex', flexWrap: fit.nextBelow ? 'wrap' : 'nowrap', paddingTop: nowPad, alignItems: 'flex-end', justifyContent: 'space-between', columnGap: NOW_NEXT_GAP_PX, rowGap: NEXT_BELOW_GAP_PX }}>
+      <div style={{ display: 'flex', flexWrap: fit.nextBelow ? 'wrap' : 'nowrap', paddingTop: wide ? nowPad : 0, minHeight: !wide && nx && !fit.nextBelow && showCur ? besideRowPx + nowPad : undefined, alignItems: 'flex-end', justifyContent: 'space-between', columnGap: NOW_NEXT_GAP_PX, rowGap: NEXT_BELOW_GAP_PX }}>
         <span data-testid="playhead-now" data-run-index={activeIdx} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, position: 'relative' }}>
           <span
             data-testid="playhead-now-name"
@@ -1474,7 +1535,14 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
               data-grown={cd.lastBeat ? 'true' : undefined}
               data-grow-px={nextGrowPx}
             >
-              {nextText}
+              {nextSplit ? (
+                <>
+                  {nextSplit[0]}
+                  <span style={raisedStyle}>{nextSplit[1]}</span>
+                </>
+              ) : (
+                nextText
+              )}
             </span>
           </span>
         ) : null}
@@ -1524,7 +1592,7 @@ const LINE_GAP_PX = 6;
 export const WIDE_STAGE_PX = 700;
 export const WIDE_NOW_SIZES = [128, 96, ...NOW_SIZES] as const;
 export const TALL_NOW_SIZES = [TALL_NOW_PX, ...NOW_SIZES] as const;
-export const TALLER_NOW_SIZES = [TALLER_NOW_PX, TALL_NOW_PX, ...NOW_SIZES] as const;
+export const TALLER_NOW_SIZES = [TALLER_NOW_PX, 112, 104, TALL_NOW_PX, 88, 80, ...NOW_SIZES] as const;
 const WIDE_NEXT_PX = 48;
 // Option A render: see now-fit.ts.
 /** Lift of the raised part, in its own em: its cap top meets the root's (cap ~0.72em). */

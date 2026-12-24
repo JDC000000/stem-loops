@@ -105,3 +105,28 @@ test('round 2: expiryLabel: hours under a day, minutes under an hour, a date lat
   assert.equal(expiryLabel(Number.NaN, NOW), null);
   assert.equal(expiredOnLabel(null), null);
 });
+
+// ── 29C round 3 ─────────────────────────────────────────────────────────────────────────
+import { ROW_EXPIRY_WITHIN_MS, rowExpiryLabel, songFailureLine } from './loops/availability.ts';
+
+test('round 3: a list row shows its expiry only within 72 h', () => {
+  const H = 3600 * 1000;
+  const now = Date.UTC(2026, 11, 24, 12);
+  assert.equal(ROW_EXPIRY_WITHIN_MS, 259200000);
+  assert.equal(rowExpiryLabel(now + 20 * H, now), 'Expires in 20 h');
+  assert.equal(rowExpiryLabel(now + 72 * H, now), 'Expires Dec 27');
+  assert.equal(rowExpiryLabel(now + 73 * H, now), null);
+  assert.equal(rowExpiryLabel(now - H, now), null);
+  assert.equal(rowExpiryLabel(null, now), null);
+});
+
+test('round 3: the worker\u2019s "video" failure line becomes plain words; other lines are kept', () => {
+  assert.equal(
+    songFailureLine('We couldn’t download this video. It may be private or blocked in some countries.'),
+    'We couldn’t get this song. It may be private or blocked in some countries.',
+  );
+  assert.equal(songFailureLine('This video is private or unavailable.'), 'We couldn’t get this song.');
+  assert.equal(songFailureLine('The file could not be read. Try another one.'), 'The file could not be read. Try another one.');
+  assert.equal(songFailureLine('  '), null);
+  assert.equal(songFailureLine(null), null);
+});

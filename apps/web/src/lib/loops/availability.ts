@@ -121,6 +121,31 @@ export function expiryLabel(endMs: number | null | undefined, nowMs: number = Da
   return `Expires ${new Date(endMs).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
 }
 
+/** Round 3 (29C lane, R2 minor 2 / m7): a LIST ROW shows its expiry only this close to it. The
+ *  song head always shows it (expiryLabel). */
+export const ROW_EXPIRY_WITHIN_MS = 72 * 60 * 60 * 1000;
+
+/** The list row's expiry: expiryLabel() when the song ends within ROW_EXPIRY_WITHIN_MS, else null. */
+export function rowExpiryLabel(endMs: number | null | undefined, nowMs: number = Date.now()): string | null {
+  if (typeof endMs !== 'number' || !Number.isFinite(endMs) || endMs - nowMs > ROW_EXPIRY_WITHIN_MS) return null;
+  return expiryLabel(endMs, nowMs);
+}
+
+/**
+ * Round 3 (R2 minor 10 / m4): the worker's failure line says "video"; this page says "song". A first
+ * sentence that names a video becomes "We couldn't get this song."; later sentences that name a
+ * video are dropped; anything else is kept as the worker wrote it. The worker is not changed.
+ */
+export function songFailureLine(msg: string | null | undefined): string | null {
+  const t = (msg ?? '').trim();
+  if (!t) return null;
+  if (!/\bvideos?\b/i.test(t)) return t;
+  const sentences = t.match(/[^.!?]+[.!?]*/g) ?? [t];
+  const rest = sentences.slice(1).map((x) => x.trim()).filter((x) => x && !/\bvideos?\b/i.test(x));
+  const first = /\bvideos?\b/i.test(sentences[0]) ? 'We couldn’t get this song.' : sentences[0].trim();
+  return [first, ...rest].join(' ');
+}
+
 /** "Dec 23": the day a song expired (the expired state's one line). Null when unknown. */
 export function expiredOnLabel(endMs: number | null | undefined): string | null {
   if (typeof endMs !== 'number' || !Number.isFinite(endMs)) return null;

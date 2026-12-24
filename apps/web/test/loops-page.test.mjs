@@ -286,7 +286,7 @@ test('a stems check that fails does NOT close the control (the server stays the 
   });
 });
 
-test('round 2: a mistyped or unknown ?job= gets its own "Song not found" state, with a way back to the list', async () => {
+test('round 3: a mistyped or unknown ?job= gets its own "Song not found" state: one plain line, no lime, and the quiet "← All songs" back', async () => {
   const LoopsView = await loadLoopsView();
   const { calls, deps } = harness({ songs: SONGS });
   await withDom(async (dom) => {
@@ -296,13 +296,13 @@ test('round 2: a mistyped or unknown ?job= gets its own "Song not found" state, 
     assert.equal(dom.find('[data-testid="lp-closed"]')?.getAttribute('data-reason'), 'not_found');
     assert.equal(dom.find('#lp-job-h').textContent, 'Song not found');
     assert.equal(dom.find('[data-testid="remake-song"]'), null, 'not "Add this song again": there is no song to add');
-    assert.equal(dom.find('[data-testid="lp-back"]'), null, 'one way back, not two');
-    const back = dom.find('[data-testid="lp-to-list"]');
-    assert.equal(back.textContent, 'All songs');
-    assert.equal(back.getAttribute('href'), '/loops');
+    assert.equal(dom.find('[data-testid="lp-to-list"]'), null, 'round 3: no lime "All songs" (the list is beside it on desktop)');
+    assert.equal(dom.find('[data-testid="lp-closed"] .jp-primary'), null, 'no lime in the not-found state');
+    const back = dom.find('[data-testid="lp-back"]');
+    assert.equal(back.textContent, '← All songs', 'phone and tablet keep the quiet way back (CSS hides it on desktop)');
     assert.ok(!dom.find('[data-testid="cut-loops"]'));
     const closed = dom.find('[data-testid="lp-closed"]').textContent;
-    assert.match(closed, /mistyped/);
+    assert.equal(closed.trim(), 'This song isn’t in your list.');
     // #357 still holds: it never says the song itself is deleted at 24 h, and promises no library.
     assert.doesNotMatch(closed, /songs are deleted 24 hours after they are split/);
     assert.doesNotMatch(closed, /library|title, BPM and key/i);
@@ -871,7 +871,7 @@ test('#12 heading: the picked song is named by title, file or "YouTube song"; "Y
   });
 });
 
-test('round 2: no clock time on any row; line 2 is the artist, else the added DATE only when no expiry shows', async () => {
+test('round 3: no clock time on any row; line 2 is the artist or nothing (a one-line row), never a blank line', async () => {
   const LoopsView = await loadLoopsView();
   const { deps } = harness({ songs: [] });
   const lib = {
@@ -891,9 +891,12 @@ test('round 2: no clock time on any row; line 2 is the artist, else the added DA
       const side = (r) => r.querySelector('[data-testid="lp-song-state"]')?.textContent ?? null;
       assert.equal(when(rows[0]), 'The Royal Sundowners');
       assert.equal(side(rows[0]), 'Expires in 20 h');
-      assert.equal(when(rows[1]), null, 'the expiry carries the information: no "Added"');
+      assert.equal(rows[0].getAttribute('data-lines'), '2');
+      assert.equal(when(rows[1]), null, 'no artist: no second line');
+      assert.equal(rows[1].getAttribute('data-lines'), '1', 'the row collapses to one line');
       assert.equal(side(rows[1]), 'Expires in 20 h');
-      assert.equal(when(rows[2]), 'Added Nov 12', 'the date only, never the clock time');
+      assert.equal(when(rows[2]), null, 'round 3: no "Added" date either');
+      assert.equal(rows[2].getAttribute('data-lines'), '1');
       assert.equal(side(rows[2]), 'Expired');
       for (const r of rows) assert.doesNotMatch(r.textContent, /\d{1,2}:\d{2}|[AP]M\b/);
       assert.equal(rows[0].getAttribute('aria-label'), 'Offline — The Royal Sundowners, Expires in 20 h');
@@ -910,6 +913,7 @@ test('round 2: rows show a state only when it is an exception; "Ready to make lo
   const lib = { kind: 'ok', songs: [
     { id: FRESH, at: NOW - HOUR, expiresAtMs: NOW + 300 * 24 * HOUR, label: 'Demo', loopsCut: true },
     { id: OLD, at: NOW - HOUR, expiresAtMs: NOW + 5 * 24 * HOUR, label: 'Kept' },
+    { id: STRANGER, at: NOW - HOUR, expiresAtMs: NOW + 60 * HOUR, label: 'Soon' },
   ] };
   await withDom(async (dom) => {
     await dom.mount(React.createElement(mod.default, { deps: libraryDeps(deps, lib) }));
@@ -917,7 +921,8 @@ test('round 2: rows show a state only when it is an exception; "Ready to make lo
     const rows = dom.findAll('[data-testid="lp-song"]');
     assert.doesNotMatch(dom.find('main').textContent, /Ready to make loops|Loops ready/);
     assert.equal(rows[0].querySelector('[data-testid="lp-song-state"]'), null, 'far-off deadline (a demo): nothing');
-    assert.match(rows[1].querySelector('[data-testid="lp-song-state"]').textContent, /^Expires [A-Z][a-z]{2} \d{1,2}$/);
+    assert.equal(rows[1].querySelector('[data-testid="lp-song-state"]'), null, 'round 3: 5 days away is not shown on a row');
+    assert.match(rows[2].querySelector('[data-testid="lp-song-state"]').textContent, /^Expires [A-Z][a-z]{2} \d{1,2}$/, 'within 72 h: shown');
   });
 });
 
@@ -1097,5 +1102,45 @@ test('29C PA-1: when no song has loops to get, the right pane offers "Paste a so
     const next = dom.find('[data-testid="lp-next-song"]');
     assert.equal(next.textContent, 'Paste a song');
     assert.equal(next.getAttribute('href'), '/');
+  });
+});
+
+// ═══ 29C round 3 ═══════════════════════════════════════════════════════════════════════════
+
+test('round 3: the open song title is the h1 on phone and tablet (list hidden), an h2 beside the list on desktop', async () => {
+  const LoopsView = await loadLoopsView();
+  for (const [wide, tag] of [[false, 'H1'], [true, 'H2']]) {
+    const { deps } = harness({ songs: SONGS, jobs: { [FRESH]: { kind: 'ok', job: doneJob(FRESH, [loopRow('a', true)]) } } });
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(LoopsView, { deps: { ...deps, isWide: () => wide, replaceUrl: () => {} }, initialJobId: FRESH }));
+      await settle(dom);
+      const h = dom.find('#lp-job-h');
+      assert.equal(h.tagName, tag, `wide=${wide}`);
+      assert.equal(h.getAttribute('tabindex'), '-1');
+    });
+  }
+});
+
+test('round 3: a failed song never says "video": the worker line is mapped to plain words', async () => {
+  const LoopsView = await loadLoopsView();
+  const job = { ...doneJob(FRESH, []), status: 'failed', error_message_user: 'We couldn’t download this video. It may be private or blocked in some countries.' };
+  const { deps } = harness({ songs: SONGS, jobs: { [FRESH]: { kind: 'ok', job } } });
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps, initialJobId: FRESH }));
+    await settle(dom);
+    const text = dom.find('[data-testid="lp-failed"]').textContent;
+    assert.match(text, /We couldn’t get this song\. It may be private or blocked in some countries\./);
+    assert.doesNotMatch(text, /video/i);
+  });
+});
+
+test('round 3: the signed-in empty state has no example loop pack', async () => {
+  const LoopsView = await loadLoopsView();
+  const { deps } = harness();
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps }));
+    await settle(dom);
+    assert.ok(dom.find('[data-testid="lp-no-songs"]'));
+    assert.equal(dom.find('[data-testid="lp-preview"]'), null);
   });
 });

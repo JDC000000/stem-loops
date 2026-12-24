@@ -73,7 +73,9 @@ test('#711: the heading keeps 16px plus the top safe-area inset above it when sc
 
 test('#711: the rules target the heading LoopsView renders and the sheet is loaded', () => {
   const view = readFileSync(join(WEB, 'src/app/loops/LoopsView.tsx'), 'utf8');
-  assert.match(view, /<h2 id="lp-job-h"[^>]*tabIndex=\{-1\}/);
+  // round 3: the heading is SongHeading (h1 below 1024 px, h2 beside the list); it keeps the id and tabIndex.
+  assert.match(view, /<SongHeading wide=\{wide\} id="lp-job-h"/);
+  assert.match(view, /<Tag id=\{id\}[^>]*tabIndex=\{-1\}/);
   assert.match(view, /block: 'start'/, 'the reveal still scrolls the heading to the start (scroll-margin-top applies)');
   // a real import line, not one inside a comment
   assert.match(uncomment(readFileSync(join(WEB, 'src/app/loops/page.tsx'), 'utf8')), /^import '@\/styles\/loops-page\.css';?$/m);

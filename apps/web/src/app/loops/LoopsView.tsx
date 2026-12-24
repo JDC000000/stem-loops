@@ -56,7 +56,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Job } from '@stem-loops/types';
 import { LoopResults } from '@/components/LoopResults';
-import LoopPackPreview from '@/components/loops/LoopPackPreview';
 import { getStoredHistoryEntries } from '@/lib/history';
 import { jobLabel } from '@/lib/job-label';
 import { loadRetryInfo } from '@/lib/job-retry-info';
@@ -64,6 +63,8 @@ import { spellKey } from '@/lib/play/notation';
 import {
   LOOPS_CLOSED_SHORT,
   expiredOnLabel,
+  rowExpiryLabel,
+  songFailureLine,
   expiresAtMsOf,
   expiryLabel,
   jobIdFrom,
@@ -307,8 +308,8 @@ function knownWindowClosed(
   return !loopsWindowOpen({ expiresAtMs: known.expiresAtMs, createdAtMs: known.at }, nowMs);
 }
 
-/** "Nov 30" in the visitor's own zone. Round 2 (reviews): the date only, no clock time; shown only
- *  on a row with no artist and no expiry to show. No running "N hours ago" (design D9, audit #3). */
+/** "Nov 30" in the visitor's own zone. Round 2 (reviews): the date only, no clock time. Round 3: no
+ *  longer shown on list rows (a song without an artist is a one-line row). No running "N hours ago" (design D9, audit #3). */
 export const addedAtLabel = (ms: number): string => new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 
 /** A song with nothing to name it by. Never a slice of its id (design audit #12). */
@@ -339,6 +340,29 @@ export const ROW_STATE_COPY: Readonly<Record<RowState, string>> = {
   failed: 'Didn’t finish',
   expired: 'Expired',
 };
+
+/** The open song's title: the page's h1 below 1024 px (the list column with the "Download loops" h1 is
+ *  hidden there), an h2 beside the list on a wide screen. `wide` starts false (server render: h1). */
+function SongHeading({
+  wide,
+  id,
+  className,
+  headingRef,
+  children,
+}: {
+  wide: boolean;
+  id: string;
+  className: string;
+  headingRef: React.Ref<HTMLHeadingElement>;
+  children: React.ReactNode;
+}) {
+  const Tag = wide ? 'h2' : 'h1';
+  return (
+    <Tag id={id} className={className} tabIndex={-1} ref={headingRef} data-testid="lp-song-heading">
+      {children}
+    </Tag>
+  );
+}
 
 function RowIcon({ state }: { state: RowState }) {
   if (state === 'splitting' || state === 'making') {
@@ -585,6 +609,16 @@ export default function LoopsView({
     return known ? 'ready' : 'make';
   };
 
+  // Wide (master/detail) or not, for the song heading's level. Follows resizes.
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const read = () => setWide(Boolean(deps.isWide?.()));
+    read();
+    if (typeof window === 'undefined') return;
+    window.addEventListener('resize', read);
+    return () => window.removeEventListener('resize', read);
+  }, [deps]);
+
   const viewJob = view.kind === 'ready' || view.kind === 'processing' || view.kind === 'failed' ? view.job : null;
   // ST-2: a closed song is named by the list, never "Your song" when the list knows better.
   const songLabel = viewJob ? jobLabel(viewJob) : knownSong?.label || UNNAMED_SONG;
@@ -686,7 +720,8 @@ export default function LoopsView({
               <a href="/" className="jp-primary lp-primary lp-empty-cta" data-testid="lp-empty-cta">
                 Paste a song
               </a>
-              <LoopPackPreview />
+              {/* round 3 (29C lane, R2 Opus m14 / §2.4): no example pack for a signed-in user. Its one
+                  row per part and bar waveform misrepresented the real list. */}
             </div>
           ) : (
             <ul className="lp-song-list" data-testid="lp-song-list">
@@ -694,11 +729,14 @@ export default function LoopsView({
                 const st = rowState(s);
                 const name = s.label || UNNAMED_SONG;
                 const { title, artist } = splitSongName(name);
-                // An open song shows its own expiry in place of state words (round 2, M8).
+                // An open song shows its own expiry in place of state words (round 2, M8), and only
+                // within 72 h (round 3); the song head always shows it.
                 const open = st === 'ready' || st === 'make';
-                const expiry = open ? expiryLabel(loopsWindowEnd({ expiresAtMs: s.expiresAtMs, createdAtMs: s.at }), now) : null;
+                const expiry = open ? rowExpiryLabel(loopsWindowEnd({ expiresAtMs: s.expiresAtMs, createdAtMs: s.at }), now) : null;
                 const side = open ? expiry : ROW_STATE_COPY[st];
-                const meta = artist ?? (expiry ? null : `Added ${addedAtLabel(s.at)}`);
+                // Round 3 (R2 minor 1 / m8): line 2 is the artist or nothing; a song without one is a
+                // one-line row (data-lines="1"), never a blank second line.
+                const meta = artist;
                 const metaId = `lp-meta-${s.id}`;
                 const selected = jobId === s.id;
                 return (
@@ -710,6 +748,7 @@ export default function LoopsView({
                       data-song-id={s.id}
                       data-state={st}
                       data-open={String(st !== 'failed' && st !== 'expired')}
+                      data-lines={meta ? '2' : '1'}
                       aria-current={selected ? 'true' : undefined}
                       aria-label={side ? `${name}, ${side}` : name}
                       aria-describedby={meta ? metaId : undefined}
@@ -763,14 +802,16 @@ export default function LoopsView({
       {jobId ? (
         <section className="lp-job" aria-labelledby="lp-job-h" data-testid="lp-job" data-view={view.kind}>
           <div className="lp-job-head">
-            {!notFound && (
-              <button type="button" className="lp-back" onClick={backToList} data-testid="lp-back">
-                <span aria-hidden="true">←</span> All songs
-              </button>
-            )}
-            <h2 id="lp-job-h" className="lp-song-title" tabIndex={-1} ref={jobHeadingRef}>
+            {/* phone and tablet only (CSS); round 3: also on "not found", so its heading keeps the
+                normal room under the nav and the way back stays quiet */}
+            <button type="button" className="lp-back" onClick={backToList} data-testid="lp-back">
+              <span aria-hidden="true">←</span> All songs
+            </button>
+            {/* Round 3 (R2 Fable minor 9 / Opus m12): below 1024 px the list column (and its h1) is
+                hidden while a song is open, so the song title is the page's h1 there. */}
+            <SongHeading wide={wide} id="lp-job-h" className="lp-song-title" headingRef={jobHeadingRef}>
               {notFound ? 'Song not found' : songTitle}
-            </h2>
+            </SongHeading>
             {!notFound && (songArtist || metaParts.length > 0 || viewJob) && (
               <p className="lp-song-meta" data-testid="lp-song-meta">
                 {songArtist && <span className="lp-song-artist">{songArtist}</span>}
@@ -808,22 +849,11 @@ export default function LoopsView({
               </div>
             </div>
           ) : notFound ? (
+            // Round 3 (29C lane, R2 minor 6 / m6): no lime here. On a wide screen the list is beside
+            // this line; on phone and tablet "← All songs" above is the way back.
             <div className="lp-state" data-testid="lp-closed" data-reason="not_found">
-              <a
-                href="/loops"
-                className="jp-primary lp-primary"
-                data-testid="lp-to-list"
-                onClick={(e) => {
-                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-                  e.preventDefault();
-                  pick(null);
-                  setReturnTick((n) => n + 1);
-                }}
-              >
-                All songs
-              </a>
               <p id="lp-closed-why" className="lp-quiet">
-                {LOOPS_CLOSED_SHORT.not_found}
+                This song isn’t in your list.
               </p>
             </div>
           ) : view.kind === 'closed' ? (
@@ -859,7 +889,7 @@ export default function LoopsView({
                 </a>
               )}
               <p className="lp-quiet" role="status">
-                {view.job.error_message_user?.trim() || 'This song didn’t finish splitting, so it has no loops.'}
+                {songFailureLine(view.job.error_message_user) || 'This song didn’t finish splitting, so it has no loops.'}
               </p>
             </div>
           ) : view.kind === 'processing' ? (

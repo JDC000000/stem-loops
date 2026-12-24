@@ -153,7 +153,7 @@ export const UNDECODABLE_MESSAGE =
  * and false of a fresh one, and the route cannot tell the two apart.
  */
 export const NO_STEMS_MESSAGE =
-  'Play along is not available for this song: its audio was not kept.';
+  'Play along is not available for this song: we have no play-along audio for it.';
 
 /**
  * `state: 'encode_failed'` — the stems were separated and uploaded for download,
@@ -166,14 +166,14 @@ export const ENCODE_FAILED_MESSAGE =
   'To retry, add the song again on the home page. It counts as a new song.';
 
 /**
- * #494 item 1 (Jon, 11-26): the same fault when the stems route says `free_repaste`
- * (the job's debit is unclaimed, so lib/jobs/create-link-job.ts FREE RE-PASTE funds
- * the re-paste of the same selection). Shown ONLY then.
+ * #494 item 1: the same fault when the stems route says `free_repaste` (the job's debit is
+ * unclaimed, so lib/jobs/create-link-job.ts FREE RE-PASTE can fund a re-paste). It promises
+ * nothing free: that matches the old song's stems and loop length, which nobody chooses on the
+ * home page any more, so a song made with others starts as a new, counted one.
  */
-export const ENCODE_FAILED_FREE_RETRY_MESSAGE =
+export const ENCODE_FAILED_MAY_COUNT_MESSAGE =
   'We could not get this song\u2019s audio ready to play. ' +
-  'To retry, add the song again on the home page. ' +
-  'That retry is on us: it does not use up another song.';
+  'To retry, add the song again on the home page. It may count as a new song.';
 
 /** Stems were offered and the browser never got a response (CORS / CSP / offline). */
 export const FETCH_NETWORK_MESSAGE =
@@ -252,8 +252,8 @@ export function zeroSourceNotice(
 ): { readonly message: string; readonly retryable: boolean } | null {
   switch (reason) {
     case 'ENCODE_FAILED':
-      // #494 item 1: the free-retry promise only when the server says the re-paste is free.
-      return { message: freeRepaste === true ? ENCODE_FAILED_FREE_RETRY_MESSAGE : ENCODE_FAILED_MESSAGE, retryable: false };
+      // #494 item 1: "may count" when the server says the re-paste can be free, "counts" when it cannot.
+      return { message: freeRepaste === true ? ENCODE_FAILED_MAY_COUNT_MESSAGE : ENCODE_FAILED_MESSAGE, retryable: false };
     case 'FETCH_NETWORK':
       return { message: FETCH_NETWORK_MESSAGE, retryable: true };
     case 'FETCH_HTTP':

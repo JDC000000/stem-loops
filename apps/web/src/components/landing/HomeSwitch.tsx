@@ -1,7 +1,8 @@
 'use client';
 
-// The home page's "hear it with one switch" card (29C, Jon approved the mockup 2026-12-22:
-// /mnt/project-files/29C/what-do-you-play-2026-12-22/, frames B0 and B1).
+// The "hear it with one switch" half of the home page's demo card (29C, Jon approved the mockup
+// 2026-12-22: /mnt/project-files/29C/what-do-you-play-2026-12-22/, frames B0 and B1). HomeDemo.tsx
+// is the card around it and has the button for the full song.
 //
 // An eight-bar chorus of Lucky Ticket (the band's own public demo song) loops, and one switch takes
 // the vocals out and puts it back. There is no player to open: the point is to hear what
@@ -28,6 +29,7 @@ import {
   SWITCH_ERROR,
   SWITCH_FACTS,
   SWITCH_KICKER,
+  SWITCH_KICKER_SIGNED_IN,
   SWITCH_LOOP_SEC,
   SWITCH_PAD_SEC,
   DEMO_OPEN_EVENT,
@@ -37,7 +39,6 @@ import {
   type SwitchPhase,
 } from '@/lib/home-switch';
 import { setPlaybackAudioSession } from '@/lib/play/background-audio';
-import { openDemo } from './DemoLink';
 import { Ic } from './Icons';
 
 /** The four chords the strip shows from index `i`, wrapping round the loop. */
@@ -66,13 +67,9 @@ export function HomeSwitch({ chordsShown = true }: { chordsShown?: boolean } = {
   // a newer tap can close it even before `engine` exists.
   const pending = useRef<AudioContext | null>(null);
   const disposed = useRef(false);
-  // The full demo player is open on this page (the "Open the full song" link leads to it).
+  // The full demo player is open on this page (HomeDemo.tsx, DEMO_OPEN_EVENT).
   const demoOpen = useRef(false);
   const vocalsRef = useRef<Vocals>('on');
-  const card = useRef<HTMLElement | null>(null);
-  // The card is hidden by CSS (signed in, under 1040px: landing.css .signed-in-hint): an iPad
-  // turned upright, a window made narrow. Nobody can see its Pause button then.
-  const cardHidden = () => card.current !== null && getComputedStyle(card.current).display === 'none';
   const raf = useRef<number | null>(null);
 
   const stopClock = () => {
@@ -181,7 +178,7 @@ export function HomeSwitch({ chordsShown = true }: { chordsShown?: boolean } = {
       engine.current = { ctx: c, gains, sources, startedAt: startAt };
       applyGain(vocalsRef.current, true);
       // The tab went to the background (or the full player opened) while loading: come up paused.
-      if (document.visibilityState === 'hidden' || demoOpen.current || cardHidden()) {
+      if (document.visibilityState === 'hidden' || demoOpen.current) {
         await pause();
         return;
       }
@@ -194,12 +191,6 @@ export function HomeSwitch({ chordsShown = true }: { chordsShown?: boolean } = {
       if (!disposed.current) setPhase('error');
     }
   }, [startClock, pause]);
-
-  /** "Open the full song": pause now, and if the clips are still loading, come up paused. */
-  const leaveForDemo = useCallback(() => {
-    demoOpen.current = true;
-    void pause();
-  }, [pause]);
 
   /** Play tapped: this is the visitor's choice again, even if the full player opened earlier. */
   const resume = useCallback(() => {
@@ -219,17 +210,9 @@ export function HomeSwitch({ chordsShown = true }: { chordsShown?: boolean } = {
       demoOpen.current = true;
       void pause();
     };
-    // The width that hides the card for a signed-in visitor (landing.css): pause when it is crossed
-    // and the card is gone, so the chorus never plays on with no Pause on screen.
-    const narrow = typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 1039px)') : null;
-    const onWidth = () => {
-      if (cardHidden()) void pause();
-    };
     document.addEventListener('visibilitychange', onHide);
     window.addEventListener(DEMO_OPEN_EVENT, onDemo);
-    narrow?.addEventListener('change', onWidth);
     return () => {
-      narrow?.removeEventListener('change', onWidth);
       disposed.current = true;
       document.removeEventListener('visibilitychange', onHide);
       window.removeEventListener(DEMO_OPEN_EVENT, onDemo);
@@ -246,9 +229,12 @@ export function HomeSwitch({ chordsShown = true }: { chordsShown?: boolean } = {
   const strip = stripFrom(chord);
 
   return (
-    <section ref={card} className="home-switch" aria-labelledby="switch-h" data-testid="home-switch">
-      <p className="switch-kicker mono">{SWITCH_KICKER}</p>
-      <h2 id="switch-h" className="switch-title">
+    <div className="home-switch" data-testid="home-switch">
+      <p className="switch-kicker mono">
+        <span className="signed-out-only">{SWITCH_KICKER}</span>
+        <span className="signed-in-only">{SWITCH_KICKER_SIGNED_IN}</span>
+      </p>
+      <h2 className="switch-title">
         Lucky Ticket
       </h2>
       <p className="switch-facts">{SWITCH_FACTS}</p>
@@ -295,17 +281,8 @@ export function HomeSwitch({ chordsShown = true }: { chordsShown?: boolean } = {
       <p className="switch-line" data-testid="home-switch-line">
         <span aria-live="polite">
           {loading ? 'Getting the band ready…' : phase === 'error' ? SWITCH_ERROR : switchLine(phase, vocals)}
-        </span>{' '}
-        <a
-          href="#demo"
-          onClick={(e) => {
-            leaveForDemo();
-            openDemo(e);
-          }}
-        >
-          Open the full song
-        </a>
+        </span>
       </p>
-    </section>
+    </div>
   );
 }

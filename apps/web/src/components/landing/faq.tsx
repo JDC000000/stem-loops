@@ -23,8 +23,8 @@ export function faqEntries(chords: boolean = chordsLineShown()): Record<string, 
     a: (
       <p>
         {chords
-          ? 'A player, in your browser, with the song’s six stems on their own faders and a chord track running above them.'
-          : 'A player, in your browser, with the song’s six stems on their own faders.'}{' '}
+          ? 'A player, in your browser, with every part of the song on its own fader and the chords moving above them.'
+          : 'A player, in your browser, with every part of the song on its own fader.'}{' '}
         Mute the guitar and play the guitar part; solo the bass to work it out; loop the chorus until it sticks.
       </p>
     ),
@@ -36,7 +36,7 @@ export function faqEntries(chords: boolean = chordsLineShown()): Record<string, 
       <p>
         To play your own songs, yes: a free one. When you paste a link or choose a file signed out, you sign in first.
         A link starts as soon as you are in; a file you choose again. The demo songs open without signing in. To open your own songs you sign in, which is where{' '}
-        {chords ? 'the stems and the chord track are shown' : 'the stems are shown'}. If you are new, you <a href="/signup">create a free account</a>. A
+        {chords ? 'the parts and the chords are shown' : 'the parts are shown'}. If you are new, you <a href="/signup">create a free account</a>. A
         one-time link sent to your email only signs you back in to an account that already exists; it does not create
         one.
       </p>
@@ -48,7 +48,7 @@ export function faqEntries(chords: boolean = chordsLineShown()): Record<string, 
     a: (
       <p>
         Your phone or your computer: the player is built for both, and tested in Chrome. On a phone it loads lighter
-        audio so all six stems fit in memory. Other browsers are not tested yet.
+        audio so every part fits in memory. Other browsers are not tested yet.
       </p>
     ),
   },
@@ -108,10 +108,10 @@ export function faqEntries(chords: boolean = chordsLineShown()): Record<string, 
   },
   split: {
     id: 'faq-split',
-    q: 'How clean is the split?',
+    q: 'How clean are the parts?',
     a: (
       <p>
-        Not perfect. Dense passages can leave a little bleed from other instruments in a stem. The demo songs on the
+        Not perfect. Dense passages can leave a little bleed from other instruments in a part. The demo songs on the
         home page are the tool’s real output: solo a part and judge for yourself.
       </p>
     ),

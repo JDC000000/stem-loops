@@ -226,12 +226,12 @@ test('provider_failed copy does not pin the failure on the track, and does not i
   assert.doesNotMatch(m, /failed for this track/i);
   assert.match(m, /rather than your song/);
   assert.match(m, /uploading it again won\u2019t help/);
-  assert.match(m, /stems and loops are unaffected/);
+  assert.match(m, /The parts still play\.$/);
 });
 
-test('not_attempted copy (QW-9): says stems and loops are fine, names no cause, promises no date', () => {
+test('not_attempted copy (QW-9): says the parts still play, names no cause, promises no date', () => {
   const m = unavailableMessage('not_attempted');
-  assert.equal(m, 'Chord detection wasn\u2019t run for this song. Your stems and loops are unaffected, and chords may be added later.');
+  assert.equal(m, 'Chord detection wasn\u2019t run for this song. The parts still play, and chords may be added later.');
   assert.doesNotMatch(m, /\b(?:paused|quota|provider|Klangio|error|failed)\b/i);
   assert.doesNotMatch(m, /\b(?:today|tomorrow|soon|hours?|days?|minutes?|by \w+day)\b/i);
 });

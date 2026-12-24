@@ -48,36 +48,38 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   /* The form and the "Pick up" card under it share one cell (.tool-cell), placed as the form was. */
   .tool-cell { grid-column: 1; grid-row: 2 / span 2; }
   /* Design P4.1 desktop: the live demo to the right of the H1 and the input. */
-  .hero-demo { grid-column: 2; grid-row: 1 / span 2; align-self: start; }
-  /* 28C PR-19: no "Try the demo" link here: the demo card already sits beside the form, so the link
-     would only repeat it. display:none also takes it out of the tab order and the a11y tree. */
-  .demo-jump { display: none; }
+  .hero-demo { grid-column: 2; grid-row: 1 / span 3; align-self: start; }
+  /* A returning player: the last song stands beside the form, and the demo is one line under it. */
+  .pick-up-slot { grid-column: 2; grid-row: 1 / span 3; align-self: start; }
+  .pick-up-expected .tool-cell { grid-row: 2; }
+  .pick-up-expected .hero-demo { grid-column: 1; grid-row: 3; }
 }
 
-/* live play-along demo (Slice 2a, design P4.1 item 2; mockup Home.dc.html). A static poster
-   until Play is tapped. Lime stays with the one primary action (the tool's CTA, brand v2.3
-   A3), so the demo's Play is the secondary style; the song chips are 44px pills (A2). */
-.hero-demo { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--bg-card); }
-.demo-kicker { font-size: var(--text-md); font-weight: 600; color: var(--text-secondary); }
-.demo-title { font-size: var(--text-h2); line-height: 1.15; letter-spacing: -0.01em; overflow-wrap: anywhere; }
-.demo-facts { color: var(--text-label); font-size: var(--text-md); }
-.demo-songs { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.demo-song { min-height: 44px; padding-inline: var(--space-4); border-radius: var(--radius-full); border: 1.5px solid var(--border-control); background: transparent; color: var(--text-secondary); font: inherit; font-size: var(--text-md); font-weight: 600; cursor: pointer; }
-.demo-song:hover { border-color: var(--text-primary); color: var(--text-primary); }
-.demo-song[aria-pressed="true"] { background: var(--bg-selected); border: 2px solid var(--text-primary); color: var(--text-primary); }
-.demo-song:focus-visible, .demo-play:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* The one demo card (components/landing/HomeDemo.tsx): the vocals switch, the full song, and the other
+   two demo songs as quiet text buttons. No audio until Play is tapped. Lime stays with the one primary
+   action (the tool's CTA, brand v2.3 A3), so the demo's Play is the secondary style. */
+.demo-card { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--bg-card); }
+.demo-songs { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-4); margin-bottom: calc(-1 * var(--space-2)); font-size: var(--text-md); color: var(--text-muted); }
+.demo-song { min-height: 44px; min-width: 44px; padding: 0; border: 0; background: none; color: var(--text-secondary); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.demo-song:hover, .demo-line:hover { color: var(--text-primary); }
+.demo-song:focus-visible, .demo-play:focus-visible, .demo-line:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* One line in place of the card, for someone whose last song is on the page (html.pick-up-expected). */
+.demo-line { display: none; align-items: center; gap: var(--space-2); min-height: 44px; padding: 0; border: 0; background: none; color: var(--text-secondary); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
+.demo-line .ic { width: 20px; height: 20px; }
+.pick-up-expected .demo-card { display: none; }
+.pick-up-expected .demo-line { display: inline-flex; }
 .demo-play { width: 100%; min-height: 48px; color: var(--text-primary); border-color: var(--text-secondary); }
-.demo-play[aria-busy="true"] { cursor: progress; }
+.demo-play[aria-busy="true"], .demo-line[aria-busy="true"] { cursor: progress; }
 
 /* "Pick up where you left off" (Jon 2026-12-22, idea 5; components/landing/PickUpCard.tsx). Shown
    only to a returning signed-in player, after mount. Two places, so its arrival never moves anything:
-   above the paste box (in .hero-copy) when the landing boot script held its space before paint
+   above the paste box (beside it from 1040 px) when the landing boot script held its space before paint
    (html.pick-up-expected: this device showed it last time), else under the paste box (phone) / under
    the form in column 1 (desktop). Its Play is the secondary style: lime stays with the tool's one CTA
    (brand v2.3 A3). The held space is the card's height on this device last time (--pick-up-h). */
 .tool-cell { display: flex; flex-direction: column; gap: var(--space-6); min-width: 0; }
-.pick-up-slot { max-width: 46ch; }
-.pick-up-expected .pick-up-slot { margin-top: var(--space-4); min-height: var(--pick-up-h, 186px); }
+.pick-up-slot { display: none; }
+.pick-up-expected .pick-up-slot { display: block; min-height: var(--pick-up-h, 186px); }
 .pick-up { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--bg-card); }
 .pick-up-kicker { font-size: var(--text-md); font-weight: 600; color: var(--text-secondary); }
 .pick-up-title { font-size: var(--text-h2); line-height: 1.15; letter-spacing: -0.01em; }
@@ -90,15 +92,7 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .pick-up-title, .pick-up-artist, .pick-up-place { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pick-up-play { width: 100%; min-height: 48px; margin-top: var(--space-1); color: var(--text-primary); border-color: var(--text-secondary); text-decoration: none; }
 .pick-up-play:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.demo-note { font-size: var(--text-md); line-height: 1.5; color: var(--text-muted); }
-.demo-note a { color: var(--text-secondary); text-underline-offset: 3px; }
-.demo-error { font-size: var(--text-md); color: var(--status-failed); }
-/* The layer the demo opens: portalled to <body>, above the page. The player inside is its
-   own fixed 100svh screen; this only covers the page while the job is first fetched. */
-/* "Try the demo" (28C PR-19, components/landing/DemoLink.tsx): a plain text link under the form. Its
-   look and 44px height come from .more-link (white, underlined, never lime); the focus ring is the
-   global :focus-visible one. Pulled up by half the hero gap so it reads with the form it follows. */
-.demo-jump { margin-top: calc(-1 * var(--space-3)); }
+.demo-error { margin-top: var(--space-2); scroll-margin-bottom: var(--space-4); font-size: var(--text-md); color: var(--status-failed); }
 /* The demo's full-screen layer is styled in components/landing/DemoPlayerLayer.module.css (the waiting page opens it too). */
 
 /* form */
@@ -157,16 +151,8 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   .btn-field .ic { display: none; }
 }
 
-/* job states (real backend stage names) */
+/* job states */
 .job { display: flex; flex-direction: column; gap: var(--space-2); }
-.job-stages { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); color: var(--text-label); }
-.job-stages li { display: inline-flex; align-items: center; gap: var(--space-1); }
-.job-stages li::before { content: ''; width: 8px; height: 8px; border-radius: var(--radius-full); border: 1.5px solid currentColor; }
-.job-stages li.is-done { color: var(--text-muted); }
-.job-stages li.is-done::before { background: currentColor; }
-.job-stages li.is-now { color: var(--text-primary); }
-.job-stages li.is-now::before { border-color: var(--status-processing); background: var(--status-processing); animation: sl-pulse 1.2s var(--sl-ease) infinite alternate; }
-@keyframes sl-pulse { from { opacity: 1; } to { opacity: .35; } }
 .job-msg { font-size: var(--text-md); color: var(--text-secondary); display: flex; gap: var(--space-2); align-items: flex-start; }
 .job-msg .ic { width: 20px; height: 20px; }
 .job-msg.is-done .ic { color: var(--status-done); }
@@ -305,18 +291,16 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .search-page ol { list-style: decimal; padding-left: var(--space-5); }
 
 /* 29C home switch (components/landing/HomeSwitch.tsx; Jon approved the mockup 2026-12-22, frames B0/B1).
-   One card: an eight-bar chorus on repeat and a two-way switch, vocals on / vocals off.
-   - Phone: straight under the H1, above the paste form; at 360x800 the form's button stays on the
-     first screen. Desktop (1040+): top of the right column, with the demo card under it.
+   The top of the demo card (.demo-card): an eight-bar chorus on repeat and a two-way switch, vocals
+   on / vocals off.
    - Lime stays with the paste form's button (brand v2.3 A3): this Play is outlined, like the demo's.
    - Amber only on the chord that is sounding (aria-current, set only while playing).
    - The switch is a group of two 44px aria-pressed buttons (54px track, 4px padding, 1px edge); the chosen one is the light fill, so the state
      is shown by fill and name, never colour alone. No transitions. */
-/* A phone that holds a session cookie (html.signed-in-hint, set before paint by the landing's boot
-   script) is a returning player: the home switch card would push the paste box below
-   the first screen, so it is left out there. A wide screen keeps it beside the H1. */
-@media (max-width: 1039px) { .signed-in-hint .home-switch { display: none; } }
-.home-switch { display: flex; flex-direction: column; gap: 10px; padding: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--bg-card); }
+/* Words that are only true for one of the two (the page is static; the hint is set before paint). */
+.signed-in-only, .signed-in-hint .signed-out-only { display: none; }
+.signed-in-hint .signed-in-only { display: inline; }
+.home-switch { display: flex; flex-direction: column; gap: 10px; }
 .switch-kicker { font-size: var(--text-12); color: var(--text-label); text-transform: uppercase; letter-spacing: 0.04em; }
 .switch-title { font-size: var(--text-xl); line-height: 1.2; }
 .switch-facts { margin-top: calc(-1 * var(--space-2)); font-size: var(--text-md); color: var(--text-muted); }
@@ -330,11 +314,5 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .switch-toggle { flex: 1; min-width: 0; display: flex; padding: 4px; height: 54px; border-radius: var(--radius-full); border: 1px solid var(--border-control); background: var(--bg-elevated); }
 .switch-toggle button { flex: 1; min-width: 0; border: 0; border-radius: var(--radius-full); background: transparent; color: var(--text-muted); font: inherit; font-size: var(--text-md); font-weight: 600; cursor: pointer; }
 .switch-toggle button[aria-pressed="true"] { background: var(--text-secondary); color: var(--text-inverse); }
-.switch-play:focus-visible, .switch-toggle button:focus-visible, .switch-line a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.switch-play:focus-visible, .switch-toggle button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .switch-line { font-size: var(--text-md); line-height: 1.45; color: var(--text-muted); min-height: 2.9em; } /* two lines, so the card never jumps */
-.switch-line a { color: var(--text-secondary); text-underline-offset: 3px; white-space: nowrap; }
-@media (min-width: 1040px) {
-  /* Right column: the switch beside the H1, the demo card beside the form. */
-  .home-switch { grid-column: 2; grid-row: 1; align-self: start; }
-  .hero-grid:has(> .home-switch) > .hero-demo { grid-row: 2 / span 2; }
-}

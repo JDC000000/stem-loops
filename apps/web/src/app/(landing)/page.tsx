@@ -28,8 +28,6 @@
 // Every chord claim here reads the DB-17 switch (lib/chords-claim.ts) when the page is built.
 import { ToolForm } from '@/components/landing/ToolForm';
 import { HomeDemo } from '@/components/landing/HomeDemo';
-import { HomeSwitch } from '@/components/landing/HomeSwitch';
-import { DemoLink } from '@/components/landing/DemoLink';
 import { PickUpCard } from '@/components/landing/PickUpCard';
 import { SiteFooter, SiteHeader } from '@/components/landing/SiteChrome';
 import type { Metadata } from 'next';
@@ -51,8 +49,8 @@ const OG_TITLE = 'Paste a song. Play along.';
 export function generateMetadata(): Metadata {
   // Every chord claim on this page depends on the switch (DB-17, lib/chords-claim.ts).
   const OG_DESC = chordsLineShown()
-    ? 'Six stems with faders, mute and solo, and a chord track that moves with the song. Loop a detected section until you have it.'
-    : 'Six stems with faders, mute and solo. Loop a detected section until you have it.';
+    ? 'Every part on its own fader, and chords that move with the song. Loop a section until you have it.'
+    : 'Every part on its own fader. Loop a section until you have it.';
   // The image and its alt text are switched together in lib/seo/site.ts (DB-17).
   const OG_IMAGE = ogImage();
   const OG_ALT = ogAlt();
@@ -85,7 +83,7 @@ export default function HomePage() {
       </a>
       <SiteHeader skip={false} />
       <main id="main">
-        {/* 1. HERO: the promise, then the tool, then the one demo */}
+        {/* 1. HERO: the promise, then the tool, then the one demo card */}
         <section className="hero" aria-labelledby="h1">
           <div className="container hero-grid">
             <div className="hero-copy">
@@ -97,16 +95,14 @@ export default function HomePage() {
                   ? 'The chords in time and every part on its own fader, on your phone or your computer.'
                   : 'Every part on its own fader, on your phone or your computer.'}
               </p>
-              {/* "Pick up where you left off" (Jon 2026-12-22, idea 5), for a returning signed-in player.
-                  Here, above the paste box, only on a device that showed it last time: the landing boot
-                  script holds its space before first paint, so nothing moves (components/landing/PickUpCard.tsx). */}
-              <div className="pick-up-slot">
-                <PickUpCard place="top" />
-              </div>
             </div>
-            {/* 29C (Jon approved the mockup 2026-12-22): hear it first. One switch takes the vocals out of
-                a looping chorus, above the paste form on a phone; top right on a desktop. */}
-            <HomeSwitch chordsShown={chords} />
+            {/* "Pick up where you left off" (Jon 2026-12-22, idea 5), for a returning signed-in player.
+                Above the paste box (beside it on a computer), only on a device that showed it last time:
+                the landing boot script holds its space before first paint, so nothing moves
+                (components/landing/PickUpCard.tsx). */}
+            <div className="pick-up-slot">
+              <PickUpCard place="top" />
+            </div>
             {/* One grid cell for the form and the card under it, so a page without the card is laid out
                 exactly as before (desktop: rows 2-3 of the left column). */}
             <div className="tool-cell">
@@ -115,15 +111,16 @@ export default function HomePage() {
                   after load moves nothing a visitor already sees. Only one of the two ever renders. */}
               <PickUpCard place="below" />
             </div>
-            {/* 28C PR-19: "Try the demo", a text link (never lime) under the form, to the demo card. */}
-            <DemoLink />
+            {/* The one demo card: under the paste box on a phone, beside it on a computer (HomeDemo.tsx). */}
             <HomeDemo chordsShown={chords} />
           </div>
         </section>
 
+        {/* 2 and 3 are for a visitor: with a session cookie in the browser both are left out before
+            first paint (landing.css .signed-out-only). The plans and Help stay one tap away in the footer. */}
         {/* 2. WHAT YOU GET: three one-line proof points (components/landing/what-you-get.ts),
             the "In the player" line (QW-4), and the one line linking the plans. */}
-        <section className="section" id="scope" aria-labelledby="scope-h">
+        <section className="section signed-out-only" id="scope" aria-labelledby="scope-h">
           <div className="container">
             <div className="reading">
               <h2 id="scope-h">What you get</h2>
@@ -139,14 +136,14 @@ export default function HomePage() {
                 <strong>{IN_THE_PLAYER_LEAD}</strong> {inThePlayer(chords)}
               </p>
               <p className="body-lg more-link">
-                <a href="/pricing">See the monthly song limits →</a>
+                <a href="/pricing">See plans →</a>
               </p>
             </div>
           </div>
         </section>
 
         {/* 3. FAQ: five questions at most (P7). Every answer, these included, is on /help. */}
-        <section className="section" id="faq" aria-labelledby="faq-h">
+        <section className="section signed-out-only" id="faq" aria-labelledby="faq-h">
           <div className="container">
             <h2 id="faq-h">Questions</h2>
             <div className="faq">

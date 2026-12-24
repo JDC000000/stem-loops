@@ -245,9 +245,9 @@ test('27C PR-2 header CSS: the title is larger and heavier than BPM · key (whic
   }
 });
 
-test('27C PR-2 (R01 I7): the "Loading the stems…" notice is neutral, never amber', () => {
+test('27C PR-2 (R01 I7): the "Loading the parts…" notice is neutral, never amber', () => {
   const h = ssr({ phase: { kind: 'loading' }, snapshot: snap({ status: 'loading' }) });
-  assert.match(h, /<div class="loading" data-testid="player-notice"><p class="noticeText" role="status" data-testid="player-loading"[^>]*>Loading the stems…<\/p>/);
+  assert.match(h, /<div class="loading" data-testid="player-notice"><p class="noticeText" role="status" data-testid="player-loading"[^>]*>Loading the parts…<\/p>/);
   const css = read('src/components/play/Player.module.css');
   const notice = cssBlock(css, '.notice');
   const shared = cssBlock(css, '.notice,\n.error');
@@ -261,9 +261,9 @@ test('27C PR-2 (R01 I7): the "Loading the stems…" notice is neutral, never amb
 
 // 27C PR-2 (Jon 12-12, via 27A on #414): while the stems load, a song whose chords are on the
 // stage says "Chords ready · loading audio…" in the same notice slot (role=status, the neutral
-// .notice class); a song with no chords keeps "Loading the stems…". Mounted, so the overlay
+// .notice class); a song with no chords keeps "Loading the parts…". Mounted, so the overlay
 // stub's onHasChords effect runs (SSR has no effects: it shows the no-chords text, above).
-test('27C PR-2: loading + chords -> "Chords ready · loading audio…" in the neutral status slot; no chords -> "Loading the stems…"; no count without numbers', async () => {
+test('27C PR-2: loading + chords -> "Chords ready · loading audio…" in the neutral status slot; no chords -> "Loading the parts…"; no count without numbers', async () => {
   const loadingNotice = async (noChords) => {
     globalThis.__noChords = noChords;
     try {
@@ -287,7 +287,7 @@ test('27C PR-2: loading + chords -> "Chords ready · loading audio…" in the ne
   assert.doesNotMatch(withChords.html, /\(\d+ of \d+\)|undefined|null|NaN/, 'no stem count until the phase carries both numbers');
   assert.doesNotMatch(withChords.html, /chord-now|#f59e0b|accent|style=/i, 'no amber, no lime, no inline colour');
   const noChords = await loadingNotice(true);
-  assert.equal(noChords.text, 'Loading the stems…', 'without chords: today\'s notice');
+  assert.equal(noChords.text, 'Loading the parts…', 'without chords: today\'s notice');
   assert.equal(noChords.role, 'status');
   assert.equal(noChords.barClass, 'loading');
   // Ready (stems loaded): no notice at all, chords or not.
@@ -330,7 +330,7 @@ test('27C PR-2 R3: loading + an engine error -> the error sentence in the red al
         assert.equal(bar.getAttribute('class'), 'error', `${tag}: the error bar`);
         assert.equal(p.getAttribute('role'), 'alert', `${tag}: role=alert`);
         assert.equal(p.textContent, 'Too long.', `${tag}: the engine's own sentence`);
-        assert.doesNotMatch(bar.textContent, /Chords ready|Loading the stems/, `${tag}: no loading words`);
+        assert.doesNotMatch(bar.textContent, /Chords ready|Loading the parts/, `${tag}: no loading words`);
         assert.equal(dom.find('[data-testid="player-loading"]'), null, `${tag}: no loading notice node`);
         assert.equal(dom.find('[data-testid="player-loading-count"]'), null, `${tag}: no stem count`);
         assert.doesNotMatch(bar.textContent, /\d+ of \d+/, `${tag}: no "(3 of 6)" anywhere in the bar`);
@@ -394,7 +394,7 @@ test('27C PR-2 R6: the stem count renders OUTSIDE the role=status node, as a non
   assert.deepEqual(withChords.liveRoles, ['status', 'progressbar'], 'one live node (status) and the non-live progressbar in the bar');
   assert.equal(withChords.barClass, 'loading');
   const noChords = await mountLoading({ kind: 'loading', loaded: 0, total: 6 }, true);
-  assert.equal(noChords.live, 'Loading the stems…');
+  assert.equal(noChords.live, 'Loading the parts…');
   assert.equal(noChords.count?.text, '(0 of 6)');
   assert.deepEqual([noChords.count?.min, noChords.count?.now, noChords.count?.max], ['0', '0', '6']);
   assert.equal(noChords.count?.inLive, false);
@@ -444,7 +444,7 @@ test('P1.1: the notice bar sits at the top of the stage; error > degraded > load
   assert.ok(err.indexOf('player-notice') < err.indexOf('data-view="stage"'));
   const deg = ssr({ snapshot: snap({ degraded: { missing: ['other'] } }) });
   assert.match(deg, /role="status" data-testid="player-degraded" id="player-notice-text">Other is not available/);
-  assert.match(ssr({ phase: { kind: 'loading' }, snapshot: snap({ status: 'loading' }) }), /role="status" data-testid="player-loading" id="player-notice-text">Loading the stems/);
+  assert.match(ssr({ phase: { kind: 'loading' }, snapshot: snap({ status: 'loading' }) }), /role="status" data-testid="player-loading" id="player-notice-text">Loading the parts/);
   assert.doesNotMatch(ssr(), /player-notice/, 'nothing to say, no bar');
 });
 

@@ -220,24 +220,25 @@ test('home form: one short note under the button: the 5-minute rule before the s
   assert.match(TOOL_SRC, /Long songs: we use the first \{MAX_TRACK_MIN\}&nbsp;minutes\./, 'the cap is not fed by the binding');
 });
 
-test('mounted: a started song says "song", never "job": the done panel, its link and the steps list', async () => {
+test('mounted: a started song says "song", never "job": the done panel and its link; no steps list', async () => {
   let panel = '';
-  let steps = null;
+  let steps;
   let link = '';
   const r = await mountForm({
     cookie: true,
     after: async (dom) => {
       await submit(dom, 'https://youtu.be/dQw4w9WgXcQ');
       panel = dom.find('#job').textContent.replace(/\s+/g, ' ').trim();
-      steps = dom.find('#job-stages')?.getAttribute('aria-label');
+      steps = dom.findAll('#job ol, #job li').length;
       link = dom.find('.job-actions a')?.textContent ?? '';
     },
   });
   assert.equal(r.posts.length, 1);
   assert.match(panel, /Song started/);
-  assert.match(panel, /Opening your song\. The player opens there when the last stage finishes\./);
+  assert.match(panel, /Opening your song\. It opens in the player when it is ready\./);
   assert.equal(link.trim(), 'Open your song');
-  assert.equal(steps, 'Steps');
+  // The form hands over to the song's page before any step could light, so it lists none.
+  assert.equal(steps, 0);
   assert.doesNotMatch(panel, /\bjobs?\b/i);
 });
 

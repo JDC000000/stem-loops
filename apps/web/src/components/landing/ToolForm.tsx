@@ -148,13 +148,9 @@ const ERR = {
 } as const;
 type ErrCode = keyof typeof ERR;
 
-const STAGES = ['sending', 'downloading', 'separating', 'extracting', 'uploading'] as const;
-type Stage = (typeof STAGES)[number];
-const STAGE_TEXT: Record<Stage, string> = { sending: 'Sending', downloading: 'Fetching', separating: 'Separating', extracting: 'Finding bars', uploading: 'Saving' };
-
 type Phase =
   | { kind: 'idle' }
-  | { kind: 'busy'; isFile: boolean; now: Stage | null; done: Stage | null; pct: number; label: string; msg: string }
+  | { kind: 'busy'; pct: number; label: string; msg: string }
   | { kind: 'done'; jobId: string }
   // `final`: a refusal that trying again cannot get past (402: the month's songs are used up).
   | { kind: 'failed'; head: string; body: string; final?: boolean }
@@ -407,7 +403,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
   /** Start a job. Resolves true when it started (the browser is on its way to the job page). */
   async function runJob(canonicalUrl: string | null): Promise<boolean> {
     const isFile = !!file;
-    const base = { isFile, done: null, pct: 0 } as const;
+    const base = { pct: 0 } as const;
     try {
       let jobId: string;
       // #372: a signed-in re-paste of a link whose song is already live answers 200
@@ -416,7 +412,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
       let existing = false;
       if (file) {
         const sending = (pct: number) =>
-          setPhase({ kind: 'busy', ...base, now: 'sending', pct, label: `Sending file… ${pct}%`, msg: `Sending ${file.name}. Keep this tab open.` });
+          setPhase({ kind: 'busy', ...base, pct, label: `Sending file… ${pct}%`, msg: `Sending ${file.name}. Keep this tab open.` });
         const now = deps.now ?? Date.now;
         const prev = sentRef.current;
         let sent: SentUpload;
@@ -437,7 +433,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
             used = await putToR2(first, askPermission, file, {
               onProgress: sending,
               onRetrying: () =>
-                setPhase({ kind: 'busy', ...base, now: 'sending', label: 'Trying again…', msg: 'The upload was interrupted. We’re trying again. Keep this tab open.' }),
+                setPhase({ kind: 'busy', ...base, label: 'Trying again…', msg: 'The upload was interrupted. We’re trying again. Keep this tab open.' }),
             });
           } catch (e) {
             // A final answer to a retry (signed out, out of songs) is shown like one to the first try.
@@ -448,7 +444,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
           sent = { file, jobId: used.jobId, key: used.key, at: now() };
           sentRef.current = sent;
         }
-        setPhase({ kind: 'busy', ...base, now: null, done: 'sending', pct: 100, label: 'Starting…', msg: 'File sent. Starting your song…' });
+        setPhase({ kind: 'busy', ...base, pct: 100, label: 'Starting…', msg: 'File sent. Starting your song…' });
         let job: { id: string };
         try {
           job = await postJson<{ id: string }>('/api/jobs', {
@@ -465,7 +461,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
         sentRef.current = null;
         jobId = job.id;
       } else {
-        setPhase({ kind: 'busy', ...base, now: null, pct: 100, label: 'Starting…', msg: 'Starting your song…' });
+        setPhase({ kind: 'busy', ...base, pct: 100, label: 'Starting…', msg: 'Starting your song…' });
         const job = await postJson<{ id: string; existing?: boolean }>('/api/jobs', { url: canonicalUrl, stems: STEM_ORDER }, deps.fetch);
         jobId = job.id;
         existing = job.existing === true;
@@ -523,7 +519,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
    * shows. Unknown (network error, 5xx): FAIL CLOSED with a retry, as for a link.
    */
   async function submitFile() {
-    setPhase({ kind: 'busy', isFile: true, done: null, now: null, pct: 0, label: 'Starting…', msg: 'Checking you’re signed in…' });
+    setPhase({ kind: 'busy', pct: 0, label: 'Starting…', msg: 'Checking you’re signed in…' });
     const signedIn = await signedInNow(deps);
     if (signedIn === true) {
       await runJob(null);
@@ -534,7 +530,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
   }
 
   async function submitLink(canonical: string) {
-    setPhase({ kind: 'busy', isFile: false, done: null, now: null, pct: 0, label: 'Starting…', msg: 'Starting your song…' });
+    setPhase({ kind: 'busy', pct: 0, label: 'Starting…', msg: 'Starting your song…' });
     const signedIn = await signedInNow(deps);
     if (signedIn === true) {
       await runJob(canonical);
@@ -543,7 +539,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
     if (signedIn === null) return failClosed('auth_unknown');
     const nonce = newNonce();
     if (!savePendingLink(deps.storage(), canonical, nonce)) return failClosed('storage_blocked');
-    setPhase({ kind: 'busy', isFile: false, done: null, now: null, pct: 0, label: 'Opening sign-in…', msg: 'Sign in and your song starts straight away.' });
+    setPhase({ kind: 'busy', pct: 0, label: 'Opening sign-in…', msg: 'Sign in and your song starts straight away.' });
     leftForSignIn.current = true;
     deps.assign(pendingSignInHref(nonce));
   }
@@ -872,19 +868,6 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
       </button>
 
       <div className="job" id="job" hidden={phase.kind === 'idle'}>
-        <ol className="job-stages mono" id="job-stages" aria-label="Steps" hidden={phase.kind === 'done' || phase.kind === 'signin'}>
-          {STAGES.map((s, i) => {
-            const isFile = phase.kind === 'busy' && phase.isFile;
-            const cur = phase.kind === 'busy' && phase.now ? STAGES.indexOf(phase.now) : -1;
-            const doneIdx = phase.kind === 'busy' && phase.done ? STAGES.indexOf(phase.done) : -1;
-            const cls = [i < cur || i <= doneIdx ? 'is-done' : '', i === cur ? 'is-now' : ''].filter(Boolean).join(' ');
-            return (
-              <li key={s} data-stage={s} className={cls || undefined} hidden={s === 'sending' && !isFile}>
-                {STAGE_TEXT[s]}
-              </li>
-            );
-          })}
-        </ol>
         <div
           className={`job-msg${phase.kind === 'done' ? ' is-done' : phase.kind === 'failed' || phase.kind === 'signin' ? ' is-failed' : ''}`}
           id="job-msg"
@@ -921,7 +904,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
                 <Ic name="done" />
                 Song started
               </p>
-              <p>Opening your song. The player opens there when the last stage finishes.</p>
+              <p>Opening your song. It opens in the player when it is ready.</p>
               <div className="job-actions">
                 <a className="btn btn-secondary" href={`/jobs/${phase.jobId}`} ref={jobLinkRef}>
                   Open your song
@@ -944,9 +927,9 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
             (lib/pending-link.ts), and the demo songs need no account. */}
         {/* 29B walk row 2: signed out, "Free account" links to sign-up (no extra line, same height), and
             describes the file button. Plain text while the after-submit sign-in prompt shows: one link, not two. */}
-        <span id="file-account">
-          {signedOut && phase.kind !== 'signin' ? <a href={FILE_SIGN_UP_HREF} id="file-sign-up">Free account</a> : 'Free account'} to play your own songs.
-        </span>{' '}
+        <span id="file-account" className="signed-out-only">
+          {signedOut && phase.kind !== 'signin' ? <a href={FILE_SIGN_UP_HREF} id="file-sign-up">Free account</a> : 'Free account'} to play your own songs.{' '}
+        </span>
         Long songs: we use the first {MAX_TRACK_MIN}&nbsp;minutes. Use audio you have the rights to.
       </p>
     </form>

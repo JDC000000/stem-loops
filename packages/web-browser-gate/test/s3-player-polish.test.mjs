@@ -861,7 +861,7 @@ async function dotInk(page, m) {
 
 // ── 27C PR-2 (Jon 12-12): "Chords ready · loading audio…" while the stems load ──────────────
 // Same notice slot, neutral. It must be ONE line at 320 and must not move the chord stage: Now's
-// size with the new words equals its size with today's "Loading the stems…" (swapped in place,
+// size with the new words equals its size with today's "Loading the parts…" (swapped in place,
 // same page), at 320x568, 390x844 and 1280x800.
 const AMBER = 'rgb(245, 158, 11)';
 const LIME = 'rgb(163, 230, 53)';
@@ -871,7 +871,7 @@ const LIME = 'rgb(163, 230, 53)';
 // when it is ready), and one more line of chords shows.
 const NOW_TODAY = { '320x568': 72, '390x844': 120, '1280x800': 128 };
 for (const vp of [[320, 568], [390, 844], [1280, 800]]) {
-  test(`27C PR-2 loading notice @ ${vp[0]}x${vp[1]}: "Chords ready · loading audio…", one line, neutral, Now not smaller than with "Loading the stems…"`, async () => {
+  test(`27C PR-2 loading notice @ ${vp[0]}x${vp[1]}: "Chords ready · loading audio…", one line, neutral, Now not smaller than with "Loading the parts…"`, async () => {
     assert.ok(browser && built, 'setup test did not run or failed');
     const { ctx, page, errors } = await open(browser, built, vp, { loading: true });
     const tag = vp.join('x');
@@ -900,7 +900,7 @@ for (const vp of [[320, 568], [390, 844], [1280, 800]]) {
       };
       const after = await page.evaluate(measure);
       // Today's words, swapped into the same node; let the stage's ResizeObserver re-fit.
-      await page.evaluate(() => { document.querySelector('[data-testid="player-loading"]').firstChild.textContent = 'Loading the stems…'; });
+      await page.evaluate(() => { document.querySelector('[data-testid="player-loading"]').firstChild.textContent = 'Loading the parts…'; });
       await settle(page);
       await page.waitForTimeout(150);
       await settle(page);
@@ -911,13 +911,13 @@ for (const vp of [[320, 568], [390, 844], [1280, 800]]) {
       if (after.lines !== 1 || after.over > 0) f.push(`${tag}: the notice is ${after.lines} lines (overflow ${after.over}px)`);
       if (!inside(after.bar, vp[0], vp[1])) f.push(`${tag}: the notice bar is off screen`);
       if (after.colours.some((c) => c === AMBER || c === LIME)) f.push(`${tag}: the notice uses amber or lime (${after.colours.join(' / ')})`);
-      if (before.text !== 'Loading the stems…') f.push(`${tag}: the swap did not take ("${before.text}")`);
+      if (before.text !== 'Loading the parts…') f.push(`${tag}: the swap did not take ("${before.text}")`);
       if (after.nowText !== '—') f.push(`${tag}: Now shows "${after.nowText}", not the loading placeholder`);
       if (after.nowPx < NOW_TODAY[tag]) f.push(`${tag}: Now is ${after.nowPx}px while loading, smaller than today's ${NOW_TODAY[tag]}px`);
-      if (!(after.nowPx > 0) || after.nowPx < before.nowPx) f.push(`${tag}: Now is ${after.nowPx}px with the new words, ${before.nowPx}px with "Loading the stems…"`);
+      if (!(after.nowPx > 0) || after.nowPx < before.nowPx) f.push(`${tag}: Now is ${after.nowPx}px with the new words, ${before.nowPx}px with "Loading the parts…"`);
       if (after.hscroll > 0) f.push(`${tag}: the player scrolls sideways by ${after.hscroll}px`);
       if (errors.length) f.push(`${tag}: page errors ${errors.join(' | ')}`);
-      console.log(`# loading notice @ ${tag}: Now ${before.nowPx}px ("Loading the stems…") -> ${after.nowPx}px ("Chords ready · loading audio…"), ${after.lines} line, bar ${Math.round(after.bar.bottom - after.bar.top)}px`);
+      console.log(`# loading notice @ ${tag}: Now ${before.nowPx}px ("Loading the parts…") -> ${after.nowPx}px ("Chords ready · loading audio…"), ${after.lines} line, bar ${Math.round(after.bar.bottom - after.bar.top)}px`);
       if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
     } finally {
       await ctx.close();
@@ -983,8 +983,8 @@ test('27C PR-2 R3/R5 loading notice @ 320x568 with "(6 of 6)": the count is on t
 
 // R03.2 P2-07: "Chords ready" only when the stage can actually show chords. With chords on the
 // stage the notice says so, and at that moment chord names are drawn; with no chords file (404),
-// an empty chords file, or one with only "N" (no chord), it stays "Loading the stems…".
-test('R03.2 P2-07 @ 390x664: "Chords ready" only while chord names are drawn on the stage; no chords / empty / only N -> "Loading the stems…"', async () => {
+// an empty chords file, or one with only "N" (no chord), it stays "Loading the parts…".
+test('R03.2 P2-07 @ 390x664: "Chords ready" only while chord names are drawn on the stage; no chords / empty / only N -> "Loading the parts…"', async () => {
   assert.ok(browser && built, 'setup test did not run or failed');
   const f = [];
   const cases = [
@@ -1009,7 +1009,7 @@ test('R03.2 P2-07 @ 390x664: "Chords ready" only while chord names are drawn on 
         if (m.text !== 'Chords ready · loading audio…') f.push(`${t}: the notice reads "${m.text}"`);
         if (m.names.length === 0) f.push(`${t}: "Chords ready" shows but no chord name is drawn on the stage`);
       } else {
-        if (m.text !== 'Loading the stems…') f.push(`${t}: the notice reads "${m.text}"`);
+        if (m.text !== 'Loading the parts…') f.push(`${t}: the notice reads "${m.text}"`);
         if (m.names.length > 0) f.push(`${t}: chord names drawn (${m.names.slice(0, 3).join(', ')})`);
       }
       if (errors.length) f.push(`${t}: page errors ${errors.join(' | ')}`);

@@ -200,12 +200,10 @@ main[tabindex="-1"]:focus { outline: none; }
   .sin-wide-only { display: none; }
   .sin-l-wide { display: none; }
   .sin-l-phone { display: inline; }
-  .sin-product { display: none; }
-  /* Story 8.4 on a phone: Download loops has no phone item, so on /loops the product tag stays,
-     small, under the wordmark (the brand stacks; the bar stays one row of items). On Play along
-     pages the current "Play" item already says it. */
+  /* Story 8.4 on a phone: Download loops has no phone item, so on /loops the product tag goes,
+     small, under the wordmark (the brand stacks; the bar stays one row of items). */
   .sin-brand:has(.sin-product[data-product="Download loops"]) { flex-direction: column; align-items: flex-start; gap: 0; }
-  .sin-product[data-product="Download loops"] { display: inline-flex; min-height: 0; margin-left: 0; padding: 0; border-left: 0; font-size: 12px; line-height: 16px; }
+  .sin-product[data-product="Download loops"] { min-height: 0; margin-left: 0; padding: 0; border-left: 0; font-size: 12px; line-height: 16px; }
   /* wrap, not nowrap (29C 12-23 phone test 2): with larger text (130 %, 200 %) the items no longer
      fit beside the wordmark and used to cover it. Wrapping moves them to a second row only when
      they do not fit, so at normal text the bar is one row, as before. */

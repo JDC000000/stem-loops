@@ -167,7 +167,7 @@ test('song gone (expired or deleted), a bad answer, a server error or offline: n
 
 test('the static home page renders no card and no placeholder for it', async () => {
   const home = await renderPage('app/(landing)/page.tsx');
-  // Only the empty slot above the paste box: it has no size unless the boot script held the space.
+  // Only the empty slot above the paste box: it is not shown unless the boot script held the space.
   assert.equal((home.html.match(/<div class="pick-up-slot"><\/div>/g) ?? []).length, 1);
   assert.doesNotMatch(home.html.replace('<div class="pick-up-slot"></div>', ''), /pick-up/);
   assert.doesNotMatch(home.textSpaced, /Pick up where you left off/);
@@ -221,7 +221,7 @@ test('R1 pure: the week-start window is 8 days, and at most 20 distinct ids are 
 test('R1 wiring: the card is mounted twice: above the paste box in the held slot, and under <ToolForm /> for everyone else', async () => {
   const { readFileSync } = await import('node:fs');
   const src = readFileSync(new URL('../src/app/(landing)/page.tsx', import.meta.url), 'utf8');
-  assert.match(src, /<div className="hero-copy">[\s\S]*<div className="pick-up-slot">\s*<PickUpCard place="top" \/>\s*<\/div>[\s\S]*^\s*<ToolForm \/>[\s\S]*^\s*<PickUpCard place="below" \/>/m);
+  assert.match(src, /<div className="hero-copy">[\s\S]*<\/p>\s*<\/div>\s*(?:\{\/\*[\s\S]*?\*\/\}\s*)<div className="pick-up-slot">\s*<PickUpCard place="top" \/>\s*<\/div>[\s\S]*^\s*<ToolForm \/>[\s\S]*^\s*<PickUpCard place="below" \/>/m);
   assert.equal((src.match(/<PickUpCard /g) ?? []).length, 2);
 });
 
@@ -447,6 +447,8 @@ test('R3 CSS: the held-space rule, the one-line card and the shared form cell ar
   assert.match(css, /\.pick-up-expected \.pick-up-slot \{[^}]*min-height: var\(--pick-up-h, 186px\);/, 'the rule that holds the space');
   assert.match(css, /\.pick-up-title, \.pick-up-artist, \.pick-up-place \{ white-space: nowrap; overflow: hidden; text-overflow: ellipsis; \}/, 'one line each');
   assert.match(css, /\.pick-up-artist \{[^}]*min-height: 1\.4em;/, 'the artist keeps its line when there is none');
+  assert.match(css, /^\.pick-up-slot \{ display: none; \}$/m, 'an empty slot takes no grid gap');
+  assert.match(css, /^\.pick-up-expected \.pick-up-slot \{ display: block;/m);
   assert.match(css, /\.pick-up-facts \{[^}]*min-height: 2\.8em; \}/, 'room for two lines of facts, even when empty');
   assert.doesNotMatch(css, /\.pick-up-facts[^{]*\{[^}]*nowrap/, 'the facts are never cut');
   assert.doesNotMatch(css, /\.pick-up-title \{[^}]*overflow-wrap/, 'a long title must not wrap');

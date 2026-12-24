@@ -30,8 +30,8 @@ test('"What you get" is three true-today proof points, in order, short, with the
   const lines = [...wyg().matchAll(/<li data-line="([^"]+)">([\s\S]*?)<\/li>/g)].map((m) => [m[1], flatten(m[2])]);
   assert.deepEqual(lines, [
     ['chords', 'Chords in time with the song, with the next one shown. Auto-detected, so trust your ear.'],
-    ['stems', '6 stems — drums, bass, guitar, keys, vocals, other. Turn your part down, mute it or solo it.'],
-    ['loop', 'Loop any section — or several in a row.'],
+    ['stems', 'Every part on its own fader: drums, bass, guitar, keys, vocals, other. Turn yours down, mute or solo it.'],
+    ['loop', 'Loop any section, or several in a row.'],
   ]);
   const n = words(flatten(wyg())) + words(flatten(more()));
   assert.ok(n >= 25 && n <= 60, `"What you get" + the "In the player" line is ${n} words; three one-liners`);
@@ -116,12 +116,12 @@ test('SF-3: CHORDS_CLAIMS=off removes EVERY chord claim from the rendered home p
 
 test('SF-3: with the switch off, the rest of the page is intact', () => {
   assert.match(OFF.textSpaced, /Every part on its own fader, on your phone or your computer\./);
-  assert.match(OFF.textSpaced, /The real player: mute any part, loop a section\./);
-  assert.match(OFF.textSpaced, /On your phone or your computer\. Phones load lighter audio so all six stems fit\./);
+  assert.match(OFF.textSpaced, /Lucky Ticket[\s\S]*Vocals on[\s\S]*Play the full song/);
+  assert.match(OFF.textSpaced, /On your phone or your computer\. Phones load lighter audio so every part fits\./);
   const qs = [...OFF.html.match(/<section[^>]*id="faq"[\s\S]*?<\/section>/)[0].matchAll(/<summary>([^<]+)<\/summary>/g)].map((m) => m[1]);
   assert.deepEqual(qs.length, 4);
   // And with it on, the default render is unchanged: the chords lines are all there.
-  for (const re of [/The chords in time and every part on its own fader/, /The real player: chords in time/,
+  for (const re of [/The chords in time and every part on its own fader/, /the chorus, on repeat Chords A Em7 A Em7/,
     /Chords in time with the song, with the next one shown/, /How good are the chords\?/]) {
     assert.match(HOME.textSpaced, re);
   }
@@ -140,7 +140,7 @@ test('/help carries every question, the home five included, each exactly once', 
   for (const q of [...homeFaq().matchAll(/<summary>([^<]+)<\/summary>/g)].map((m) => m[1])) {
     assert.ok(help.includes(q), `/help is missing the home question "${q}"`);
   }
-  for (const q of ['Which browsers work?', 'How clean is the split?', 'Can I use the stems in my own music?', 'What do I actually get?']) {
+  for (const q of ['Which browsers work?', 'How clean are the parts?', 'Can I use the stems in my own music?', 'What do I actually get?']) {
     assert.ok(help.includes(q), `/help is missing "${q}"`);
   }
   assert.match(HELP.html, /<h1>Help<\/h1>/);

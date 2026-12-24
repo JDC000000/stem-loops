@@ -1,18 +1,16 @@
-// REAL-BROWSER GATE (28C PR-19, ASTRA): the home page's "Try the demo" text link.
+// REAL-BROWSER GATE: the home page's one demo card, and the line a returning player gets instead.
 //
-// The real landing page (app/(landing)/page.tsx: hero, ToolForm, DemoLink, HomeDemo) with the real
-// CSS (globals.css + landing.css), in real Chromium, at 320x568, 390x844, 1039x800 (link shown) and
-// 1040x800, 1280x800 (link hidden: the demo card is already beside the form):
-//   * shown: the link is ONE <a>, at least 44x44 CSS px, inside the screen, under the import form
-//     (below its bottom edge, in the form's column) and above the demo card;
-//   * hidden: display:none, no box, not reachable by Tab, not in the accessibility tree;
-//   * it is not lime: neither its text colour nor its background is --accent;
-//   * NO LAYOUT SHIFT: the form (#tool) and its lime button (#cta) have exactly the boxes they have
-//     in the same page built with DemoLink rendering nothing;
-//   * keyboard focus on it shows the visible focus ring (2px solid, the accent colour);
-//   * a tap scrolls to the demo card, puts focus on its "Play the demo" button and sets #demo;
-//   * a modified click (ctrl/cmd/shift/alt, middle button) is left to the browser: not prevented,
-//     no scroll, no focus move.
+// The real landing page (app/(landing)/page.tsx: hero, ToolForm, HomeDemo with HomeSwitch in it) with
+// the real CSS (globals.css + landing.css + landing-color.css), in real Chromium. Checks:
+//   * SIGNED OUT at 320, 390, 1040 and 1280 wide: the form first, then ONE card with the vocals switch
+//     and "Play the full song"; from 1040 wide the card stands beside the form, level with the H1;
+//   * SIGNED IN without a last song (html.signed-in-hint): the same card, no sales text, no
+//     free-account line, and nothing of them left in the accessibility tree;
+//   * SIGNED IN with a last song (html.pick-up-expected): one line, "Try a demo song", under the form,
+//     no card, and on a computer the held space for the last song beside the form;
+//   * no sideways scroll in any of these; every control of the card is 44 px high or more;
+//   * the button, a small choice and the line open the player, and Back puts focus on the same one.
+// (The "Try the demo" and "Open the full song" links this file was named for are gone: 2026-12-24.)
 //
 // FAILS (never skips) when Chromium or the bundle is missing. Measurements print with CHORD_GATE_LOG=1.
 // BROWSER_GATE_CHROME: a local Chrome binary for a box that cannot download Playwright's Chromium.
@@ -28,12 +26,9 @@ const esbuild = require('esbuild');
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB = resolve(process.env.CHORD_GATE_SRC ?? join(HERE, '../../../apps/web'));
 const LOG = process.env.CHORD_GATE_LOG === '1';
-const SHOWN = [[320, 568], [390, 844], [1039, 800]];
-const HIDDEN = [[1040, 800], [1280, 800]];
-const LIME = 'rgb(163, 230, 53)';
 
-/** The real HomePage. `withoutLink` swaps DemoLink for a component that renders nothing. */
-async function bundle({ withoutLink }) {
+/** The real HomePage. */
+async function bundle() {
   const res = await esbuild.build({
     stdin: {
       contents: `
@@ -42,6 +37,7 @@ async function bundle({ withoutLink }) {
         import HomePage from './src/app/(landing)/page.tsx';
         import './src/app/globals.css';
         import './src/styles/landing.css';
+        import './src/styles/landing-color.css';
         createRoot(document.getElementById('root')).render(React.createElement(HomePage));`,
       resolveDir: WEB,
       loader: 'js',
@@ -62,12 +58,6 @@ async function bundle({ withoutLink }) {
           contents: a.path === 'demo-layer' ? 'export default function Layer() { return null; }' : 'export function usePathname() { return "/"; }',
           loader: 'js',
         }));
-        if (withoutLink) {
-          b.onLoad({ filter: /components\/landing\/DemoLink\.tsx$/ }, () => ({
-            contents: 'export const DEMO_LINK_TEXT = ""; export function goToDemo() {} export function openDemo() {} export function DemoLink() { return null; }',
-            loader: 'js',
-          }));
-        }
       },
     }],
   });
@@ -92,213 +82,90 @@ async function open(built, w, h) {
   return { ctx, page, errors };
 }
 
-const boxes = (page) =>
-  page.evaluate(() => {
-    const box = (e) => {
-      if (!e) return null;
-      const r = e.getBoundingClientRect();
-      return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height };
-    };
-    const links = [...document.querySelectorAll('[data-testid="home-demo-link"]')];
-    const a = links[0];
-    const cs = a ? getComputedStyle(a) : null;
-    return {
-      tool: box(document.getElementById('tool')),
-      cta: box(document.getElementById('cta')),
-      demo: box(document.getElementById('demo')),
-      link: box(a),
-      count: links.length,
-      tag: a?.tagName ?? null,
-      href: a?.getAttribute('href') ?? null,
-      text: a?.textContent ?? null,
-      color: cs?.color ?? null,
-      bg: cs?.backgroundColor ?? null,
-      parentBg: a ? getComputedStyle(a.parentElement).backgroundColor : null,
-      display: a ? getComputedStyle(a.parentElement).display : null,
-      visible: a ? a.checkVisibility() : null,
-      vw: innerWidth,
-    };
-  });
-
 let browser;
 let shipped;
-let bare;
-test('Chromium launches and the real home page bundles, with and without the link', async () => {
-  shipped = await bundle({ withoutLink: false });
-  bare = await bundle({ withoutLink: true });
+test('Chromium launches and the real home page bundles', async () => {
+  shipped = await bundle();
   browser = await chromium.launch(process.env.BROWSER_GATE_CHROME ? { executablePath: process.env.BROWSER_GATE_CHROME } : {});
   assert.ok(browser.isConnected());
 });
 
-const same = (a, b, what) => {
-  for (const k of ['l', 't', 'w', 'h']) assert.ok(Math.abs(a[k] - b[k]) <= 0.5, `${what} moved or changed size: ${k} ${b[k]} -> ${a[k]}`);
-};
-
-for (const [w, h] of SHOWN) {
-  test(`"Try the demo" @ ${w}x${h}: one 44px text link under the form, not lime, no form layout shift`, async () => {
-    assert.ok(browser && shipped && bare, 'setup did not run');
-    const a = await open(shipped, w, h);
-    const z = await open(bare, w, h);
-    try {
-      const m = await boxes(a.page);
-      const base = await boxes(z.page);
-      if (LOG) console.log(`${w}x${h}`, JSON.stringify({ link: m.link, tool: m.tool, cta: m.cta, demo: m.demo, baseTool: base.tool, baseCta: base.cta }));
-      assert.equal(m.count, 1, `expected ONE "Try the demo" link, saw ${m.count}`);
-      assert.equal(m.tag, 'A', 'the demo link is not an <a>');
-      assert.equal(m.href, '#demo');
-      assert.equal(m.text, 'Try the demo');
-      assert.ok(m.link.h >= 44 && m.link.w >= 44, `the link's touch target is ${m.link.w}x${m.link.h}, under 44x44`);
-      assert.ok(m.link.l >= -0.5 && m.link.r <= m.vw + 0.5, `the link runs off the ${m.vw}px screen`);
-      assert.ok(m.link.t >= m.tool.b - 0.5, `the link (top ${m.link.t}) is not under the form (bottom ${m.tool.b})`);
-      assert.ok(m.link.l >= m.tool.l - 0.5 && m.link.r <= m.tool.r + 0.5, 'the link is not in the form\'s column');
-      assert.ok(m.visible, 'the link is not visible');
-      assert.ok(m.link.t - m.tool.b <= 16, `the link is ${m.link.t - m.tool.b}px below the form: not "by the form"`);
-      assert.ok(m.link.b <= m.demo.t + 0.5, 'on a one-column page the link sits above the demo card');
-      assert.notEqual(m.color, LIME, 'the link text is lime');
-      assert.notEqual(m.bg, LIME, 'the link has a lime background');
-      assert.notEqual(m.parentBg, LIME, 'the link sits on a lime background');
-      // No layout shift: the form and its lime button are where they are without the link.
-      same(m.tool, base.tool, 'the import form');
-      same(m.cta, base.cta, 'the Play along button');
-      assert.deepEqual(a.errors, [], 'the page threw');
-    } finally {
-      await a.ctx.close();
-      await z.ctx.close();
-    }
+const layout = (page) =>
+  page.evaluate(() => {
+    const box = (sel) => {
+      const e = document.querySelector(sel);
+      if (!e || !e.checkVisibility()) return null;
+      const r = e.getBoundingClientRect();
+      return { l: r.left, t: r.top + scrollY, r: r.right, b: r.bottom + scrollY };
+    };
+    return {
+      hero: box('.hero-copy'),
+      tool: box('#tool'),
+      card: box('.demo-card'),
+      sw: box('[data-testid="home-switch"]'),
+      full: box('[data-testid="home-demo-play"]'),
+      line: box('[data-testid="home-demo-line"]'),
+      slot: box('.pick-up-slot'),
+      low: [...document.querySelectorAll('#demo button')].filter((b) => b.checkVisibility() && b.getBoundingClientRect().height < 44 && !b.closest('.switch-toggle')).map((b) => b.textContent),
+      kicker: document.querySelector('.switch-kicker').innerText.trim(),
+      over: document.scrollingElement.scrollWidth - innerWidth,
+    };
   });
+const hint = (page, ...cls) => page.evaluate((c) => document.documentElement.classList.add(...c), cls);
+const SALES = [/What you get/, /Questions/, /account is free|free account/i];
 
-  test(`"Try the demo" @ ${w}x${h}: keyboard focus shows the ring; a tap lands on "Play the demo"`, async () => {
+for (const [w, h] of [[320, 568], [390, 844], [1040, 800], [1280, 800]]) {
+  test(`home @ ${w}x${h}: the form first, one demo card; signed in the same card without the sales text; with a last song one line`, async () => {
     assert.ok(browser && shipped, 'setup did not run');
     const { ctx, page, errors } = await open(shipped, w, h);
-    try {
-      // Keyboard: Tab forward from the form's button until the link has focus.
-      await page.focus('#cta');
-      let on = false;
-      for (let i = 0; i < 12 && !on; i++) {
-        await page.keyboard.press('Tab');
-        on = await page.evaluate(() => document.activeElement?.getAttribute('data-testid') === 'home-demo-link');
+    const wide = w >= 1040;
+    const checkCard = (m, who) => {
+      assert.ok(m.card && m.sw && m.full, `${who}: the card with the switch and the full song`);
+      assert.ok(m.sw.t >= m.card.t && m.full.t >= m.sw.b && m.full.b <= m.card.b, `${who}: switch, then the full song, inside one card`);
+      assert.equal(m.line, null, `${who}: the line and the card are both shown`);
+      assert.equal(m.slot, null, `${who}: an empty slot takes room`);
+      if (wide) {
+        assert.ok(m.card.l >= m.tool.r, `${who}: the card (left ${m.card.l}) is not beside the form (right ${m.tool.r})`);
+        assert.ok(Math.abs(m.card.t - m.hero.t) <= 1, `${who}: the card starts at ${m.card.t}, not level with the H1 (${m.hero.t})`);
+        assert.ok(m.tool.t - m.hero.b <= 32, `${who}: a hole of ${m.tool.t - m.hero.b}px between the lead and the form`);
+      } else {
+        assert.ok(m.card.t >= m.tool.b, `${who}: on one column the card is under the form`);
+        assert.ok(m.card.t - m.tool.b <= 32, `${who}: a hole of ${m.card.t - m.tool.b}px between the form and the card`);
       }
-      assert.ok(on, 'Tab from the form\'s button never reached the link');
-      // landing.css's reduced-motion rule makes every transition 0.01ms, so the frame right after the
-      // Tab can still show the start of the ring's change; read it once two frames have painted.
-      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-      const ring = await page.evaluate(() => {
-        const a = document.activeElement;
-        const cs = getComputedStyle(a);
-        return { fv: a.matches(':focus-visible'), style: cs.outlineStyle, width: parseFloat(cs.outlineWidth), color: cs.outlineColor };
-      });
-      assert.ok(ring.fv, 'keyboard focus is not :focus-visible');
-      assert.equal(ring.style, 'solid', `no visible focus ring (outline-style ${ring.style})`);
-      assert.ok(ring.width >= 2, `the focus ring is ${ring.width}px`);
-      assert.equal(ring.color, LIME, 'the focus ring is not the accent ring');
+      assert.deepEqual(m.low, [], `${who}: controls under 44 px`);
+      assert.ok(m.over <= 0, `${who}: the page scrolls sideways by ${m.over}px`);
+    };
+    try {
+      const out = await layout(page);
+      const outTree = await page.locator('body').ariaSnapshot();
+      if (LOG) console.log(`${w}x${h} signed out`, JSON.stringify(out));
+      checkCard(out, 'signed out');
+      assert.match(out.kicker, /^Try it · no account needed$/i);
+      for (const words of SALES) assert.match(outTree, words, `signed out: ${words} is missing`);
 
-      // Tap: the page goes to the demo card and focus is on its Play button.
-      await page.evaluate(() => { document.activeElement?.blur(); scrollTo(0, 0); });
-      await page.click('[data-testid="home-demo-link"]');
-      await page.waitForTimeout(200);
-      const after = await page.evaluate(() => {
-        const play = document.querySelector('[data-testid="home-demo-play"]');
-        const r = play.getBoundingClientRect();
-        return { focused: document.activeElement === play, top: r.top, bottom: r.bottom, vh: innerHeight, hash: location.hash };
-      });
-      assert.ok(after.focused, 'after the tap, focus is not on "Play the demo"');
-      assert.equal(after.hash, '#demo', 'after the tap the URL does not say #demo');
-      assert.ok(after.top >= 0 && after.bottom <= after.vh, `"Play the demo" is off screen after the tap (${after.top}-${after.bottom} of ${after.vh})`);
+      await hint(page, 'signed-in-hint');
+      const m = await layout(page);
+      const tree = await page.locator('body').ariaSnapshot();
+      if (LOG) console.log(`${w}x${h} signed in`, JSON.stringify(m));
+      checkCard(m, 'signed in');
+      assert.match(m.kicker, /^Demo song$/i);
+      for (const words of [...SALES, /No account needed/i]) assert.doesNotMatch(tree, words, `signed in: ${words} is still there for a screen reader`);
+      assert.match(tree, /Play the full song/, 'sanity: the accessibility snapshot has the demo card');
+
+      await hint(page, 'pick-up-expected');
+      const k = await layout(page);
+      const lastTree = await page.locator('body').ariaSnapshot();
+      if (LOG) console.log(`${w}x${h} last song`, JSON.stringify(k));
+      assert.equal(k.card, null, 'with a last song the card is still shown');
+      assert.ok(k.line && k.line.b - k.line.t >= 44 && k.line.b - k.line.t < 60, 'one line, 44 px to tap');
+      assert.ok(k.line.t >= k.tool.b && k.line.t - k.tool.b <= 32 && Math.abs(k.line.l - k.tool.l) <= 1, 'the line stands right under the form');
+      assert.ok(k.slot, 'the space for the last song is held');
+      if (wide) assert.ok(k.slot.l >= k.tool.r && Math.abs(k.slot.t - k.hero.t) <= 1, 'the last song stands beside the form');
+      else assert.ok(k.slot.t >= k.hero.b && k.slot.b <= k.tool.t, 'the last song stands above the form');
+      assert.match(lastTree, /button "Try a demo song"/);
+      assert.doesNotMatch(lastTree, /Lucky Ticket|Vocals on|Play the full song/, 'the hidden card is read out');
+      assert.ok(k.over <= 0, `the page scrolls sideways by ${k.over}px`);
       assert.deepEqual(errors, [], 'the page threw');
-    } finally {
-      await ctx.close();
-    }
-  });
-  test(`"Try the demo" @ ${w}x${h}: a modified click (new tab, middle button...) is left to the browser`, async () => {
-    assert.ok(browser && shipped, 'setup did not run');
-    const { ctx, page, errors } = await open(shipped, w, h);
-    try {
-      const mods = [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }];
-      const seen = await page.evaluate((mods) => {
-        const a = document.querySelector('[data-testid="home-demo-link"]');
-        const out = [];
-        for (const mod of mods) {
-          scrollTo(0, 0);
-          document.activeElement?.blur();
-          let prevented = null;
-          // Runs after React's root listener; it records the handler's choice, then stops the real
-          // navigation (a new tab or window) so the page stays put for the next case.
-          const spy = (e) => { prevented = e.defaultPrevented; e.preventDefault(); };
-          document.addEventListener('click', spy);
-          a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...mod }));
-          document.removeEventListener('click', spy);
-          out.push({ mod, prevented, y: scrollY, active: document.activeElement?.getAttribute('data-testid') ?? document.activeElement?.tagName, hash: location.hash });
-        }
-        return out;
-      }, mods);
-      for (const s of seen) {
-        assert.equal(s.prevented, false, `${JSON.stringify(s.mod)}: the click handler prevented the browser's default`);
-        assert.equal(s.y, 0, `${JSON.stringify(s.mod)}: the page scrolled`);
-        assert.notEqual(s.active, 'home-demo-play', `${JSON.stringify(s.mod)}: focus moved to "Play the demo"`);
-        assert.equal(s.hash, '', `${JSON.stringify(s.mod)}: the handler changed the URL`);
-      }
-      assert.deepEqual(errors, [], 'the page threw');
-    } finally {
-      await ctx.close();
-    }
-  });
-}
-
-for (const [w, h] of HIDDEN) {
-  test(`"Try the demo" @ ${w}x${h}: hidden (the demo card is beside the form), not focusable, no form layout shift`, async () => {
-    assert.ok(browser && shipped && bare, 'setup did not run');
-    const a = await open(shipped, w, h);
-    const z = await open(bare, w, h);
-    try {
-      const m = await boxes(a.page);
-      const base = await boxes(z.page);
-      if (LOG) console.log(`${w}x${h}`, JSON.stringify({ link: m.link, display: m.display, tool: m.tool, cta: m.cta, demo: m.demo, baseTool: base.tool, baseCta: base.cta }));
-      assert.equal(m.count, 1, 'the link should still be in the markup (shown by CSS below 1040px)');
-      assert.equal(m.display, 'none', `the link's wrapper is display:${m.display}, not none`);
-      assert.equal(m.visible, false, 'the link is visible');
-      assert.ok(m.link.w === 0 && m.link.h === 0, `the hidden link still has a ${m.link.w}x${m.link.h} box`);
-      // The demo card is beside the form: that is why the link is not needed here.
-      assert.ok(m.demo.l >= m.tool.r, `the demo card (left ${m.demo.l}) is not beside the form (right ${m.tool.r})`);
-      same(m.tool, base.tool, 'the import form');
-      same(m.cta, base.cta, 'the Play along button');
-      same(m.demo, base.demo, 'the demo card');
-      // Not reachable by Tab, and not in the accessibility tree.
-      await a.page.focus('#cta');
-      for (let i = 0; i < 12; i++) {
-        await a.page.keyboard.press('Tab');
-        const id = await a.page.evaluate(() => document.activeElement?.getAttribute('data-testid'));
-        assert.notEqual(id, 'home-demo-link', `Tab reached the hidden link (step ${i + 1})`);
-      }
-      const tree = await a.page.locator('body').ariaSnapshot();
-      assert.doesNotMatch(tree, /Try the demo/, '"Try the demo" is in the accessibility tree');
-      assert.match(tree, /Play the demo/, 'sanity: the accessibility snapshot has no "Play the demo"');
-      assert.equal(await a.page.getByRole('link', { name: 'Try the demo' }).count(), 0, 'a "Try the demo" link role is exposed');
-      assert.deepEqual(a.errors, [], 'the page threw');
-    } finally {
-      await a.ctx.close();
-      await z.ctx.close();
-    }
-  });
-}
-
-for (const [w, h] of [[320, 568], [390, 844]]) {
-  test(`"Open the full song" @ ${w}x${h}: the card is scrolled to, and a failed load shows its error and the Play button on the first screen`, async () => {
-    assert.ok(shipped, 'home page bundle (first test) failed');
-    const { ctx, page, errors } = await open(shipped, w, h);
-    try {
-      // The page is about:blank here, so GET /api/demos fails: the error path, as on a dropped network.
-      await page.click('[data-testid="home-switch-line"] a');
-      await page.waitForSelector('[data-testid="home-demo-error"]', { timeout: 10000 });
-      const r = await page.evaluate(() => {
-        const box = (s) => document.querySelector(s).getBoundingClientRect();
-        return { vh: innerHeight, play: box('[data-testid="home-demo-play"]'), error: box('[data-testid="home-demo-error"]') };
-      });
-      if (LOG) console.log(w, h, JSON.stringify(r));
-      assert.ok(r.play.top >= 0 && r.play.bottom <= r.vh, `Play on screen: ${r.play.top}..${r.play.bottom} of ${r.vh}`);
-      assert.ok(r.error.top >= 0 && r.error.bottom <= r.vh, `error on screen: ${r.error.top}..${r.error.bottom} of ${r.vh}`);
-      // Play was disabled while it held focus: focus is given back to it, not left on the body.
-      assert.equal(await page.evaluate(() => document.activeElement?.dataset.testid ?? document.activeElement?.tagName), 'home-demo-play');
-      assert.deepEqual(errors, []);
     } finally {
       await ctx.close();
     }
@@ -306,7 +173,7 @@ for (const [w, h] of [[320, 568], [390, 844]]) {
 }
 
 /** The real home page at a real origin, so GET /api/demos answers (the player layer is stubbed). */
-async function openServed(built, w, h, { failSlow = false, motion = 'reduce', path = '/' } = {}) {
+async function openServed(built, w, h, { failSlow = false, motion = 'reduce' } = {}) {
   const phone = w < 760;
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, isMobile: phone, hasTouch: phone, reducedMotion: motion });
   const page = await ctx.newPage();
@@ -324,80 +191,66 @@ async function openServed(built, w, h, { failSlow = false, motion = 'reduce', pa
         `<style>${built.css}</style></head><body><div id="root"></div><script>${built.js}</script></body></html>`,
     });
   });
-  await page.goto(`http://gate.test${path}`);
+  await page.goto('http://gate.test/');
   await page.waitForSelector('#cta', { timeout: 30000 });
   return { ctx, page, errors };
 }
-const focused = (page) => page.evaluate(() => {
-  const a = document.activeElement;
-  return a?.closest('[data-testid="home-switch-line"]') ? 'switch-link' : a?.dataset?.testid ?? a?.tagName;
-});
+const focused = (page) => page.evaluate(() => document.activeElement?.dataset?.testid ?? document.activeElement?.tagName);
+const onScreen = (page, id) => page.evaluate((t) => {
+  const b = document.querySelector(`[data-testid="${t}"]`).getBoundingClientRect();
+  return b.top >= 0 && b.bottom <= innerHeight;
+}, id);
 
 for (const [w, h] of [[320, 568], [390, 844], [1180, 820]]) {
-  test(`"Open the full song" @ ${w}x${h}: the browser's Back closes the player and focus is back on the link, on screen; the URL is left alone`, async () => {
-    assert.ok(shipped, 'home page bundle (first test) failed');
-    const { ctx, page, errors } = await openServed(shipped, w, h);
-    try {
-      await page.click('[data-testid="home-switch-line"] a');
-      await page.waitForSelector('#demo[data-demo-state="open"]');
-      assert.equal(new URL(page.url()).hash, '', 'no #demo in the URL');
-      await page.goBack();
-      await page.waitForSelector('#demo[data-demo-state="poster"]');
-      await page.waitForTimeout(100);
-      assert.equal(await focused(page), 'switch-link');
-      const r = await page.evaluate(() => {
-        const b = document.querySelector('[data-testid="home-switch-line"] a').getBoundingClientRect();
-        return { top: b.top, bottom: b.bottom, vh: innerHeight };
-      });
-      assert.ok(r.top >= 0 && r.bottom <= r.vh, `link on screen: ${r.top}..${r.bottom} of ${r.vh}`);
-      assert.deepEqual(errors, []);
-    } finally {
-      await ctx.close();
-    }
-  });
-}
-
-for (const via of ['link', 'play']) {
-  test(`a slow load that fails (opened from the ${via}): focus is on "Play the demo" again, not the body`, async () => {
-    assert.ok(shipped, 'home page bundle (first test) failed');
-    const { ctx, page } = await openServed(shipped, 390, 844, { failSlow: true });
-    try {
-      await page.click(via === 'link' ? '[data-testid="home-switch-line"] a' : '[data-testid="home-demo-play"]');
-      await page.waitForSelector('[data-testid="home-demo-error"]', { timeout: 10000 });
-      await page.waitForTimeout(100);
-      assert.equal(await focused(page), 'home-demo-play');
-    } finally {
-      await ctx.close();
-    }
-  });
-}
-
-test('arriving at /#demo: "Open the full song" then Back still puts focus on the link, on screen', async () => {
-  assert.ok(shipped, 'home page bundle (first test) failed');
-  const { ctx, page, errors } = await openServed(shipped, 390, 844, { path: '/#demo' });
-  try {
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await page.click('[data-testid="home-switch-line"] a');
-    await page.waitForSelector('#demo[data-demo-state="open"]');
-    await page.goBack();
-    await page.waitForSelector('#demo[data-demo-state="poster"]');
-    await page.waitForTimeout(100);
-    assert.equal(await focused(page), 'switch-link');
-    const r = await page.evaluate(() => {
-      const b = document.querySelector('[data-testid="home-switch-line"] a').getBoundingClientRect();
-      return { top: b.top, bottom: b.bottom, vh: innerHeight };
+  for (const id of ['home-demo-play', 'home-demo-song-offline', 'home-demo-line']) {
+    test(`${id} @ ${w}x${h}: opens the player; the browser's Back closes it, focus is back on it, on screen; the URL is left alone`, async () => {
+      assert.ok(shipped, 'home page bundle (first test) failed');
+      const { ctx, page, errors } = await openServed(shipped, w, h);
+      try {
+        if (id === 'home-demo-line') await hint(page, 'signed-in-hint', 'pick-up-expected');
+        await page.click(`[data-testid="${id}"]`);
+        await page.waitForSelector('#demo[data-demo-state="open"]');
+        assert.equal(new URL(page.url()).hash, '');
+        await page.goBack();
+        await page.waitForSelector('#demo[data-demo-state="poster"]');
+        await page.waitForTimeout(100);
+        assert.equal(await focused(page), id);
+        assert.ok(await onScreen(page, id), 'the button is on screen');
+        assert.deepEqual(errors, []);
+      } finally {
+        await ctx.close();
+      }
     });
-    assert.ok(r.top >= 0 && r.bottom <= r.vh, `link on screen: ${r.top}..${r.bottom} of ${r.vh}`);
-    assert.deepEqual(errors, []);
-  } finally {
-    await ctx.close();
   }
-});
+}
+
+for (const [w, h] of [[320, 568], [390, 844]]) {
+  for (const id of ['home-demo-play', 'home-demo-line']) {
+    test(`a slow load that fails (${id} @ ${w}x${h}): the error and the button are both on screen, and focus is on the button again, not the body`, async () => {
+      assert.ok(shipped, 'home page bundle (first test) failed');
+      const { ctx, page } = await openServed(shipped, w, h, { failSlow: true });
+      try {
+        if (id === 'home-demo-line') await hint(page, 'signed-in-hint', 'pick-up-expected');
+        // The button at the very bottom of the screen: the message under the card starts off screen.
+        await page.evaluate((t) => document.querySelector(`[data-testid="${t}"]`).scrollIntoView({ block: 'end' }), id);
+        await page.click(`[data-testid="${id}"]`);
+        await page.waitForSelector('[data-testid="home-demo-error"]', { timeout: 10000 });
+        await page.waitForTimeout(100);
+        assert.equal(await focused(page), id);
+        assert.ok(await onScreen(page, id), 'the button is on screen');
+        assert.ok(await onScreen(page, 'home-demo-error'), 'the error is on screen');
+      } finally {
+        await ctx.close();
+      }
+    });
+  }
+}
 
 test('a slow load that fails, without reduced motion, after the visitor scrolled away: focus returns to Play without moving the page', async () => {
   assert.ok(shipped, 'home page bundle (first test) failed');
   const { ctx, page } = await openServed(shipped, 390, 844, { failSlow: true, motion: 'no-preference' });
   try {
+    await page.evaluate(() => window.scrollTo(0, 300));
     await page.click('[data-testid="home-demo-play"]');
     await page.evaluate(() => window.scrollTo(0, 0));
     const before = await page.evaluate(() => scrollY);
@@ -415,31 +268,10 @@ test('a slow load that fails while the visitor has moved focus elsewhere: focus 
   const { ctx, page } = await openServed(shipped, 390, 844, { failSlow: true });
   try {
     await page.click('[data-testid="home-demo-play"]');
-    await page.focus('.demo-song >> nth=1');
-    const mine = await page.evaluate(() => document.activeElement?.textContent);
+    await page.focus('#cta');
     await page.waitForSelector('[data-testid="home-demo-error"]', { timeout: 10000 });
     await page.waitForTimeout(100);
-    assert.equal(await page.evaluate(() => document.activeElement?.textContent), mine);
-    assert.ok(mine && !/Play the demo/.test(mine), `focus was moved to a song button: ${mine}`);
-  } finally {
-    await ctx.close();
-  }
-});
-
-test('signed in, opened at 1180 and turned to 820 (the switch card is now hidden), then Back: focus is on "Play the demo", not the body', async () => {
-  assert.ok(shipped, 'home page bundle (first test) failed');
-  const { ctx, page, errors } = await openServed(shipped, 1180, 820);
-  try {
-    await page.evaluate(() => document.documentElement.classList.add('signed-in-hint'));
-    await page.click('[data-testid="home-switch-line"] a');
-    await page.waitForSelector('#demo[data-demo-state="open"]');
-    await page.setViewportSize({ width: 820, height: 1180 });
-    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="home-switch"]')).display), 'none');
-    await page.goBack();
-    await page.waitForSelector('#demo[data-demo-state="poster"]');
-    await page.waitForTimeout(100);
-    assert.equal(await focused(page), 'home-demo-play');
-    assert.deepEqual(errors, []);
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'cta');
   } finally {
     await ctx.close();
   }

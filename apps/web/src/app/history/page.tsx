@@ -11,7 +11,7 @@ import {
   type PlanRead,
 } from '@/lib/library';
 import { LibraryList } from '@/components/library/LibraryList';
-import { DemoSets } from '@/components/library/DemoSets';
+import { DEMO_SETS_FOLD_FROM, DemoSets } from '@/components/library/DemoSets';
 import { LibraryTabs, kit } from '@/components/ui/PageKit';
 import { LibraryLoading, StarterSongs } from '@/components/library/StarterSongs';
 import { mayBeSignedIn } from '@/lib/session-hint';
@@ -167,7 +167,7 @@ export default function HistoryPage() {
       )}
       {(lib.kind === 'ok' || lib.kind === 'signed_out') && (
         // Not while loading or after a failed read: whether the viewer is signed in is not known then.
-        <DemoSets signedIn={signedIn} afterStarters={signedIn && songs.length === 0} />
+        <DemoSets signedIn={signedIn} afterStarters={signedIn && songs.length === 0} folded={signedIn && songs.length >= DEMO_SETS_FOLD_FROM} />
       )}
     </main>
   );

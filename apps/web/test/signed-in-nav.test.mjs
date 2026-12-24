@@ -445,10 +445,11 @@ test('CONTROL: every internal href the bar emits resolves to a real page in app/
 const productTag = (html) =>
   html.match(/data-testid="sin-product"[^>]*>([\s\S]*?)<\/span>/)?.[1].trim() ?? null;
 
-test('Story 7.4: the bar names the product you are in, at every width (not only via the folded menu)', async () => {
+test('Story 7.4: the bar says which product you are in: the current item on Play along, the tag on /loops, at every width', async () => {
   for (const [path, tag] of [
-    ['/', 'Play along'],
-    [`/jobs/${JOB_A}`, 'Play along'],
+    // Play along is what the site is: its current item says it, and no tag repeats it.
+    ['/', null],
+    [`/jobs/${JOB_A}`, null],
     // The tag carries the nav's own label (2026-11-15), not a shorter alias.
     ['/loops', 'Download loops'],
     ['/account', null],
@@ -458,10 +459,10 @@ test('Story 7.4: the bar names the product you are in, at every width (not only 
     for (const user of [null, { user_id: 'u', email: 'a@b.c' }]) {
       const html = await chrome({ user, path });
       assert.equal(productTag(html), tag, `at ${path}`);
+      if (path === '/' || path.startsWith('/jobs/')) assert.match(html, /<a\b[^>]*href="\/"[^>]*aria-current="page"[^>]*>[\s\S]*?Play along/, `at ${path}: nothing says Play along is current`);
     }
   }
-  // The tag lives OUTSIDE the nav. A4: below 760px it gives way to the three inline items (a
-  // 360px bar has no room for both); the current item says where you are.
+  // The tag lives OUTSIDE the nav.
   const html = await chrome({ user: null, path: '/loops' });
   const menu = html.match(/<nav\b[^>]*id="sin-menu"[\s\S]*?<\/nav>/)[0];
   assert.ok(!menu.includes('sin-product'), 'the product tag is inside the nav');
@@ -570,9 +571,10 @@ test('phone: the current item is marked, and /loops keeps its product tag under 
   assert.match(cur, /border-color:\s*var\(--text-primary\)/);
   assert.doesNotMatch(cur, /accent|chord-now|#a3e635|#f59e0b/);
   const phone = css.match(/@media \(max-width: 759px\) \{([\s\S]*?)\n\}/)?.[1] ?? '';
-  assert.match(phone, /\.sin-product\[data-product="Download loops"\] \{ display: inline-flex;/);
+  assert.match(phone, /\.sin-product\[data-product="Download loops"\] \{ min-height: 0;/);
+  assert.doesNotMatch(phone, /\.sin-product[^{]*\{[^}]*display:\s*none/, 'the tag is hidden on a phone');
   assert.match(phone, /\.sin-brand:has\(\.sin-product\[data-product="Download loops"\]\) \{ flex-direction: column;/);
-  for (const [path, current, tag] of [['/history', 'Song library', null], ['/', 'Play along', 'Play along'], ['/loops', 'Download loops', 'Download loops']]) {
+  for (const [path, current, tag] of [['/history', 'Song library', null], ['/', 'Play along', null], ['/loops', 'Download loops', 'Download loops']]) {
     const html = await chrome({ user: { user_id: 'u', email: 'a@b.c' }, path });
     const marked = [...html.matchAll(/<a\b[^>]*aria-current="page"[^>]*>([\s\S]*?)<\/a>/g)].map((m) => m[1].replace(PHONE_LABEL, '').replace(/<[^>]*>/g, '').trim());
     assert.deepEqual(marked, [current], path);
@@ -591,8 +593,8 @@ test('QA-78: in the 760-899px band the /loops product tag stacks under the wordm
   assert.match(band, /\.sin-item \{\s*padding: 0 10px;\s*\}/, 'the #316 padding trim is kept');
   assert.match(band, /\.sin-brand:has\(\.sin-product\[data-product="Download loops"\]\) \{ flex-direction: column;/);
   assert.match(band, /\.sin-product\[data-product="Download loops"\] \{[^}]*line-height: 16px;/);
-  // Scoped to /loops: no unqualified .sin-brand / .sin-product rule in the band, so the landing
-  // and /jobs (tag "Play along") and the tagless pages are unchanged at these widths.
+  // Scoped to /loops: no unqualified .sin-brand / .sin-product rule in the band, so the
+  // tagless pages are unchanged at these widths.
   assert.doesNotMatch(band, /(^|\n)\s*\.sin-(brand|product)\s*\{/);
   // The tag is not hidden in the band: Story 8.4 holds at every width.
   assert.doesNotMatch(band, /\.sin-product[^{]*\{[^}]*display:\s*none/);

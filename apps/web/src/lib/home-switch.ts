@@ -36,7 +36,9 @@ export const SWITCH_CHORDS: readonly (readonly [number, string])[] = [
   [17.63, 'F#:min7'],
 ];
 
-export const SWITCH_KICKER = 'Try it · no account';
+export const SWITCH_KICKER = 'Try it · no account needed';
+/** The same line for someone who has an account (landing.css .signed-in-only, decided before first paint). */
+export const SWITCH_KICKER_SIGNED_IN = 'Demo song';
 export const SWITCH_FACTS = 'The Royal Sundowners · the chorus, on repeat';
 export const SWITCH_ERROR = 'The sound didn’t load. Check your connection and try again.';
 

@@ -185,7 +185,8 @@ async function bundle(contents) {
 function songs() {
   const now = Date.now();
   const iso = (ms) => new Date(ms).toISOString();
-  return [1, 2, 3].map((i) => ({
+  // Eight: search and sort show from eight songs (LibraryList TOOLS_FROM_SONGS).
+  return [1, 2, 3, 4, 5, 6, 7, 8].map((i) => ({
     id: `aaaaaaaa-0000-4000-8000-00000000000${i}`,
     title: `Song ${i}`,
     youtube_url: null,
@@ -255,7 +256,7 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
       await box.fill('song 2');
       await page.waitForFunction(() => document.querySelectorAll('li a[href^="/jobs/"]').length === 1, null, { timeout: 10000 });
       await box.fill('');
-      await page.waitForFunction(() => document.querySelectorAll('li a[href^="/jobs/"]').length === 3, null, { timeout: 10000 });
+      await page.waitForFunction(() => document.querySelectorAll('li a[href^="/jobs/"]').length === 8, null, { timeout: 10000 });
       const m = await page.evaluate(() => {
         const note = document.querySelector('[data-testid="history-retention-note"]');
         const cs = getComputedStyle(note);

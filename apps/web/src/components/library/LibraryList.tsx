@@ -70,6 +70,9 @@ export const browserLibraryDeps: LibraryListDeps = {
   },
 };
 
+/** Fewer songs than this fit on one screen: a search box and a sort menu would only push them down. */
+export const TOOLS_FROM_SONGS = 8;
+
 const SORTS: readonly SortMode[] = ['recent', 'az'];
 
 /** Library rows' server deadlines (never the browser-only guess) for the stem cache sweep. */
@@ -210,41 +213,46 @@ export function LibraryList({
     }
   }
 
+  // Removing a song does not shorten `songs`, so a typed search never disappears mid-visit.
+  const showTools = songs.length >= TOOLS_FROM_SONGS;
+
   return (
     <>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '24px 0 16px' }} data-testid="library-tools">
-        {/* Design audit 2026-11-30, #11: no visible label; the placeholder says it, and
-            aria-label keeps the box's accessible name for screen readers. */}
-        <input
-          id="library-search"
-          type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search your songs"
-          aria-label="Search your songs"
-          autoComplete="off"
-          data-testid="library-search"
-          className={kit.search}
-        />
-        {/* UI audit round 5: the sort is a quiet menu, so it can't be mistaken for the Songs | Set lists switch. */}
-        <label className={kit.sortWrap} data-testid="library-sort">
-          <span className={kit.srOnly}>Sort songs</span>
-          <select className={kit.sort} value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
-            {SORTS.map((m) => (
-              <option key={m} value={m} data-sort={m}>
-                {SORT_LABELS[m]}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
+      {showTools ? (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '24px 0 16px' }} data-testid="library-tools">
+          {/* Design audit 2026-11-30, #11: no visible label; the placeholder says it, and
+              aria-label keeps the box's accessible name for screen readers. */}
+          <input
+            id="library-search"
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search your songs"
+            aria-label="Search your songs"
+            autoComplete="off"
+            data-testid="library-search"
+            className={kit.search}
+          />
+          {/* UI audit round 5: the sort is a quiet menu, so it can't be mistaken for the Songs | Set lists switch. */}
+          <label className={kit.sortWrap} data-testid="library-sort">
+            <span className={kit.srOnly}>Sort songs</span>
+            <select className={kit.sort} value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
+              {SORTS.map((m) => (
+                <option key={m} value={m} data-sort={m}>
+                  {SORT_LABELS[m]}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      ) : null}
 
       <p
         ref={note}
         role="status"
         tabIndex={-1}
         data-testid="library-removed-note"
-        style={{ color: 'var(--text-muted)', fontSize: 14, margin: '0 0 8px', outline: 'none' }}
+        style={{ color: 'var(--text-muted)', fontSize: 14, margin: showTools ? '0 0 8px' : '16px 0 8px', outline: 'none' }}
       >
         {removedNote}
       </p>

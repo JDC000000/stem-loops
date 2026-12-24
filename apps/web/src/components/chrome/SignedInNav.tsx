@@ -65,7 +65,8 @@ type Item = {
   /** The aria-current value when `match` holds; default "page". */
   current?: (p: string) => AriaCurrent | null;
   outlined?: true;
-  /** Set on the two product items: the tag shown beside the wordmark. */
+  /** Download loops only: the tag shown beside the wordmark. Play along is what the site is, and its
+   *  current item in the bar already says it. */
   product?: string;
   /** The phone label, when it differs from the desktop one (Play, Songs). */
   short?: string;
@@ -115,7 +116,7 @@ export default function SignedInNav({ signedIn }: SignedInNavProps) {
   // "Play along" is current on the landing too: the landing IS the Play along
   // product page (2026-11-15), as /loops is Download loops'.
   const items: Item[] = [
-    { label: 'Play along', short: 'Play', href: '/', match: (p) => p === '/' || p.startsWith('/jobs/'), product: 'Play along' },
+    { label: 'Play along', short: 'Play', href: '/', match: (p) => p === '/' || p.startsWith('/jobs/') },
     // Current on /history and on the set-list pages, /sets and /sets/<id> (B2 follow-up): set
     // lists have no item of their own (three phone items, A4), and they are lists of library songs.
     // There it is the current section, not the page: aria-current="true" (review R1, S1).
@@ -135,12 +136,9 @@ export default function SignedInNav({ signedIn }: SignedInNavProps) {
       : { label: 'Sign in', href: signInHref, match: (p) => p === '/login', outlined: true },
   ];
 
-  // Story 7.4: say which product you are in. The current pill does on a wide
-  // screen; the tag beside the wordmark carries it too. Below 760px: on Play
-  // along pages the tag gives way to the three items (the current "Play" item
-  // says it); on /loops, which has no phone item, the tag stays, small, under the
-  // wordmark (signed-in-nav.css), so Story 8.4 holds at every width. Off a product page there is no tag: /history,
-  // /account, /pricing and the legal pages belong to neither.
+  // Story 7.4: say which product you are in. On Play along the current item does, at every width.
+  // /loops has no phone item, so there the tag beside the wordmark says it (under the wordmark on a
+  // phone, signed-in-nav.css), and Story 8.4 holds at every width.
   const product = items.find((it) => it.product && it.match(pathname))?.product ?? null;
 
   return (

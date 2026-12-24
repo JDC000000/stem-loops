@@ -674,25 +674,25 @@ export function estimateStageLabelPx(label: string, fontPx: number): number {
 export function unavailableMessage(reason: ChordUnavailableReason): string {
   switch (reason) {
     case 'too_long':
-      return `Chords aren\u2019t available for this song: chord detection supports songs up to ${MAX_TRACK_MIN} minutes. Your stems and loops are unaffected.`;
+      return `Chords aren\u2019t available for this song: chord detection supports songs up to ${MAX_TRACK_MIN} minutes. The parts still play.`;
     case 'too_short':
-      return 'Chords aren\u2019t available for this song: it\u2019s too short for chord detection. Your stems and loops are unaffected.';
+      return 'Chords aren\u2019t available for this song: it\u2019s too short for chord detection. The parts still play.';
     case 'provider_failed':
       // Written for a provider error (5xx, FAILED, an unreadable body) AND, on workers
       // before the at-cap change, for the monthly Klangio cap. Neither is about the song,
       // and "failed for this track" invited a re-upload that spends a credit for the
       // same result, so the copy says where the problem is and that re-uploading won't fix it.
-      return 'Chord detection didn\u2019t return a result for this song. This is usually on our end rather than your song, so uploading it again won\u2019t help right now. Your stems and loops are unaffected.';
+      return 'Chord detection didn\u2019t return a result for this song. This is usually on our end rather than your song, so uploading it again won\u2019t help right now. The parts still play.';
     case 'not_attempted':
       // QW-9: also written while the chord provider is paused or unanswered (K-2 provider_paused,
       // quota; worker pipeline.py). No cause is surfaced to the web, so the copy names none, and
       // it promises no date.
-      return 'Chord detection wasn\u2019t run for this song. Your stems and loops are unaffected, and chords may be added later.';
+      return 'Chord detection wasn\u2019t run for this song. The parts still play, and chords may be added later.';
     case 'load_failed':
       return 'We couldn\u2019t load the chords. Refresh the page to try again.';
     default:
       // No artifact and no recorded reason. Don't guess a cause.
-      return `No chords are available for this song. Chord detection works on songs up to ${MAX_TRACK_MIN} minutes and can fail on others. Your stems and loops are unaffected.`;
+      return `No chords are available for this song. Chord detection works on songs up to ${MAX_TRACK_MIN} minutes and can fail on others. The parts still play.`;
   }
 }
 

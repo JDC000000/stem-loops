@@ -14,9 +14,9 @@
 export type WhatYouGetLine = { key: string; lead: string; rest: string };
 
 const CHORDS: WhatYouGetLine = { key: 'chords', lead: 'Chords', rest: ' in time with the song, with the next one shown. Auto-detected, so trust your ear.' };
-const STEMS: WhatYouGetLine = { key: 'stems', lead: '6 stems', rest: ' — drums, bass, guitar, keys, vocals, other. Turn your part down, mute it or solo it.' };
-const LOOP: WhatYouGetLine = { key: 'loop', lead: 'Loop', rest: ' any section — or several in a row.' };
-const PHONE: WhatYouGetLine = { key: 'phone', lead: 'On your phone', rest: ' or your computer. Phones load lighter audio so all six stems fit.' };
+const STEMS: WhatYouGetLine = { key: 'stems', lead: 'Every part', rest: ' on its own fader: drums, bass, guitar, keys, vocals, other. Turn yours down, mute or solo it.' };
+const LOOP: WhatYouGetLine = { key: 'loop', lead: 'Loop', rest: ' any section, or several in a row.' };
+const PHONE: WhatYouGetLine = { key: 'phone', lead: 'On your phone', rest: ' or your computer. Phones load lighter audio so every part fits.' };
 
 /** The three proof points for one value of the DB-17 chords switch (read by the server page). */
 export function whatYouGet(chordsShown: boolean): readonly WhatYouGetLine[] {

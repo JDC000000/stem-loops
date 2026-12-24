@@ -174,9 +174,10 @@ FFMPEG_INPUT_GUARD = ("-protocol_whitelist", "file,pipe")
 FFMPEG_AUDIO_DEMUXERS = "mp3,wav,mov,aac,flac,ogg,aiff,matroska"
 FFMPEG_UPLOAD_GUARD = (*FFMPEG_INPUT_GUARD, "-format_whitelist", FFMPEG_AUDIO_DEMUXERS)
 # Most tracks one upload may hold. ffmpeg stops opening the file at the next one, so the file ends
-# as UPLOAD_INVALID. Phone, camera and editor files hold up to about 20 (video, spatial audio,
-# timed metadata, one track per microphone).
-UPLOAD_MAX_TRACKS = 32
+# as UPLOAD_INVALID. ffmpeg counts every embedded picture and attachment as a track, so this is well
+# above the ~20 (video, spatial audio, timed metadata, one track per microphone) that phone, camera
+# and editor files hold. Memory is held by MEDIA_TOOL_MEMORY_MB whatever the count.
+UPLOAD_MAX_TRACKS = 128
 FFMPEG_RAW_UPLOAD_GUARD = (*FFMPEG_UPLOAD_GUARD, "-max_streams", str(UPLOAD_MAX_TRACKS))
 UPLOAD_PROBE_TIMEOUT_SEC = 30.0
 

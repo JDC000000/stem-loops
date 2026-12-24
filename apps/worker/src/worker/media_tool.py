@@ -42,8 +42,14 @@ _ENV_ALLOWED = frozenset(
 
 # Exit status of the wrapper when a limit could not be set. ffmpeg / ffprobe never use it.
 _LIMIT_NOT_SET = 125
+# The shell's own: the tool is not there or cannot be started (126, 127).
+_NOT_STARTED = (126, 127)
+# With no memory limit `ulimit -v` is not called at all: asking for "unlimited" is refused when a
+# hard limit is already in force.
+_NO_MEMORY_LIMIT = "none"
 _SCRIPT = (
-    f'ulimit -v "$1" || exit {_LIMIT_NOT_SET}; ulimit -t "$2" || exit {_LIMIT_NOT_SET}; '
+    f'[ "$1" = {_NO_MEMORY_LIMIT} ] || ulimit -v "$1" || exit {_LIMIT_NOT_SET}; '
+    f'ulimit -t "$2" || exit {_LIMIT_NOT_SET}; '
     'shift 2; exec "$@"'
 )
 
@@ -80,7 +86,7 @@ def _limited(cmd: list[str], timeout_s: float) -> list[str]:
     if not sys.platform.startswith("linux"):
         return cmd  # a developer's Mac has no working `ulimit -v`; production is Linux
     mb = memory_limit_mb()
-    kib = "unlimited"
+    kib = _NO_MEMORY_LIMIT
     if mb is not None:
         kib = str(_within_hard(mb * 1024 * 1024, resource.RLIMIT_AS) // 1024)
     cpu_s = _within_hard(max(1, math.ceil(timeout_s)), resource.RLIMIT_CPU)
@@ -90,7 +96,7 @@ def _limited(cmd: list[str], timeout_s: float) -> list[str]:
 def run_media_tool(cmd: list[str], *, timeout_s: float) -> subprocess.CompletedProcess:
     """``subprocess.run`` for one ffmpeg / ffprobe call on an upload. Raises
     ``subprocess.TimeoutExpired`` like it, and ``InternalError`` (ours, not the file's) when the
-    limits could not be set."""
+    limits could not be set or the tool could not be started."""
     proc = subprocess.run(
         _limited(cmd, timeout_s),
         capture_output=True,
@@ -102,4 +108,6 @@ def run_media_tool(cmd: list[str], *, timeout_s: float) -> subprocess.CompletedP
     )
     if proc.returncode == _LIMIT_NOT_SET:
         raise InternalError("media tool limits could not be set")
+    if proc.returncode in _NOT_STARTED:
+        raise InternalError(f"media tool did not start: {proc.stderr[:200]}")
     return proc

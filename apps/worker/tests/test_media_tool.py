@@ -153,6 +153,46 @@ def test_limits_that_cannot_be_set_are_our_fault_not_the_files(monkeypatch):
         media_tool.run_media_tool(["/bin/true"], timeout_s=5)
 
 
+def test_with_the_memory_limit_off_a_hard_limit_in_force_does_not_stop_the_tool(monkeypatch):
+    monkeypatch.setenv(media_tool.MEMORY_ENV, "0")
+    show = media_tool._limited(["/bin/sh", "-c", "ulimit -v"], 5.0)
+    hard = ["/bin/sh", "-c", 'ulimit -v 4194304; exec "$@"', "sh", *show]
+    r = subprocess.run(hard, capture_output=True, text=True, timeout=20)
+    assert (r.returncode, r.stdout.strip()) == (0, "4194304")
+
+
+def test_a_limit_above_the_hard_limit_in_force_is_lowered_to_it(monkeypatch):
+    monkeypatch.setattr(media_tool.resource, "getrlimit", lambda _w: (0, 600 << 20))
+    assert media_tool._limited(["x"], 5.0)[4] == str(600 * 1024)
+
+
+def test_a_tool_that_is_not_there_or_cannot_run_is_our_fault_not_the_files(tmp_path):
+    plain = tmp_path / "ffmpeg"
+    plain.write_text("not a program")
+    for tool in (str(tmp_path / "missing"), str(plain)):
+        with pytest.raises(InternalError):
+            media_tool.run_media_tool([tool], timeout_s=5)
+
+
+def test_bytes_that_are_not_text_in_the_tool_output_do_not_fail_the_run():
+    r = media_tool.run_media_tool(["/bin/sh", "-c", "printf '\\377\\376' >&2"], timeout_s=10)
+    assert r.returncode == 0 and r.stderr
+
+
+def test_the_tool_cannot_read_the_workers_input():
+    """Run in a child of its own whose input has text waiting, as pytest replaces stdin."""
+    code = (
+        "from worker import media_tool\n"
+        "r = media_tool.run_media_tool(['/bin/cat'], timeout_s=10)\n"
+        "print(repr(r.stdout))"
+    )
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
+    r = subprocess.run(
+        [sys.executable, "-c", code], input="typed", capture_output=True, text=True, env=env
+    )
+    assert r.stdout.strip() == "''", r.stderr
+
+
 def test_arguments_reach_the_tool_unchanged():
     odd = ["$HOME", "`id`", "a b", "; exit 3", '"', "*", "-t"]
     code = "import sys; print(sys.argv[1:])"
@@ -276,7 +316,7 @@ def test_a_video_file_with_sound_is_staged(tmp_path, staged):
 
 
 @needs_ffmpeg
-@pytest.mark.parametrize(("tracks", "accepted"), [(20, True), (32, True), (33, False)])
+@pytest.mark.parametrize(("tracks", "accepted"), [(20, True), (128, True), (129, False)])
 def test_the_track_limit(tmp_path, staged, tracks, accepted):
     source, uploaded = staged
     src = tmp_path / "multi.mov"
@@ -289,3 +329,22 @@ def test_the_track_limit(tmp_path, staged, tracks, accepted):
     with pytest.raises(UploadInvalidError):
         pipeline._prepare_upload_source("job", "k")
     assert uploaded == []
+
+
+@needs_ffmpeg
+def test_a_song_with_forty_cover_pictures_is_staged(tmp_path, staged):
+    source, uploaded = staged
+    pic = tmp_path / "p.jpg"
+    subprocess.run(
+        [FFMPEG, "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=s=64x64:d=1"]
+        + ["-frames:v", "1", str(pic)],
+        check=True,
+    )
+    extra = [x for _ in range(40) for x in ("-i", str(pic))]
+    maps = ["-map", "0:a"] + [x for i in range(1, 41) for x in ("-map", f"{i}:v")]
+    src = tmp_path / "pics.mp3"
+    picture = ["-c:v", "copy", "-id3v2_version", "3", "-disposition:v", "attached_pic"]
+    _tone(src, *extra, *maps, *picture)
+    source["path"] = str(src)
+    assert pipeline._prepare_upload_source("job", "k") == ("https://presigned", None)
+    assert len(uploaded) == 1

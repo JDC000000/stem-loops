@@ -2,7 +2,8 @@
 
 The model hears the whole mix; the stems say directly whether anyone sings. Two names follow
 Jon's definitions (2026-12-22): a solo is led by guitar or piano, and a breakdown is quiet,
-usually drums and bass only. A name given here is a guess ("Solo?" in the player) until it has
+usually drums and bass only. (In songs with little singing a lead is just the tune: see
+FEW_VOCALS_SHARE.) A name given here is a guess ("Solo?" in the player) until it has
 been checked against real songs, so it never scores above ``GUESS_CONFIDENCE``.
 
 Intros and outros are left alone: they are named for where they are, not for what plays.
@@ -39,6 +40,13 @@ SILENT_SHARE = 0.2
 # A lead: guitar or keys, this much louder than its own usual level, and the loudest pitched stem.
 LEAD_RISE_DB = 3.0
 
+# When people sing in less of the song than this, an instrument carries the tune, so a lead alone
+# does not make a solo, and in a part nobody sings in the model's own "solo" counts only from
+# SURE_SOLO up. (Ten songs, 2026-12-24, measured on the playback stems in a browser, not by
+# part_sound: seven instrumental ones 0 to 0.21, three sung ones 0.32 to 0.52.)
+FEW_VOCALS_SHARE = 0.25
+SURE_SOLO = 0.6
+
 LEADS = ("guitar", "keys")
 RHYTHM = ("drums", "bass")
 UNCHECKED = frozenset({"intro", "outro"})
@@ -54,6 +62,7 @@ class PartSound:
     drop_db: float  # how much quieter than the song's median window (positive = quieter)
     rhythm: float  # share of the part's energy in drums and bass
     lead: str | None  # guitar or keys, when it leads the part
+    song_vocals: float = 1.0  # share of the whole song in which someone sings
 
 
 def _db(power: np.ndarray | float) -> np.ndarray:
@@ -114,6 +123,7 @@ def part_sound(power: Mapping[str, np.ndarray], start_sec: float, end_sec: float
         drop_db=float(_db(np.median(mix)) - _db(total)),
         rhythm=sum(level[name] for name in RHYTHM) / total if total > 0 else 0.0,
         lead=lead if rises else None,
+        song_vocals=float(np.mean(sings)),
     )
 
 
@@ -128,7 +138,9 @@ def checked_name(label: str, confidence: float, sound: PartSound) -> tuple[str, 
     quiet = sound.drop_db >= BREAKDOWN_DROP_DB
     if sound.rhythm >= (QUIET_RHYTHM_SHARE if quiet else ONLY_RHYTHM_SHARE):
         better = "breakdown"
-    elif sound.lead is not None:
+    elif sound.song_vocals < FEW_VOCALS_SHARE and label == "solo" and confidence < SURE_SOLO:
+        better = "instrumental"
+    elif sound.song_vocals >= FEW_VOCALS_SHARE and sound.lead is not None:
         better = "solo"
     elif label in WITHOUT_VOCALS or not sound.has_vocals:
         return label, confidence

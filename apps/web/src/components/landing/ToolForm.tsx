@@ -33,6 +33,8 @@ import { hasSessionCookie } from '@/components/chrome/SignedInNav';
 import { MAX_TRACK_SEC, PLAYABLE_STEMS } from '@/lib/play/types';
 import { isFinalStartRefusal, startRefusalMessage } from '@/lib/error-copy';
 import { LINK_SIGN_IN_AGAIN, UPLOAD_SIGN_IN_HREF, UPLOAD_SIGN_IN_PROMPT, isUploadSignInRefusal } from '@/lib/upload-auth';
+import { signupHref } from '@/lib/auth/login-mode';
+import { readDeviceSignals } from '@/lib/play/device-support';
 import { Ic } from './Icons';
 
 const MAX_TRACK_MIN = Math.floor(MAX_TRACK_SEC / 60);
@@ -41,6 +43,28 @@ const MAX_TRACK_MIN = Math.floor(MAX_TRACK_SEC / 60);
 const STEM_ORDER: readonly string[] = PLAYABLE_STEMS;
 /** Below the landing's 760px breakpoint there is no stem picker: every stem is sent. */
 const PHONE_QUERY = '(max-width: 759px)';
+/** 29B walk row 2: a signed-out visitor is told BEFORE the pick that a file needs an account. */
+const FILE_ACCOUNT_NOTE = 'Free account needed to play your own file.';
+const FILE_SIGN_UP_HREF = signupHref('/#tool');
+
+/**
+ * 29B walk row 12: phone or computer, for the "couldn’t read your clipboard" wording. The same rule as the
+ * player (lib/play/device-support.ts): touch-only = `(pointer: coarse)` and no `(any-pointer: fine)`;
+ * without matchMedia, any touch points. A touch laptop has a trackpad, so it gets the keyboard line.
+ */
+function touchOnly(): boolean {
+  const s = readDeviceSignals(typeof window !== 'undefined' ? window : globalThis);
+  if (typeof s.coarsePointer === 'boolean' && typeof s.anyFinePointer === 'boolean') return s.coarsePointer && !s.anyFinePointer;
+  return (s.maxTouchPoints ?? 0) > 0;
+}
+function isMac(): boolean {
+  try {
+    const n = navigator as Navigator & { userAgentData?: { platform?: string } };
+    return /mac/i.test(n.userAgentData?.platform || n.platform || '');
+  } catch {
+    return false;
+  }
+}
 
 type LockManagerLike = { request: (name: string, cb: () => Promise<unknown>) => Promise<unknown> };
 
@@ -113,6 +137,8 @@ const ERR = {
   clip_empty: ['Your clipboard is empty.', 'Copy the link in YouTube (Share, then Copy link) and tap Paste again.'],
   clip_other: ['That isn’t a YouTube video link.', 'Copy the video’s link in YouTube (Share, then Copy link) and tap Paste again.'],
   clip_denied: ['We couldn’t read your clipboard.', 'Press and hold the box, then choose Paste.'],
+  // A computer: the suffix is "Ctrl+V." or, on a Mac, "Cmd+V.".
+  clip_denied_key: ['We couldn’t read your clipboard.', 'Click the box, then press '],
   // Fail closed (PR #332, round 2): never start a signed-out link job on an unknown answer.
   auth_unknown: ['We couldn’t check whether you’re signed in.', 'Check your connection, then tap Try again.'],
   storage_blocked: ['Your browser is blocking site storage, so we can’t keep your link while you sign in.', 'Sign in first (top right), then paste the link again.'],
@@ -223,6 +249,9 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
   const [stemsErr, setStemsErr] = useState(false);
   // The Paste button shows only where the async clipboard read exists (checked after mount).
   const [canPaste, setCanPaste] = useState(false);
+  // No session cookie (checked after mount, so the server render stays the same): say a file needs
+  // a free account before the pick. Only a hint; submit still checks the server (signedInNow).
+  const [signedOut, setSignedOut] = useState(false);
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const [dragging, setDragging] = useState(false);
   const [live, setLive] = useState('');
@@ -378,6 +407,11 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
       setCanPaste(typeof navigator !== 'undefined' && typeof navigator.clipboard?.readText === 'function');
     } catch {
       setCanPaste(false);
+    }
+    try {
+      setSignedOut(!hasSessionCookie(document.cookie));
+    } catch {
+      setSignedOut(false);
     }
   }, []);
 
@@ -665,7 +699,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
       // Read on this tap only: the browser may show its own Paste prompt.
       t = (await navigator.clipboard.readText()).trim();
     } catch {
-      setErr({ code: 'clip_denied' });
+      setErr(touchOnly() ? { code: 'clip_denied' } : { code: 'clip_denied_key', suffix: isMac() ? 'Cmd+V.' : 'Ctrl+V.' });
       focusNext.current = 'source';
       return;
     }
@@ -759,7 +793,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
             id="file-btn"
             ref={fileBtnRef}
             className="btn btn-secondary btn-field btn-field-full"
-            aria-describedby="source-label source-help source-error"
+            aria-describedby={`source-label source-help${signedOut ? ' file-account' : ''} source-error`}
             onClick={() => fileRef.current?.click()}
           >
             <Ic name="file" />
@@ -848,12 +882,16 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
           id="file-btn"
           ref={fileBtnRef}
           className="btn btn-ghost btn-file-alt"
+          aria-describedby={signedOut ? 'file-account' : undefined}
           onClick={() => fileRef.current?.click()}
         >
           <Ic name="file" />
           <span>Or choose a file</span>
         </button>
       )}
+      <p className="hint file-account" id="file-account" hidden={!signedOut || phase.kind === 'signin'}>
+        {FILE_ACCOUNT_NOTE} <a href={FILE_SIGN_UP_HREF} id="file-sign-up">Create a free account</a>
+      </p>
 
       {/* Wide screens only: below 760px the picker is not shown and every stem is sent (landing.css). */}
       <div className="options" id="options">

@@ -455,3 +455,27 @@ for (const vp of SIZES) {
     }
   });
 }
+
+// Review R2 of PR 1135: the end of a demo hides the chord that opened the sheet, so focus goes to the chord area.
+for (const vp of [[390, 844], [1280, 800]]) {
+  test(`${vp.join('x')}: a shape left open when a demo ends, then closed by keyboard: focus is on the chord area, not on the page`, async () => {
+    const { ctx, page, show } = await open(browser, built, vp);
+    try {
+      const over = { jobId: '9c5ba587-2222-4222-8222-222222222222', signUpHref: '/signup' };
+      for (let t = AT - 16; t <= AT; t++) await show({ kind: 'ready' }, playingAt(t), over);
+      await show({ kind: 'ready' }, { ...ready(), positionSec: AT }, over);
+      await page.locator('[data-testid="now-shape"]').focus();
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('[data-testid="shape-sheet"]');
+      await show({ kind: 'ready' }, { ...ready(), status: 'ended', positionSec: 210 }, over);
+      await page.waitForSelector('[data-testid="player-demo-end"]');
+      await page.locator('[data-testid="shape-close"]').focus();
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('[data-testid="shape-sheet"]', { state: 'detached' });
+      await page.waitForTimeout(100);
+      assert.equal(await page.evaluate(() => document.activeElement?.dataset.testid ?? document.activeElement?.tagName), 'player-harmony-track');
+    } finally {
+      await ctx.close();
+    }
+  });
+}

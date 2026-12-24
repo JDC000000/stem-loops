@@ -84,6 +84,8 @@ import { SetListMenuItem, SetListPicker } from '@/components/setlists/AddToSetLi
 import { trainerNote, trainerPass } from '@/lib/play/loop-trainer';
 import { useLoopTrainer } from './useLoopTrainer';
 import { SetListNext, type SetPlace } from '@/components/setlists/SetListNext';
+import { DemoEnd, nextDemo } from './DemoEnd';
+import demoEndStyles from './DemoEnd.module.css';
 import { FEEDBACK_URL } from '@/components/landing/legal';
 import setStyles from '@/components/setlists/SetLists.module.css';
 import { isSetId, setHref } from '@/lib/set-lists';
@@ -447,6 +449,8 @@ export function PlayerScreen(props: ScreenProps) {
   const [nextComing, setNextComing] = useState(false);
   const [nextUp, setNextUp] = useState<NextCardProps | null>(null);
   const signUpShown = !nextComing && showSignUpCard({ href: signUpHref, dismissed: signUpClosed, playedSec, status: snapshot.status });
+  // At the end of one of our demos the next step takes the chords' place instead (DemoEnd.tsx).
+  const demoAfter = signUpShown && snapshot.status === 'ended' ? nextDemo(jobId) : null;
 
   // ── count-in (Phase C C2; story 4.8) ───────────────────────────────────────
   // The FIRST start of a song counts one bar when the player's own part is muted, whichever control
@@ -1094,8 +1098,10 @@ export function PlayerScreen(props: ScreenProps) {
   }, [nextIsUp, nextCovered]);
   const nextShown = nextIsUp && snapshot.status === 'ended' && !nextCovered && !nextInRow;
   const cardUp = endShown || nextShown;
+  // The end of a demo, signed out, is a card in the same place: it puts the same controls away.
+  const toolsAway = cardUp || demoAfter !== null;
   // Focus comes back from a sheet to its button, or to the green one where a card has put the others away.
-  const backTo = (el: { readonly current: HTMLElement | null }) => (playable && songOver && !signUpShown ? playButtonRef.current : el.current);
+  const backTo = (el: { readonly current: HTMLElement | null }) => (playable && songOver && (!signUpShown || demoAfter) ? playButtonRef.current : el.current);
   const loopSection = (i: number) => {
     const region = sections[i];
     if (!region) return;
@@ -1229,6 +1235,7 @@ export function PlayerScreen(props: ScreenProps) {
   // Opened by pointer on a big screen or with a mouse: back to the chord area, where Space still plays (on a chord it would reopen the sheet).
   // The tapped cell may have left the screen as the song moved on: then the Now chord, then Play.
   const shapeReturn = () => {
+    if (demoAfter && chordsRef.current) return chordsRef.current; // the end of a demo hides the chords
     if ((desktop || mouse) && shapeByPointer && chordsRef.current) return chordsRef.current;
     const from = shapeFrom.current?.isConnected ? shapeFrom.current : chordsRef.current?.querySelector<HTMLElement>(`[${SHAPE_TAP_ATTR}]`);
     return from ?? playButtonRef.current ?? menuButton.current;
@@ -1293,7 +1300,7 @@ export function PlayerScreen(props: ScreenProps) {
         <PartLine
           text={mixLine(snapshot.stems, part, firstPlayPart)}
           // The start card asks the same thing; under an end card there is nothing to mix.
-          away={startShown || cardUp}
+          away={startShown || toolsAway}
           action={part ? 'Change' : 'Pick your part'}
           onChange={() => setPartOpen(true)}
           buttonRef={partButton}
@@ -1326,7 +1333,7 @@ export function PlayerScreen(props: ScreenProps) {
             }
           : null
       }
-      endCard={cardUp}
+      endCard={toolsAway}
       speed={
         onSpeed
           ? { rate, climb: trainerPass(trainer.state), pending: !!snapshot.speedPending, open: speedOpen, onOpen: () => setSpeedOpen(true), buttonRef: speedButton }
@@ -1555,7 +1562,7 @@ export function PlayerScreen(props: ScreenProps) {
           transport) and the stage above it are inert: visible, but not in the
           Tab order and not tappable, so focus never lands under the sheet and a
           tap on a chord cannot open the editor half behind it (review M3/M4). */}
-      {signUpShown && signUpHref ? (
+      {signUpShown && signUpHref && !demoAfter ? (
         <aside className={styles.signUp} aria-labelledby="player-signup-title" aria-live="polite" data-testid="player-signup">
           <div className={styles.signUpText}>
             <p className={styles.signUpTitle} id="player-signup-title">
@@ -1617,7 +1624,7 @@ export function PlayerScreen(props: ScreenProps) {
                 with no retained stems (6.4) or an unsupported browser (5.3)
                 still shows its chords. */}
             <div
-              className={styles.chords}
+              className={demoAfter ? `${styles.chords} ${demoEndStyles.host}` : styles.chords}
               ref={chordsRef}
               tabIndex={-1}
               data-ended={cardUp ? '' : undefined}
@@ -1659,6 +1666,7 @@ export function PlayerScreen(props: ScreenProps) {
                   {FROM_START}
                 </button>
               ) : null}
+              {demoAfter && signUpHref ? <DemoEnd next={demoAfter} signUpHref={signUpHref} onClose={closeSignUp} /> : null}
               <ChordOverlay
                 jobId={jobId}
                 view="stage"
@@ -1685,7 +1693,7 @@ export function PlayerScreen(props: ScreenProps) {
           {playable || coming ? (
             <>
               {/* Under an end card there is nothing to jump to: its own button offers the sections. */}
-              {cardUp ? null : (
+              {toolsAway ? null : (
                 <SectionLoop
                   names={names}
                   times={times}

@@ -152,7 +152,7 @@ test('nothing is requested on mount, and the cut happens only on the click', asy
 
     const button = dom.find('[data-testid="cut-loops"]');
     assert.ok(button, 'there is no way to ask for the cut');
-    assert.match(button.textContent, /^Make 3 loops$/);
+    assert.match(button.textContent, /^Download all 3 loops$/, 'one press for one intent (round 2): the primary says Download even before the loops are made');
     assert.equal(button.disabled, false);
 
     // THE CLICK.
@@ -193,7 +193,8 @@ test('mid-flight the button is busy, disabled and says so', async () => {
     assert.match(busy.textContent, /^Making loops… 0 of 2$/);
     assert.equal(busy.getAttribute('aria-busy'), 'true');
     assert.equal(busy.getAttribute('aria-disabled'), 'true');
-    assert.ok(dom.find('[data-testid="cut-progress"]'), 'a progress bar while the loops are made');
+    assert.ok(busy.classList.contains('lp-busy') && !busy.classList.contains('jp-primary'), 'making is NEUTRAL, never the lime primary');
+    assert.ok(busy.querySelector('.lp-busy-fill'), 'the progress fill is inside the button');
     assert.match(dom.find('[data-testid="cut-explainer"]').textContent, /about a minute/);
     // aria-disabled keeps the button focusable; the handler's own guard stops a second request.
     await dom.act(() => busy.click());
@@ -227,7 +228,7 @@ test('a failed request surfaces an alert and leaves the button pressable again',
     assert.equal(alert.getAttribute('role'), 'alert');
     const button = dom.find('[data-testid="cut-loops"]');
     assert.equal(button.disabled, false, 'a failure must not leave the button dead');
-    assert.match(button.textContent, /^Make 1 loop$/);
+    assert.match(button.textContent, /^Download 1 drum loop$/);
     await dom.unmountAll();
   });
 });
@@ -244,7 +245,7 @@ test('once every loop is cut the download view returns, unchanged', async () => 
     await dom.mount(React.createElement(LoopResults, { job: job(loops), deps }));
 
     assert.ok(!dom.find('[data-testid="cut-loops"]'), 'nothing left to cut');
-    assert.match(dom.find('[data-testid="zip-loops"]').textContent, /^Download 3 loops \(ZIP\)$/);
+    assert.match(dom.find('[data-testid="zip-loops"]').textContent, /^Download all 3 loops$/);
     const cards = dom.findAll('[data-testid="loop-card"]');
     assert.equal(cards.length, 3);
     // Every rendered card has a usable URL — the point of gating on cut_at.
@@ -285,7 +286,7 @@ test('a partially cut job offers the rest AND the cards it already has', async (
     // 29C: one heading per part that has cut loops; the parts still to make have none yet.
     assert.deepEqual(dom.findAll('[data-testid="lp-group"]').map((g) => g.getAttribute('data-stem')), ['drums', 'vocals']);
 
-    assert.match(dom.find('[data-testid="cut-loops"]').textContent, /^Make 2 loops$/);
+    assert.match(dom.find('[data-testid="cut-loops"]').textContent, /^Download all 4 loops$/, 'the count is the chosen loops, made or not');
     await dom.unmountAll();
   });
 });
@@ -335,12 +336,11 @@ test('cut progress: refreshed rows arrive in place, the cut stays busy until all
     const busy = dom.find('[data-testid="cut-loops"]');
     assert.ok(busy, 'one loop is still pending');
     assert.match(busy.textContent, /^Making loops… 1 of 2$/, 'a half-finished cut must still read as making, not offer "Make 1 loop"');
-    assert.equal(dom.find('[data-testid="cut-progress"]').getAttribute('aria-valuenow'), '1');
 
     await dom.advance(2600);
     assert.equal(dom.findAll('[data-testid="loop-card"]').length, 2);
     assert.ok(!dom.find('[data-testid="cut-loops"]'));
-    assert.ok(dom.find('[data-testid="zip-loops"]'), 'all cut: the download view returns');
+    assert.ok(dom.find('[data-testid="lp-downloaded"]'), 'all cut after a press: the ZIP downloads by itself');
     await dom.unmountAll();
   });
 });
@@ -394,7 +394,7 @@ test('RV1 a rejected refresh is retried and the cut still completes', async () =
     await dom.advance(2600);
     assert.equal(n, 2, 'a rejected read must be retried');
     assert.ok(!cutBtn(dom));
-    assert.ok(dom.find('[data-testid="zip-loops"]'));
+    assert.ok(dom.find('[data-testid="lp-downloaded"]'));
     await dom.unmountAll();
   });
 });
@@ -411,7 +411,7 @@ test('RV2 an unreadable (null) reply is retried and the cut still completes', as
     await dom.advance(2600);
     await dom.advance(2600);
     assert.equal(n, 2, 'a null reply must be retried');
-    assert.ok(dom.find('[data-testid="zip-loops"]'));
+    assert.ok(dom.find('[data-testid="lp-downloaded"]'));
     await dom.unmountAll();
   });
 });
@@ -441,7 +441,7 @@ test('RV3 the deadline: polling stops, says so, and the button is pressable agai
       assert.ok(alert, 'the deadline must say so');
       assert.match(alert.textContent, /longer than usual/);
       assert.equal(cutBtn(dom).getAttribute('aria-disabled'), null, 'not stuck on Making loops…');
-      assert.match(cutBtn(dom).textContent, /^Make 1 loop$/);
+      assert.match(cutBtn(dom).textContent, /^Download 1 drum loop$/);
       // second attempt restarts the clock
       await dom.act(() => cutBtn(dom).click());
       assert.ok(!dom.find('[data-testid="cut-error"]'));
@@ -503,10 +503,13 @@ test('RV6 DEFAULT deps: the cut completes in place from GET /api/jobs/:id, no na
   const done = [loop('a', 'drums', true), loop('b', 'bass', true)];
   let gets = 0;
   await withDefaultDeps((url, init) => {
+    // round 2: the default deps also read GET /api/jobs/:id/loops once on open (resume)
+    if (url.endsWith('/loops') && init?.method !== 'POST') return json(200, { request: null });
     if (init?.method === 'POST') return json(202, {});
     gets += 1;
     return json(200, { id: ID, status: 'done', loops: gets === 1 ? partial : done });
-  }, async (calls) => {
+  }, async (allCalls) => {
+    const calls = new Proxy([], { get: (_, k) => allCalls.filter((c) => !(c.url.endsWith('/loops') && c.init?.method !== 'POST'))[k] });
     await withDom(async (dom) => {
       let nav = 0;
       const loc = dom.window.location;
@@ -527,7 +530,8 @@ test('RV6 DEFAULT deps: the cut completes in place from GET /api/jobs/:id, no na
         assert.match(cutBtn(dom).textContent, /Making loops…/);
         await dom.advance(2600);
         assert.equal(dom.findAll('[data-testid="loop-card"]').length, 2);
-        assert.ok(dom.find('[data-testid="zip-loops"]'));
+        await dom.act(async () => {});
+        assert.ok(dom.find('[data-testid="lp-downloaded"]'));
         assert.equal(nav, 0, 'the page must not reload/navigate during a cut');
         await dom.unmountAll();
       } finally {
@@ -544,6 +548,8 @@ test('RV7 DEFAULT deps: a 500, then a non-JSON body, then a 200 — keeps pollin
   const before = [loop('a', 'drums', false)];
   let gets = 0;
   await withDefaultDeps((url, init) => {
+    // round 2: the default deps also read GET /api/jobs/:id/loops once on open (resume)
+    if (url.endsWith('/loops') && init?.method !== 'POST') return json(200, { request: null });
     if (init?.method === 'POST') return json(202, {});
     gets += 1;
     if (gets === 1) return json(500, { error_code: 'INTERNAL_ERROR' });
@@ -560,7 +566,8 @@ test('RV7 DEFAULT deps: a 500, then a non-JSON body, then a 200 — keeps pollin
       assert.match(cutBtn(dom).textContent, /Making loops…/);
       await dom.advance(2600);
       assert.equal(gets, 3);
-      assert.ok(dom.find('[data-testid="zip-loops"]'));
+      await dom.act(async () => {});
+      assert.ok(dom.find('[data-testid="lp-downloaded"]'));
       assert.ok(!dom.find('[data-testid="cut-error"]'));
       await dom.unmountAll();
     });
@@ -579,7 +586,7 @@ const atNow = () => NOW;
 
 // 29C: a closed song offers its one way forward ("Make this song again", a link home) in the
 // primary's place, never a dead lime button (inventory PA-5, A-6), with the short reason under it.
-test('24h: a job past expires_at offers "Make this song again" in place of Make, says why, and requests nothing', async () => {
+test('24h: a job past expires_at offers "Add this song again" in place of Download, says why, and requests nothing', async () => {
   const { LoopResults } = await loadLoopResults();
   const { calls, deps } = counters();
   const loops = [loop('a', 'drums', false), loop('b', 'bass', false)];
@@ -591,11 +598,11 @@ test('24h: a job past expires_at offers "Make this song again" in place of Make,
     const again = dom.find('[data-testid="remake-song"]');
     assert.equal(again.tagName, 'A');
     assert.equal(again.getAttribute('href'), '/');
-    assert.match(again.textContent, /Make this song again/);
+    assert.match(again.textContent, /Add this song again/);
     const why = dom.find('[data-testid="cut-closed"]');
     assert.ok(why, 'no explanation beside the action');
     assert.equal(why.getAttribute('data-reason'), 'expired');
-    assert.match(why.textContent, /time ran out/);
+    assert.match(why.textContent, /deleted/);
     assert.ok(!dom.find('[data-testid="cut-explainer"]'));
     assert.deepEqual(calls.requestCut, []);
   });
@@ -632,7 +639,7 @@ test('24h: an expired job whose loops were all cut cannot zip dead links, and sa
   });
 });
 
-test('Story 6.7: closed="no_stems" turns Make into "Make this song again" with its own reason, inside the window', async () => {
+test('Story 6.7: closed="no_stems" turns Download into "Add this song again" with its own reason, inside the window', async () => {
   const { LoopResults } = await loadLoopResults();
   const { calls, deps } = counters();
   const loops = [loop('a', 'drums', false), loop('b', 'bass', true)];
@@ -659,7 +666,7 @@ test('Story 6.7: closed="no_stems" with only the cut part chosen still downloads
     const drums = dom.findAll('[data-testid="lp-chip"]').find((c) => c.getAttribute('data-stem') === 'drums');
     await dom.act(() => drums.click());
     const zip = dom.find('[data-testid="zip-loops"]');
-    assert.match(zip.textContent, /^Download 1 loop \(ZIP\)$/);
+    assert.match(zip.textContent, /^Download 1 bass loop$/);
     await dom.act(() => zip.click());
     assert.equal(calls.zip, 1);
   });
@@ -712,14 +719,14 @@ test('29C: choosing Bass only makes the ZIP say and contain the bass loops only'
   const loops = ['drums', 'bass', 'bass', 'keys'].map((s, i) => loop(`l${i}`, s, true));
   await withDom(async (dom) => {
     await dom.mount(React.createElement(LoopResults, { job: job(loops), deps }));
-    assert.match(dom.find('[data-testid="zip-loops"]').textContent, /^Download 4 loops/);
+    assert.match(dom.find('[data-testid="zip-loops"]').textContent, /^Download all 4 loops$/);
     for (const s of ['drums', 'keys']) {
       const chip = dom.findAll('[data-testid="lp-chip"]').find((c) => c.getAttribute('data-stem') === s);
       await dom.act(() => chip.click());
       assert.equal(chip.getAttribute('aria-pressed'), 'false');
     }
     const zip = dom.find('[data-testid="zip-loops"]');
-    assert.match(zip.textContent, /^Download 2 loops \(ZIP\)$/);
+    assert.match(zip.textContent, /^Download 2 bass loops$/);
     await dom.act(() => zip.click());
     assert.deepEqual(zipped[0].rows.map((r) => r.stem), ['bass', 'bass']);
     assert.equal(zipped[0].title, 'A Song', 'the ZIP is named after the song');
@@ -741,30 +748,237 @@ test('29C: no part chosen: the primary says so and does nothing', async () => {
   });
 });
 
-test('29C: a part the song was not made with is a disabled chip that says so', async () => {
-  const { LoopResults, NOT_MADE_COPY } = await loadLoopResults();
+test('round 2: an older song shows only the parts it was made with, no disabled chips, and one way to all six', async () => {
+  const { LoopResults } = await loadLoopResults();
   const { deps } = counters();
   const older = { ...job([loop('a', 'drums', true), loop('b', 'bass', true)]), requested_stems: ['drums', 'bass'] };
   await withDom(async (dom) => {
     await dom.mount(React.createElement(LoopResults, { job: older, deps }));
     const chips = dom.findAll('[data-testid="lp-chip"]');
-    const off = chips.filter((c) => c.disabled).map((c) => c.getAttribute('data-stem'));
-    assert.deepEqual(off, ['guitar', 'keys', 'vocals', 'other']);
-    const guitar = chips.find((c) => c.getAttribute('data-stem') === 'guitar');
-    assert.equal(guitar.getAttribute('title'), NOT_MADE_COPY);
-    assert.match(guitar.getAttribute('aria-label'), /not made for this song/);
-    assert.match(dom.find('[data-testid="lp-not-made"]').textContent, /Not made for this song: guitar, keys, vocals, other\./);
-    assert.match(dom.find('[data-testid="zip-loops"]').textContent, /^Download 2 loops/);
+    assert.deepEqual(chips.map((c) => c.getAttribute('data-stem')), ['drums', 'bass']);
+    assert.equal(chips.filter((c) => c.disabled).length, 0, 'no dead chips');
+    const note = dom.find('[data-testid="lp-not-made"]');
+    assert.equal(note.textContent.replace(/\s+/g, ' ').trim(), 'This song has drums and bass only. Add it again to get all six parts.');
+    assert.equal(note.querySelector('a').getAttribute('href'), '/');
+    assert.equal(note.querySelector('a').textContent, 'Add it again');
+    assert.match(dom.find('[data-testid="zip-loops"]').textContent, /^Download all 2 loops$/);
   });
 });
 
-test('29C: primaryState follows the chosen loops', async () => {
+test('round 2: primaryState: one "get" state (ready or not), and whole-song progress while making', async () => {
   const { primaryState } = await loadLoopResults();
   const c = { cut_at: 'x' };
   const u = { cut_at: null };
-  assert.deepEqual(primaryState([], false), { kind: 'none' });
-  assert.deepEqual(primaryState([u, u], false), { kind: 'make', count: 2 });
-  assert.deepEqual(primaryState([c, u], false), { kind: 'make', count: 1 });
-  assert.deepEqual(primaryState([c, u], true), { kind: 'making', done: 1, total: 2 });
-  assert.deepEqual(primaryState([c, c], true), { kind: 'download', count: 2 });
+  assert.deepEqual(primaryState([], [u], false), { kind: 'none' });
+  assert.deepEqual(primaryState([u, u], [u, u, u], false), { kind: 'get', count: 2, ready: false });
+  assert.deepEqual(primaryState([c, c], [c, c, u], false), { kind: 'get', count: 2, ready: true });
+  assert.deepEqual(primaryState([c], [c, u, u, u], true), { kind: 'making', done: 1, total: 4 }, 'progress counts the whole song');
+  assert.deepEqual(primaryState([c, c], [c, c], true), { kind: 'get', count: 2, ready: true });
+});
+
+test('round 2: the primary names what you get: one part by name, "all" for every part, else a count', async () => {
+  const { chosenLoopsPhrase, partsList, partsSummary } = await loadLoopResults();
+  const six = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
+  assert.equal(chosenLoopsPhrase(['drums'], six, 8), '8 drum loops');
+  assert.equal(chosenLoopsPhrase(['vocals'], six, 1), '1 vocal loop');
+  assert.equal(chosenLoopsPhrase(['other'], six, 8), '8 loops from Other');
+  assert.equal(chosenLoopsPhrase(six, six, 48), 'all 48 loops');
+  assert.equal(chosenLoopsPhrase(['drums', 'bass'], six, 16), '16 loops');
+  assert.equal(chosenLoopsPhrase(['drums'], ['drums'], 8), '8 drum loops', 'a one-part song uses the part name, not "all"');
+  assert.equal(partsList(['drums', 'bass']), 'drums and bass');
+  assert.equal(partsList(['drums', 'bass', 'keys']), 'drums, bass and keys');
+  assert.equal(partsSummary(six, six), 'Parts: All');
+  assert.equal(partsSummary(['drums'], six), 'Parts: Drums');
+  assert.equal(partsSummary(['drums', 'bass', 'keys'], six), 'Parts: 3 of 6');
+});
+
+test('round 2: ONE press makes the loops, then the ZIP of the chosen parts downloads by itself, is announced, and can be downloaded again', async () => {
+  const { LoopResults } = await loadLoopResults();
+  const zipped = [];
+  const asked = [];
+  const before = [loop('a', 'drums', false), loop('b', 'bass', false), loop('c', 'drums', false)];
+  const done = before.map((l) => ({ ...l, cut_at: 'x', signed_url: `https://signed/${l.id}` }));
+  const deps = {
+    requestCut: async (id) => asked.push(id),
+    refresh: async () => done,
+    zip: async (rows) => zipped.push(rows.map((r) => r.id)),
+  };
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopResults, { job: job(before), deps }));
+    const bass = dom.findAll('[data-testid="lp-chip"]').find((c) => c.getAttribute('data-stem') === 'bass');
+    await dom.act(() => bass.click());
+    const btn = dom.find('[data-testid="cut-loops"]');
+    assert.equal(btn.textContent, 'Download 2 drum loops');
+    assert.ok(btn.classList.contains('jp-primary'), 'lime while it can be pressed');
+    assert.equal(dom.findAll('button').filter((b) => /^Make/.test(b.textContent)).length, 0, 'no separate Make button');
+    await dom.act(() => btn.click());
+    assert.deepEqual(asked, [ID], 'the press makes the loops (the existing POST)');
+    assert.match(dom.find('[data-testid="cut-loops"]').textContent, /^Making loops… 0 of 3$/, 'whole-song progress');
+    assert.equal(zipped.length, 0, 'nothing downloads before making finishes');
+    await dom.advance(2600);
+    await dom.act(async () => {});
+    assert.deepEqual(zipped, [['a', 'c']], 'the chosen parts (drums) download by themselves');
+    assert.equal(dom.find('[data-testid="lp-downloaded"]').textContent.trim(), '2 drum loops downloaded');
+    assert.equal(dom.find('[data-testid="lp-results-announce"]').textContent, '2 drum loops downloaded.');
+    assert.equal(dom.find('[data-testid="lp-results-announce"]').getAttribute('aria-live'), 'polite');
+    const again = dom.find('[data-testid="download-again"]');
+    assert.equal(again.textContent, 'Download again');
+    await dom.act(() => again.click());
+    await dom.act(async () => {});
+    assert.equal(zipped.length, 2);
+    // a new choice is a new download: the lime primary returns
+    const bass2 = dom.findAll('[data-testid="lp-chip"]').find((c) => c.getAttribute('data-stem') === 'bass');
+    await dom.act(() => bass2.click());
+    assert.equal(dom.find('[data-testid="zip-loops"]').textContent, 'Download all 3 loops');
+    assert.equal(dom.find('[data-testid="lp-downloaded"]'), null);
+    await dom.unmountAll();
+  });
+});
+
+test('round 2: RESUME: a cut already running when the song opens shows "Making loops…" and polls, and downloads nothing by itself', async () => {
+  const { LoopResults } = await loadLoopResults();
+  const before = [loop('a', 'drums', true), loop('b', 'bass', false)];
+  const done = before.map((l) => ({ ...l, cut_at: 'x', signed_url: 'https://s/x' }));
+  let refreshed = 0;
+  let zips = 0;
+  const statusOf = [];
+  const deps = {
+    requestCut: async () => assert.fail('a resumed cut must not POST again'),
+    refresh: async () => {
+      refreshed += 1;
+      return done;
+    },
+    zip: async () => {
+      zips += 1;
+    },
+    readRequest: async (id) => {
+      statusOf.push(id);
+      return 'running';
+    },
+  };
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopResults, { job: job(before), deps }));
+    await dom.act(async () => {});
+    assert.deepEqual(statusOf, [ID], 'GET /api/jobs/:id/loops is read once on open');
+    const busy = dom.find('[data-testid="cut-loops"]');
+    assert.match(busy.textContent, /^Making loops… 1 of 2$/);
+    assert.equal(busy.getAttribute('aria-disabled'), 'true');
+    await dom.advance(2600);
+    await dom.act(async () => {});
+    assert.equal(refreshed, 1, 'it polls');
+    assert.equal(zips, 0, 'no download the user did not press for in this visit');
+    assert.equal(dom.find('[data-testid="zip-loops"]').textContent, 'Download all 2 loops');
+    assert.match(dom.find('[data-testid="lp-results-announce"]').textContent, /ready/);
+    await dom.unmountAll();
+  });
+  // a finished or absent request does not resume
+  for (const s of ['done', 'failed', null]) {
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(LoopResults, { job: job(before), deps: { ...deps, readRequest: async () => s } }));
+      await dom.act(async () => {});
+      assert.equal(dom.find('[data-testid="cut-loops"]').textContent, 'Download all 2 loops', `request ${s}`);
+      await dom.unmountAll();
+    });
+  }
+});
+
+test('round 2: the default readRequest reads request.status from GET /api/jobs/:id/loops', async () => {
+  const { defaultDeps } = await loadLoopResults();
+  const realFetch = globalThis.fetch;
+  const urls = [];
+  globalThis.fetch = async (url) => {
+    urls.push(String(url));
+    return { ok: true, status: 200, json: async () => ({ loops_pending: 3, request: { id: 'r', status: 'queued' } }) };
+  };
+  try {
+    assert.equal(await defaultDeps.readRequest(ID), 'queued');
+    assert.deepEqual(urls, [`/api/jobs/${ID}/loops`]);
+    globalThis.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) });
+    assert.equal(await defaultDeps.readRequest(ID), null);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('round 2: "Clear" when every part is chosen, "Select all" otherwise; both scope the primary', async () => {
+  const { LoopResults } = await loadLoopResults();
+  const { deps } = counters();
+  const loops = ['drums', 'bass', 'keys'].map((s, i) => loop(`l${i}`, s, true));
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopResults, { job: job(loops), deps }));
+    const btn = () => dom.find('[data-testid="lp-allnone"]');
+    assert.equal(btn().textContent, 'Clear');
+    assert.equal(btn().tagName, 'BUTTON');
+    assert.ok(!btn().classList.contains('jp-primary'), 'a quiet text button, not lime');
+    assert.ok(dom.find('[data-testid="lp-parts"]').contains(btn()), 'inside the parts group');
+    await dom.act(() => btn().click());
+    assert.deepEqual(dom.findAll('[data-testid="lp-chip"]').map((c) => c.getAttribute('aria-pressed')), ['false', 'false', 'false']);
+    assert.equal(btn().textContent, 'Select all');
+    assert.ok(dom.find('[data-testid="no-parts"]'));
+    const keys = dom.findAll('[data-testid="lp-chip"]').find((c) => c.getAttribute('data-stem') === 'keys');
+    await dom.act(() => keys.click());
+    assert.equal(dom.find('[data-testid="zip-loops"]').textContent, 'Download 1 keys loop', 'Clear then one tap: two taps for one part');
+    assert.equal(btn().textContent, 'Select all');
+    await dom.act(() => btn().click());
+    assert.equal(dom.find('[data-testid="zip-loops"]').textContent, 'Download all 3 loops');
+    assert.equal(btn().textContent, 'Clear');
+  });
+});
+
+test('round 2: the last choice is remembered, and a remembered part the song lacks falls back to all', async () => {
+  const { LoopResults, initialParts } = await loadLoopResults();
+  assert.deepEqual(initialParts(['bass'], ['drums', 'bass']), ['bass']);
+  assert.deepEqual(initialParts(['guitar'], ['drums', 'bass']), ['drums', 'bass']);
+  assert.deepEqual(initialParts(['bass', 'guitar'], ['drums', 'bass']), ['drums', 'bass']);
+  assert.deepEqual(initialParts([], ['drums', 'bass']), ['drums', 'bass']);
+  assert.deepEqual(initialParts(null, ['drums']), ['drums']);
+  let stored = null;
+  const saved = [];
+  const deps = { ...counters().deps, loadParts: () => stored, saveParts: (p) => { saved.push([...p]); stored = [...p]; } };
+  const loops = ['drums', 'bass', 'keys'].map((s, i) => loop(`l${i}`, s, true));
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopResults, { job: job(loops), deps }));
+    await dom.act(() => dom.find('[data-testid="lp-allnone"]').click());
+    assert.deepEqual(saved, [], 'an empty choice is not remembered');
+    const bass = dom.findAll('[data-testid="lp-chip"]').find((c) => c.getAttribute('data-stem') === 'bass');
+    await dom.act(() => bass.click());
+    assert.deepEqual(saved.at(-1), ['bass']);
+    await dom.unmountAll();
+    // the next song opens on Bass only
+    await dom.mount(React.createElement(LoopResults, { job: { ...job(loops), id: 'other-song' }, deps }));
+    assert.equal(dom.find('[data-testid="zip-loops"]').textContent, 'Download 1 bass loop');
+    await dom.unmountAll();
+    // a song without bass falls back to all of its parts
+    const noBass = ['drums', 'keys'].map((s, i) => loop(`n${i}`, s, true));
+    await dom.mount(React.createElement(LoopResults, { job: { ...job(noBass), id: 'third' }, deps }));
+    assert.equal(dom.find('[data-testid="zip-loops"]').textContent, 'Download all 2 loops');
+    await dom.unmountAll();
+  });
+});
+
+test('round 2: chip counts show only when they differ between parts', async () => {
+  const { LoopResults } = await loadLoopResults();
+  const { deps } = counters();
+  await withDom(async (dom) => {
+    const even = ['drums', 'bass'].map((s, i) => loop(`e${i}`, s, true));
+    await dom.mount(React.createElement(LoopResults, { job: job(even), deps }));
+    assert.equal(dom.findAll('.lp-chip-n').length, 0);
+    await dom.unmountAll();
+    const uneven = ['drums', 'drums', 'bass'].map((s, i) => loop(`u${i}`, s, true));
+    await dom.mount(React.createElement(LoopResults, { job: job(uneven), deps }));
+    assert.deepEqual(dom.findAll('.lp-chip-n').map((n) => n.textContent), ['2', '1']);
+    await dom.unmountAll();
+  });
+});
+
+test('round 2: the drag sentence is its own span (hidden on touch by CSS), and the old filler line is gone', async () => {
+  const { LoopResults } = await loadLoopResults();
+  const { deps } = counters();
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopResults, { job: job([loop('a', 'drums', false)]), deps }));
+    assert.equal(dom.find('.lp-drag-hint').textContent.trim(), 'Drag any loop into your DAW.');
+    assert.doesNotMatch(dom.find('[data-testid="loop-results"]').textContent, /will appear here/);
+  });
+  const css = readFileSync(join(WEB, 'src/styles/loops-page.css'), 'utf8');
+  assert.match(css, /@media \(hover: none\), \(pointer: coarse\) \{\s*\.lp-drag-hint \{ display: none; \}/);
 });

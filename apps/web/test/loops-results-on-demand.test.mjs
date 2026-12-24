@@ -34,7 +34,7 @@ const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
  * from the other direction.) This is the repo's established route for getting a
  * .tsx into node; see test/helpers/render-chrome.mjs.
  */
-async function loadLoopResults() {
+async function loadLoopResults({ pollMs } = {}) {
   const cache = join(WEB, 'node_modules/.cache');
   mkdirSync(cache, { recursive: true });
   const outDir = mkdtempSync(join(cache, 'loops-results-'));
@@ -57,8 +57,12 @@ async function loadLoopResults() {
   );
   const zipUrl = stub('zip-loops', `export const downloadLoopPack = async () => {};`);
 
+  // `pollMs` shortens the real 2.5 s wait between polls for tests that need many of them.
+  const real = readFileSync(join(WEB, 'src/components/LoopResults.tsx'), 'utf8');
+  const source = pollMs ? real.replace('CUT_POLL_MS = 2500;', `CUT_POLL_MS = ${pollMs};`) : real;
+  if (pollMs) assert.notEqual(source, real, 'the poll interval moved: update loadLoopResults');
   const js = ts
-    .transpileModule(readFileSync(join(WEB, 'src/components/LoopResults.tsx'), 'utf8'), {
+    .transpileModule(source, {
       compilerOptions: {
         module: ts.ModuleKind.ESNext,
         target: ts.ScriptTarget.ES2022,
@@ -1273,21 +1277,21 @@ const endingDeps = (rowsAt, statusAt) => {
 
 for (const status of ['done', 'failed']) {
   test(`a request that is ${status} with no loop made stops within a few reads, says so, and can be pressed again`, async () => {
-    const { LoopResults } = await loadLoopResults();
+    const { LoopResults } = await loadLoopResults({ pollMs: 100 });
     const before = [loop('a', 'drums', false), loop('b', 'bass', false)];
     // null on open: nothing to resume
     const { calls, deps } = endingDeps(() => before, (n) => (n === 1 ? null : status));
     await withDom(async (dom) => {
       await dom.mount(React.createElement(LoopResults, { job: job(before), deps }));
       await dom.act(() => cutBtn(dom).click());
-      await dom.advance(2600);
+      await dom.advance(130);
       assert.match(cutBtn(dom).textContent, /Making loops…/, 'one more read follows before giving up');
-      await dom.advance(2600);
+      await dom.advance(130);
       assert.equal(dom.find('[data-testid="cut-error"]').textContent, 'We could not make these loops. Try again.');
       assert.equal(cutBtn(dom).textContent, 'Download all 2 loops');
       assert.deepEqual(calls.zip, [], 'no empty ZIP');
       const at = calls.refresh;
-      await dom.advance(2600);
+      await dom.advance(130);
       assert.equal(calls.refresh, at, 'polling stopped');
       await dom.act(() => cutBtn(dom).click());
       assert.equal(calls.cut, 2);
@@ -1298,14 +1302,14 @@ for (const status of ['done', 'failed']) {
 }
 
 test('a request that ends with some loops missing downloads the ones that exist and counts the rest', async () => {
-  const { LoopResults } = await loadLoopResults();
+  const { LoopResults } = await loadLoopResults({ pollMs: 100 });
   const before = [loop('a', 'drums', false), loop('b', 'bass', false), loop('c', 'keys', false)];
   const partly = [loop('a', 'drums', true), loop('b', 'bass', true), before[2]];
   const { calls, deps } = endingDeps(() => partly, (n) => (n === 1 ? null : 'done'));
   await withDom(async (dom) => {
     await dom.mount(React.createElement(LoopResults, { job: job(before), deps }));
     await dom.act(() => cutBtn(dom).click());
-    for (let i = 0; i < 3; i++) await dom.advance(2600);
+    for (let i = 0; i < 3; i++) await dom.advance(130);
     assert.deepEqual(calls.zip, [['a', 'b']]);
     assert.equal(dom.find('[data-testid="cut-error"]').textContent, 'We could not make 1 of the 3 loops. Try again to get the rest.');
     await dom.unmountAll();
@@ -1313,14 +1317,14 @@ test('a request that ends with some loops missing downloads the ones that exist 
 });
 
 test('the last loops landing between the two reads still finish as normal', async () => {
-  const { LoopResults } = await loadLoopResults();
+  const { LoopResults } = await loadLoopResults({ pollMs: 100 });
   const before = [loop('a', 'drums', false)];
   const { calls, deps } = endingDeps((n) => (n === 1 ? before : [loop('a', 'drums', true)]), (n) => (n === 1 ? null : 'done'));
   await withDom(async (dom) => {
     await dom.mount(React.createElement(LoopResults, { job: job(before), deps }));
     await dom.act(() => cutBtn(dom).click());
-    await dom.advance(2600);
-    await dom.advance(2600);
+    await dom.advance(130);
+    await dom.advance(130);
     assert.ok(!dom.find('[data-testid="cut-error"]'));
     assert.deepEqual(calls.zip, [['a']]);
     await dom.unmountAll();
@@ -1328,9 +1332,9 @@ test('the last loops landing between the two reads still finish as normal', asyn
 });
 
 test('a slow request that is still running keeps making, and a failed status read does not end it', async () => {
-  const { LoopResults } = await loadLoopResults();
+  const { LoopResults } = await loadLoopResults({ pollMs: 100 });
   const before = [loop('a', 'drums', false)];
-  const { deps } = endingDeps(() => before, (n) => {
+  const { calls, deps } = endingDeps(() => before, (n) => {
     if (n === 1) return null;
     if (n === 3) throw new Error('network');
     return n % 2 ? 'queued' : 'running';
@@ -1338,7 +1342,8 @@ test('a slow request that is still running keeps making, and a failed status rea
   await withDom(async (dom) => {
     await dom.mount(React.createElement(LoopResults, { job: job(before), deps }));
     await dom.act(() => cutBtn(dom).click());
-    for (let i = 0; i < 5; i++) await dom.advance(2600);
+    for (let i = 0; i < 5; i++) await dom.advance(130);
+    assert.equal(calls.refresh, 5, 'the poll goes on after the failed read');
     assert.match(cutBtn(dom).textContent, /Making loops…/);
     assert.ok(!dom.find('[data-testid="cut-error"]'));
     await dom.unmountAll();
@@ -1346,19 +1351,114 @@ test('a slow request that is still running keeps making, and a failed status rea
 });
 
 test('the pressed part is downloaded early; missing loops of other parts raise no error', async () => {
-  const { LoopResults } = await loadLoopResults();
+  const { LoopResults } = await loadLoopResults({ pollMs: 100 });
   const before = [loop('a', 'drums', false), loop('b', 'bass', false)];
   const { calls, deps } = endingDeps(() => [loop('a', 'drums', true), before[1]], (n) => (n === 1 ? null : 'done'));
   deps.loadParts = () => ['drums'];
   await withDom(async (dom) => {
     await dom.mount(React.createElement(LoopResults, { job: job(before), deps }));
     await dom.act(() => cutBtn(dom).click());
-    for (let i = 0; i < 4; i++) await dom.advance(2600);
+    for (let i = 0; i < 4; i++) await dom.advance(130);
     assert.deepEqual(calls.zip, [['a']]);
     assert.ok(!dom.find('[data-testid="cut-error"]'));
     const at = calls.refresh;
-    await dom.advance(2600);
+    await dom.advance(130);
     assert.equal(calls.refresh, at, 'polling stopped');
+    await dom.unmountAll();
+  });
+});
+
+test('"Try again" on a slow connection is not ended by the status of the earlier request', async () => {
+  const { LoopResults } = await loadLoopResults({ pollMs: 100 });
+  const before = [loop('a', 'drums', false)];
+  let accept;
+  let accepted = false;
+  // The earlier request stays the latest one until the server has taken the new one.
+  const { calls, deps } = endingDeps((n) => (n < 5 ? before : [loop('a', 'drums', true)]), () => (accepted ? 'running' : 'done'));
+  deps.requestCut = () => new Promise((r) => { accept = () => { accepted = true; r(); }; });
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopResults, { job: job(before), deps }));
+    await dom.act(() => cutBtn(dom).click());
+    for (let i = 0; i < 3; i++) await dom.advance(130);
+    assert.ok(!dom.find('[data-testid="cut-error"]'), 'the new request has not been taken yet');
+    assert.match(cutBtn(dom).textContent, /Making loops…/);
+    await dom.act(async () => accept());
+    for (let i = 0; i < 2; i++) await dom.advance(130);
+    assert.deepEqual(calls.zip, [['a']]);
+    await dom.unmountAll();
+  });
+});
+
+test('while loops are arriving the request status is not read', async () => {
+  const { LoopResults } = await loadLoopResults({ pollMs: 100 });
+  const ids = ['a', 'b', 'c'];
+  const before = ids.map((id) => loop(id, 'drums', false));
+  const { calls, deps } = endingDeps((n) => ids.map((id, i) => loop(id, 'drums', i < n)), () => null);
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopResults, { job: job(before), deps }));
+    await dom.act(() => cutBtn(dom).click());
+    for (let i = 0; i < 3; i++) await dom.advance(130);
+    assert.equal(calls.status, 1, 'only the read on open');
+    assert.deepEqual(calls.zip, [ids]);
+    await dom.unmountAll();
+  });
+});
+
+test('a loop that arrives after an ended status starts the count again', async () => {
+  const { LoopResults } = await loadLoopResults({ pollMs: 100 });
+  const before = [loop('a', 'drums', false), loop('b', 'drums', false)];
+  const one = [loop('a', 'drums', true), before[1]];
+  const { deps } = endingDeps((n) => (n === 1 ? before : one), (n) => (n === 1 ? null : n === 2 ? 'done' : 'running'));
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopResults, { job: job(before), deps }));
+    await dom.act(() => cutBtn(dom).click());
+    for (let i = 0; i < 4; i++) await dom.advance(130);
+    assert.ok(!dom.find('[data-testid="cut-error"]'));
+    assert.match(cutBtn(dom).textContent, /^Making loops… 1 of 2$/);
+    await dom.unmountAll();
+  });
+});
+
+test('after the ten-minute limit, the next press does not remember that the earlier request was over', async () => {
+  const { LoopResults, CUT_POLL_MAX_MS } = await loadLoopResults({ pollMs: 100 });
+  const before = [loop('a', 'drums', false)];
+  const { calls, deps } = endingDeps(() => before, (n) => (n === 1 ? null : n === 2 ? 'done' : 'running'));
+  const realNow = Date.now;
+  let skew = 0;
+  Date.now = () => realNow() + skew;
+  try {
+    await withDom(async (dom) => {
+      await dom.mount(React.createElement(LoopResults, { job: job(before), deps }));
+      await dom.act(() => cutBtn(dom).click());
+      const read = deps.readRequest;
+      // the deadline passes while the status is being read
+      deps.readRequest = async (id) => { const s = await read(id); skew = CUT_POLL_MAX_MS + 1000; return s; };
+      await dom.advance(130);
+      assert.match(dom.find('[data-testid="cut-error"]').textContent, /longer than usual/);
+      deps.readRequest = read;
+      await dom.act(() => cutBtn(dom).click());
+      await dom.advance(130);
+      assert.match(cutBtn(dom).textContent, /Making loops…/);
+      assert.equal(calls.status, 3, 'the new request is asked about');
+      await dom.unmountAll();
+    });
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test('a resumed cut that ends unfinished says so and downloads nothing; choosing other parts clears the message', async () => {
+  const { LoopResults } = await loadLoopResults({ pollMs: 100 });
+  const before = [loop('a', 'drums', true), loop('b', 'bass', false)];
+  const { calls, deps } = endingDeps(() => before, (n) => (n === 1 ? 'running' : 'failed'));
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopResults, { job: job(before), deps }));
+    await dom.act(async () => {});
+    for (let i = 0; i < 2; i++) await dom.advance(130);
+    assert.equal(dom.find('[data-testid="cut-error"]').textContent, 'We could not make 1 of the 2 loops. Try again to get the rest.');
+    assert.deepEqual(calls.zip, []);
+    await dom.act(() => dom.find('button[aria-pressed]').click());
+    assert.ok(!dom.find('[data-testid="cut-error"]'));
     await dom.unmountAll();
   });
 });

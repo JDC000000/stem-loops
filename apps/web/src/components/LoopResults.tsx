@@ -278,6 +278,9 @@ export function LoopResults({
   // of the rows follows, because the last loops may have landed between the two reads; if they are
   // still uncut after it, nothing more is coming.
   const requestOver = useRef(false);
+  // The server has taken THIS cut's request. Until then the latest request it knows is an earlier
+  // one, and that one being over says nothing about this cut.
+  const requestTaken = useRef(false);
   const [zipping, setZipping] = useState(false);
   const [zipError, setZipError] = useState<string | null>(null);
   const [making, setMaking] = useState(false);
@@ -372,6 +375,7 @@ export function LoopResults({
         if (!live || (s !== 'queued' && s !== 'running')) return;
         cutStarted.current = Date.now();
         requestOver.current = false;
+        requestTaken.current = true;
         setMaking(true);
       },
       () => {},
@@ -424,16 +428,16 @@ export function LoopResults({
         /* a failed read is retried on the next tick */
       }
       // A request can end with loops still uncut (a missing song file, a loop that is too short, a
-      // failed cut). Asked only when this read brought no new loop, so a healthy cut costs no extra
-      // requests.
+      // failed cut). Asked only when this read brought no new loop: no extra requests while loops
+      // are arriving.
       const left = rows ? rows.filter((l) => !isCut(l)).length : 0;
-      if (live && rows && left > 0 && left === pending && deps.readRequest) {
+      if (live && rows && left > 0 && left === pending && requestTaken.current && deps.readRequest) {
         if (requestOver.current) {
           endUnfinished(rows);
           return;
         }
         const status = await deps.readRequest(job.id).catch(() => null);
-        requestOver.current = status === 'done' || status === 'failed';
+        if (live) requestOver.current = status === 'done' || status === 'failed';
       } else if (rows) {
         requestOver.current = false;
       }
@@ -517,9 +521,11 @@ export function LoopResults({
     wantZip.current = { stems: [...chosenStems], key: chosenKey };
     zippedEarly.current = false;
     requestOver.current = false;
+    requestTaken.current = false;
     cutStarted.current = Date.now();
     try {
       await deps.requestCut(job.id);
+      requestTaken.current = true;
     } catch {
       setMaking(false);
       wantZip.current = null;
@@ -529,6 +535,7 @@ export function LoopResults({
 
   const choose = (next: readonly string[]) => {
     setChosen(next);
+    setCutError(null);
     if (next.length === 0) return;
     const list = STEM_ORDER.filter((s) => next.includes(s) && made.includes(s));
     deps.saveParts?.(list.length === made.length ? ALL_PARTS : list);

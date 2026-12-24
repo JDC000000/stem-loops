@@ -2,14 +2,8 @@
    chords are hidden meanwhile. On a short screen it scrolls inside that area, never over a control. */
 .host { position: relative; }
 .host > :not(.root) { visibility: hidden; }
-.root {
-  position: absolute;
-  inset: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  display: flex;
-  animation: demoEndIn 160ms ease-out;
-}
+.root { position: absolute; inset: 0; animation: demoEndIn 160ms ease-out; }
+.scroll { height: 100%; display: flex; overflow-y: auto; overscroll-behavior: contain; }
 @keyframes demoEndIn { from { opacity: 0; } }
 /* margin auto centres it, and still lets a short screen scroll to its top. */
 .inner {
@@ -46,7 +40,8 @@
 .close {
   position: absolute;
   top: 0;
-  right: 0;
+  /* On a wide screen it stays by the words, not in the far corner. */
+  right: max(0px, calc(50% - 320px));
   width: var(--touch-min, 44px);
   height: var(--touch-min, 44px);
   display: flex;
@@ -72,8 +67,15 @@
 }
 @media (prefers-reduced-motion: reduce) { .root { animation: none; } }
 
+/* Enlarged text (the player's own large-text mode): the two buttons come first. */
+:global([data-large-text]) .title { margin: 0 44px 0 0; font-size: 14px; text-align: left; }
+:global([data-large-text]) .text { display: none; }
+:global([data-large-text]) .actions { margin-top: 6px; align-items: flex-start; }
+:global([data-large-text]) .primary,
+:global([data-large-text]) .second { flex: 1 1 130px; min-height: 44px; padding: 2px 10px; border-radius: 24px; font-size: 14px; }
+
 /* One lime action per screen: here it is "Start free", so replay is an outline until this closes. */
-:global([data-testid='player']):has(.root) :global([data-testid='transport-play']) {
+:global([data-testid='player']):has(.root) :global(button[data-testid='transport-play']) {
   background: transparent;
   border: 1.5px solid var(--border-control);
   color: var(--text-primary);

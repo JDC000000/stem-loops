@@ -113,7 +113,7 @@ async function measure(browser, built, vp, c) {
   await page.route('http://gate.test/**', (route) => {
     const u = new URL(route.request().url());
     if (u.pathname === '/')
-      return route.fulfill({ contentType: 'text/html', body: '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/out.css"></head><body style="margin:0"><div id="root"></div><script src="/out.js"></script></body></html>' });
+      return route.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html{-webkit-text-size-adjust:${c.percent ?? 100}% !important;text-size-adjust:${c.percent ?? 100}% !important}</style><link rel="stylesheet" href="/out.css"></head><body style="margin:0"><div id="root"></div><script src="/out.js"></script></body></html>` });
     if (u.pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
     if (u.pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
     if (u.pathname === `/api/jobs/gate-${SLUG}/play-chords` || u.pathname === `/api/jobs/${DEMO_ID}/play-chords`) return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ signed_url: '/signed.json', expires_in_sec: 60 }) });
@@ -130,20 +130,20 @@ async function measure(browser, built, vp, c) {
     const sn = c.missing ? { ...snap, degraded: { missing: ['keys'] }, stems: snap.stems.map((s) => (s.name === 'keys' ? { ...s, availability: 'unavailable' } : s)) } : snap;
     await page.evaluate((o) => window.__mount(o), { slug: SLUG, jobId: c.demo ? DEMO_ID : undefined, vp, rows, snap: sn, signUpHref: '/login', meta: { title: c.title, artist: c.artist, bpm: 102, key: 'A major' } });
     if (c.set) await page.click('[data-testid="set-next-stop"]', { timeout: 30000 }); // the card waits while the next song is about to start
-    await page.waitForSelector('[data-testid="player-signup"]', { timeout: 30000 });
+    await page.waitForSelector(`[data-testid="${c.demo ? 'player-demo-end' : 'player-signup'}"]`, { timeout: 30000 });
     if (c.set) await page.waitForSelector('[data-testid="set-next-row"]', { timeout: 30000 });
     if (c.missing) await page.waitForSelector('[data-testid="player-notice"]', { timeout: 30000 });
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-    if (process.env.SIGNUP_SHOTS) await page.screenshot({ path: `${process.env.SIGNUP_SHOTS}/signup-${vp}${c.set ? '-set' : ''}${c.missing ? '-missing' : ''}${c.demo ? '-demo-end' : ''}.png` });
+    if (process.env.SIGNUP_SHOTS) await page.screenshot({ path: `${process.env.SIGNUP_SHOTS}/signup-${vp}${c.set ? '-set' : ''}${c.missing ? '-missing' : ''}${c.demo ? '-demo-end' : ''}${c.percent ?? ''}.png` });
     const m = await page.evaluate(() => {
-      const card = document.querySelector('[data-testid="player-signup"]');
+      const card = document.querySelector('[data-testid="player-signup"], [data-testid="player-demo-end"]');
       const c = card.getBoundingClientRect();
       const head = document.querySelector('[data-testid="player-title"]').closest('header').getBoundingClientRect();
       const hits = [];
       // Every control outside the card and outside the chord stage (the card may cover chords
       // while paused or ended, never a control the visitor needs: pills, transport, presets, mixer).
       for (const e of document.querySelectorAll('button, a, input, select, [role="slider"], [role="button"], [role="radio"], [role="checkbox"], [role="switch"]')) {
-        if (e.closest('[data-testid="player-signup"]') || e.closest('[data-testid="player-harmony-track"]')) continue;
+        if (card.contains(e) || e.closest('[data-testid="player-harmony-track"]')) continue;
         const s = getComputedStyle(e);
         if (s.visibility === 'hidden' || s.display === 'none') continue;
         const r = e.getBoundingClientRect();
@@ -174,6 +174,8 @@ async function measure(browser, built, vp, c) {
       if (next) own.push(next.getBoundingClientRect());
       const area = document.querySelector('[data-testid="player-harmony-track"]').getBoundingClientRect();
       return {
+        asideTop: document.querySelector('aside[aria-labelledby="mix-h"]')?.getBoundingClientRect().top ?? null,
+        large: !!document.querySelector('[data-large-text]'),
         parts, area: { l: area.left, t: area.top, r: area.right, b: area.bottom },
         fills: ['transport-play', 'player-signup-action'].map((id) => getComputedStyle(document.querySelector(`[data-testid="${id}"]`)).backgroundColor),
         mix, mixCount,
@@ -215,6 +217,25 @@ for (const [vp, missing] of DEMO_SIZES) {
     assert.ok(m.scroll[0] <= 0, `${vp}: the page scrolls ${m.scroll[0]}px`);
     assert.equal(m.fills[0], 'rgba(0, 0, 0, 0)', `${vp}: replay is still filled beside the lime Start free`);
     assert.notEqual(m.fills[1], 'rgba(0, 0, 0, 0)', `${vp}: Start free has no fill`);
+  });
+}
+
+// Reviews R1 of PR 1135: no bar shows at the end of a demo, so on a laptop window the mixer column
+// must not rise to stand beside one (Player.module.css: the -102px margin is for the bar only).
+for (const [vp] of LAPTOP) {
+  test(`${vp}: at the end of a demo the mixer column stays under the header, every Mute and Solo uncovered`, async () => {
+    const m = await measure(browser, built, vp, { semis: 0, title: TITLE, artist: ARTIST, demo: true });
+    assert.ok(m.asideTop !== null && m.asideTop >= m.headBottom - 0.5, `${vp}: the mixer column starts at ${m.asideTop}, above the header's bottom edge ${m.headBottom}`);
+    assert.equal(m.mixCount, STEMS.length * 2, `${vp}: ${m.mixCount} Mute/Solo buttons`);
+    assert.deepEqual(m.mix, [], `${vp}: not reachable without a scroll: ${m.mix.join(', ')}`);
+  });
+}
+
+for (const [vp, percent] of [['320x568', 200], ['390x844', 200], ['360x640', 150], ['1280x800', 200]]) {
+  test(`${vp}, text at ${percent} %: the end of a demo still shows Start free and the close button whole`, async () => {
+    const m = await measure(browser, built, vp, { semis: 0, title: TITLE, artist: ARTIST, demo: true, percent });
+    assert.equal(m.large, true, 'the enlarged-text layout is off');
+    assert.deepEqual([m.parts.action, m.parts.close], [true, true], `${vp}: ${JSON.stringify(m.parts)}`);
   });
 }
 

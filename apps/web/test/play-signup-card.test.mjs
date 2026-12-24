@@ -249,13 +249,14 @@ const ended = snap({ status: 'ended', positionSec: 120 });
 
 test('the end of a demo: own song first, then the next demo; no strip, and no number or chord promise', () => {
   const h = decode(ssr({ jobId: DEMO_1, signUpHref: '/signup', snapshot: ended }));
-  assert.match(h, /<section[^>]*data-testid="player-signup" data-mode="end"/);
+  assert.match(h, /<section[^>]*aria-labelledby="demo-end-title"[^>]*aria-live="polite"[^>]*data-testid="player-demo-end"/);
+  assert.match(h, /<h2[^>]*id="demo-end-title"/);
   assert.doesNotMatch(h, /<aside[^>]*data-testid="player-signup"/, 'the strip shows as well');
   assert.match(h, /<a[^>]*href="\/signup"[^>]*data-testid="player-signup-action"[^>]*>Start free<\/a>/);
   assert.match(h, /<a[^>]*href="\/demo\/im-asking-you"[^>]*data-testid="player-next-demo"[^>]*>Next demo: I’m Asking You<\/a>/);
-  const words = h.match(/<section[^>]*data-mode="end"[\s\S]*?<\/section>/)[0].replace(/<[^>]*>/g, ' ');
+  const words = h.match(/<section[^>]*data-testid="player-demo-end"[\s\S]*?<\/section>/)[0].replace(/<[^>]*>/g, ' ');
   assert.doesNotMatch(words, /\d|chord/i);
-  assert.ok(h.indexOf('data-mode="end"') > h.indexOf('data-testid="player-harmony-track"'), 'not in the chord area');
+  assert.ok(h.indexOf('data-testid="player-demo-end"') > h.indexOf('data-testid="player-harmony-track"'), 'not in the chord area');
 });
 
 test('the end of a demo: the last demo goes back to the first', () => {
@@ -263,10 +264,10 @@ test('the end of a demo: the last demo goes back to the first', () => {
 });
 
 test('the end of a demo: signed in, a song that is not one of ours, or a pause: not this', () => {
-  assert.doesNotMatch(ssr({ jobId: DEMO_1, snapshot: ended }), /player-signup/, 'signed in');
+  assert.doesNotMatch(ssr({ jobId: DEMO_1, snapshot: ended }), /player-signup|player-demo-end/, 'signed in');
   const other = ssr({ signUpHref: '/signup', snapshot: ended });
   assert.match(other, /<aside[^>]*data-testid="player-signup"/);
-  assert.doesNotMatch(other, /data-mode="end"|player-next-demo/);
+  assert.doesNotMatch(other, /player-demo-end|player-next-demo/);
 });
 
 test('DOM: a pause in a demo keeps the strip; closing the end brings the chords back, and it stays closed', async () => {
@@ -279,13 +280,14 @@ test('DOM: a pause in a demo keeps the strip; closing the end brings the chords 
     await dom.rerender(host, view('ready', 16));
     assert.equal(dom.find('[data-testid="player-signup"]').tagName, 'ASIDE');
     await dom.rerender(host, view('ended', 120));
-    const card = dom.find('[data-testid="player-signup"]');
-    assert.equal(card.getAttribute('data-mode'), 'end');
+    assert.equal(dom.find('[data-testid="player-signup"]'), null, 'the strip makes the player\'s CSS leave room for it');
+    const card = dom.find('[data-testid="player-demo-end"]');
     const area = dom.find('[data-testid="player-harmony-track"]');
     assert.ok(area.contains(card) && dom.find('[data-testid="chord-overlay"]'), 'the chords stay mounted under it');
     const during = area.className;
     await dom.act(() => dom.find('[data-testid="player-signup-close"]').click());
-    assert.equal(dom.find('[data-testid="player-signup"]'), null);
+    assert.equal(dom.find('[data-testid="player-demo-end"]'), null);
+    assert.equal(globalThis.document.activeElement, area, 'closing drops the focus');
     assert.notEqual(area.className, during, 'the chords stay hidden after closing');
     assert.equal(globalThis.sessionStorage.getItem(S.SIGN_UP_DISMISSED_KEY), '1');
     await dom.unmountAll();

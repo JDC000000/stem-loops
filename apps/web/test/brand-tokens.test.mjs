@@ -456,7 +456,9 @@ test('A5: lime is ONE primary fill per player view: the Play button', () => {
   // The end of a demo, signed out (30M audit 12-24): its "Start free" takes the lime, and the same
   // file takes it off the Play button for as long as it shows, so there is still one.
   const demoEnd = uncomment(readFileSync(join(WEB, 'src/components/play/DemoEnd.module.css'), 'utf8'));
-  assert.match(demoEnd, /:global\(\[data-testid='player'\]\):has\(\.root\) :global\(\[data-testid='transport-play'\]\)\s*\{\s*background:\s*transparent/);
+  assert.match(demoEnd, /:global\(\[data-testid='player'\]\):has\(\.root\) :global\(button\[data-testid='transport-play'\]\)\s*\{\s*background:\s*transparent/);
+  assert.match(demoEnd, /\.primary\s*\{\s*background:\s*var\(--accent\);\s*color:\s*var\(--accent-text\)/);
+  assert.match(demoEnd, /prefers-reduced-motion:\s*reduce\)\s*\{\s*\.root\s*\{\s*animation:\s*none/);
   assert.deepEqual(fills, [
     'src/components/play/DemoEnd.module.css .primary',
     'src/components/play/DemoEnd.module.css .primary:hover',

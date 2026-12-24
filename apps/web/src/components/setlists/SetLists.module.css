@@ -228,8 +228,9 @@
   flex: 1 1 auto;
   margin: 0;
   min-width: 0;
-  color: var(--text-label);
-  font-size: var(--text-12);
+  /* As light as the "Intro · bar 1/4" line under it: read while playing. */
+  color: var(--text-secondary);
+  font-size: var(--text-md);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

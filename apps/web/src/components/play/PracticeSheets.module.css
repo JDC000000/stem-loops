@@ -22,7 +22,9 @@
   margin: 0 -4px;
 }
 .three { grid-template-columns: repeat(3, 1fr); }
-.full { grid-column: 1 / -1; }
+/* A different kind of choice than the ones above it: a thin rule says so. */
+.apart { grid-column: 1 / -1; margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--border-strong); }
+.apart > .choice { width: 100%; }
 .choice {
   min-height: 52px;
   padding: 0 12px;

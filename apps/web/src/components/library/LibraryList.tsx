@@ -349,12 +349,12 @@ function LiveRow({ s }: { s: ListedSong }) {
           </span>
           {chip || name.artist || s.meta ? (
             <span style={metaLine}>
+              <SongMeta artist={name.artist} facts={s.meta} />
               {chip ? (
                 <span className="jp-chip" data-testid="song-status" data-state={s.state}>
                   {chip}
                 </span>
               ) : null}
-              <SongMeta artist={name.artist} facts={s.meta} />
             </span>
           ) : null}
         </span>
@@ -394,10 +394,10 @@ function ExpiredRow({
               {name.song}
             </span>
             <span style={metaLine}>
+              <SongMeta artist={name.artist} facts={s.meta} />
               <span className="jp-chip" data-testid="song-status" data-state="expired">
                 {AUDIO_EXPIRED}
               </span>
-              <SongMeta artist={name.artist} facts={s.meta} />
             </span>
           </span>
         </div>

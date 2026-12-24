@@ -377,7 +377,7 @@ const ALLOW = {
   'src/components/play/ChordShapeSheet.tsx': [0, 'the shape sheet: how to hold one of this job\'s own chords'],
   'src/components/play/ChordShape.tsx': [0, 'comments only (the chord diagrams)'],
   'src/lib/play/chord-shapes.ts': [0, 'comments only (the shapes behind the shape sheet)'],
-  'src/components/play/StartCard.tsx': [1, 'the start card\'s close button ("Close and show the chords"): it uncovers this job\'s own chord stage, no promise about new songs'],
+  'src/components/play/StartCard.tsx': [3, 'the start card\'s close button ("Close and show the chords"): it uncovers this job\'s own chord stage, no promise about new songs; and two test ids of that stage\'s rows (STAGE_ROWS), not copy'],
   'src/components/play/TransposeMenuItem.tsx': [2, 'the ⋯ "Capo / transpose" stepper (Phase C, C4) and its "Easiest: Capo N" row with the chords it gives (#1113): a display shift of the job\'s own chords, no promise about new songs'],
   'src/lib/play/easiest-capo.ts': [0, 'comments only (the advice behind the easiest capo row, #1113)'],
   'src/lib/play/transpose.ts': [0, 'comments only (the Capo / transpose display layer, Phase C C4)'],

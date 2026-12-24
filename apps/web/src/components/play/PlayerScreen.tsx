@@ -1054,15 +1054,25 @@ export function PlayerScreen(props: ScreenProps) {
 
   // ── the end of the song (EndCard.tsx) ──────────────────────────────────────
   const [endCard, setEndCard] = useState(false);
+  // "Stay here": the last chord has rung out already, so the card comes at once.
+  const [stayed, setStayed] = useState(false);
   const atEnd = playable && snapshot.status === 'ended' && !nextComing;
   useEffect(() => {
     if (!atEnd) {
       setEndCard(false);
       return undefined;
     }
+    if (stayed) {
+      setEndCard(true);
+      return undefined;
+    }
     const t = setTimeout(() => setEndCard(true), END_CARD_DELAY_MS);
     return () => clearTimeout(t);
-  }, [atEnd]);
+  }, [atEnd, stayed]);
+  const songOver = snapshot.status === 'ended';
+  useEffect(() => {
+    if (!songOver) setStayed(false);
+  }, [songOver, jobId]);
   const endShown = endCard && atEnd && !signUpShown && !shape && !mixOpen;
   const nextCovered = !!shape || (mixOpen && !desktop);
   // Under an open sheet the set's row does the counting, and it keeps it until this count is over: the
@@ -1075,6 +1085,8 @@ export function PlayerScreen(props: ScreenProps) {
   }, [nextIsUp, nextCovered]);
   const nextShown = nextIsUp && snapshot.status === 'ended' && !nextCovered && !nextInRow;
   const cardUp = endShown || nextShown;
+  // Focus comes back from a sheet to its button, or to the green one where a card has put the others away.
+  const backTo = (el: { readonly current: HTMLElement | null }) => (playable && songOver && !signUpShown ? playButtonRef.current : el.current);
   const loopSection = (i: number) => {
     const region = sections[i];
     if (!region) return;
@@ -1270,8 +1282,9 @@ export function PlayerScreen(props: ScreenProps) {
       loopBand={band}
       line={
         <PartLine
-          // Nothing is said while the start card asks: there is no choice yet to report.
-          text={startShown ? null : mixLine(snapshot.stems, part, firstPlayPart)}
+          text={mixLine(snapshot.stems, part, firstPlayPart)}
+          // The start card asks the same thing; under an end card there is nothing to mix.
+          away={startShown || cardUp}
           action={part ? 'Change' : 'Pick your part'}
           onChange={() => setPartOpen(true)}
           buttonRef={partButton}
@@ -1297,6 +1310,14 @@ export function PlayerScreen(props: ScreenProps) {
       playButtonRef={coming ? undefined : playButtonRef}
       playLabel={saidPart ? withoutLabel(saidPart) : null}
       onPlaySet={playSet}
+      onNextSong={
+        nextShown && nextUp
+          ? () => {
+              if (!nextUp.onNow()) globalThis.location.assign(nextUp.href);
+            }
+          : null
+      }
+      endCard={cardUp}
       speed={
         onSpeed
           ? { rate, climb: trainerPass(trainer.state), pending: !!snapshot.speedPending, open: speedOpen, onOpen: () => setSpeedOpen(true), buttonRef: speedButton }
@@ -1612,8 +1633,12 @@ export function PlayerScreen(props: ScreenProps) {
               ) : null}
               {nextShown && nextUp ? (
                 <NextCard
-                  {...nextUp}
+                  song={nextUp.song}
+                  left={nextUp.left}
+                  notice={nextUp.notice}
+                  onAgain={playSongAgain}
                   onStop={() => {
+                    setStayed(true);
                     nextUp.onStop();
                     // The button that was tapped goes away.
                     playButtonRef.current?.focus({ preventScroll: true });
@@ -1705,7 +1730,7 @@ export function PlayerScreen(props: ScreenProps) {
         <MixSheet
           open={mixOpen}
           onClose={() => setMixOpen(false)}
-          returnFocus={() => mixButton.current}
+          returnFocus={() => backTo(mixButton)}
           jobId={jobId}
           stems={snapshot.stems}
           onGain={setGain}
@@ -1740,7 +1765,7 @@ export function PlayerScreen(props: ScreenProps) {
       <PartSheet
         open={partOpen}
         onClose={() => setPartOpen(false)}
-        returnFocus={() => partButton.current}
+        returnFocus={() => backTo(partButton)}
         stems={snapshot.stems}
         chosen={partOn}
         onPick={onPickPart}
@@ -1751,7 +1776,7 @@ export function PlayerScreen(props: ScreenProps) {
       <SpeedSheet
         open={speedOpen && !!onSpeed}
         onClose={() => setSpeedOpen(false)}
-        returnFocus={() => speedButton.current}
+        returnFocus={() => backTo(speedButton)}
         rate={rate}
         pending={!!snapshot.speedPending}
         onPick={pickSpeed}

@@ -218,6 +218,9 @@ test('the end card comes after the last chord has rung out: the song, its artist
     assert.equal(t.q('section-strip'), null, 'nothing half-shown under it');
     assert.equal(t.q('transport-play').textContent, 'Play again');
     assert.equal(t.q('transport-restart'), null, 'the green button does that');
+    assert.ok(t.q('transport-play').parentElement.hasAttribute('data-end-card'), 'Loop and Speed are away: Loop a section does that');
+    assert.equal(t.q('part-change'), null, 'nothing to change or mix until it plays');
+    assert.equal(t.q('transport-mix'), null);
     await t.tap('transport-play');
     assert.equal(t.state().status, 'playing');
     assert.equal(t.q('end-card'), null);
@@ -260,6 +263,7 @@ test('a seek back takes the card away, and an open Mix sheet keeps it from comin
     await t.dom.advance(700);
     await t.set({ status: 'ready', positionSec: 30 });
     assert.equal(t.q('end-card'), null);
+    assert.ok(t.q('part-change') && !t.q('transport-play').parentElement.hasAttribute('data-end-card'), 'every control is back');
     await t.tap('transport-mix');
     await ended(t);
     await t.dom.advance(700);

@@ -134,6 +134,13 @@ const measure = () => {
   const player = document.querySelector('[data-testid="player"]');
   return {
     box: [c.left, c.top, c.right, c.bottom], head: player.querySelector('header').getBoundingClientRect().bottom,
+    // No chord shows half under the card or half cut below: a row is whole, or it is not drawn.
+    half: [...document.querySelectorAll('[data-testid="player-harmony-track"] :is([data-testid^="phone-line-"], [data-testid="playhead-now"], [data-testid="phone-next"], [data-testid="phone-position"], [data-testid="phone-countdown"])')].filter((e) => {
+      if (!seen(e)) return false;
+      const r = e.getBoundingClientRect();
+      const end = document.querySelector('[data-testid="player-harmony-track"]').getBoundingClientRect().bottom;
+      return (r.left < c.right && c.left < r.right && r.top < c.bottom && c.top < r.bottom) || r.bottom > end + 1.5;
+    }).map(name),
     vw: innerWidth, vh: innerHeight, hits, inner: Math.max(...[card, ...card.querySelectorAll('div')].map((e) => e.scrollHeight - e.clientHeight)), innerX: Math.max(...[card, ...card.querySelectorAll('div')].map((e) => e.scrollWidth - e.clientWidth)),
     small: [...card.querySelectorAll('button')].filter((b) => { const r = b.getBoundingClientRect(); return r.width < 43.99 || r.height < 43.99; }).map(name),
     cut: [...card.querySelectorAll('button')].filter((b) => b.scrollWidth > b.clientWidth).map(name),
@@ -149,6 +156,7 @@ async function check(page, tag, want = {}) {
   const [l, t, r, b] = m.box;
   assert.ok(l >= 0 && r <= m.vw && t >= m.head - 0.5 && b <= m.vh, `${tag}: off screen or over the header ${JSON.stringify(m)}`);
   assert.deepEqual(m.hits, [], `${tag}: the card covers ${m.hits.join(', ')} (${JSON.stringify(m.box)})`);
+  assert.deepEqual(m.half, [], `${tag}: chords half under the card`);
   assert.deepEqual(m.small, [], `${tag}: targets under 44px`);
   assert.deepEqual(m.cut, [], `${tag}: cut labels`);
   assert.ok(m.innerX <= 0, `${tag}: the card scrolls sideways`);
@@ -303,6 +311,8 @@ for (const vp of [[375, 812], [1280, 800]])
       assert.deepEqual(before.filter((s) => s.under), []);
       await page.keyboard.press('Escape');
       assert.equal(await page.locator('[data-testid="start-card"]').count(), 0);
+      const left = await page.evaluate(() => [...document.querySelectorAll('[data-testid="player-harmony-track"] *')].filter((e) => e.style.visibility || e.style.transform).length);
+      assert.equal(left, 0, 'every row is back in its own place');
       // Focus went to Play. On a phone Play is under the chords; on a computer it leads the
       // chords column (UI audit 12-23, 29C), first on screen and first in the Tab order (WCAG 2.4.3).
       const desk = vp[0] >= 1024;

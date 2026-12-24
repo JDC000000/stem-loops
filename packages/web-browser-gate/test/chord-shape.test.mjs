@@ -211,17 +211,21 @@ for (const vp of [[320, 568], [375, 812], [844, 390], [1024, 500], [1024, 768], 
         const size = (e) => { const r = e.getBoundingClientRect(); return Math.min(r.width, r.height); };
         const count = at('set-next-count');
         // The end card holds the count and the buttons; behind an open sheet the row still does.
+        // With the card, "Next song" is the green button.
+        const next = at('set-next') ?? at('transport-play');
         const row = (at('next-card') ?? at('set-next-row')).getBoundingClientRect();
         const c = count.getBoundingClientRect();
         return {
-          hits: ['set-next-stop', 'set-next'].map((id) => hit(at(id))),
-          sizes: ['set-next-stop', 'set-next'].map((id) => size(at(id))),
+          nextSays: next.textContent.includes('Next song'),
+          hits: [at('set-next-stop'), next].map(hit),
+          sizes: [at('set-next-stop'), next].map(size),
           cut: count.scrollWidth > count.clientWidth,
           inside: c.top >= row.top && c.bottom <= row.bottom,
           title: at('set-next-text').getBoundingClientRect().width,
           scroll: document.documentElement.scrollWidth - innerWidth,
         };
       });
+      assert.equal(m.nextSays, true, 'no way to start the next song now');
       assert.deepEqual(m.hits, [true, true], 'Stop or "Next song" is covered');
       assert.ok(m.sizes.every((n) => n >= 44), `targets ${m.sizes}`);
       assert.equal(m.cut, false, '"Starts in 5" is cut');

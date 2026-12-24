@@ -46,6 +46,7 @@ const graph = buildModuleGraph({
 });
 const React = (await import('react')).default;
 const Player = (await import(graph.url('components/play/Player.tsx'))).default;
+const { SetNextRow } = await import(graph.url('components/setlists/SetListNext.tsx'));
 const auto = await import(graph.url('lib/play/auto-next.ts'));
 
 const SET = 'demo';
@@ -309,7 +310,12 @@ test('the end of a song: the next one is named, counted down from 5 and opened o
     assert.equal(status.textContent.trim(), 'Next: Song 2, starts in 5 seconds.');
     // The card has it all, so the row under the header only says where you are.
     assert.equal(t.q('set-next-text').textContent, '1 of 3 · Friday gig');
-    assert.equal(t.dom.findAll('[data-testid="set-next"]').length, 1, 'one "Next song", not two');
+    assert.equal(t.q('set-next'), null, 'one "Next song", not two');
+    assert.equal(t.q('transport-play').textContent, 'Next song', 'what comes next has the one green button');
+    assert.deepEqual([...card.querySelectorAll('button, a')].map((b) => b.textContent), ['Stay here', 'Play again']);
+    assert.ok(t.q('transport-play').parentElement.hasAttribute('data-end-card'), 'Loop and Speed are away');
+    assert.equal(t.q('part-change'), null);
+    assert.equal(t.q('transport-mix'), null);
     assert.equal(t.dom.findAll('[data-testid="set-next-stop"]').length, 1);
     assert.equal(t.q('end-card'), null, 'never both cards');
     assert.equal(t.q('section-strip'), null);
@@ -331,7 +337,9 @@ test('Stay here: it does not start, focus goes to the green button, "Next song �
     await t.tap('set-next-stop');
     assert.equal(t.q('set-next-stop'), null);
     assert.equal(document.activeElement, t.q('transport-play'));
+    assert.equal(t.q('transport-play').textContent, 'Play again');
     assert.equal(t.q('next-card'), null);
+    assert.ok(t.q('end-card'), 'the usual end card is back, at once');
     assert.equal(t.text(), '1 of 2 · Friday gig');
     await t.wait(9000);
     assert.deepEqual(t.rig.went, []);
@@ -352,17 +360,42 @@ test('Stop while the next page is already opening: it opens without starting', a
   });
 });
 
-test('"Next song ›" during the countdown starts it now; with a modifier key, or with no countdown, it stays a link', async () => {
+test('the green "Next song" and Space start it now; "Play again" on the card plays this one again', async () => {
+  for (const start of [(t) => t.tap('transport-play'), (t) => t.dom.keydown(' ', { code: 'Space' })])
+    await scene({ sets: [listOf(song(1), song(2))] }, async (t) => {
+      await played(t);
+      await t.end();
+      await start(t);
+      assert.deepEqual(t.rig.went, ['/jobs/job-2?set=demo']);
+    });
+  await scene({ sets: [listOf(song(1), song(2))] }, async (t) => {
+    await played(t);
+    await t.end();
+    await t.tap('next-again');
+    await t.settle();
+    assert.equal(t.status(), 'playing');
+    assert.equal(t.engine().getSnapshot().positionSec, 0);
+    assert.equal(t.q('next-card'), null);
+    assert.equal(document.activeElement, t.q('transport-play'));
+    await t.wait(9000);
+    assert.deepEqual(t.rig.went, [], 'the countdown is taken back');
+  });
+});
+
+test('"Next song ›" in the row, during a countdown under an open sheet, starts it now; with a modifier key, or with no countdown, it stays a link', async () => {
   await scene({ sets: [listOf(song(1), song(2))] }, async (t) => {
     await played(t);
     const click = (init) => { const e = new window.MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...init }); t.q('set-next').dispatchEvent(e); return e.defaultPrevented; };
     await t.dom.act(() => assert.equal(click({}), false, 'while the song plays'));
-    await t.end();
+    // The row counts only while a chord sheet is open over the card (chord-shape gate): here on its own.
+    let now = 0;
+    await t.dom.unmountAll();
+    await t.dom.mount(React.createElement(SetNextRow, { list: listOf(song(1), song(2)).list, at: 0, songEnded: true, countdown: { left: 3, onStop() {}, onNow: () => { now += 1; return true; } } }));
     for (const other of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }])
       await t.dom.act(() => assert.equal(click(other), false, `a new tab: ${JSON.stringify(other)}`));
-    assert.deepEqual(t.rig.went, []);
+    assert.equal(now, 0);
     await t.dom.act(() => assert.equal(click({}), true));
-    assert.deepEqual(t.rig.went, ['/jobs/job-2?set=demo']);
+    assert.equal(now, 1);
   });
 });
 
@@ -404,16 +437,23 @@ test('the next page is asked for once: a second tap, or a menu closed meanwhile,
   await scene({ sets: [listOf(song(1), song(2))], signUpHref: '/signup' }, async (t) => {
     await played(t);
     await t.end();
-    const click = () => { const e = new window.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }); t.q('set-next').dispatchEvent(e); return e.defaultPrevented; };
-    await t.dom.act(() => assert.equal(click(), true));
-    await t.dom.act(() => assert.equal(click(), true, 'a double tap must not load the page itself'));
+    const loads = [];
+    const click = async () => {
+      const was = Object.getOwnPropertyDescriptor(globalThis, 'location');
+      Object.defineProperty(globalThis, 'location', { configurable: true, value: { assign: (h) => loads.push(h) } });
+      try { await t.tap('transport-play'); } finally { Object.defineProperty(globalThis, 'location', was); }
+    };
+    await click();
+    await click();
+    assert.deepEqual(loads, [], 'a double tap must not load the page itself');
     await t.tap('player-more');
     await t.tap('player-more');
     await t.wait(5100);
     assert.equal(t.text(), 'Starting…');
     assert.equal(t.q('player-signup'), null, 'the sign-up card does not flash');
     assert.equal(t.rig.went.length, 1);
-    await t.dom.act(() => assert.equal(click(), false, 'still not here: now the link loads it'));
+    await click();
+    assert.deepEqual(loads, ['/jobs/job-2?set=demo'], 'still not here: now the button loads it');
   });
 });
 

@@ -74,14 +74,14 @@ function Rig({ ctl, speeds, seeks, loop = null, picks = null, refuse = false, on
 }
 
 const q = (dom, id) => dom.find(`[data-testid="${id}"]`);
-/** What the Speed button says: "75% · 1/3" while it climbs (long and short form agree), else "90%"; null: no button. */
+/** What the Speed button says: "75%" over "1 of 3" while it climbs (its spoken name keeps "Speed"), else "90%"; null: no button. */
 const pill = (dom) => {
   const b = q(dom, 'transport-speed');
   if (!b) return null;
-  const m = /^Speed (\d+%)(?: · (\d) of 3 · (\d)\/3)?$/.exec(b.textContent);
+  const m = /^(?:Speed (\d+%)|(\d+%) (\d of 3))$/.exec(b.textContent);
   assert.ok(m, b.textContent);
-  assert.equal(m[2], m[3]);
-  return m[2] ? `${m[1]} · ${m[2]}/3` : m[1];
+  assert.equal(b.getAttribute('aria-label'), m[2] ? `Speed ${m[2]}, ${m[3]}` : null);
+  return m[2] ? `${m[2]} · ${m[3]}` : m[1];
 };
 const openSpeed = async (dom) => { if (!q(dom, 'speed-sheet')) await dom.act(() => q(dom, 'transport-speed').click()); };
 const closeSpeed = (dom) => dom.act(() => q(dom, 'speed-sheet').querySelector('button').click());
@@ -118,7 +118,7 @@ test('no loop: no switch in the Speed sheet (a speed setting never starts a loop
   });
 });
 
-test('with a loop: pressing the switch sets 75% and the Speed button reads "75% · 1/3"; wraps count and step up', async () => {
+test('with a loop: pressing the switch sets 75% and the Speed button reads "75% · 1 of 3"; wraps count and step up', async () => {
   await withDom(async (dom) => {
     setMedia(false);
     const ctl = {};
@@ -128,18 +128,18 @@ test('with a loop: pressing the switch sets 75% and the Speed button reads "75% 
     assert.equal(q(dom, 'loop-trainer-toggle').textContent, 'Speed up as I loop Starts at 75%, faster every 3 loops.');
     await flip(dom);
     assert.deepEqual(speeds, [0.75], 'onSpeed(0.75)');
-    assert.equal(pill(dom), '75% · 1/3');
+    assert.equal(pill(dom), '75% · 1 of 3');
     await openSpeed(dom);
     assert.equal(q(dom, 'loop-trainer-toggle').getAttribute('aria-checked'), 'true');
     assert.equal(q(dom, 'loop-trainer-toggle').textContent, 'Speed up as I loop 75% now, loop 1 of 3. Then 90%.');
     assert.equal(q(dom, 'speed-75').getAttribute('aria-pressed'), 'true', 'not a manual pick: the trainer stays on');
     await closeSpeed(dom);
     await wrap(dom, ctl);
-    assert.equal(pill(dom), '75% · 2/3');
+    assert.equal(pill(dom), '75% · 2 of 3');
     await wrap(dom, ctl);
     await wrap(dom, ctl);
     assert.deepEqual(speeds, [0.75, 0.9]);
-    assert.equal(pill(dom), '90% · 1/3');
+    assert.equal(pill(dom), '90% · 1 of 3');
     assert.equal(dom.find('[data-testid="loop-trainer-live"]').textContent, 'Up to 90%');
     assert.equal(dom.find('[data-testid="loop-trainer-live"]').getAttribute('aria-live'), 'polite');
     await wrap(dom, ctl);
@@ -171,7 +171,7 @@ test('a manual speed pick turns the trainer off; clearing the loop does too', as
     assert.deepEqual(speeds, [0.75, 0.9], 'off: no step-ups');
     // On again, then the loop goes away.
     await flip(dom);
-    assert.equal(pill(dom), '75% · 1/3');
+    assert.equal(pill(dom), '75% · 1 of 3');
     await dom.act(() => ctl.set({ loop: null }));
     assert.equal(await isOn(dom), null);
     assert.equal(pill(dom), '90%', 'off before finishing: the speed from before the trainer (the manual 90%) is back');
@@ -187,12 +187,12 @@ test('a user seek resets the pass count (its jump back is not a pass)', async ()
     await dom.mount(React.createElement(Rig, { ctl, speeds: [], seeks, loop: LOOP }));
     await flip(dom);
     await wrap(dom, ctl);
-    assert.equal(pill(dom), '75% · 2/3');
+    assert.equal(pill(dom), '75% · 2 of 3');
     await dom.act(() => ctl.set({ positionSec: 64 }));
     // ⟲ in a loop: back to the loop start, through onSeek.
     await dom.act(() => dom.find('[data-testid="transport-restart"]').click());
     assert.ok(seeks.length > 0, 'seeked');
-    assert.equal(pill(dom), '75% · 1/3');
+    assert.equal(pill(dom), '75% · 1 of 3');
     await dom.unmountAll();
   });
 });
@@ -208,7 +208,7 @@ test('its own toggle turns it off: the earlier speed is back, no more step-ups',
     await dom.mount(React.createElement(Rig, { ctl: r.ctl, speeds: r.speeds, picks: r.picks, seeks: [], loop: LOOP }));
     await flip(dom);
     await wrap(dom, r.ctl);
-    assert.equal(pill(dom), '75% · 2/3');
+    assert.equal(pill(dom), '75% · 2 of 3');
     await flip(dom);
     assert.equal(await isOn(dom), false);
     assert.deepEqual(r.speeds, [0.75, 1], 'back to the 100% from before it started');
@@ -228,11 +228,11 @@ test('looping a different part at 90% drops back to 75% and clears the live text
     await dom.mount(React.createElement(Rig, { ctl: r.ctl, speeds: r.speeds, seeks: [], loop: LOOP }));
     await flip(dom);
     for (let i = 0; i < 3; i++) await wrap(dom, r.ctl);
-    assert.equal(pill(dom), '90% · 1/3');
+    assert.equal(pill(dom), '90% · 1 of 3');
     assert.equal(live(dom).textContent, 'Up to 90%');
     await dom.act(() => r.ctl.set({ loop: { startSec: 9, endSec: 47 }, positionSec: 9 }));
     assert.deepEqual(r.speeds, [0.75, 0.9, 0.75]);
-    assert.equal(pill(dom), '75% · 1/3');
+    assert.equal(pill(dom), '75% · 1 of 3');
     assert.equal(live(dom).textContent, '', 'a new run: the old step-up is cleared');
     // The same step-up again is a change the screen reader hears.
     const wrap2 = async () => {
@@ -277,14 +277,14 @@ test('wraps while paused or while the speed is still pending are not passes (the
     await flip(dom);
     await dom.act(() => r.ctl.set({ status: 'paused' }));
     await wrap(dom, r.ctl);
-    assert.equal(pill(dom), '75% · 1/3', 'paused');
+    assert.equal(pill(dom), '75% · 1 of 3', 'paused');
     await dom.act(() => r.ctl.set({ status: 'playing', speedPending: true }));
     await wrap(dom, r.ctl);
-    assert.equal(pill(dom), '75% · 1/3', 'speed pending');
+    assert.equal(pill(dom), '75% · 1 of 3', 'speed pending');
     assert.equal(await isOn(dom), true, 'still on while pending');
     await dom.act(() => r.ctl.set({ speedPending: false }));
     await wrap(dom, r.ctl);
-    assert.equal(pill(dom), '75% · 2/3');
+    assert.equal(pill(dom), '75% · 2 of 3');
     await dom.unmountAll();
   });
 });
@@ -295,7 +295,7 @@ test('speed no longer available: the trainer turns off', async () => {
     const r = handles();
     await dom.mount(React.createElement(Rig, { ctl: r.ctl, speeds: r.speeds, seeks: [], loop: LOOP }));
     await flip(dom);
-    assert.equal(pill(dom), '75% · 1/3');
+    assert.equal(pill(dom), '75% · 1 of 3');
     await dom.act(() => r.ctl.speedGone());
     assert.equal(pill(dom), null, 'no Speed button');
     assert.equal(live(dom), null);
@@ -337,9 +337,9 @@ test('turned on near the loop end: the partial first pass is not counted', async
     await dom.act(() => r.ctl.set({ positionSec: 65.8 }));
     await flip(dom);
     await dom.act(() => r.ctl.set({ positionSec: 47.05 }));
-    assert.equal(pill(dom), '75% · 1/3', 'the first wrap only arms the count');
+    assert.equal(pill(dom), '75% · 1 of 3', 'the first wrap only arms the count');
     await wrap(dom, r.ctl);
-    assert.equal(pill(dom), '75% · 2/3', 'a full pass counts');
+    assert.equal(pill(dom), '75% · 2 of 3', 'a full pass counts');
     await dom.unmountAll();
   });
 });
@@ -354,7 +354,7 @@ test('renders: the trainer on costs no extra render per frame (within 1)', async
         if (on) await flip(dom);
       renders = 0;
       for (let i = 1; i <= 20; i++) await dom.act(() => r.ctl.set({ positionSec: 47 + i * 0.5 }));
-      if (on) assert.equal(pill(dom), '75% · 1/3', 'running');
+      if (on) assert.equal(pill(dom), '75% · 1 of 3', 'running');
       await dom.unmountAll();
     });
     return renders;

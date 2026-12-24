@@ -246,7 +246,7 @@ function measure() {
     return ratio(over(parse(getComputedStyle(el).color), bg), bg);
   };
   const root = document.querySelector('[data-testid="phone-chords"]');
-  const out = { countdown: null, mode: root?.dataset.mode, beatsPerBar: root?.dataset.beatsPerBar, reason: root?.dataset.reason, now: null, position: null, beat: null, dots: [], next: null, curCells: [], curSlots: [], lineCur: [], lineNextFirst: null, slots: [], barNumbers: [], live: 0, primaries: 0, cellsMulti: 0 };
+  const out = { countdown: null, mode: root?.dataset.mode, beatsPerBar: root?.dataset.beatsPerBar, reason: root?.dataset.reason, now: null, position: null, beat: null, dots: [], next: null, curCells: [], curSlots: [], lineCur: [], lineNextFirst: null, slots: [], barNumbers: [], sectionStarts: [], live: 0, primaries: 0, cellsMulti: 0 };
   if (!root) return out;
   const name = root.querySelector('[data-testid="playhead-now-name"]');
   if (name) {
@@ -333,6 +333,11 @@ function measure() {
     });
   }
   out.barNumbers = [...root.querySelectorAll('[data-testid="phone-bar-number"]')].map((n) => ({ text: n.textContent, c: textContrast(n) }));
+  out.sectionStarts = [...root.querySelectorAll('[data-testid="phone-section-start"]')].map((n) => {
+    const a = n.getBoundingClientRect();
+    const b = n.parentElement.getBoundingClientRect();
+    return { text: n.textContent, c: textContrast(n), px: parseFloat(getComputedStyle(n).fontSize), group: n.parentElement.getAttribute('aria-label') ?? '', out: Math.max(b.left - a.left, a.right - b.right, b.top - a.top) };
+  });
   out.cellsMulti = [...root.querySelectorAll('[role="group"], [data-testid^="phone-cell-"]')].filter((c) => Number(c.dataset.slots) > 1).length;
   out.live = root.querySelectorAll('[aria-live]').length;
   out.primaries = [...document.querySelectorAll('[data-testid^="chord-chip-"]')].filter((c) => /^chord-chip-\d+$/.test(c.dataset.testid)).length;
@@ -371,6 +376,13 @@ function checkSlots(m, f, ctx) {
   for (const n of m.barNumbers) {
     if (!(Number(n.text) >= 1)) f.push(`bar number "${n.text}" is not >= 1 @ ${ctx}`);
     if (n.c < TEXT_CONTRAST) f.push(`bar number ${n.text} contrast ${n.c.toFixed(2)} @ ${ctx}`);
+  }
+  // Where a section starts, its name stands where the 1 would be.
+  for (const n of m.sectionStarts) {
+    if (!/^Bar 1\b/.test(n.group) || !n.group.includes(n.text)) f.push(`section name "${n.text}" on ${n.group} @ ${ctx}`);
+    if (n.c < TEXT_CONTRAST) f.push(`section name ${n.text} contrast ${n.c.toFixed(2)} @ ${ctx}`);
+    if (n.px < 12) f.push(`section name ${n.text} at ${n.px}px @ ${ctx}`);
+    if (n.out > 0.5) f.push(`section name ${n.text} leaves its bar by ${n.out.toFixed(1)}px @ ${ctx}`);
   }
   if (m.live) f.push(`aria-live inside the phone view @ ${ctx}`);
 }

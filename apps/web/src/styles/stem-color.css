@@ -120,7 +120,7 @@ a.jp-primary { display: inline-flex; align-items: center; min-height: var(--h-fi
 .jp-list .jp-row { border: 0; border-radius: 0; background: transparent; }
 .jp-list .jp-row:hover { background: var(--bg-hover); }
 .jp-list .jp-row-id { font-weight: 500; }
-.jp-list > li > a.jp-row { position: relative; box-sizing: border-box; min-height: 60px; padding: 8px 40px 8px 14px; }
+.jp-list > li > a.jp-row { position: relative; box-sizing: border-box; min-height: 60px; padding: 8px 32px 8px 14px; }
 .jp-list > li > a.jp-row:hover { background: #1c1c1c; }
 .jp-list > li > a.jp-row::after { content: '›'; position: absolute; right: 16px; top: 50%; transform: translateY(-50%);
   color: #8f8f8f; font-size: 18px; line-height: 1; }

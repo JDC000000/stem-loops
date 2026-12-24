@@ -185,7 +185,6 @@
   height: 52px;
   box-sizing: border-box;
   padding: 0 3px;
-  container-type: inline-size;
   border-radius: 26px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-control);
@@ -216,13 +215,19 @@
   border-color: var(--text-primary);
   box-shadow: inset 0 0 0 1px var(--text-primary);
 }
-.climbWords, .climbShort { white-space: pre; }
-.climbWords, .climbDot { display: none; }
-@container (min-width: 74px) { .climbDot { display: inline; } }
-@container (min-width: 86px) { .climbWords { display: inline; } .climbShort { display: none; } }
 .loop[data-state='on'] { background: var(--bg-selected); border: 2px solid var(--text-primary); padding: 0 2px; box-shadow: none; } /* 1px less padding: the thicker edge moves nothing */
 .tool[data-state='on'] .toolState { color: var(--text-primary); }
 .tool[aria-busy='true'] .toolState { color: var(--text-muted); }
+
+/* An end card is up: the green button has the row. On a computer Loop and Speed only hide, so the
+   timeline beside them stays where it is. */
+.buttons[data-end-card] { justify-content: center; }
+.buttons[data-end-card] .again { flex: 1 1 auto; max-width: 360px; }
+.buttons[data-end-card] .tool { display: none; }
+@media (min-width: 1024px) and (min-height: 500px) {
+  .buttons[data-end-card] .again { flex: none; }
+  .buttons[data-end-card] .tool { display: flex; visibility: hidden; }
+}
 
 .restart:focus-visible,
 .play:focus-visible,
@@ -293,7 +298,7 @@
 /* Text drawn larger than asked (lib/play/text-scale.ts sets data-large-text and --text-scale): boxes
    grow with their words instead of cutting them, and what no longer fits one screen scrolls. */
 :global([data-large-text]) .buttons { flex-wrap: wrap; height: auto; min-height: 84px; gap: 8px; padding-top: 6px; padding-bottom: 6px; }
-:global([data-large-text]) .tool { flex: 1 1 auto; min-width: min-content; max-width: 100%; height: auto; min-height: 52px; padding: 4px 14px; container-type: normal; }
+:global([data-large-text]) .tool { flex: 1 1 auto; min-width: min-content; max-width: 100%; height: auto; min-height: 52px; padding: 4px 14px; }
 :global([data-large-text]) .toolState { white-space: normal; overflow-wrap: anywhere; }
 
 /* UI audit 12-23 (29C): on a computer, one transport row at the top of the chords column:

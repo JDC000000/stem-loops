@@ -285,11 +285,20 @@ test('the Speed button says the speed, opens a dialog, and shows the climb; abse
   assert.equal(words(btn({})), 'Speed 100%');
   assert.match(btn({ rate: 0.75, pending: true, open: true }), /data-state="on"[^>]*aria-expanded="true"[^>]*aria-busy="true"/);
   assert.equal(words(btn({ rate: 0.9 })), 'Speed 90%');
-  assert.match(btn({ rate: 0.75, climb: '2 of 3' }), /class="climbWords"> · 2 of 3<\/span><span class="climbShort"><span class="climbDot"> ·<\/span> 2\/3<\/span>/, 'one of the two is shown (the CSS picks)');
+  // Climbing: two short lines, like Loop, so nothing runs to the button's edge. Its name keeps the word.
+  assert.match(btn({ rate: 0.75, climb: '2 of 3' }), /aria-label="Speed 75%, 2 of 3"[^>]*><span class="toolName">75%<\/span> <span class="toolState">2 of 3<\/span>/);
+  assert.doesNotMatch(btn({ rate: 0.75 }), /aria-label/, 'otherwise its words are its name');
   assert.doesNotMatch(render({}), /transport-speed/);
+});
+
+test('an end card is up: the green button has the row; on a computer Loop and Speed only hide, so the timeline stays', () => {
+  const p = { status: 'ended', positionSec: 100, durationSec: 100, onRestart: noop, loopState: 'off', speed: { rate: 1, pending: false, open: false, onOpen: noop } };
+  assert.match(render({ ...p, endCard: true }), /class="buttons" data-end-card=""/);
+  assert.doesNotMatch(render(p), /data-end-card/);
   const css = readFileSync(join(WEB, 'src/components/play/Transport.module.css'), 'utf8');
-  assert.match(css, /\n\.climbWords, \.climbDot \{ display: none; \}/, 'narrow: the short form alone');
-  assert.match(css, /@container \(min-width: 86px\) \{ \.climbWords \{ display: inline; \} \.climbShort \{ display: none; \} \}/, 'wide enough: the words alone');
+  assert.match(css, /\n\.buttons\[data-end-card\] \.tool \{ display: none; \}/);
+  assert.match(css, /@media \(min-width: 1024px\) and \(min-height: 500px\) \{\n  \.buttons\[data-end-card\] \.again \{ flex: none; \}\n  \.buttons\[data-end-card\] \.tool \{ display: flex; visibility: hidden; \}/);
+  assert.match(render({ ...p, onNextSong: noop, onPlaySet: noop }), /aria-label="Next song"[^>]*data-testid="transport-play"/, 'the next song wins');
 });
 
 test('transport order (D4): ⟲, Play/Pause, Loop, Speed; the seek line first on phones, the buttons first on a computer', () => {

@@ -51,6 +51,11 @@ export function showStartCard(s: StartCardState): boolean {
   return s.phaseKind === 'ready' ? s.playable : s.phaseKind === 'loading' && s.loaded > 0;
 }
 
+/** The chord stage's own rows (ChordOverlay, PlayerScreen emptyStage). */
+const STAGE_ROWS = '[data-testid="phone-chords"] > :not([data-testid="phone-bar-lines"]), [data-testid^="phone-line-"], [data-testid="no-chords"] > *';
+/** Between the card and the first row of bars. */
+const UNDER_CARD_PX = 10;
+
 export interface StartCardProps {
   /** A start waiting for the song to load; its part is null for the whole song. */
   readonly pending: { readonly part: Part | null } | null;
@@ -96,25 +101,42 @@ export function StartCard({ pending, stems, canCount, progress, missing, missed,
       skipCovered();
       readMore();
     };
-    // No Tab stop under the card: a chord the card lies over leaves the Tab order while the card is up.
-    // A tap on the part that still shows works, and closing the card gives the stop back.
-    const skipped = new Map<HTMLElement, string | null>();
+    // No chord shows half under the card, and none can be reached there: a row the card touches is away,
+    // whole, while the card is up. The bars move down to start under the card, as many rows as fit.
+    // Drawn only: nothing is laid out again, and closing the card gives everything its place back.
+    const moved = new Set<HTMLElement>();
+    let ro: ResizeObserver | null = null;
+    let watched: HTMLElement | null = null;
     const giveBack = () => {
-      for (const [el, was] of skipped) {
-        if (was === null) el.removeAttribute('tabindex');
-        else el.setAttribute('tabindex', was);
+      for (const el of moved) {
+        el.style.visibility = '';
+        el.style.transform = '';
       }
-      skipped.clear();
+      moved.clear();
     };
     const skipCovered = () => {
       giveBack();
       const c = cardRef.current?.getBoundingClientRect();
       if (!c || !area) return;
-      for (const el of area.querySelectorAll<HTMLElement>('button, a[href], [tabindex="0"]')) {
+      const put = (el: HTMLElement, prop: 'visibility' | 'transform', value: string) => {
+        el.style[prop] = value;
+        moved.add(el);
+      };
+      const end = area.getBoundingClientRect().bottom;
+      const bars = area.querySelector<HTMLElement>('[data-testid="phone-bar-lines"]');
+      // The stage may lay its rows out again after the card grew: then they are measured again.
+      if (ro && bars && bars !== watched) {
+        if (watched) ro.unobserve(watched);
+        watched = bars;
+        ro.observe(bars);
+      }
+      const down = bars ? c.bottom + UNDER_CARD_PX - bars.getBoundingClientRect().top : 0;
+      for (const el of area.querySelectorAll<HTMLElement>(STAGE_ROWS)) {
         const r = el.getBoundingClientRect();
-        if (r.left >= c.right || c.left >= r.right || r.top >= c.bottom || c.top >= r.bottom) continue;
-        skipped.set(el, el.getAttribute('tabindex'));
-        el.setAttribute('tabindex', '-1');
+        const by = bars?.contains(el) ? Math.max(0, down) : 0;
+        const covered = r.left < c.right && c.left < r.right && r.top + by < c.bottom && c.top < r.bottom + by;
+        if (covered || r.bottom + by > end + 1) put(el, 'visibility', 'hidden');
+        else if (by) put(el, 'transform', `translateY(${by}px)`);
       }
     };
     fit();
@@ -126,11 +148,11 @@ export function StartCard({ pending, stems, canCount, progress, missing, missed,
         mo?.disconnect();
         giveBack();
       };
-    const ro = new ResizeObserver(fit);
+    ro = new ResizeObserver(fit);
     ro.observe(area);
     if (cardRef.current) ro.observe(cardRef.current); // bigger text moves the card without resizing the area
     return () => {
-      ro.disconnect();
+      ro?.disconnect();
       mo?.disconnect();
       giveBack();
     };

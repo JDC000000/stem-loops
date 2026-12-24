@@ -5,10 +5,10 @@
 // turns the switch on, and asserts at 320x568, 390x844, 844x390 and 1280x800:
 //   * the switch is a >= 44px tall target with its name and its effect whole, inside the sheet, and the
 //     sheet is inside the viewport with no horizontal overflow;
-//   * turning it on sets 75%, the button says "75% · 1/3" ("1 of 3" where there is room, never cut), and it
+//   * turning it on sets 75%, the button says "75%" over "1 of 3", never cut, and it
 //     does not move or grow: Loop beside it stays where it was;
 //   * the button covers nothing, is covered by nothing and stays inside its row;
-//   * the same after three loop wraps ("90% · 1/3").
+//   * the same after three loop wraps ("90%" over "1 of 3").
 // Screenshots go to LOOP_TRAINER_SHOTS when set. It FAILS (does not skip) when Chromium or the page is missing.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -105,7 +105,9 @@ const PILL = () => {
   const state = pill.lastElementChild;
   const loop = document.querySelector('[data-testid="transport-loop"]').getBoundingClientRect();
   return {
-    text: state.innerText, name: pill.firstElementChild.textContent, on: pill.dataset.state,
+    text: state.innerText, name: pill.firstElementChild.textContent, label: pill.getAttribute('aria-label'),
+    // From the pill's edge to the first or last letter of either line.
+    clear: Math.min(...[...pill.children].map((e) => { const g = document.createRange(); g.selectNodeContents(e); const w = g.getBoundingClientRect(); return Math.min(w.left - r.left, r.right - w.right); })), on: pill.dataset.state,
     rect: [r.left, r.top, r.right, r.bottom], loop: [loop.left, loop.right],
     vw: innerWidth, vh: innerHeight,
     overlaps,
@@ -195,8 +197,9 @@ async function run(browser, built, vp) {
 
 function checkPill(vp, p, before, rate) {
   assert.ok(!p.missing, `${vp}: no Speed button`);
-  assert.equal(p.name, 'Speed', `${vp}: its name`);
-  assert.ok([`${rate} 1/3`, `${rate} · 1/3`, `${rate} · 1 of 3`].includes(p.text), `${vp}: the button says ${JSON.stringify(p.text)}`);
+  assert.deepEqual([p.name, p.text], [rate, '1 of 3'], `${vp}: two lines, like Loop`);
+  assert.equal(p.label, `Speed ${rate}, 1 of 3`, `${vp}: its spoken name`);
+  assert.ok(p.clear >= 8, `${vp}: only ${p.clear.toFixed(1)}px between its words and its edge`);
   assert.equal(p.on, 'on');
   const [l, t, r, b] = p.rect;
   assert.ok(l >= -0.5 && t >= -0.5 && r <= p.vw + 0.5 && b <= p.vh + 0.5, `${vp}: off-screen [${p.rect.map(Math.round)}]`);

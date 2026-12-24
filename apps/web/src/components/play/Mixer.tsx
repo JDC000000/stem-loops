@@ -591,7 +591,7 @@ const Channel = memo(function Channel({
     // P1.3 + design audit #6: name · Mute · Solo · horizontal slider. One 52px row
     // per stem, so six rows fit a phone sheet with every target at 44px.
     return (
-      <div className={styles.row} data-stem={stem} role="group" aria-label={name} data-layout="rows">
+      <div className={styles.row} data-stem={stem} role="group" aria-label={name} data-layout="rows" data-silent={silence && !disabled ? '' : undefined}>
         <span className={styles.dot} aria-hidden="true" />
         <span className={styles.rowName}>{name}</span>
         <button

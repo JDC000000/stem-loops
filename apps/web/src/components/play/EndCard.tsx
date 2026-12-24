@@ -5,7 +5,8 @@
  * Playing again is not here: that is the green button's job, in the place where it always is
  * (Transport.tsx: "Play again"). After the last song of a set that button plays the set, so there the
  * song itself is a link here. Leaving is the back arrow's job.
- * NextCard is the same card in the middle of a set, while the next song counts down.
+ * NextCard is the same card in the middle of a set, while the next song counts down: there the green
+ * button is "Next song", and playing this one again is the quiet choice.
  * PlayerScreen decides when it shows (never while a next song is on its way) and does the work.
  * It takes no focus and covers no control.
  */
@@ -17,6 +18,8 @@ export const END_LOOP = 'Loop a section';
 export const END_LOOP_PICK = 'Which section?';
 export const END_SET_TITLE = 'That’s the set.';
 export const END_SONG_AGAIN = 'Play this song again';
+/** The green button's words after a song (Transport.tsx PLAY_AGAIN), here on the quiet link. */
+export const NEXT_AGAIN = 'Play again';
 /** The last chord rings out before this comes; a set also uses it to find out what is next. */
 export const END_CARD_DELAY_MS = 600;
 
@@ -102,12 +105,13 @@ export interface NextCardProps {
   readonly notice: string;
   readonly href: string;
   readonly onStop: () => void;
-  /** Starts it now. False: too late to be the same tap, the link may load the page itself. */
+  /** Starts it now. False: too late to be the same tap, the page may be loaded from `href`. */
   readonly onNow: () => boolean;
 }
 
-/** In a set, between two songs: what comes, when, and the two ways to change that. */
-export function NextCard({ song, left, notice, href, onStop, onNow }: NextCardProps) {
+/** In a set, between two songs: what comes, when, and the two ways out of it. Starting it now is the
+ *  green button's job (Transport.tsx `next`). */
+export function NextCard({ song, left, notice, onStop, onAgain }: Pick<NextCardProps, 'song' | 'left' | 'notice' | 'onStop'> & { readonly onAgain: () => void }) {
   return (
     <section className={styles.root} aria-labelledby="next-title" data-testid="next-card">
       <div className={styles.inner}>
@@ -122,18 +126,9 @@ export function NextCard({ song, left, notice, href, onStop, onNow }: NextCardPr
           <button type="button" className={styles.pill} onClick={onStop} data-testid="set-next-stop">
             Stay here
           </button>
-          <a
-            className={styles.pill}
-            href={href}
-            data-testid="set-next"
-            onClick={(e) => {
-              // The song was starting anyway: start it now. A new tab stays a new tab.
-              if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-              if (onNow()) e.preventDefault();
-            }}
-          >
-            Next song
-          </a>
+          <button type="button" className={styles.quiet} onClick={onAgain} data-testid="next-again">
+            {NEXT_AGAIN}
+          </button>
         </div>
       </div>
     </section>

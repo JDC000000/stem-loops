@@ -1726,6 +1726,25 @@ interface PhoneLineViewProps {
   textScale?: number;
 }
 
+/** The top of a bar: its number, or the section's name where one starts (its number would be 1). Takes no
+ *  room of its own. Read aloud with the bar (phoneBarLabel). */
+const CellHead: FC<{ number: number; section: string | null; widthPx: number; textScale: number }> = ({ number, section, widthPx, textScale }) => {
+  const name = number === 1 ? section : null;
+  if (!name)
+    return (
+      <span style={textScale > 1 ? { ...barNumberStyle, fontSize: 14 / textScale } : barNumberStyle} aria-hidden="true" data-testid="phone-bar-number">
+        {number}
+      </span>
+    );
+  const room = widthPx - 2 * CELL_HEAD_LEFT_PX;
+  const px = widthPx >= 74 ? 13 : 12; // one size for every name on a screen
+  return (
+    <span style={{ ...sectionStartStyle, maxWidth: room, fontSize: px / textScale }} aria-hidden="true" data-testid="phone-section-start">
+      {name}
+    </span>
+  );
+};
+
 const PhoneLineView: FC<PhoneLineViewProps> = memo(function PhoneLineView({ model, runs, box, lineIndex, role, currentCell, activeIdx, positionSec, onOpen, onShape, scale = 1, textScale = 1 }) {
   const bars = model.mode === 'bars';
   const k = Number.isFinite(scale) && scale > 0 ? Math.max(MIN_LINE_SCALE, scale) : 1;
@@ -1772,9 +1791,7 @@ const PhoneLineView: FC<PhoneLineViewProps> = memo(function PhoneLineView({ mode
             }}
           >
             {bars ? (
-              <span style={textScale > 1 ? { ...barNumberStyle, fontSize: 14 / textScale } : barNumberStyle} aria-hidden="true" data-testid="phone-bar-number">
-                {cell.numberInSection}
-              </span>
+              <CellHead number={cell.numberInSection} section={model.sections[cell.section]?.name ?? null} widthPx={cb.w} textScale={textScale} />
             ) : null}
             {cb.slots.map((sb, i) => {
               const run = runs[sb.runIndex];
@@ -2344,10 +2361,11 @@ const raisedStyle: CSSProperties = {
   letterSpacing: '-0.01em',
 };
 
+const CELL_HEAD_LEFT_PX = 5;
 const barNumberStyle: CSSProperties = {
   position: 'absolute',
   top: 1,
-  left: 5,
+  left: CELL_HEAD_LEFT_PX,
   height: CELL_HEAD_PX - 2,
   fontSize: 14,
   lineHeight: `${CELL_HEAD_PX - 2}px`,
@@ -2355,6 +2373,16 @@ const barNumberStyle: CSSProperties = {
   fontFamily: 'var(--font-mono)',
   fontVariantNumeric: 'tabular-nums',
   pointerEvents: 'none',
+};
+const sectionStartStyle: CSSProperties = {
+  ...barNumberStyle,
+  top: 3, // clear of the current bar's edge
+  color: 'var(--text-secondary, #e0e0e0)',
+  fontFamily: 'inherit',
+  fontWeight: 600,
+  whiteSpace: 'nowrap',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
 };
 // The countdown is NEUTRAL (review of #333, H-1): amber is the current chord's
 // alone. Lit: --text-secondary (15.4:1 on #0d0d0d); unlit: --border-control

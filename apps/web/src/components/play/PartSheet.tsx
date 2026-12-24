@@ -73,16 +73,18 @@ export function PartSheet({ open, onClose, returnFocus, stems, chosen, onPick, p
           </button>
           {/* To learn the part: the opposite of leaving it out. */}
           {part && !presetBlocked('solo', part, stems) ? (
-            <button
-              type="button"
-              className={`${styles.choice} ${styles.full}`}
-              aria-pressed={only}
-              data-autofocus={only ? '' : undefined}
-              onClick={onOnly}
-              data-testid="part-pick-only"
-            >
-              {`Hear only ${partLabel(part).toLowerCase()}`}
-            </button>
+            <div className={styles.apart}>
+              <button
+                type="button"
+                className={styles.choice}
+                aria-pressed={only}
+                data-autofocus={only ? '' : undefined}
+                onClick={onOnly}
+                data-testid="part-pick-only"
+              >
+                {`Hear only ${partLabel(part).toLowerCase()}`}
+              </button>
+            </div>
           ) : null}
         </div>
         {reasons.length > 0 ? (

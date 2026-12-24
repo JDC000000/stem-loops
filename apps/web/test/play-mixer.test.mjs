@@ -129,6 +129,16 @@ test('six faders, one per stem, in the fixed MIX_ORDER', () => {
   assert.deepEqual(channelOrder(render({ stems: allReady(), layout: 'rows', ...handlers() })), [...MIX_ORDER], 'the phone rows too');
 });
 
+test('phone rows: a part nobody hears, by its own Mute or by another part\'s Solo, steps back', () => {
+  const rows = (change) => {
+    const html = render({ stems: allReady().map((s) => ({ ...s, ...change(s.name) })), layout: 'rows', ...handlers() });
+    return [...html.matchAll(/<div class="row"[^>]*data-stem="(\w+)"[^>]*>/g)].filter((m) => m[0].includes('data-silent')).map((m) => m[1]).sort();
+  };
+  assert.deepEqual(rows(() => ({})), []);
+  assert.deepEqual(rows((n) => (n === 'guitar' ? { muted: true, effectivelySilent: true } : {})), ['guitar']);
+  assert.deepEqual(rows((n) => (n === 'guitar' ? { soloed: true } : { effectivelySilent: true })), MIX_ORDER.filter((n) => n !== 'guitar').sort());
+});
+
 test('a reversed snapshot still renders in MIX_ORDER', () => {
   const html = render({ stems: [...allReady()].reverse(), ...handlers() });
   assert.deepEqual(channelOrder(html), [...MIX_ORDER]);

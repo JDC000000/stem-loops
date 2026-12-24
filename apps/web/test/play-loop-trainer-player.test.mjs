@@ -150,7 +150,7 @@ test('the trainer never writes the remembered speed; off mid-run puts the earlie
     assert.equal(t.rate(), 0.75);
     assert.equal(t.remembered(), '0.9', 'the 75% step is not remembered');
     await t.wrap();
-    assert.equal(t.pill(), 'Speed 75% · 2 of 3 · 2/3');
+    assert.equal(t.pill(), '75% 2 of 3');
     await t.sheet('loop-trainer-toggle');
     assert.equal(await t.on(), false);
     assert.equal(t.rate(), 0.9, 'back to the speed from before the trainer');
@@ -192,18 +192,18 @@ test('a lock-screen seek resets the pass count like an on-screen one', async () 
   await scene(null, async (t) => {
     await t.sheet('loop-trainer-toggle');
     await t.wrap();
-    assert.equal(t.pill(), 'Speed 75% · 2 of 3 · 2/3');
+    assert.equal(t.pill(), '75% 2 of 3');
     await t.at(64);
     await t.dom.act(() => t.rig.media.onSeek(47));
     assert.equal(t.rig.engine.getSnapshot().positionSec, 47, 'the engine seeked');
-    assert.equal(t.pill(), 'Speed 75% · 1 of 3 · 1/3', 'passes reset');
+    assert.equal(t.pill(), '75% 1 of 3', 'passes reset');
   });
 });
 
 test('speed stops working after the start: the trainer turns off and nothing says 75%', async () => {
   await scene(null, async (t) => {
     await t.sheet('loop-trainer-toggle');
-    assert.equal(t.pill(), 'Speed 75% · 1 of 3 · 1/3');
+    assert.equal(t.pill(), '75% 1 of 3');
     // The stretch fails: the engine falls back to 100% and can no longer slow down.
     t.rig.engine.canChangeSpeed = false;
     await t.dom.act(() => t.rig.set({ playbackRate: 1 }));

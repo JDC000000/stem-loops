@@ -1090,6 +1090,8 @@ for (const vp of R6_PHONES) {
     for (const title of [DREAMS, STAIRWAY, LONG_TITLE]) for (const st of R6_STATES) {
       const { ctx, page, errors } = await open(browser, built, vp, { title, ...st.opts });
       try {
+        // "What do you play?" stands where the big chord is and hides it whole (start-card gate): close it, as a person does.
+        if (await page.locator('[data-testid="start-close"]').count()) await page.click('[data-testid="start-close"]');
         await page.waitForSelector('[data-testid="playhead-now-name"]', { timeout: 15000 });
         if (st.opts.loading) await page.waitForFunction(() => document.querySelector('[data-testid="player-loading"]'), null, { timeout: 15000 });
         await settle(page);

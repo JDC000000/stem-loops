@@ -90,6 +90,7 @@ test('AC 9: an expired link row shows title (16 px), BPM · key (13 px), "Audio 
       assert.equal(meta.textContent, '113 BPM · A major');
       assert.equal(meta.parentElement.style.fontSize, '13px');
       assert.equal(row.querySelector('[data-testid="song-status"]').textContent, 'Audio expired');
+      assert.ok(meta.compareDocumentPosition(row.querySelector('[data-testid="song-status"]')) & 4, 'the same order as every row: artist, speed and key, then how it stands');
       const btn = row.querySelector('[data-testid="library-remake"]');
       assert.equal(btn.textContent, 'Re-make · uses 1 of your songs');
       assert.equal(btn.style.minHeight, '44px');

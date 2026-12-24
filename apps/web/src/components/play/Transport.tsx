@@ -76,6 +76,8 @@ export function positionFromPointer(
 export const PLAY_AGAIN = 'Play again';
 /** The same words as the set's own page (SetListView). */
 export const PLAY_THE_SET = 'Play the set';
+/** In a set, while the next song counts down (EndCard.tsx NextCard). */
+export const NEXT_SONG = 'Next song';
 
 export type TransportAction = 'play' | 'pause' | 'replay';
 
@@ -282,6 +284,10 @@ export interface PlayerTransportProps extends TransportProps {
   } | null;
   /** The last song of a set has ended: the green button plays the set again, not the song. */
   readonly onPlaySet?: (() => void) | null;
+  /** The next song of the set is counting down: the green button starts it now. */
+  readonly onNextSong?: (() => void) | null;
+  /** An end card is up: only the green button and the timeline. Loop and Speed are for a song that goes on. */
+  readonly endCard?: boolean;
   /** UI audit 12-23 (29C): the computer's one-row transport puts the buttons before the seek line. */
   readonly buttonsFirst?: boolean;
 }
@@ -324,6 +330,8 @@ export function Transport({
   playLabel = null,
   speed = null,
   onPlaySet = null,
+  onNextSong = null,
+  endCard = false,
   audioBlocked = false,
   buttonsFirst = false,
 }: PlayerTransportProps) {
@@ -335,7 +343,7 @@ export function Transport({
   const keyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const settleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const replay = onPlaySet ?? (() => { onSeek(0); onPlay(); });
+  const replay = onNextSong ?? onPlaySet ?? (() => { onSeek(0); onPlay(); });
   const latest = useRef({ status, dur, onPlay, onPause, onSeek, replay, aff, override });
   latest.current = { status, dur, onPlay, onPause, onSeek, replay, aff, override };
 
@@ -439,6 +447,8 @@ export function Transport({
     else if (aff.action === 'play') onPlay();
   };
 
+  const endLabel = onNextSong ? NEXT_SONG : onPlaySet ? PLAY_THE_SET : PLAY_AGAIN;
+
   const shown = resolveDisplayPosition(override, positionSec, dur);
   const pct = pctOf(shown, dur);
   const valueText = `${formatTime(shown)} of ${formatTime(dur)}`;
@@ -529,8 +539,9 @@ export function Transport({
       </div>
     </div>
   );
+  const speedText = speed ? `${Math.round(speed.rate * 100)}%` : '';
   const buttonsRow = (
-    <div key="buttons" className={s.buttons}>
+    <div key="buttons" className={s.buttons} data-end-card={endCard ? '' : undefined}>
       {/* At the end the green button says what it does and takes the arrow's room: one way to play again. */}
       {onRestart && aff.action !== 'replay' ? (
         <button
@@ -551,13 +562,13 @@ export function Transport({
         ref={playButtonRef}
         onClick={onButton}
         disabled={aff.action === null}
-        aria-label={(aff.action === 'play' && !audioBlocked && playLabel) || (aff.action === 'replay' && onPlaySet ? PLAY_THE_SET : aff.buttonLabel)}
+        aria-label={(aff.action === 'play' && !audioBlocked && playLabel) || (aff.action === 'replay' ? endLabel : aff.buttonLabel)}
         data-testid="transport-play"
       >
         {aff.action === 'pause' ? <PauseIcon /> : aff.action === 'replay' ? (
           <>
-            <ReplayIcon />
-            <span>{onPlaySet ? PLAY_THE_SET : PLAY_AGAIN}</span>
+            {onNextSong ? <NextIcon /> : <ReplayIcon />}
+            <span>{endLabel}</span>
           </>
         ) : (
           <PlayIcon />
@@ -589,14 +600,14 @@ export function Transport({
           aria-haspopup="dialog"
           aria-expanded={speed.open}
           aria-busy={speed.pending ? true : undefined}
+          // Climbing, the speed takes the name's line: the name is still said.
+          aria-label={speed.climb ? `Speed ${speedText}, ${speed.climb}` : undefined}
           ref={speed.buttonRef}
           onClick={speed.onOpen}
           data-testid="transport-speed"
         >
-          <span className={s.toolName}>Speed</span> <span className={s.toolState}>
-            {`${Math.round(speed.rate * 100)}%`}
-            {speed.climb ? <Climb pass={speed.climb} /> : null}
-          </span>
+          <span className={s.toolName}>{speed.climb ? speedText : 'Speed'}</span>{' '}
+          <span className={s.toolState}>{speed.climb ?? speedText}</span>
         </button>
       ) : null}
     </div>
@@ -623,20 +634,6 @@ export function Transport({
 }
 
 export default Transport;
-
-/** " · 1 of 3", or " · 1/3" where the button is too narrow for the words (the CSS file picks one). */
-function Climb({ pass }: { pass: string }) {
-  const [n, of] = pass.split(' of ');
-  return (
-    <>
-      <span className={s.climbWords}>{` · ${n} of ${of}`}</span>
-      <span className={s.climbShort}>
-        <span className={s.climbDot}> ·</span>
-        {` ${n}/${of}`}
-      </span>
-    </>
-  );
-}
 
 function PlayIcon() {
   return (
@@ -669,6 +666,13 @@ function LoopIcon() {
       <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
       <path d="M7 22l-4-4 4-4" />
       <path d="M21 13v1a4 4 0 0 1-4 4H3" />
+    </svg>
+  );
+}
+function NextIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+      <path d="M5 5.5v13a1 1 0 0 0 1.55.83L16 13v5a1 1 0 0 0 1 1h1a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-1a1 1 0 0 0-1 1v5L6.55 4.67A1 1 0 0 0 5 5.5z" fill="currentColor" />
     </svg>
   );
 }

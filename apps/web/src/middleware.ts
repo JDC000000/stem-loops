@@ -123,7 +123,9 @@ export const HCAPTCHA_HOSTS: readonly string[] = [
  * the landing demo clips play without CSP violations.
  */
 function mediaSrcHosts(): string[] {
-  const hosts = ["'self'", 'https://*.r2.cloudflarestorage.com'];
+  // blob: lets the upload form read a picked file's length locally (lib/upload-duration.ts) for the
+  // "longer than 5 minutes" note; without it the browser blocks the check (29B QA R4).
+  const hosts = ["'self'", 'blob:', 'https://*.r2.cloudflarestorage.com'];
   const r2Public = process.env.R2_PUBLIC_HOST;
   if (r2Public) hosts.push(`https://${r2Public}`);
   const demo = demoOrigin();

@@ -112,6 +112,8 @@ test('buildCsp includes the required default-src and frame-ancestors tokens', as
   assert.match(csp, /default-src 'self'/);
   assert.match(csp, /frame-ancestors 'none'/);
   assert.match(csp, /worker-src blob:/);
+  // The upload form reads a picked file's length from a blob: URL (lib/upload-duration.ts).
+  assert.match(csp, /media-src [^;]*blob:/);
   assert.match(csp, /'wasm-unsafe-eval'/);
   assert.match(csp, /connect-src .*https:\/\/\*\.supabase\.co/);
   assert.match(csp, /connect-src .*https:\/\/\*\.r2\.cloudflarestorage\.com/);

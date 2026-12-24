@@ -497,7 +497,7 @@ test('#642: a 429 with Retry-After says to wait, waits that long, and never blam
     async (p) => {
       assert.ok(p.has(UNREACHABLE), 'told to wait 45 s: say so now, not after 45 s of "Loading…"');
       const panel = p.dom.find(UNREACHABLE);
-      assert.match(panel.textContent, /Please wait a minute: this page then checks again by itself\. Your song is not affected\./);
+      assert.match(panel.textContent, /Please wait a little: this page then checks again by itself\. Your song is not affected\./);
       assert.doesNotMatch(panel.textContent, /our fault|error \(429\)|Check your connection/);
       assert.equal(panel.querySelector('button'), null, 'no button that asks again at once');
       await p.advance(44_000);
@@ -534,7 +534,7 @@ test('#649: only a 5xx is "our fault"; a 401 and a 429 with no Retry-After are n
         for (let i = 0; i < 4; i++) await p.advance(BACKOFF_POLL_MS);
         const t = p.dom.find(UNREACHABLE).textContent;
         assert.equal(/our fault/.test(t), ours, `${status}: ${t}`);
-        assert.equal(/Please wait a minute/.test(t), wait, `${status}: ${t}`);
+        assert.equal(/Please wait a little/.test(t), wait, `${status}: ${t}`);
       },
     );
   }

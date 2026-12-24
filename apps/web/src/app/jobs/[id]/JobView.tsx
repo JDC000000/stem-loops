@@ -664,7 +664,7 @@ export default function JobView({
               ? "This page couldn't reach the server for the last few tries, so we don't know where your song is. " +
                 'It may well be fine. Check your connection and try again.'
               : trouble.status === 429
-                ? 'Too many requests came from your account or network in a short time. Please wait a minute: ' +
+                ? 'Too many requests came from your account or network in a short time. Please wait a little: ' +
                   'this page then checks again by itself. Your song is not affected.'
                 : `Our server answered the last few tries with an error (${trouble.status}), so we don't know where your ` +
                   `song is. It may well be fine${trouble.status >= 500 ? ', and this is our fault, not your connection' : ''}. ` +

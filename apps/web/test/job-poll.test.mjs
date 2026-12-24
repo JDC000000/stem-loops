@@ -68,6 +68,10 @@ test('a 429 carries its Retry-After in ms: capped at five minutes, ignored when 
   assert.equal(await wait('45', 503), undefined);
   // never sooner than the usual back-off
   assert.equal(nextPollStep({ kind: 'error', status: 429, retryAfterMs: 1000 }, 0, NOW).waitMs, BACKOFF_POLL_MS);
+  // as long as it would stay silent anyway: nothing yet; any longer: it says so now
+  const silent = BACKOFF_POLL_MS * (MAX_CONSECUTIVE_FAILURES - 1);
+  const told = (ms) => nextPollStep({ kind: 'error', status: 429, retryAfterMs: ms }, 0, NOW).action;
+  assert.deepEqual([told(silent), told(silent + 1)], ['retry', 'unreachable']);
 });
 
 test('404 is "missing" (gone / expired / malformed id), distinct from an error', async () => {

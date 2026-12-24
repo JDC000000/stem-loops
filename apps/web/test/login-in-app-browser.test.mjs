@@ -27,6 +27,7 @@ const ORDINARY = {
 
 test('the apps are known by name; ordinary browsers are not', () => {
   for (const [name, ua] of Object.entries(IN_APP)) assert.equal(isInAppBrowser(ua), true, name);
+  assert.equal(isInAppBrowser(`${IPHONE} Mobile/22B83 TikTok 37.4.0`), true, 'TikTok by its own name alone');
   for (const [name, ua] of Object.entries(ORDINARY)) assert.equal(isInAppBrowser(ua), false, name);
 });
 

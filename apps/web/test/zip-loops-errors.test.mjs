@@ -17,6 +17,7 @@ import React from 'react';
 import JSZip from 'jszip';
 import { withDom } from './helpers/dom.mjs';
 import { downloadLoopPack, loopZipFilename, safeZipName, FETCHES_AT_ONCE, MAX_ZIP_NAME_BYTES, SAVE_URL_MS } from '../src/lib/zipLoops.ts';
+import { zipFile } from '../src/lib/zip-store.ts';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -104,9 +105,36 @@ test('the ZIP is a real one: another reader finds every byte, checksum and non-A
     assert.deepEqual(Object.keys(z.files), names, 'in the order of the loops');
     for (const n of names) assert.deepEqual(await z.file(n).async('uint8array'), files[n], n);
     assert.equal(seen.blobs[0].type, 'application/zip');
+    const raw = new DataView(await seen.blobs[0].arrayBuffer());
+    const cd = raw.getUint32(raw.byteLength - 6, true);
+    assert.equal(raw.getUint16(6, true) & 0x0800, 0x0800, 'local header: names are UTF-8 (bit 11)');
+    assert.equal(raw.getUint16(cd + 8, true) & 0x0800, 0x0800, 'directory: names are UTF-8 (bit 11)');
   } finally {
     seen.restore();
   }
+});
+
+test('files carry the local date and time they were zipped', async () => {
+  const z = zipFile([{ name: new Uint8Array([97]), crc: 0, body: new Blob([]) }], new Date(2026, 11, 24, 13, 45, 30));
+  const raw = new DataView(await z.arrayBuffer());
+  const [time, date] = [raw.getUint16(10, true), raw.getUint16(12, true)];
+  assert.deepEqual([(date >> 9) + 1980, (date >> 5) & 15, date & 31], [2026, 12, 24]);
+  assert.deepEqual([time >> 11, (time >> 5) & 63, (time & 31) * 2], [13, 45, 30]);
+});
+
+test('past a limit of the ZIP format it throws; at the limit it does not', () => {
+  // Stand-in sizes: Blob counts what it is given, so the claimed size is set on the entry only.
+  const entry = (size, nameLength = 1) => ({ name: new Uint8Array(nameLength), crc: 0, body: Object.defineProperty(new Blob([]), 'size', { value: size }) });
+  const tooBig = /too big for a ZIP/;
+  assert.throws(() => zipFile([entry(2 ** 32)]), tooBig, 'one file');
+  assert.doesNotThrow(() => zipFile([entry(2 ** 32 - 1 - 31)]), 'the directory starts at the last 32-bit offset');
+  assert.throws(() => zipFile([entry(2 ** 32 - 31)]), tooBig, 'the directory starts past it');
+  assert.throws(() => zipFile([entry(3e9), entry(3e9)]), tooBig, 'all files together');
+  assert.doesNotThrow(() => zipFile([entry(0, 0xffff)]));
+  assert.throws(() => zipFile([entry(0, 0x10000)]), tooBig, 'a name');
+  const one = entry(0);
+  assert.doesNotThrow(() => zipFile(new Array(0xffff).fill(one)));
+  assert.throws(() => zipFile(new Array(0x10000).fill(one)), tooBig, 'the number of files');
 });
 
 test('a few loops at a time: never more than FETCHES_AT_ONCE fetches are open, and a failure starts no more', async () => {
@@ -127,7 +155,7 @@ test('a few loops at a time: never more than FETCHES_AT_ONCE fetches are open, a
     seen.failing = true;
     seen.fetched.length = 0;
     await assert.rejects(downloadLoopPack(many, 'S'), /403/);
-    await new Promise((r) => setImmediate(r));
+    for (let i = 0; i < 30; i += 1) await new Promise((r) => setImmediate(r));
     assert.ok(seen.fetched.length <= 12, `stopped early, asked for ${seen.fetched.length} of 20`);
   } finally {
     seen.restore();

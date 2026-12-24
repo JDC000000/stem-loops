@@ -699,8 +699,23 @@ for (const [name, comp, api, ok, loaded] of [
         assert.equal(said(), 'We could not reach stem-loops. Check your connection and try again.', 'no answer: not "our end"');
         assert.equal(dom.window.document.activeElement, btn(), 'still failed: focus stays on the button');
         assert.equal(btn().textContent, 'Try again');
+        // A slow answer: more presses while it is asked start nothing more.
+        const real = globalThis.fetch;
+        let arrive;
+        const slow = new Promise((r) => { arrive = r; });
+        globalThis.fetch = async (url, init) => {
+          const res = await real(url, init);
+          if (String(url) === api) await slow;
+          return res;
+        };
         answer = () => [200, ok];
         await dom.act(() => btn().click());
+        assert.equal(btn().textContent, 'Trying…');
+        assert.equal(btn().getAttribute('aria-disabled'), 'true');
+        await dom.act(() => btn().click());
+        assert.equal(asked(), 3, 'one press, one read');
+        globalThis.fetch = real;
+        await dom.act(() => arrive());
         await dom.act();
         assert.ok(dom.find(loaded), 'loaded without leaving the page');
         assert.equal(btn(), null);

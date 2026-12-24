@@ -1,6 +1,7 @@
 // A ZIP with no compression, written as one Blob made of the files' own Blobs. WAV barely shrinks, and
 // this way the browser holds each loop once (JSZip held every loop several times over while it built
-// the file). Sizes are 32-bit, so a ZIP stays under 4 GB: a song's loops are far below that.
+// the file). Sizes are 32-bit, so a ZIP stays under 4 GB: a song's loops are far below that, and past
+// a limit of the format it throws instead of writing a file nobody can open.
 
 export interface ZipEntry {
   readonly name: Uint8Array<ArrayBuffer>;
@@ -23,12 +24,13 @@ function crc32(bytes: Uint8Array): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-/** Little-endian fields: [value, bytes] pairs. */
+/** Little-endian fields: [value, bytes] pairs. Throws on a value its field cannot hold. */
 function record(fields: readonly (readonly [number, 2 | 4])[]): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(fields.reduce((n, [, size]) => n + size, 0));
   const view = new DataView(out.buffer);
   let at = 0;
   for (const [value, size] of fields) {
+    if (value > (size === 2 ? 0xffff : 0xffffffff)) throw new Error(`too big for a ZIP: ${value} in ${size} bytes`);
     if (size === 2) view.setUint16(at, value, true);
     else view.setUint32(at, value, true);
     at += size;

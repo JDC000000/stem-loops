@@ -1066,7 +1066,11 @@
   padding: 0 6px;
   font-size: 12px;
   line-height: 1.3;
-  white-space: nowrap; /* one line: the menu is a little wider instead */
+  /* One line (the menu grows a little to fit it), but never wider than the
+     screen: at large text sizes it wraps instead of being cut off. */
+  width: max-content;
+  max-width: calc(100vw - 64px);
+  text-wrap: balance;
   color: var(--text-secondary);
 }
 .menuGroup > [data-testid='loop-trainer-item'] { padding-bottom: 0; }

@@ -360,3 +360,75 @@ test('renders: the trainer on costs no extra render per frame (within 1)', async
   assert.ok(off >= 20, `a render per frame (${off})`);
   assert.ok(Math.abs(on - off) <= 1, `trainer on ${on} renders vs off ${off} for 20 frames`);
 });
+
+// A stand-in engine that models a pending rate, as the real one does for the first slow-down of
+// a session: the stretch warms up, so the snapshot stays at the old rate with `pendingRate` set
+// until it settles. Turning the trainer off in that window must still end at the earlier speed.
+function PendingRig({ ctl }) {
+  const m = React.useRef({ rate: 1, want: 1, ready: false }).current;
+  const [snap, setSnap] = React.useState({
+    status: 'playing', positionSec: LOOP.startSec, durationSec: 120,
+    stems: STEMS.map((name) => ({ name, availability: 'ready', gain: 0.8, muted: false, soloed: false, effectivelySilent: false })),
+    loop: LOOP, degraded: null, error: null, playbackRate: 1,
+  });
+  const emit = () => setSnap((s) => {
+    const { pendingRate, ...rest } = s; void pendingRate;
+    const pending = m.want !== m.rate;
+    return { ...rest, playbackRate: m.rate, speedPending: pending, ...(pending ? { pendingRate: m.want } : {}) };
+  });
+  const setRate = (r) => { m.want = r; if (r !== m.rate && (r === 1 || m.ready)) m.rate = r; emit(); };
+  ctl.set = (over) => setSnap((s) => ({ ...s, ...over }));
+  ctl.setRate = setRate;
+  ctl.settle = () => { m.ready = true; m.rate = m.want; emit(); };
+  ctl.m = m;
+  return React.createElement(Player.PlayerView, {
+    jobId: 'job-lt', phase: { kind: 'ready' }, snapshot: snap, sections: SECTIONS,
+    onPlay: noop, onPause: noop, onGain: noop, onMute: noop, onSolo: noop,
+    onSeek: (p) => setSnap((s) => ({ ...s, positionSec: p })),
+    onLoop: (r) => setSnap((s) => ({ ...s, loop: r })),
+    onSpeed: setRate, onTrainerSpeed: setRate,
+    title: 'Lucky Ticket', bpm: 100,
+  });
+}
+async function pendingScene(body) {
+  await withDom(async (dom) => {
+    setMedia(false);
+    const ctl = {};
+    await dom.mount(React.createElement(PendingRig, { ctl }));
+    await openMenu(dom);
+    const tog = () => dom.act(() => dom.find('[data-testid="loop-trainer-toggle"]').click());
+    await body(dom, ctl, tog);
+    await dom.unmountAll();
+  });
+}
+
+test('off while the first 75% is still pending: the song ends at the earlier 100%, not 75%', async () => {
+  await pendingScene(async (dom, ctl, tog) => {
+    await tog();
+    assert.equal(ctl.m.want, 0.75, 'the trainer asked for 75%');
+    assert.equal(ctl.m.rate, 1, 'still warming up');
+    await tog();
+    await dom.act(() => ctl.settle());
+    assert.equal(ctl.m.rate, 1, 'back at 100% once the engine settles');
+    assert.ok(!/75%/.test(pill(dom) ?? ''), 'the pill does not read 75%');
+  });
+});
+
+test('loop cleared while the first 75% is pending: ends at 100%', async () => {
+  await pendingScene(async (dom, ctl, tog) => {
+    await tog();
+    await dom.act(() => ctl.set({ loop: null }));
+    await dom.act(() => ctl.settle());
+    assert.equal(ctl.m.rate, 1);
+  });
+});
+
+test('a pending 90% when the trainer starts is the speed it puts back (start reads pendingRate)', async () => {
+  await pendingScene(async (dom, ctl, tog) => {
+    await dom.act(() => ctl.setRate(0.9)); // the user's own 90%, still warming up
+    await tog();
+    await tog();
+    await dom.act(() => ctl.settle());
+    assert.equal(ctl.m.rate, 0.9);
+  });
+});

@@ -70,9 +70,11 @@ export function useLoopTrainer(
     ref.current = next;
     if (shownChange(prev, next)) setState(next);
     const rate = snapRef.current.playbackRate ?? 1;
+    // Where the engine is heading: a rate still pending (the first slow-down warms up) counts as set.
+    const target = snapRef.current.pendingRate ?? rate;
     // Started, or started over on another part: a new run, so a repeat of an earlier "Up to 90%" is said again.
     if (next.on && (!prev.on || !sameTrainerRegion(prev.region, next.region))) {
-      if (!prev.on) priorRef.current = snapRef.current.pendingRate ?? rate;
+      if (!prev.on) priorRef.current = target;
       setAnnouncement('');
     }
     const said = trainerAnnouncement(prev, next);
@@ -82,13 +84,13 @@ export function useLoopTrainer(
     if (prev.on && !next.on && !next.finished) {
       setAnnouncement('');
       const prior = priorRef.current;
-      if (event.type !== 'manualSpeed' && prior !== rate) applyRef.current?.(prior);
+      if (event.type !== 'manualSpeed' && prior !== target) applyRef.current?.(prior);
       return;
     }
     // Apply a new step (a step-up, a restart on another part, or the start).
     const want = next.on || next.finished ? STEPS[next.step] : undefined;
     const had = prev.on ? STEPS[prev.step] : undefined;
-    if (want !== undefined && (want !== had || !prev.on) && want !== rate) applyRef.current?.(want);
+    if (want !== undefined && (want !== had || !prev.on) && want !== target) applyRef.current?.(want);
   }, []);
 
   // Each frame: pass detection, loop changes.

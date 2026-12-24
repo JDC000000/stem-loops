@@ -721,9 +721,13 @@ const Channel = memo(function Channel({
         </button>
       </div>
 
-      <p className={styles.note} id={noteId}>
-        {note}
-      </p>
+      {/* Only a part that is not there says why on screen. A silence is heard with the fader: the pressed
+          buttons and the dimmed column show it, and a line kept free for it was an empty box. */}
+      {note ? (
+        <p className={unavailableReason ? styles.note : styles.rowsSr} id={noteId}>
+          {note}
+        </p>
+      ) : null}
     </div>
   );
 });

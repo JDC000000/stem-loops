@@ -402,7 +402,7 @@ test('all six muted: six pressed mutes, and every channel wears the muted treatm
   for (const name of PLAYABLE_STEMS) {
     assert.equal(attr(buttonFor(html, cap(name), 'Mute'), 'aria-pressed'), 'true', name);
     assert.ok(channelTag(html, name).includes('isMuted'), name);
-    assert.equal(noteFor(html, name), '', 'the pressed Mute button says it, no second line');
+    assert.equal(noteFor(html, name), null, 'the pressed Mute button says it, no second line and no empty box');
   }
   // still six working faders — muting is not disabling
   assert.equal(faders(html).filter((f) => f.includes('disabled')).length, 0);
@@ -418,7 +418,7 @@ test('one stem soloed: the others look DUCKED, not muted — different state, di
   assert.ok(vocals.includes('isSoloed'));
   assert.ok(!vocals.includes('isDucked'));
   assert.ok(!vocals.includes('isMuted'));
-  assert.equal(noteFor(html, 'vocals'), '');
+  assert.equal(noteFor(html, 'vocals'), null);
 
   for (const name of PLAYABLE_STEMS.filter((n) => n !== 'vocals')) {
     const tag = channelTag(html, name);
@@ -426,6 +426,8 @@ test('one stem soloed: the others look DUCKED, not muted — different state, di
     assert.ok(!tag.includes('isMuted'), `${name} must NOT read as muted`);
     assert.equal(attr(buttonFor(html, cap(name), 'Mute'), 'aria-pressed'), 'false', name);
     assert.equal(noteFor(html, name), 'Silent: another part is on solo');
+    assert.match(html, new RegExp(`<p class="rowsSr" id="mixer-note-${name}">`), 'heard with the fader, never a box of its own');
+    assert.equal(attr(faderFor(html, name), 'aria-describedby'), `mixer-note-${name}`);
   }
 });
 
@@ -446,7 +448,7 @@ test('muted and ducked are different markup AND different copy', () => {
   assert.ok(guitar.includes('isDucked'));
   assert.ok(!guitar.includes('isMuted'));
   assert.notEqual(noteFor(html, 'drums'), noteFor(html, 'guitar'));
-  assert.equal(noteFor(html, 'drums'), '');
+  assert.equal(noteFor(html, 'drums'), null);
   assert.match(noteFor(html, 'guitar'), /on solo/);
   // and the stylesheet really gives them different treatments. Ducking used to
   // be `opacity` on the whole channel; it is now on the fader column only, so
@@ -461,7 +463,6 @@ test('muted and ducked are different markup AND different copy', () => {
     }),
     '0.55',
   );
-  assert.equal(declAt(css, NARROWEST, '.isDucked:not(.isMuted) .note', 'font-style'), 'italic');
 });
 
 test('silenceReason names the state it was given and never recomputes solo', () => {
@@ -653,9 +654,10 @@ test('an unavailable or encode_failed stem is disabled, labelled, and never look
   assert.notEqual(noteFor(html, 'bass'), noteFor(html, 'guitar'));
   assert.match(noteFor(html, 'guitar'), /could not be prepared/);
   assert.match(noteFor(html, 'bass'), /this song has no such part/);
+  assert.match(html, /<p class="note" id="mixer-note-bass">/, 'a missing part says why on screen');
   // and the available stems are untouched
   assert.ok(!faderFor(html, 'drums').includes('disabled'));
-  assert.equal(noteFor(html, 'drums'), '');
+  assert.equal(noteFor(html, 'drums'), null);
 });
 
 test('EVERY stem unavailable: the mixer still renders six explained, inert channels', () => {
@@ -1860,10 +1862,10 @@ test('a muted stem DIMS and still shows its level; it does not vanish and is not
   assert.equal(stops.length, 2, `the muted track must still be a two-stop gradient at --mx-fill`);
   assert.equal(at('.isMuted .fader::-moz-range-progress', 'background').includes('color-mix('), true);
 
-  // 4. and nothing that dims a muted channel may touch its TEXT. The note turns
-  //    red and the name is struck through; neither is faded, and no opacity is
+  // 4. and nothing that dims a muted channel may touch its TEXT. The name is
+  //    struck through, not faded, and no opacity is
   //    put on the channel.
-  for (const selector of ['.isMuted', '.isMuted .name', '.isMuted .note']) {
+  for (const selector of ['.isMuted', '.isMuted .name', '.note']) {
     assert.equal(
       declAt(css, NARROWEST, selector, 'opacity', { required: false }),
       null,
@@ -1884,7 +1886,7 @@ test('ducking recedes the LEVEL, never the words: no opacity on the channel itse
       `${channelLevel} dims the whole channel, text included`,
     );
   }
-  // the fader column carries the signal instead, and the note still says why
+  // the fader column carries the signal instead, and the note, heard with it, says why
   // `forced-colors` is pinned because this stylesheet restates the dimming
   // there: unpinned, the lookup refuses rather than picking one side.
   assert.equal(
@@ -1893,7 +1895,6 @@ test('ducking recedes the LEVEL, never the words: no opacity on the channel itse
     }),
     '0.55',
   );
-  assert.equal(declAt(css, NARROWEST, '.isDucked:not(.isMuted) .note', 'font-style'), 'italic');
   // forced colours drop the tint, so the dimming is restated away there
   assert.equal(declForcedColors(css, NARROWEST, '.isDucked:not(.isMuted) .slot', 'opacity'), '1');
 });
@@ -1910,6 +1911,9 @@ test('M and S are real touch targets at EVERY width: stacked, and --touch-min on
   assert.equal(px(narrow('.toggle', 'min-height')), touch);
   // min-height, not height: the box may grow but never shrink under the target.
   assert.equal(declAt(css, NARROWEST, '.toggle', 'height', { required: false }), null);
+
+  // No line is kept free for a note that is not there: it was an empty box under Solo.
+  assert.equal(declAt(css, NARROWEST, '.note', 'min-height', { required: false }), null);
 
   // border-box is what keeps `width: 100%` + padding from overflowing the rail.
   assert.equal(narrow('.note', 'box-sizing'), 'border-box');
@@ -2037,7 +2041,7 @@ test('every styles.* the component uses is defined in Mixer.module.css', () => {
 
 test('the stylesheet reuses the locked tokens and invents no second palette', () => {
   const css = uncomment(read(MIXER_CSS));
-  for (const token of ['--stem', '--bg-card', '--text-secondary', '--touch-min', '--radius-md', '--space-2', '--accent', '--status-failed']) {
+  for (const token of ['--stem', '--bg-card', '--text-secondary', '--touch-min', '--radius-md', '--space-2', '--accent']) {
     assert.ok(css.includes(`var(${token}`), `expected ${token}`);
   }
   // no raw hex colours: every colour comes from a token

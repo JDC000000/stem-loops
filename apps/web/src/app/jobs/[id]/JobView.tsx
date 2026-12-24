@@ -357,7 +357,7 @@ export default function JobView({
         case 'retry':
           // NEVER store a failed poll as the job: a 5xx envelope has no `status`,
           // and used to render "Processing… 0%" for as long as the server stayed down.
-          timer.current = setTimeout(poll, BACKOFF_POLL_MS);
+          timer.current = setTimeout(poll, step.waitMs ?? BACKOFF_POLL_MS);
           return;
         case 'unreachable':
           // SAY SO, DO NOT STOP. Returning here is what made a five-minute
@@ -365,7 +365,7 @@ export default function JobView({
           // the version before this feature self-healed. The slow poll is the
           // path back that does not need a click.
           setTrouble({ kind: 'unreachable', status: step.status });
-          timer.current = setTimeout(poll, SLOW_POLL_MS);
+          timer.current = setTimeout(poll, step.waitMs ?? SLOW_POLL_MS);
           return;
         case 'terminal':
           setJob(step.job);
@@ -663,21 +663,27 @@ export default function JobView({
             {trouble.status === null
               ? "This page couldn't reach the server for the last few tries, so we don't know where your song is. " +
                 'It may well be fine. Check your connection and try again.'
-              : `Our server answered the last few tries with an error (${trouble.status}), so we don't know where your ` +
-                'song is. It may well be fine, and this is our fault, not your connection. ' +
-                'We are still checking in the background.'}
+              : trouble.status === 429
+                ? 'Too many requests came from your account or network in a short time. Please wait a minute: ' +
+                  'this page then checks again by itself. Your song is not affected.'
+                : `Our server answered the last few tries with an error (${trouble.status}), so we don't know where your ` +
+                  `song is. It may well be fine${trouble.status >= 500 ? ', and this is our fault, not your connection' : ''}. ` +
+                  'We are still checking in the background.'}
           </p>
-          <button
-            type="button"
-            className="jp-primary"
-            style={actionButton}
-            onClick={() => {
-              setTrouble(null);
-              setAttempt((n) => n + 1);
-            }}
-          >
-            Try again
-          </button>
+          {/* Not after a 429: asking again at once is what it was told not to do. */}
+          {trouble.status !== 429 && (
+            <button
+              type="button"
+              className="jp-primary"
+              style={actionButton}
+              onClick={() => {
+                setTrouble(null);
+                setAttempt((n) => n + 1);
+              }}
+            >
+              Try again
+            </button>
+          )}
         </div>
       ) : !job ? (
         <p style={{ color: 'var(--text-muted)' }}>Loading…</p>

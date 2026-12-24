@@ -60,6 +60,16 @@ test('a non-2xx is an error even when its body LOOKS like a job (the status line
   assert.deepEqual(await readPoll(res({ id: 'abc', status: 'queued' }, 503)), { kind: 'error', status: 503 });
 });
 
+test('a 429 carries its Retry-After in ms: capped at five minutes, ignored when unreadable or on another status', async () => {
+  const wait = async (v, status = 429) => (await readPoll(res({}, status, v === null ? {} : { 'retry-after': v }))).retryAfterMs;
+  assert.equal(await wait('45'), 45_000);
+  assert.equal(await wait('86400'), 300_000);
+  for (const bad of [null, '0', '-5', 'soon', 'Thu, 24 Dec 2026 12:00:00 GMT']) assert.equal(await wait(bad), undefined, String(bad));
+  assert.equal(await wait('45', 503), undefined);
+  // never sooner than the usual back-off
+  assert.equal(nextPollStep({ kind: 'error', status: 429, retryAfterMs: 1000 }, 0, NOW).waitMs, BACKOFF_POLL_MS);
+});
+
 test('404 is "missing" (gone / expired / malformed id), distinct from an error', async () => {
   assert.deepEqual(await readPoll(res({ error_code: 'NOT_FOUND' }, 404)), { kind: 'missing' });
 });

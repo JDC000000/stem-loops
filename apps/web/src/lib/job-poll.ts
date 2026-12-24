@@ -265,7 +265,16 @@ export function jobStall(job: { status?: unknown; updated_at?: unknown }, nowMs:
 export type PollOutcome =
   | { readonly kind: 'job'; readonly job: Job; readonly serverNowMs: number | null }
   | { readonly kind: 'missing' }
-  | { readonly kind: 'error'; readonly status: number | null };
+  | { readonly kind: 'error'; readonly status: number | null; /** A 429's Retry-After. */ readonly retryAfterMs?: number };
+
+/** The longest a Retry-After is believed: past this the page asks anyway. */
+export const MAX_RETRY_AFTER_MS = 5 * 60_000;
+
+/** A 429's `Retry-After` in seconds (the only form our routes send), in ms; undefined when absent or unreadable. */
+function retryAfterOf(res: Response): number | undefined {
+  const s = res.status === 429 ? Number(res.headers?.get?.('retry-after') || NaN) : NaN;
+  return s > 0 ? Math.min(s * 1000, MAX_RETRY_AFTER_MS) : undefined;
+}
 
 /**
  * Interpret one `GET /api/jobs/:id` response. Only a 2xx whose body is an object
@@ -276,7 +285,10 @@ export type PollOutcome =
  */
 export async function readPoll(res: Response): Promise<PollOutcome> {
   if (res.status === 404) return { kind: 'missing' };
-  if (!res.ok) return { kind: 'error', status: res.status };
+  if (!res.ok) {
+    const retryAfterMs = retryAfterOf(res);
+    return { kind: 'error', status: res.status, ...(retryAfterMs ? { retryAfterMs } : {}) };
+  }
   let body: unknown;
   try {
     body = await res.json();
@@ -315,21 +327,26 @@ export type PollStep =
    */
   | { readonly action: 'sessionLapsed'; readonly failures: number }
   /** A failed poll that has not yet used up its allowance: wait, ask again. */
-  | { readonly action: 'retry'; readonly failures: number; readonly status: number | null }
+  | { readonly action: 'retry'; readonly failures: number; readonly status: number | null; readonly waitMs?: number }
   /**
    * `MAX_CONSECUTIVE_FAILURES` in a row: SAY SO — and keep asking slowly.
    * `status` is the last response's status, or `null` when there was no
    * response at all. The two are different sentences: a 500 means our server
    * answered and the user's connection is fine, and telling them to check it is
-   * a lie about their own network.
+   * a lie about their own network. A 429 is neither: the page asked too often and has to wait.
+   * It says so at once when it is told to wait longer than it would stay silent for (SILENT_MS).
+   * `waitMs` (here and on `retry`): do not ask again before this. Absent: the usual interval.
    */
-  | { readonly action: 'unreachable'; readonly failures: number; readonly status: number | null }
+  | { readonly action: 'unreachable'; readonly failures: number; readonly status: number | null; readonly waitMs?: number }
   /** A job in a terminal status (`done` / `failed`): render it and stop polling. */
   | { readonly action: 'terminal'; readonly failures: number; readonly job: Job }
   /** Non-terminal and quiet for longer than the pipeline explains: say so, keep asking slowly. */
   | { readonly action: 'stalled'; readonly failures: number; readonly job: Job; readonly stall: Stall }
   /** Non-terminal and healthy: show progress, poll again. */
   | { readonly action: 'continue'; readonly failures: number; readonly job: Job };
+
+/** How long the page keeps quiet about failed polls: up to the last of MAX_CONSECUTIVE_FAILURES. */
+const SILENT_MS = BACKOFF_POLL_MS * (MAX_CONSECUTIVE_FAILURES - 1);
 
 /**
  * The whole polling policy as one pure step, so the loop in `JobView` is only
@@ -357,10 +374,13 @@ export function nextPollStep(
   }
   if (outcome.kind === 'error') {
     const n = failures + 1;
+    const told = outcome.retryAfterMs;
+    const waitMs = told === undefined ? undefined : Math.max(told, BACKOFF_POLL_MS);
     return {
-      action: n >= MAX_CONSECUTIVE_FAILURES ? 'unreachable' : 'retry',
+      action: n >= MAX_CONSECUTIVE_FAILURES || (waitMs ?? 0) > SILENT_MS ? 'unreachable' : 'retry',
       failures: n,
       status: outcome.status,
+      ...(waitMs === undefined ? {} : { waitMs }),
     };
   }
   const job = outcome.job;

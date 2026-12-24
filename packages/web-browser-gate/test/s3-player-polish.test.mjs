@@ -1055,7 +1055,9 @@ const NOW_E387 = {
 };
 const TITLE_M = () => {
   const h1 = document.querySelector('[data-testid="player-title"]');
-  const c = getComputedStyle(h1);
+  // QA F1 (12-24): the text sits in a button (tap = Song info); that button draws the cut.
+  const cut = h1.querySelector('[data-testid="player-title-open"]') ?? h1;
+  const c = getComputedStyle(cut);
   const lineH = Number.parseFloat(c.lineHeight);
   const now = document.querySelector('[data-testid="playhead-now-name"]');
   const box = (el) => {
@@ -1065,7 +1067,7 @@ const TITLE_M = () => {
   };
   return {
     text: h1.textContent, attr: h1.getAttribute('title'),
-    clientH: h1.clientHeight, scrollH: h1.scrollHeight, clientW: h1.clientWidth, scrollW: h1.scrollWidth,
+    clientH: cut.clientHeight, scrollH: cut.scrollHeight, clientW: cut.clientWidth, scrollW: cut.scrollWidth,
     lineH, fontPx: Number.parseFloat(c.fontSize), whiteSpace: c.whiteSpace, clamp: c.webkitLineClamp, overflowX: c.overflowX, textOverflow: c.textOverflow,
     nowPx: now ? Number.parseFloat(getComputedStyle(now).fontSize) : 0, nowText: now ? now.textContent : null,
     headH: document.querySelector('header').getBoundingClientRect().height,
@@ -1170,7 +1172,7 @@ for (const vp of [[320, 568], [390, 664]]) {
       const { ctx, page, errors } = await open(browser, built, vp, { title });
       try {
         const t = `${vp.join('x')} "${title}"`;
-        const cut = await page.evaluate(() => { const h = document.querySelector('[data-testid="player-title"]'); return h.scrollWidth > h.clientWidth || h.scrollHeight > h.clientHeight; });
+        const cut = await page.evaluate(() => { const t = document.querySelector('[data-testid="player-title"]'); const h = t.querySelector('[data-testid="player-title-open"]') ?? t; return h.scrollWidth > h.clientWidth || h.scrollHeight > h.clientHeight; });
         if (!cut) f.push(`${t}: the header title is not cut, so this case does not test what it names`);
         await page.click('[data-testid="player-more"]');
         await page.getByRole('button', { name: 'Song info', exact: true }).click();

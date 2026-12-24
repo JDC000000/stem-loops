@@ -94,6 +94,24 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* QA F1 (12-24): the title is a button that opens Song info (the whole name). It looks like the
+   heading it is in and keeps the one-line cut (R6): the button, not the h1, draws the ellipsis. */
+.titleButton {
+  display: block;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.titleButton:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-sm, 4px); }
 
 /* One line under the title: "<BPM> BPM · <key>" and the capo / transpose badge, never cut. On a phone it
    is read from a music stand (addendum v2.4 B3): 20px, white. The artist is in the library and in Song

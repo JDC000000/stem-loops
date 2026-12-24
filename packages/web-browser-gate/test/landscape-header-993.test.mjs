@@ -142,7 +142,7 @@ async function measure(browser, built, vp, c) {
         badge: box(q('[data-testid="capo-indicator"]')),
         artistShown: shown(artist),
         artistInPage: !!artist,
-        titleCut: title.scrollWidth > title.clientWidth + 0.5,
+        titleCut: ((t) => t.scrollWidth > t.clientWidth + 0.5)(title.querySelector('[data-testid="player-title-open"]') ?? title),
         title: box(title),
         back: box(head.querySelector('a')),
         more: box(q('[data-testid="player-more"]')),

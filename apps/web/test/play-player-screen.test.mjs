@@ -120,7 +120,7 @@ test('P1.1: header → chord stage → section strip → seek line → transport
 test('P1.1 header: back · the song title as THE h1 · "<BPM> BPM · <key>" with sr-only "Detected: " · ⋯', () => {
   const h = decode(ssr());
   assert.equal((h.match(/<h1/g) || []).length, 1);
-  assert.match(h, /<h1[^>]*data-testid="player-title"[^>]*>Lucky Ticket<\/h1>/);
+  assert.match(h, /<h1[^>]*data-testid="player-title"[^>]*><button[^>]*>Lucky Ticket<\/button><\/h1>/);
   assert.match(h, /<span class="facts" data-testid="player-facts"><span class="sr">Detected: <\/span>102 BPM · B♭ major<\/span>/);
   assert.match(h, /<a class="back" href="\/history" aria-label="Back to song library">/);
   // QA S8: the server render has not heard from the overlay yet (no chords), and no onSpeed here.
@@ -167,10 +167,10 @@ test('27C PR-2 header: the title h1 comes FIRST, then the one meta line "<artist
   assert.ok(titleAt >= 0 && metaAt >= 0 && factsAt >= 0, JSON.stringify({ titleAt, metaAt, factsAt }));
   assert.ok(titleAt < metaAt && metaAt < factsAt, `title ${titleAt} must precede the meta line ${metaAt} (facts ${factsAt})`);
   // The meta line is a SIBLING after the h1, never inside it.
-  assert.match(h, /<h1[^>]*>Lucky Ticket<\/h1><span class="sub" data-testid="player-meta"><span class="artist">The Royal Sundowners<\/span><span class="facts" data-testid="player-facts"><span class="sr">Detected: <\/span>102 BPM · B♭ major<\/span><\/span>/);
+  assert.match(h, /<h1[^>]*><button[^>]*>Lucky Ticket<\/button><\/h1><span class="sub" data-testid="player-meta"><span class="artist">The Royal Sundowners<\/span><span class="facts" data-testid="player-facts"><span class="sr">Detected: <\/span>102 BPM · B♭ major<\/span><\/span>/);
   // A title that carries its artist ("Artist - Song (Official Video)"): the song is the h1, the artist the small line;
   // the whole title stays one hover, or one tap on Song info, away.
-  assert.match(decode(ssr({ title: 'Loretta Lynn - Fist City (Official Video)' })), /<h1[^>]*title="Loretta Lynn - Fist City \(Official Video\)">Fist City<\/h1><span class="sub" data-testid="player-meta"><span class="artist">Loretta Lynn<\/span>/);
+  assert.match(decode(ssr({ title: 'Loretta Lynn - Fist City (Official Video)' })), /<h1[^>]*title="Loretta Lynn - Fist City \(Official Video\)"><button[^>]*>Fist City<\/button><\/h1><span class="sub" data-testid="player-meta"><span class="artist">Loretta Lynn<\/span>/);
   // Text format unchanged: "<BPM> BPM · <key>".
   assert.match(h, />102 BPM · B♭ major<\/span>/);
 });
@@ -178,8 +178,9 @@ test('27C PR-2 header: the title h1 comes FIRST, then the one meta line "<artist
 test('27C PR-2 header: a long title is one line cut with an ellipsis at every width (R6, Jon 12-13), and the h1 names it in full (title attribute + text)', () => {
   const long = 'A Very Long Song Title That Will Never Fit On A 320 Pixel Phone Header';
   const h = decode(ssr({ title: long }));
-  assert.match(h, new RegExp(`<h1 class="title" data-testid="player-title" title="${long}">${long}</h1>`));
-  assert.match(decode(ssr()), /<h1 class="title" data-testid="player-title" title="Lucky Ticket">Lucky Ticket<\/h1>/);
+  // QA F1 (12-24): the text sits in a button that opens Song info; the h1 and its title stay.
+  assert.match(h, new RegExp(`<h1 class="title" data-testid="player-title" title="${long}"><button type="button" class="titleButton" aria-haspopup="dialog" data-testid="player-title-open">${long}</button></h1>`));
+  assert.match(decode(ssr()), /<h1 class="title" data-testid="player-title" title="Lucky Ticket"><button type="button" class="titleButton" aria-haspopup="dialog" data-testid="player-title-open">Lucky Ticket<\/button><\/h1>/);
   const t = cssBlock(read('src/components/play/Player.module.css'), '.title');
   assert.match(t, /white-space:\s*nowrap;/);
   assert.match(t, /overflow:\s*hidden;/);
@@ -2090,6 +2091,38 @@ test('QA F2 (29C 12-24): the ⋯ menu closes when keyboard focus leaves it, and 
     assert.equal(dom.find('#player-menu').getAttribute('tabindex'), '-1');
     await dom.act(() => dom.find('#player-menu').focus());
     assert.ok(dom.find('#player-menu'), 'still open');
+    await dom.unmountAll();
+  });
+});
+
+test('QA F1 (29C 12-24): a tap on the title opens Song info with the whole name, and closing it returns focus to the title', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    const long = 'An Extremely Long YouTube Title (Official Live Video) Remastered 2026';
+    await dom.mount(React.createElement(Player.PlayerView, viewProps({ title: long })));
+    const open = dom.find('[data-testid="player-title-open"]');
+    assert.equal(open.tagName, 'BUTTON');
+    assert.equal(open.closest('h1').getAttribute('title'), long, 'the heading keeps its full name');
+    assert.equal(open.getAttribute('aria-haspopup'), 'dialog');
+    open.focus();
+    await dom.act(() => open.click());
+    await dom.act();
+    const sheet = dom.find('[data-testid="info-sheet"]');
+    assert.ok(sheet, 'Song info opens');
+    assert.match(sheet.textContent, /An Extremely Long YouTube Title/);
+    const close = [...sheet.querySelectorAll('button')].find((b) => b.textContent === 'Close');
+    await dom.act(() => close.click());
+    await dom.act();
+    assert.equal(dom.find('[data-testid="info-sheet"]'), null);
+    assert.equal(dom.window.document.activeElement, open, 'focus back on the title');
+    // From the ⋯ menu, focus still goes back to ⋯.
+    await dom.act(() => dom.find('[data-testid="player-more"]').click());
+    await dom.act(() => [...dom.findAll('#player-menu button')].find((b) => b.textContent === 'Song info').click());
+    await dom.act();
+    const close2 = [...dom.find('[data-testid="info-sheet"]').querySelectorAll('button')].find((b) => b.textContent === 'Close');
+    await dom.act(() => close2.click());
+    await dom.act();
+    assert.equal(dom.window.document.activeElement, dom.find('[data-testid="player-more"]'));
     await dom.unmountAll();
   });
 });

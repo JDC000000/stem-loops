@@ -54,6 +54,8 @@ export type PickUpDeps = {
   expected: () => boolean;
   /** The space turned out not to be needed: close it. */
   release: () => void;
+  /** A restored page has a card for the space above the paste box: hold it again. */
+  hold?: () => void;
   /** Run fn after ms; returns a cancel. Defaults to setTimeout. */
   after?: (ms: number, fn: () => void) => () => void;
 };
@@ -89,6 +91,13 @@ const browserDeps: PickUpDeps = {
       document.documentElement.classList.remove(PICK_UP_EXPECTED_CLASS);
     } catch {
       /* nothing reserved */
+    }
+  },
+  hold: () => {
+    try {
+      document.documentElement.classList.add(PICK_UP_EXPECTED_CLASS);
+    } catch {
+      /* the card stays hidden, as before */
     }
   },
 };
@@ -134,7 +143,8 @@ export function PickUpCard({ deps = browserDeps, place }: { deps?: PickUpDeps; p
     // restored: Back brought this page back from the back/forward cache (pageshow, persisted).
     // React keeps its old state and runs no mount effect, so the card asks again: the song sent
     // just before leaving may now be in the making (29B QA R2). The page is already laid out, so
-    // the answer replaces what the card shows, card or none, and the held-space timer is not used.
+    // the answer replaces what the card shows, card or none, and the held-space timer is not used;
+    // above the paste box the space is held again for a card and closed for none.
     const load = async (restored: boolean) => {
       const store = deps.storage();
       try {
@@ -148,6 +158,10 @@ export function PickUpCard({ deps = browserDeps, place }: { deps?: PickUpDeps; p
         if (!v) remember(store, 0);
         if (live && restored) {
           shown = shown || !!v;
+          // The top slot is shown only with html.pick-up-expected: hold it again for a card,
+          // close it when there is none (no empty hole above the paste box).
+          if (top && v) deps.hold?.();
+          if (top && !v) deps.release();
           setView(v);
         } else if (live && v && !late) {
           shown = true;

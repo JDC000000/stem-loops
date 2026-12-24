@@ -540,3 +540,127 @@ test('QA R2 (review B2): Back restores home from the back/forward cache: the car
     assert.equal(q(dom, 'pick-up'), null, 'nothing to pick up any more: no card');
   });
 });
+
+// Review R2 (#1158): the restore path and the held space above the paste box.
+const restore = (dom) => dom.act(async () => {
+  dom.window.dispatchEvent(Object.assign(new dom.window.Event('pageshow'), { persisted: true }));
+});
+const top = (dom, d) => dom.mount(React.createElement(PickUpCard, {
+  deps: { ...deps().deps, expected: () => true, after: () => () => {}, ...d },
+  place: 'top',
+}));
+
+test('review R2 B3: restored page, top place: a card holds the space again, no card releases it', async () => {
+  await withDom(async (dom) => {
+    const { t, deps: d } = heldDeps({ body: { song: null, making: null, minutes_this_week: 0 } });
+    let held = 0;
+    d.hold = () => { held += 1; };
+    await dom.mount(React.createElement(PickUpCard, { deps: d, place: 'top' }));
+    await settle(dom);
+    assert.equal(t.released, 1);
+    let body = { song: null, making: { id: A, label: 'New upload' }, minutes_this_week: 0 };
+    d.fetch = async () => ({ ok: true, json: async () => body });
+    await restore(dom);
+    await settle(dom);
+    assert.equal(q(dom, 'pick-up').getAttribute('data-state'), 'making');
+    assert.equal(held, 1, 'the slot is hidden without the class');
+    body = { song: null, making: null, minutes_this_week: 0 };
+    await restore(dom);
+    await settle(dom);
+    assert.equal(q(dom, 'pick-up'), null);
+    assert.equal(t.released, 2, 'no empty hole above the paste box');
+    await dom.unmountAll();
+  });
+});
+
+test('review R2 B3: with no deps, a restored card above the paste box puts html.pick-up-expected back', async () => {
+  await withDom(async (dom) => {
+    const html = document.documentElement;
+    document.cookie = `${SIGNED_IN}; path=/`;
+    window.localStorage.setItem(LAST_OPENED_KEY, JSON.stringify({ [A]: 1 }));
+    html.classList.add(P.PICK_UP_EXPECTED_CLASS);
+    const realFetch = globalThis.fetch;
+    let body = { song: null, making: null, minutes_this_week: 0 };
+    globalThis.fetch = async () => ({ ok: true, json: async () => body });
+    try {
+      await dom.mount(React.createElement(PickUpCard, { place: 'top' }));
+      await dom.act();
+      await settle(dom);
+      assert.equal(html.classList.contains(P.PICK_UP_EXPECTED_CLASS), false, 'nothing to show: the space closed');
+      body = { song: null, making: { id: A, label: 'New upload' }, minutes_this_week: 0 };
+      await restore(dom);
+      await settle(dom);
+      assert.equal(q(dom, 'pick-up').getAttribute('data-state'), 'making');
+      assert.equal(html.classList.contains(P.PICK_UP_EXPECTED_CLASS), true, 'the slot is shown again for the card');
+      await dom.unmountAll();
+    } finally {
+      globalThis.fetch = realFetch;
+      html.classList.remove(P.PICK_UP_EXPECTED_CLASS);
+      document.cookie = 'sb-abc-auth-token=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/';
+      window.localStorage.clear();
+    }
+  });
+});
+
+test('Review R2: an unmounted card stops listening for a restore', async () => {
+  await withDom(async (dom) => {
+    const { deps: d, calls } = deps({ body: { song: null, making: null, minutes_this_week: 0 } });
+    await mount(dom, d);
+    await dom.unmountAll();
+    await restore(dom);
+    await settle(dom);
+    assert.equal(calls.length, 1, 'no request from a card that is gone');
+  });
+});
+
+test('Review R2: a restore while the first answer is pending leaves the held space and its timer alone', async () => {
+  await withDom(async (dom) => {
+    let n = 0, cancelled = 0, released = 0;
+    await top(dom, {
+      release: () => { released += 1; },
+      after: () => () => { cancelled += 1; },
+      fetch: () => (n++ === 0 ? new Promise(() => {}) : Promise.resolve({ ok: false, json: async () => null })),
+    });
+    await settle(dom);
+    await restore(dom);
+    await settle(dom);
+    assert.deepEqual([cancelled, released], [0, 0]);
+  });
+});
+
+test('Review R2: a restore that finds nothing closes the held space', async () => {
+  await withDom(async (dom) => {
+    let body = { song: { id: A, label: 'Song' }, making: null, minutes_this_week: 0 };
+    let released = 0;
+    await top(dom, { release: () => { released += 1; }, fetch: async () => ({ ok: true, json: async () => body }) });
+    await settle(dom);
+    assert.ok(q(dom, 'pick-up'));
+    body = { song: null, making: null, minutes_this_week: 0 };
+    await restore(dom);
+    await settle(dom);
+    assert.equal(q(dom, 'pick-up'), null);
+    assert.equal(released, 1);
+  });
+});
+
+test('review R2 B3: a restored card UNDER the paste box does not open the space above it', async () => {
+  await withDom(async (dom) => {
+    let body = { song: null, making: null, minutes_this_week: 0 };
+    let held = 0;
+    const d = {
+      ...deps().deps,
+      expected: () => false,
+      release: () => {},
+      hold: () => { held += 1; },
+      fetch: async () => ({ ok: true, json: async () => body }),
+    };
+    await dom.mount(React.createElement(PickUpCard, { deps: d, place: 'below' }));
+    await settle(dom);
+    body = { song: null, making: { id: A, label: 'New upload' }, minutes_this_week: 0 };
+    await restore(dom);
+    await settle(dom);
+    assert.equal(q(dom, 'pick-up').getAttribute('data-state'), 'making', 'shown under the paste box');
+    assert.equal(held, 0, 'an empty slot above would push the paste box down');
+    await dom.unmountAll();
+  });
+});

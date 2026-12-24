@@ -39,9 +39,10 @@ import {
   CHART_BACK,
   CHART_GONE,
   CHART_PLAY,
-  COPY_HINT,
-  COPY_HINT_MIXED,
-  DEMO_GONE,
+  cannotPlay,
+  copyHint,
+  UPLOAD_OWN,
+  UPLOAD_OWN_HREF,
   EDIT_SET,
   firstGettingReady,
   GET_AUDIO,
@@ -95,14 +96,6 @@ const cameBack = (): boolean =>
 
 /** Its own audio is on its way and its chart can be read meanwhile: a tap reads, it does not wait. */
 const readsWhileMaking = (song: SetSong): boolean => songStatus(song).kind === 'getting-ready' && song.chart === true;
-
-/** Why a song with no audio can't get any here, or null when it can be made. */
-function cannotPlay(song: SetSong): string | null {
-  if (song.job_id) return null;
-  if (song.source === 'upload') return NO_LINK_MSG;
-  if (song.source === 'demo') return DEMO_GONE;
-  return null;
-}
 
 export function BandmateSet({ list, part, go = navigate, swap = replacePage, startSet = playSetFrom, onEdit, focusTitle = false, onReload, news, onShare, shareRef }: BandmateSetProps) {
   // The open song by id: looked up in the list on every render, so the parent's reloads show
@@ -305,9 +298,17 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, sta
         {/* One line above the chords, so they start on the first screen. Green means play: getting the
             audio is a quieter step. */}
         {blocked ? (
-          <p className={setStyles.status} data-testid="bandmate-no-link">
-            {blocked}
-          </p>
+          <>
+            <p className={setStyles.status} data-testid="bandmate-no-link">
+              {blocked}
+            </p>
+            {/* QA R3: the line says to upload their own copy, so give them the way there. */}
+            {song.source === 'upload' ? (
+              <a className={kit.secondary} style={{ marginBottom: 'var(--space-3)' }} href={UPLOAD_OWN_HREF} data-testid="bandmate-upload-own">
+                {UPLOAD_OWN}
+              </a>
+            ) : null}
+          </>
         ) : (
           <>
             <div className={styles.audioRow}>
@@ -355,7 +356,7 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, sta
   const primary = primaryAction(list.items);
   const kinds = new Set(list.items.map((s) => songStatus(s).kind));
   const mixed = kinds.has('ready') && kinds.has('chords');
-  const hint = mixed ? COPY_HINT_MIXED : kinds.has('chords') ? COPY_HINT : null;
+  const hint = copyHint(list.items);
   let addedLine = '';
   if (added) {
     if (added.length === 0) addedLine = NOTHING_TO_ADD;

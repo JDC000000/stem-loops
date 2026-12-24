@@ -34,7 +34,7 @@ const WEB = resolve(process.env.CHORD_GATE_SRC ?? join(HERE, '../../../apps/web'
 // The bars sit between, so either long version fails.
 const FIRST_ROW_MAX = 330;
 const PICK_MAX = 225;
-const LOOPS_INTRO_MAX_WORDS = 46;
+const LOOPS_INTRO_MAX_WORDS = 12;
 
 // R1 (#609): a retention line must be SEEN, not only be in the DOM. In the page: the element and
 // every ancestor are rendered (display, visibility, opacity, not hidden/aria-hidden), it has a
@@ -362,7 +362,7 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
     }
   });
 
-  test(`#15 /loops @ ${w}x${h}: a ~40-word intro that keeps "Download what you want to keep"`, async () => {
+  test(`#15 /loops @ ${w}x${h}: a one-sentence intro, and "Download what you want to keep" under the list`, async () => {
     assert.ok(browser && loops, 'setup test did not run or failed');
     const now = Date.now();
     const id = 'dddddddd-0000-4000-8000-00000000000d';
@@ -379,13 +379,15 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
         return {
           intro,
           words: intro.split(/\s+/).filter(Boolean).length,
+          noteUnder: document.querySelector('[data-testid="lp-window-note"]').getBoundingClientRect().top >= document.querySelector('.lp-songs').getBoundingClientRect().bottom,
           pick: document.querySelector('#lp-songs-h').getBoundingClientRect().top - top,
           docOver: document.scrollingElement.scrollWidth - innerWidth,
         };
       });
       const tag = `${w}x${h}`;
       const f = [];
-      if (!/Download what you want to keep\./.test(m.intro)) f.push(`${tag}: the intro lost "Download what you want to keep." (${m.intro})`);
+      if (!/^[^.]+\.$/.test(m.intro.trim())) f.push(`${tag}: the intro is not one sentence (${m.intro})`);
+      if (!m.noteUnder) f.push(`${tag}: the note with "Download what you want to keep." is not under the list`);
       if (m.words > LOOPS_INTRO_MAX_WORDS) f.push(`${tag}: the intro is ${m.words} words, want <= ${LOOPS_INTRO_MAX_WORDS}`);
       if (m.pick > PICK_MAX) f.push(`${tag}: "Pick a song" starts ${m.pick.toFixed(0)}px below the heading, want <= ${PICK_MAX}`);
       const v = await seen(page, '[data-testid="lp-window-note"]');

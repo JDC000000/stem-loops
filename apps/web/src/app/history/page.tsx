@@ -131,7 +131,7 @@ export default function HistoryPage() {
         // A plain link that reloads the page: no button that unmounts itself and drops focus (#754).
         <p style={{ margin: '4px 0 0' }}>
           <a
-            href="/history"
+            href={`/history${window.location.search}`} // only after a failed read, so never on the server; keeps ?open= (DemoSets)
             data-testid="history-retry"
             style={{ display: 'inline-flex', alignItems: 'center', minHeight: 'var(--touch-min)', padding: '0 2px' }}
           >

@@ -22,6 +22,7 @@ import {
   enforceEntitlement,
   EntitlementError,
   FREE_QUOTA_EXHAUSTED_MESSAGE,
+  invalidateEntitlement,
 } from '@/lib/billing/entitlements';
 import { consumeTrialInTx } from '@/lib/trial';
 import { consumeCreditInTx } from '@/lib/billing/credits';
@@ -74,6 +75,7 @@ function linkJobDeps(): LinkJobDeps {
     consumeTrialInTx,
     captureException: (err: unknown) => Sentry.captureException(err),
     noteAllowanceDebitRecorded,
+    invalidateEntitlement,
   };
 }
 
@@ -387,6 +389,9 @@ export async function POST(request: NextRequest) {
       if (!inserted.rowCount) {
         return NextResponse.json({ error_code: 'RATE_LIMITED', message: RATE_LIMIT_MSG }, { status: 429 });
       }
+      // The tx committed: this upload spent a monthly song or a credit. Drop the 30 s snapshot
+      // so Account shows it right away (link jobs: createAuthedLinkJob does the same).
+      invalidateEntitlement(user.user_id);
       // No external queue: the Python worker claims the job straight off the jobs table
       // (status='queued', FOR UPDATE SKIP LOCKED). pg-boss was vestigial and removed.
       return NextResponse.json({ id: jobId, status: 'queued' }, { status: 201 });

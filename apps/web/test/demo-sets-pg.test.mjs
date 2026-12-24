@@ -426,6 +426,17 @@ test('refusals, in order: another site, too many taps, signed out, unknown set, 
   assert.deepEqual(globalThis.__demoSetErrors, []);
 });
 
+test('29B row 4: a set-list song that starts drops the caller\'s 30 s snapshot (lib/jobs/link-job-deps.ts)', { skip }, async () => {
+  const u = await user(); const used = async () => (await m.ent.getEntitlementSnapshot(u.user_id)).jobs_used;
+  await pool.query(`INSERT INTO entitlements (user_id, plan_code, period_start, period_end, jobs_used) VALUES ($1, 'free', date_trunc('month', now()), date_trunc('month', now()) + interval '1 month', 1)
+    ON CONFLICT (user_id) DO UPDATE SET jobs_used = 1`, [u.user_id]);
+  const own = (await rows(`INSERT INTO set_lists (user_id, name) VALUES ($1, 'Mine') RETURNING id::text AS id`, [u.user_id]))[0].id;
+  await pool.query(`INSERT INTO set_list_songs (set_list_id, source, youtube_url, title, position) VALUES ($1, 'link', 'https://www.youtube.com/watch?v=bbbbbbbbbbb', 'My song', 0)`, [own]);
+  m.ent._resetEntitlementCacheForTests(); assert.equal(await used(), 1);
+  assert.equal((await play(u, own, 0)).status, 201);
+  assert.deepEqual([await used(), (await spent(u)).used], [2, 2], 'read from the database again, not the snapshot taken before the song');
+});
+
 test('with no monthly songs left, on Free, on a live trial and on Pro, a demo song is made and nothing changes; another link is refused', { skip }, async () => {
   await hosted(JAZZ);
   for (const plan of ['free', 'trial', 'pro']) {

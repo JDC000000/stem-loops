@@ -120,33 +120,9 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .picked-text .mono { color: var(--text-muted); }
 .picked .btn[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
 .hint { font-size: var(--text-md); line-height: 1.45; color: var(--text-label); margin-top: var(--space-2); }
-.hint-tight { margin-top: var(--space-2); }
 .error { display: flex; gap: var(--space-2); align-items: flex-start; margin-top: var(--space-2); font-size: var(--text-md); line-height: 1.45; color: var(--text-secondary); }
 .error .ic { width: 20px; height: 20px; color: var(--status-failed); }
 .error strong { color: var(--text-primary); font-weight: 600; }
-
-.group { border: 0; padding: 0; margin: 0; min-width: 0; }
-.group legend { margin-bottom: var(--space-2); }
-.options { display: flex; flex-direction: column; gap: var(--space-4); }
-/* A4 (2026-11-21): no stem picker on phones; the form sends all six (ToolForm.tsx). */
-@media (max-width: 759px) {
-  .options { display: none; }
-  .readout { display: none; }
-}
-.chips { display: grid; gap: var(--space-2); }
-.chips-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.chips-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.chip { position: relative; display: block; }
-.chip input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; z-index: 1; }
-.chip-face { display: flex; align-items: center; justify-content: center; gap: var(--space-1); height: var(--h-control); padding-inline: var(--space-2);
-  background: var(--bg-elevated); border: 1.5px solid var(--border-control); border-radius: var(--radius-full); color: var(--text-muted); font-size: var(--text-lg); font-weight: 600;
-  transition: background var(--sl-dur-1) var(--sl-ease), border-color var(--sl-dur-1) var(--sl-ease), color var(--sl-dur-1) var(--sl-ease); white-space: nowrap; }
-.chip:hover .chip-face { border-color: var(--text-muted); color: var(--text-secondary); }
-.chip input:checked + .chip-face { background: var(--bg-selected); border-color: var(--text-secondary); color: var(--text-primary); }
-.chip input:focus-visible + .chip-face { outline: 2px solid var(--accent); outline-offset: 2px; }
-.chip-check { width: 16px; height: 16px; display: none; }
-.chip input:checked + .chip-face .chip-check { display: block; }
-.readout { color: var(--text-muted); }
 
 /* buttons */
 .btn { position: relative; white-space: nowrap; padding: 0 var(--space-4); display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); cursor: pointer; border: 1.5px solid transparent; border-radius: var(--radius-md);
@@ -214,13 +190,7 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .faq summary:hover { text-decoration: underline; text-underline-offset: 4px; }
 .faq details p { padding-bottom: var(--space-4); color: var(--text-muted); max-width: 65ch; line-height: 1.5; }
 
-/* footer */
-.site-footer { margin-top: var(--sl-section); border-top: 1px solid var(--border-default); background: var(--bg-nav); padding-block: var(--space-6); }
-.footer-row { display: flex; flex-wrap: wrap; gap: var(--space-4); align-items: center; justify-content: space-between; }
-.footer-line { color: var(--text-muted); font-size: var(--text-md); }
-.back-top { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--h-control); color: var(--text-secondary); font-size: var(--text-md); text-decoration: none; border-radius: var(--radius-md); }
-.back-top:hover { color: var(--text-primary); text-decoration: underline; text-underline-offset: 4px; }
-.back-top .ic { width: 20px; height: 20px; }
+/* footer: styles/site-footer.css (loaded on every route by globals.css, so /login, /pricing and /history share it) */
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
@@ -250,7 +220,6 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 @media (min-width: 760px) {
   .hero { padding-top: var(--space-8); }
   .lead { font-size: var(--text-lg); max-width: 58ch; margin-top: var(--space-3); }
-  .other-hint { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
 }
 @media (min-width: 1040px) { .hero-grid { row-gap: var(--space-6); } }
 .audience { margin-top: var(--space-2); font-size: var(--text-md); color: var(--text-secondary); }
@@ -285,11 +254,6 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 /* ── v5: wordmark "stem" white + lime dash + "loops" white (Jon 2026-10-10: name is always "stem-loops") ── */
 .wm-loops { color: var(--text-primary); }
 .wm-dash { color: var(--accent); padding-inline: 1px; }
-.footer-links { display: flex; flex-wrap: wrap; gap: 0 var(--space-4); }
-.footer-links a { color: var(--text-secondary); font-size: var(--text-md); min-height: var(--h-control); display: inline-flex; align-items: center; text-underline-offset: 4px; }
-.footer-links a:hover { color: var(--text-primary); }
-.footer-row { justify-content: flex-start; column-gap: var(--space-8); }
-.back-top { margin-left: auto; }
 
 /* review r5 CRO N4: no drop target on phones, whatever the pointer reports */
 @media (max-width: 759px) { .drop-hint { display: none; } }
@@ -323,7 +287,8 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
    The link field and a 44px Paste button share the row; the file picker is the alternative, one
    row down as a quiet text button. Paste is a secondary button: lime stays with Play along. */
 .btn-paste { padding-inline: var(--space-4); min-width: 44px; }
-.btn-file-alt { align-self: flex-start; margin-top: calc(-1 * var(--space-2)); padding-inline: var(--space-1); }
+/* The same pull-up above and below, so the text sits midway between the link box and Play along. */
+.btn-file-alt { align-self: flex-start; margin-block: calc(-1 * var(--space-2)); padding-inline: var(--space-1); }
 .btn-file-alt .ic { width: 20px; height: 20px; }
 
 /* Search-only pages (components/search/SearchPage.tsx): a plain table and two link CTAs. */

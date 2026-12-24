@@ -367,7 +367,8 @@ test('N3: on /loops the nav Sign in returns to /loops; elsewhere it is plain /lo
 // "The landing example lanes draw no loop bracket" went with the lanes (A4).
 
 test('the footer links wrap as whole links: three of them do not fit every 320 px screen', async () => {
+  // 29B walk (FINDINGS row 8): the footer styles moved from landing.css to site-footer.css.
   const { readFileSync } = await import('node:fs');
-  const css = readFileSync(new URL('../src/styles/landing.css', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../src/styles/site-footer.css', import.meta.url), 'utf8');
   assert.match(css.match(/^\.footer-links \{[^}]*\}/m)?.[0] ?? '', /flex-wrap: wrap;/);
 });

@@ -497,10 +497,12 @@ export const RUN_HINT = 'Looping these \u00b7 hold one to loop it alone';
 
 /** How the strip is used, in its group label (a screen reader hears it with the group). */
 export const STRIP_HOWTO = 'Tap to jump, hold or Shift+Enter to loop';
+/** The same where the pointer is a mouse. */
+export const STRIP_HOWTO_MOUSE = 'Click to jump, hold or Shift+Enter to loop';
 
 /** The strip's legend (sr-only): what a screen reader hears for the group. */
-export function stripLegend(names: readonly string[], state: RunState): string {
-  const head = `Sections. ${STRIP_HOWTO}.`;
+export function stripLegend(names: readonly string[], state: RunState, mouse = false): string {
+  const head = `Sections. ${mouse ? STRIP_HOWTO_MOUSE : STRIP_HOWTO}.`;
   if (!state.run) return `${head} No loop.`;
   const spoken = runName(names, state.run, true);
   return state.on ? `${head} Looping ${spoken}.` : `${head} Loop off, ${spoken} remembered.`;

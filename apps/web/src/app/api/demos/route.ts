@@ -2,11 +2,13 @@
 //
 // Shape: { demos: [{ id, slug, title, artist, bpm, musical_key }] }
 //
-// Called by the home page's live demo only after a visitor taps Play (P4.2: nothing loads
-// until then). It carries no credential: no signed URL, no user_id — only the ids of the
-// three demo songs, which every visitor may read anyway (lib/job-access.ts). So, unlike
-// the job routes, it MAY be cached by a shared cache, which is what keeps it off the
-// database under load: one read per edge per 5 minutes. It writes nothing.
+// Called by the home page's live demo once its card is on screen and the page is idle, or when
+// the visitor points at Play; only on the tap for a visitor who asked their browser to save data
+// (components/landing/HomeDemo.tsx). No audio loads before the tap. It carries no credential:
+// no signed URL, no user_id — only the ids of the three demo songs, which every visitor may
+// read anyway (lib/job-access.ts). So, unlike the job routes, it MAY be cached by a shared
+// cache, which is what keeps it off the database under load: one read per edge per 5 minutes.
+// It writes nothing.
 import { NextResponse } from 'next/server';
 import * as Sentry from '@sentry/nextjs';
 import { listDemoJobs } from '@/lib/demo-songs';

@@ -19,6 +19,7 @@ import {
   enforceEntitlement,
   EntitlementError,
   FREE_QUOTA_EXHAUSTED_MESSAGE,
+  invalidateEntitlement,
 } from '@/lib/billing/entitlements';
 import { consumeTrialInTx } from '@/lib/trial';
 import type { LinkJobDeps } from '@/lib/jobs/create-link-job';
@@ -58,5 +59,6 @@ export function linkJobDeps(): LinkJobDeps {
     consumeTrialInTx,
     captureException: (err: unknown) => Sentry.captureException(err),
     noteAllowanceDebitRecorded,
+    invalidateEntitlement,
   };
 }

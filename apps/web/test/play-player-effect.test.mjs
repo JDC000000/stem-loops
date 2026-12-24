@@ -1272,6 +1272,45 @@ test('faster first sound: a demo song with no reachable stem shows the same mess
   }, { isDemo: true });
 });
 
+test('faster first sound: leaving a demo song mid-download ends the decode that was waiting for its next stem', async () => {
+  // The first stem arrives; the others hang until the unmount, then end as an aborted fetch does. The load throws,
+  // and only closing the feed there lets engine.load() end instead of waiting (and holding audio) for good.
+  const realLoad = WebAudioPlayEngine.prototype.load;
+  let ended = null;
+  let abort;
+  const aborted = new Promise((r) => { abort = () => r(new DOMException('aborted', 'AbortError')); });
+  WebAudioPlayEngine.prototype.load = function load(...a) {
+    ended = false;
+    const p = realLoad.apply(this, a);
+    p.then(() => { ended = true; }, () => { ended = true; });
+    return p;
+  };
+  globalThis.__audioMode = 'fake';
+  Object.assign(globalThis.__decodeProbe, { started: 0, live: 0, peak: 0 });
+  try {
+    await mountPlayer(
+      router(
+        () => ({ body: manifest('ready') }),
+        (href) => (href.includes(`/${PLAYABLE_STEMS[0]}.opus`) ? { bytes: sixBytes() } : aborted),
+      ),
+      async (p) => {
+        for (let i = 0; i < 8; i++) await p.settle();
+        assert.equal(globalThis.__decodeProbe.started, 1);
+        assert.equal(globalThis.__decodeProbe.live, 0, 'decoded, and waiting for the next stem');
+        assert.equal(ended, false);
+        await p.dom.unmountAll();
+        abort();
+        for (let i = 0; i < 8; i++) await p.settle();
+        assert.equal(ended, true, 'engine.load() still waits for a stem that will never come');
+      },
+      { isDemo: true },
+    );
+  } finally {
+    WebAudioPlayEngine.prototype.load = realLoad;
+    globalThis.__audioMode = 'throw';
+  }
+});
+
 test('faster first sound: two decodes at once ONLY for a demo song in a desktop Chromium browser', async () => {
   const cases = [
     { isDemo: true, chromium: true, peak: 2 },

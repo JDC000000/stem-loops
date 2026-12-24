@@ -1,4 +1,5 @@
-// Header + footer shared by the landing, /help, /terms, /privacy and the 404.
+// Header + footer shared by the landing, /help, /terms, /privacy and the 404. The footer is also
+// mounted by the sign-in, plans and song library layouts; its styles are styles/site-footer.css.
 import SignedInNav from '@/components/chrome/SignedInNav';
 import SkipLink from '@/components/chrome/SkipLink';
 import { ToInputLink } from './ToInputLink';

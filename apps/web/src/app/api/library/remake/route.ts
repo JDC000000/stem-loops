@@ -42,6 +42,7 @@ import {
   enforceEntitlement,
   EntitlementError,
   FREE_QUOTA_EXHAUSTED_MESSAGE,
+  invalidateEntitlement,
 } from '@/lib/billing/entitlements';
 import { consumeTrialInTx } from '@/lib/trial';
 import { BAD_ORIGIN, crossOriginRefusal } from '@/lib/same-origin';
@@ -92,6 +93,7 @@ function linkJobDeps(): LinkJobDeps {
     consumeTrialInTx,
     captureException: (err: unknown) => Sentry.captureException(err),
     noteAllowanceDebitRecorded,
+    invalidateEntitlement,
   };
 }
 

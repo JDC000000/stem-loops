@@ -490,7 +490,9 @@ test('(a) our-fault, allowance restored → 1 unit + 1 debit row; quota and burs
   assert.deepEqual(r.body, { id: c.id, status: 'queued' });
   assert.deepEqual(w.st.debits.get(c.id), { job_id: c.id, user_id: USER, period: 'P1', trial_song: false });
   assert.deepEqual(w.st.log, ['enforceEntitlement', 'checkAdmission', 'getEntitlementSnapshot', 'checkBurstLimit', 'checkMonthlyQuota',
-    'BEGIN', 'LOCK_RESTORE', 'INSERT', 'rollPeriodIfStale', 'bumpJobsUsedWithinQuota', 'recordAllowanceDebit', 'CLAIM_RESTORE', 'MARK_RETRIED', 'COMMIT']);
+    'BEGIN', 'LOCK_RESTORE', 'INSERT', 'rollPeriodIfStale', 'bumpJobsUsedWithinQuota', 'recordAllowanceDebit', 'CLAIM_RESTORE', 'MARK_RETRIED', 'COMMIT',
+    // 29B row 4: the caller's 30 s snapshot is dropped once the retry commits.
+    `invalidate:${USER}`]);
 }));
 
 test('#726: a retry of a parent stored with a repeated stems list is refused 400, nothing spent or inserted', withYoutube(async () => {
@@ -526,7 +528,8 @@ test('(b) DOWNLOAD_BLOCKED (not restored) → free: 0 units, 0 debit rows, no qu
   const w = W0({ parent: { error_code: 'DOWNLOAD_BLOCKED' }, restore: { restored_at: null, allowance_restored: null, trial_restored: null }, trial: { used: 1, limit: 3 } });
   assert.equal((await post(w)).status, 201);
   assert.deepEqual(counts(w), { jobs: 2, jobsUsed: 0, songsUsed: 1, debits: 0, burst: 1 });
-  assert.deepEqual(w.st.log, ['checkAdmission', 'checkBurstLimit', 'BEGIN', 'LOCK_RESTORE', 'INSERT', 'rollPeriodIfStale', 'CLAIM_RESTORE', 'MARK_RETRIED', 'COMMIT']);
+  assert.deepEqual(w.st.log, ['checkAdmission', 'checkBurstLimit', 'BEGIN', 'LOCK_RESTORE', 'INSERT', 'rollPeriodIfStale', 'CLAIM_RESTORE', 'MARK_RETRIED', 'COMMIT',
+    `invalidate:${USER}`]); // every new job drops it, a free one too (one cheap re-read)
 }));
 
 test('(f) pre-042 parent: no debit row → free; (f2) database without 042 → free', withYoutube(async () => {
@@ -822,6 +825,7 @@ function libDeps(w) {
     consumeTrialInTx: w.deps.consumeTrialInTx,
     captureException: () => {},
     noteAllowanceDebitRecorded: () => {},
+    invalidateEntitlement: () => {},
   };
 }
 

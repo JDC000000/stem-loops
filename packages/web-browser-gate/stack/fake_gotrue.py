@@ -47,7 +47,8 @@ def user_from(c):
 
 def session_for(c):
     now = int(time.time()); exp = now + 86400 * 7
-    claims = dict(c, iat=now, exp=exp)
+    # amr = how and when this session signed in, as GoTrue writes it. A refreshed session keeps its own.
+    claims = {"amr": [{"method": "password", "timestamp": now}], **c, "iat": now, "exp": exp}
     tok = sign(claims)
     return {"access_token": tok, "token_type": "bearer", "expires_in": exp - now, "expires_at": exp,
             "refresh_token": tok, "user": user_from(claims)}

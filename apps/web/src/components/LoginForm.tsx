@@ -399,11 +399,16 @@ export default function LoginForm({
       </button>
       {!emailOpen && messages}
 
-      <button type="button" style={{ ...linkBtn, alignSelf: 'flex-start' }} data-testid="login-email-toggle"
-        aria-expanded={emailOpen} aria-controls="login-email"
-        onClick={() => setEmailOpen((o) => !o)}>
-        {emailOpen ? 'Hide email options' : 'Use email instead'}
-      </button>
+      {/* R3 (Jon 2026-12-24, pictures R3-create-account-*): Create account and Reset password show the
+          email form with no "Hide email options". The fold stays on Sign in, and anywhere the form is
+          still folded (so it can always be opened). */}
+      {(mode === 'signin' || !emailOpen) && (
+        <button type="button" style={{ ...linkBtn, alignSelf: 'flex-start' }} data-testid="login-email-toggle"
+          aria-expanded={emailOpen} aria-controls="login-email"
+          onClick={() => setEmailOpen((o) => !o)}>
+          {emailOpen ? 'Hide email options' : 'Use email instead'}
+        </button>
+      )}
 
       {/* 29B walk row 1: a new visitor sees the way to create an account on the first screen, without
           opening the email options first. Shown only while they are folded (the "New here? Create
@@ -511,16 +516,22 @@ export default function LoginForm({
         </button>
       )}
 
-      <hr style={{ border: 0, borderTop: '1px solid var(--border-subtle, #333)', width: '100%', margin: '4px 0' }} />
+      {/* R3: the one-time link signs in an account that already exists, so it is offered on Sign in
+          only. Create account and Reset password end at their own form. */}
+      {mode === 'signin' && (
+        <>
+          <hr style={{ border: 0, borderTop: '1px solid var(--border-subtle, #333)', width: '100%', margin: '4px 0' }} />
 
-      <button type="button" onClick={magicLink} disabled={busy}
-        style={{ ...btn, ...secondaryButton }}>
-        {busyAction === 'magic' ? 'Sending link…' : 'Email me a one-time link'}
-      </button>
-      <p style={{ margin: 0, fontSize: 13, color: 'var(--text-muted)' }}>
-        The one-time link signs you in to an account you already have. It does not create one.
-        {mode === 'signin' && ' New here? Use Create account.'}
-      </p>
+          <button type="button" onClick={magicLink} disabled={busy} data-testid="login-magic-link"
+            style={{ ...btn, ...secondaryButton }}>
+            {busyAction === 'magic' ? 'Sending link…' : 'Email me a one-time link'}
+          </button>
+          <p style={{ margin: 0, fontSize: 13, color: 'var(--text-muted)' }}>
+            The one-time link signs you in to an account you already have. It does not create one.
+            {' New here? Use Create account.'}
+          </p>
+        </>
+      )}
       </div>
     </div>
   );

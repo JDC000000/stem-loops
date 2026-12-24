@@ -17,7 +17,7 @@
 //
 // DORMANT: LIFECYCLE_EMAILS_LIVE is false, and stays false until Jon turns it on (3 paying
 // users). The way to stop them now exists (29B, migration 052): every lifecycle email links to
-// the Account setting "Emails about your songs" (lib/emails/lifecycle-optout.ts), and both
+// the Account setting "Song emails" (lib/emails/lifecycle-optout.ts), and both
 // recipient statements below skip users.lifecycle_emails_off_at IS NOT NULL. Still missing
 // before go-live: the postal sender line (CASL) and, optionally, a one-click
 // List-Unsubscribe header (needs its own signing secret; a follow-up).

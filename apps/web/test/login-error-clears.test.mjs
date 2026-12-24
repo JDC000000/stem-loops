@@ -385,9 +385,10 @@ const IN_FLIGHT = [
     hold: (s, done) => { s.oauth = () => new Promise((r) => { done(() => r({ error: null })); }); },
     alerts: [], statuses: [] },
 ];
-// #941 (#940 residue F1): the one-time link and Google run in every mode, so a guard that skips the
-// clear for them outside sign-in mode must fail too. One row per action and mode.
-for (const base of IN_FLIGHT.filter((r) => r.action === 'magic' || r.action === 'google')) {
+// #941 (#940 residue F1): Google runs in every mode, so a guard that skips the clear for it outside
+// sign-in mode must fail too. One row per mode. R3 (Jon 2026-12-24): the one-time link is offered
+// on Sign in only, so it has no sign-up or reset row (login-form.test.mjs pins that it is gone there).
+for (const base of IN_FLIGHT.filter((r) => r.action === 'google')) {
   for (const mode of ['signup', 'reset']) IN_FLIGHT.push({ ...base, mode, issue: '#941' });
 }
 
@@ -403,11 +404,16 @@ for (const row of IN_FLIGHT) {
     try {
       await withDom(async (dom) => {
         Object.defineProperty(dom.window.location, 'assign', { configurable: true, value: () => {} });
-        await dom.mount(React.createElement(Form, { initialMode: row.mode }));
-        if (row.mode === 'signin') await dom.act(async () => { dom.find('[data-testid="login-email-toggle"]').click(); });
+        // R3: the one-time link is on Sign in only, so the notice is put up there and the form is then
+        // switched to the row's mode with its own button (a mode change keeps the notice on screen).
+        await dom.mount(React.createElement(Form, { initialMode: 'signin' }));
+        await dom.act(async () => { dom.find('[data-testid="login-email-toggle"]').click(); });
         await dom.act(async () => { typeInto(dom.find('input[type="email"]'), 'jon@example.com'); });
-        if (row.mode !== 'reset') await dom.act(async () => { typeInto(dom.find('input[type="password"]'), 'correct-horse-9'); });
+        await dom.act(async () => { typeInto(dom.find('input[type="password"]'), 'correct-horse-9'); });
         await click(dom, byText(dom, 'Email me a one-time link'));
+        if (row.mode === 'signup') await click(dom, byText(dom, 'New here? Create account'));
+        if (row.mode === 'reset') await click(dom, byText(dom, 'Forgot password?'));
+        assert.ok(byText(dom, row.mode === 'signup' ? 'Create account' : row.mode === 'reset' ? 'Send reset link' : 'Sign in'), `harness: the form is in ${row.mode} mode`);
         assert.deepEqual(statuses(dom), [MAGIC_LINK_SENT], 'harness: the notice is shown first');
         assert.deepEqual(alerts(dom), [], 'harness: no error before the next action');
         await row.start(dom);
@@ -427,9 +433,10 @@ for (const row of IN_FLIGHT) {
 
 test('#941 the in-flight table covers every action that can start with a notice up, in every mode it runs in', () => {
   // T6: the table above must not shrink back to one mode or one action. 'resend' is the only
-  // action left out (see the next tests); sign-up and reset only start in their own mode.
+  // action left out (see the next tests); sign-up and reset only start in their own mode, and the
+  // one-time link only on Sign in (R3).
   assert.deepEqual(IN_FLIGHT.map((r) => `${r.action}/${r.mode}`).sort(), [
-    'google/reset', 'google/signin', 'google/signup', 'magic/reset', 'magic/signin', 'magic/signup',
+    'google/reset', 'google/signin', 'google/signup', 'magic/signin',
     'reset/reset', 'signin/signin', 'signup/signup',
   ]);
 });
@@ -485,10 +492,15 @@ const NOTICE_STATES = [
       await openEmail(dom); await typeEmail(dom); await sendLink(dom);
       assert.equal(dom.find('input[type="password"]').value, '', 'harness: no password typed');
     } },
-  // Review R1: F4 for an action that is not Google. A sign-up refused by the password rule never
-  // reaches run(), so its error sits beside the notice; the next one-time link clears both.
-  { name: 'the one-time link notice beside a sign-up rules error', mode: 'signup', notice: MAGIC_LINK_SENT, error: validatePassword('abc'), next: ['magic'],
-    up: async (dom) => { await typeEmail(dom); await dom.act(async () => { typeInto(dom.find('input[type="password"]'), 'abc'); }); await sendLink(dom); await submitForm(dom); } },
+  // Review R1: a sign-up refused by the password rule never reaches run(), so its error sits beside
+  // the notice; the next action clears both. R3: the link is sent on Sign in (the only place it is
+  // offered), then "New here? Create account"; Google is the one other action sign-up offers.
+  { name: 'the one-time link notice beside a sign-up rules error', mode: 'signup', mount: 'signin', notice: MAGIC_LINK_SENT, error: validatePassword('abc'), next: [],
+    up: async (dom) => {
+      await openEmail(dom); await typeEmail(dom); await sendLink(dom);
+      await click(dom, byText(dom, 'New here? Create account'));
+      await dom.act(async () => { typeInto(dom.find('input[type="password"]'), 'abc'); }); await submitForm(dom);
+    } },
   // Review R1 B3 (X11, X16): the clear does not depend on where the form returns to. Sent here
   // with a song link waiting (return_to is not the default, and linkWaiting is true).
   { name: 'the one-time link notice with a song link waiting', mode: 'signin', notice: MAGIC_LINK_SENT, returnTo: PENDING_DEST,
@@ -526,16 +538,17 @@ const NOTICE_STATES = [
 ];
 // Review R1: Google is not the only next action. Each notice that is not the one-time-link line is
 // also followed by every other action its mode offers (IN_FLIGHT already does that for the link line).
-const AFTER_NOTICE = { [RESET_LINK_SENT]: ['reset', 'magic'], [SIGNUP_SENT]: ['signup', 'magic'], [RESEND_CONFIRMATION_SENT]: ['signin', 'magic'] };
+// R3: Reset password and Create account no longer offer the one-time link, so it follows only the
+// Sign in notice.
+const AFTER_NOTICE = { [RESET_LINK_SENT]: ['reset'], [SIGNUP_SENT]: ['signup'], [RESEND_CONFIRMATION_SENT]: ['signin', 'magic'] };
 const NOTICE_RUNS = NOTICE_STATES.flatMap((row) => ['google', ...(row.next ?? AFTER_NOTICE[row.notice] ?? [])].map((action) => [row, action]));
 const heldLink = (s, done) => { s.otp = () => new Promise((r) => { done(() => r({ error: null })); }); };
 
 test('#941 each notice is followed by Google and by every other action listed for it', () => {
   assert.deepEqual(NOTICE_RUNS.filter(([, a]) => a !== 'google').map(([r, a]) => `${r.name}/${a}`).sort(), [
-    'the confirm-your-account notice/magic', 'the confirm-your-account notice/signup',
-    'the one-time link notice beside a sign-up rules error/magic',
+    'the confirm-your-account notice/signup',
     'the resent-confirmation notice/magic', 'the resent-confirmation notice/signin',
-    'the reset link notice/magic', 'the reset link notice/reset',
+    'the reset link notice/reset',
   ]);
   assert.equal(NOTICE_RUNS.filter(([, a]) => a === 'google').length, NOTICE_STATES.length);
 });
@@ -563,7 +576,7 @@ for (const [row, action] of NOTICE_RUNS) {
     try {
       await withDom(async (dom) => {
         Object.defineProperty(dom.window.location, 'assign', { configurable: true, value: () => {} });
-        await dom.mount(React.createElement(Form, { initialMode: row.mode, returnTo: row.returnTo }));
+        await dom.mount(React.createElement(Form, { initialMode: row.mount ?? row.mode, returnTo: row.returnTo }));
         await row.up(dom, widgets);
         assert.deepEqual(statuses(dom).filter((t) => t !== RESEND_CAPTCHA_HINT), [row.notice], 'harness: the notice is shown first');
         assert.deepEqual(alerts(dom), row.error ? [row.error] : [], 'harness: the screen before the next action');

@@ -63,7 +63,8 @@ const playerMod = put(
   'Player.mjs',
   `import { createElement } from 'react';
    export default function Player(props) {
-     return createElement('div', { 'data-testid': 'player', 'data-job-id': String(props.jobId) });
+     // data-back: the back arrow's label (1136 R1: the waiting page's demo calls it "Back to your song").
+     return createElement('div', { 'data-testid': 'player', 'data-job-id': String(props.jobId), 'data-back': String(props.back?.label) });
    }`,
 );
 const loopResultsMod = put(
@@ -1761,4 +1762,69 @@ test('a demo page asks for the stem list while the job read is still out; any ot
       { id: 'demo-early', demo },
     );
   }
+});
+
+// ═══ 1136 R1: the waiting page's demo, as JobView drives it ══════════════════
+
+const WaitDemoStub = await import(pathToFileURL(join(dir, 'WaitDemo.mjs')).href);
+test('1136 R1: a song that finishes while the demo is open does not take the screen; closing the demo opens it', async () => {
+  await drive(() => ({ body: job('separating', { progress_pct: 10 }) }), async (p) => {
+    assert.equal(WaitDemoStub.seen.props.offer, true);
+    await p.dom.act(async () => WaitDemoStub.seen.props.onOpenChange(true));
+    p.serve(() => ({ body: job('done') }));
+    await p.advance(POLL_MS);
+    assert.equal(p.has(PLAYER), false, 'the song took the screen from the open demo');
+    assert.equal(WaitDemoStub.seen.props.state.kind, 'ready'); assert.equal(WaitDemoStub.seen.props.offer, false);
+    await p.dom.act(async () => WaitDemoStub.seen.props.onOpenChange(false));
+    assert.ok(p.has(PLAYER), 'closing the demo did not open the song');
+  });
+});
+
+test('1136 R1: the demo card is not offered on the stalled or the unreachable page', async () => {
+  await drive(
+    () => ({ body: job('queued') }),
+    async (p) => {
+      assert.equal(WaitDemoStub.seen.props.offer, true, 'setup: a fresh queued song offers the demo');
+      await p.advance(QUEUED_STALL_MS + MIN);
+      assert.ok(p.has(STALLED), 'setup: no stall panel');
+      assert.equal(WaitDemoStub.seen.props.offer, false, 'the demo is offered under the stall panel');
+      assert.equal(p.has('[data-testid="wait-demo"]'), false);
+    },
+  );
+  await drive(
+    () => ({ body: job('separating') }),
+    async (p) => {
+      assert.equal(WaitDemoStub.seen.props.offer, true, 'setup: a song being made offers the demo');
+      p.serve(() => ({ status: 500 }));
+      await p.advance(POLL_MS);
+      for (let i = 0; i < 4; i++) await p.advance(BACKOFF_POLL_MS);
+      assert.ok(p.has(UNREACHABLE), 'setup: no unreachable panel');
+      assert.equal(WaitDemoStub.seen.props.offer, false, 'the demo is offered under the unreachable panel');
+    },
+  );
+});
+
+test('1136 R1: the demo layer names the player back arrow as it is told; a page with no label keeps the library', async () => {
+  await drive(() => ({ body: job('done') }), async (p) => {
+    assert.equal(p.dom.find(PLAYER).getAttribute('data-back'), 'Back to your song');
+  }, { backLabel: 'Back to your song' });
+  await drive(() => ({ body: job('done') }), async (p) => {
+    assert.notEqual(p.dom.find(PLAYER).getAttribute('data-back'), 'Back to your song');
+    assert.notEqual(p.dom.find(PLAYER).getAttribute('data-back'), 'undefined');
+  });
+});
+
+test('1136 R1: the waiting page heading is the song, the artist is the line under it', async () => {
+  await drive(() => ({ body: job('separating', { title: 'Queen - Bohemian Rhapsody (Official Video)' }) }), async (p) => {
+    const h = p.dom.find('[data-testid="job-heading"]');
+    assert.equal(h.textContent, 'Bohemian Rhapsody');
+    assert.equal(h.nextElementSibling?.textContent, 'Queen');
+  });
+});
+
+test('1136 R1: the demo layer itself never offers a demo song (one waiting page, one card)', async () => {
+  await drive(() => ({ body: job('separating') }), async (p) => {
+    assert.ok(p.has(PROGRESS), 'setup: the song is being made');
+    assert.equal(p.has('[data-testid="wait-demo"]'), false, 'the demo layer offers a demo inside itself');
+  }, { demo: true });
 });

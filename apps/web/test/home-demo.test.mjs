@@ -99,3 +99,8 @@ test('the layer is portalled out of the page main and makes the rest of the page
   assert.match(readFileSync(join(WEB, 'src/app/demo/[slug]/page.tsx'), 'utf8'), /<JobView [^>]*\sdemo\s*\/>/);
   assert.match(layer, /onBack=\{onClose\}/, 'the back arrow must close the layer in place');
 });
+
+test('the demo layer renders the bar it is handed', () => {
+  const layer = readFileSync(join(WEB, 'src/components/landing/DemoPlayerLayer.tsx'), 'utf8');
+  assert.match(layer, /\{hasBar \? <div className=\{styles\.bar\}>\{bar\}<\/div> : null\}/);
+});

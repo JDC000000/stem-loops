@@ -53,6 +53,8 @@ export interface SectionStripProps {
    * solo), and costs the stage above no height (PR #331 r2 M-1).
    */
   readonly firstHint?: string | null;
+  /** The pointer is a mouse: the legend says "Click", like the hint. */
+  readonly mouse?: boolean;
   /** The small control beside the chips that names part `i`, the one its label says; absent = no control. */
   readonly onName?: (i: number, button: HTMLElement) => void;
 }
@@ -112,7 +114,7 @@ export function scrollChipIntoList(list: HTMLElement, chip: HTMLElement): void {
  * Those gestures are taken, so naming a part has its own button after the chips
  * (`onName`): it names the part under the playhead, which a tap on a chip moves.
  */
-export function SectionLoop({ names, times, tones, current = -1, state, onTap, onLongPress, hint = null, firstHint = null, onName }: SectionStripProps) {
+export function SectionLoop({ names, times, tones, current = -1, state, onTap, onLongPress, hint = null, firstHint = null, mouse = false, onName }: SectionStripProps) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
   const swallow = useRef(false);
@@ -208,7 +210,7 @@ export function SectionLoop({ names, times, tones, current = -1, state, onTap, o
 
   return (
     <fieldset className={styles.root} data-testid="section-strip">
-      <legend className={styles.srOnly}>{stripLegend(names, state)}</legend>
+      <legend className={styles.srOnly}>{stripLegend(names, state, mouse)}</legend>
       <div className={styles.listWrap}>
         <div className={styles.list} ref={listRef} onScroll={measure}>
           {names.map((name, i) => {

@@ -52,9 +52,9 @@ test('limit edges: the 50th list and the 200th song are allowed, the 51st / 201s
   assert.equal(canAddSong(200), false);
 });
 
-test('the Demo set is code-defined: "Demo set", #322 order (I’m Asking You, Offline, Lucky Ticket), from DEMO_SONGS', () => {
+test('the Demo set is code-defined: "Example set", #322 order (I’m Asking You, Offline, Lucky Ticket), from DEMO_SONGS', () => {
   assert.equal(DEMO_SET_ID, 'demo');
-  assert.equal(DEMO_SET_NAME, 'Demo set');
+  assert.equal(DEMO_SET_NAME, 'Example set');
   assert.deepEqual(DEMO_SET_SLUGS, ['im-asking-you', 'offline', 'lucky-ticket']);
   assert.deepEqual(DEMO_SET.map((s) => s.title), ['I’m Asking You', 'Offline', 'Lucky Ticket']);
   for (const s of DEMO_SET) assert.ok(DEMO_SONGS.includes(s), `${s.slug} comes from the catalog`);

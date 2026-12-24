@@ -23,7 +23,9 @@ export const JOIN_LEAD_SIGNED_IN_NO_CHORDS = 'Get these songs in your account, i
 export const OPEN_OWN_SET = 'Open your set';
 export const HAVE_COPY = 'You already have your own copy of this set.';
 /** Songs of the shared set with no match in the copy (added later, or taken out of the copy). The copy's own page offers the ones added later. */
-export const missingSongs = (n: number): string => `This set has ${songCount(n)} we can’t find in your copy.`;
+export const missingSongs = (n: number): string => `This set has ${songCount(n)} we can’t find in your copy:`;
+/** The first 3 by name, then how many more. */
+export const missingNames = (titles: readonly string[]): string => newSongsList(titles.slice(0, 3), titles.length);
 export const OPEN_COPY = 'Open your copy';
 /** SHARE_MEMBER_LIMIT people joined: said before any tap, instead of the join button. */
 export const SET_FULL = 'This set is full, so no one else can join. You can still look at it here.';

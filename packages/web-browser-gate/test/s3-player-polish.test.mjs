@@ -1041,17 +1041,16 @@ const STAIRWAY = 'Led Zeppelin - Stairway to Heaven (Remastered)';
 // unchanged). The title is one line for every title there and here, so one number per viewport
 // and state. F♯m7 at 320x568 was 56px at e387e32 (below the 72px floor, #924); #993 PR-26 (Jon
 // 12-16, option A: the chord type is set smaller and raised when the whole name does not fit)
-// raises it to 72px. The fixed chord row (Jon's card 2026-12-24) sets F♯m7 at 390 and 412 smaller
-// beside Next, where it moved the bars before, and the finer steps set four cells larger.
-// Every other cell is still e387e32's.
+// raises it to 72px. The steady row (Jon's card 2026-12-24) sets F♯m7 smaller beside Next at 390x844,
+// 390x720 and 412x915, where it moved the bars before. Every other cell is still e387e32's.
 const NOW_E387 = {
   // The one phone under its old size (C 96, loading 120): the named buttons take their row from it.
   '320x568': { 'F♯m7': 72, C: 72, loading: 72 },
   '375x667': { 'F♯m7': 72, C: 120, loading: 120 },
   '390x844': { 'F♯m7': 80, C: 120, loading: 120 },
-  '390x664': { 'F♯m7': 80, C: 120, loading: 120 },
+  '390x664': { 'F♯m7': 72, C: 120, loading: 120 },
   '390x720': { 'F♯m7': 80, C: 120, loading: 120 },
-  '412x664': { 'F♯m7': 88, C: 120, loading: 120 },
+  '412x664': { 'F♯m7': 72, C: 120, loading: 120 },
   '412x915': { 'F♯m7': 88, C: 120, loading: 120 },
 };
 const TITLE_M = () => {

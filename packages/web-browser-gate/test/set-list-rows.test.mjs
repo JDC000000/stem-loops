@@ -6,7 +6,8 @@
 // This renders the REAL SetListView (src/components/setlists/SetListView.tsx) with the real CSS
 // in real Chromium, its GET /api/set-lists/<id> answered here, at 390x844 and 320x568 (touch),
 // and checks that:
-//   * by default a row has no button and no handle; the long title takes most of the row and
+//   * by default a row has no handle, and no button but "Make it again" (>= 44 px, inside the row) on
+//     the song whose audio is gone; the long title takes most of the row and
 //     at most two lines; the row number is visible; every row is a >= 44 px target;
 //   * "Edit" is on the first screen and >= 44 px tall;
 //   * after "Edit" (keyboard: focus + Enter), focus is still on the button, which now reads
@@ -99,6 +100,7 @@ const measure = () => {
       text: li.textContent,
       lines: Math.round(tr.height / lh),
       titleW: tr.width,
+      titleB: tr.bottom,
       row: box(li),
       posVisible: !!pos && getComputedStyle(pos).display !== 'none' && pos.getBoundingClientRect().width > 0,
       buttons: [...li.querySelectorAll('button')].map((b) => ({
@@ -160,7 +162,15 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
         if (rick.lines > 1 && rick.titleW < rick.row.w * 0.6) f.push(`${tag}: read mode: the title gets ${rick.titleW.toFixed(0)}px of a ${rick.row.w.toFixed(0)}px row`);
       }
       for (const x of r.rows) {
-        if (x.buttons.length) f.push(`${tag}: read mode: "${x.title}" has buttons ${JSON.stringify(x.buttons.map((b) => b.text))}`);
+        const want = x.title === 'Creep' ? 'Make it again: Creep' : '';
+        const got = x.buttons.map((b) => b.kind).join(' | ');
+        if (got !== want) f.push(`${tag}: read mode: "${x.title}" has buttons "${got}", want "${want}"`);
+        for (const b of x.buttons) {
+          if (b.w < 44 || b.h < 44) f.push(`${tag}: read mode: "${b.kind}" is ${b.w.toFixed(1)}x${b.h.toFixed(1)}`);
+          if (b.x < x.row.x - 0.5 || b.r > x.row.r + 0.5 || b.b > x.row.b + 0.5) f.push(`${tag}: read mode: "${b.kind}" sticks out of its row`);
+        }
+        // "Make it again" has its own line: beside the name it would push the name out of the row.
+        if (x.buttons.length && x.buttons[0].y < x.titleB) f.push(`${tag}: read mode: "Make it again" is not under the name (${x.buttons[0].y} < ${x.titleB})`);
         if (x.handle) f.push(`${tag}: read mode: "${x.title}" has a drag handle`);
         if (!x.posVisible) f.push(`${tag}: read mode: "${x.title}" shows no row number`);
         if (x.row.h < 44) f.push(`${tag}: read mode: "${x.title}" row is ${x.row.h.toFixed(1)}px tall`);
@@ -170,6 +180,12 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
         if (r.edit.h < 44) f.push(`${tag}: "Edit" is ${r.edit.h.toFixed(1)}px tall`);
         if (r.edit.b > r.vh) f.push(`${tag}: "Edit" is below the first screen (bottom ${r.edit.b.toFixed(0)} of ${r.vh})`);
       }
+      const add = await page.evaluate(() => {
+        const b = document.querySelector('[data-testid="set-add"]').getBoundingClientRect();
+        const l = document.querySelector('[data-testid="set-items"]').getBoundingClientRect();
+        return { h: b.height, wide: Math.abs(b.width - l.width) < 1, under: b.top >= l.bottom };
+      });
+      if (add.h < 44 || !add.wide || !add.under) f.push(`${tag}: "+ Add songs" is not a full-width row under the list (${JSON.stringify(add)})`);
       if (r.docOver > 0) f.push(`${tag}: read mode: the page scrolls sideways by ${r.docOver}px`);
       await page.screenshot({ path: process.env.SET_LIST_SHOTS ? join(process.env.SET_LIST_SHOTS, `${tag}-read.png`) : undefined });
 
@@ -253,7 +269,7 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
       await page.waitForSelector('[data-testid="set-drag"]', { state: 'detached', timeout: 5000 });
       const d = await page.evaluate(measure);
       if (!d.edit || d.edit.text !== 'Edit' || !d.edit.focused) f.push(`${tag}: after Done, want focus on "Edit" (${JSON.stringify(d.edit)})`);
-      if (d.rows.some((x) => x.buttons.length || x.handle)) f.push(`${tag}: after Done, a row still has controls`);
+      if (d.rows.some((x) => x.buttons.length !== (x.title === 'Creep' ? 1 : 0) || x.handle)) f.push(`${tag}: after Done, a row still has controls`);
       if (errors.length) f.push(`${tag}: page errors: ${errors.join(' | ')}`);
       // For the PR body: how many lines the long title takes in each mode.
       process.stdout.write(`# ${tag}: "${RICK}" read=${rick?.lines} lines, edit=${editLines} lines\n`);
@@ -407,7 +423,7 @@ test('#7 @ 390x844: a focused row shows its whole ring inside the list; the drag
     // Keyboard focus on the first and the last playable row (Tab, so :focus-visible applies).
     for (const idx of [0, 2]) {
       await page.evaluate((i) => {
-        const links = [...document.querySelectorAll('[data-testid="set-item"] a')];
+        const links = [...document.querySelectorAll('[data-testid="set-item"] :is(a, button)')]; // every Tab stop
         const target = document.querySelectorAll('[data-testid="set-item"]')[i].querySelector('a');
         const before = links[links.indexOf(target) - 1] ?? document.querySelector('[data-testid="set-edit"]');
         before.focus();
@@ -606,6 +622,65 @@ test('an empty set in Edit @ 390x844: "Delete set" stands under the page\'s next
     await ctx.close();
   }
 });
+
+// "+ Add songs" opens a sheet over itself, so the second tap of a double tap lands in it. With the
+// songs there already, that is on an Add (review R1 of #1142).
+for (const [w, h] of [[390, 844], [320, 568]]) {
+  test(`+ Add songs @ ${w}x${h}: a double tap adds nothing and leaves the sheet open; a tap of its own adds; nothing scrolls sideways`, async () => {
+    assert.ok(browser && built, 'setup test did not run or failed');
+    const f = [];
+    let onAdd = 0;
+    // A full library; one song (a short sheet: the second tap is beside it); none ("+ New song" leaves the page).
+    for (const [gap, count] of [[60, 12], [250, 12], [250, 1], [250, 0]]) {
+      const ctx = await browser.newContext({ viewport: { width: w, height: h }, isMobile: true, hasTouch: true });
+      const page = await ctx.newPage();
+      const posts = [];
+      const songs = Array.from({ length: count }, (_, i) => ({ id: `k${i}`, title: `Library song ${i}`, status: 'done', youtube_url: `https://youtu.be/${i}`, created_at: '2026-12-01T00:00:00Z', expires_at: '2099-01-01T00:00:00Z' }));
+      await page.route('**/*', async (route) => {
+        const u = new URL(route.request().url());
+        const json = (o, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(o) });
+        if (u.hostname !== 'gate.test') return route.abort();
+        if (u.pathname === '/')
+          return route.fulfill({ contentType: 'text/html', body:
+            '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+            '<link rel="stylesheet" href="/out.css"></head><body><div id="root"></div><script src="/out.js"></script></body></html>' });
+        if (u.pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
+        if (u.pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
+        if (u.pathname === '/api/library') return json({ songs, entries: [], truncated: false });
+        if (u.pathname === `/api/set-lists/${LIST}/songs`) { posts.push(route.request().postDataJSON().job_id); return json({ item_id: `n${posts.length}`, added: true }, 201); }
+        if (u.pathname === `/api/set-lists/${LIST}`) return json({ list: { id: LIST, name: 'JAMS', is_demo: false, items: ITEMS } });
+        return route.fulfill({ status: 404, body: '' });
+      });
+      const tag = `${w}x${h} gap ${gap} library ${count}`;
+      try {
+        await page.goto('http://gate.test/');
+        await page.waitForSelector('[data-testid="set-add"]', { timeout: 30000 });
+        await page.evaluate(() => document.fonts.ready);
+        await page.locator('[data-testid="set-add"]').scrollIntoViewIfNeeded();
+        const b = await page.locator('[data-testid="set-add"]').boundingBox();
+        const at = [b.x + b.width - 40, b.y + b.height / 2];
+        await page.touchscreen.tap(...at);
+        await page.waitForTimeout(gap);
+        if (await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('[data-add]'), at)) onAdd += 1;
+        await page.touchscreen.tap(...at);
+        await page.waitForTimeout(700);
+        if (posts.length) f.push(`${tag}: a double tap added ${posts}`);
+        if (page.url() !== 'http://gate.test/') f.push(`${tag}: a double tap went to ${page.url()}`);
+        if (!(await page.locator(`[data-testid="${count ? 'set-add-list' : 'set-add-new-song'}"]`).isVisible())) f.push(`${tag}: the sheet is not open`);
+        const over = await page.evaluate(() => document.scrollingElement.scrollWidth - innerWidth);
+        if (over > 0) f.push(`${tag}: with the sheet open the page scrolls sideways by ${over}px`);
+        if (count === 0) continue;
+        await page.locator('[data-add]').first().tap();
+        await page.waitForTimeout(200);
+        if (posts.join() !== 'k0') f.push(`${tag}: a tap on Add sent ${posts}, want k0`);
+      } finally {
+        await ctx.close();
+      }
+    }
+    process.stdout.write(`# ${w}x${h}: ${onAdd} of 4 second taps stood on an Add button\n`);
+    assert.deepEqual(f, []);
+  });
+}
 
 test('close Chromium', async () => {
   await browser?.close();

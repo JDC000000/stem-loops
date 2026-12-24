@@ -8,7 +8,8 @@
 // shows the button. Signed in, the button joins (POST /api/s/<token>/join, 30B's route), asks S4
 // once if no part is remembered, then opens the bandmate's own copy of the set.
 // The page says who is looking (sharedViewer): the owner gets a quiet link to their own set, someone
-// who joined before gets "Open your copy", and a full set says so with no join button.
+// who joined before gets "Open your copy", and a full set says so, what is still open
+// to them, and the way on: their own songs (signed out) or their own sets (signed in).
 // Uses the existing sign-up and sign-in: no new auth.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { JOIN_COPY, joinApi, type JoinErrorCode, type JoinResponse } from '@/lib/set-share-join';
@@ -20,6 +21,8 @@ import setStyles from '@/components/setlists/SetLists.module.css';
 import styles from './SetShare.module.css';
 import { PartForSet } from './PartForSet';
 import {
+  FULL_CAN_OPEN,
+  FULL_CAN_SEE,
   FULL_SIGNIN,
   HAVE_COPY,
   JOIN_AUDIO_NOTE,
@@ -35,8 +38,11 @@ import {
   JOIN_TEXT_NO_CHORDS,
   JOIN_TITLE,
   JOINING,
+  MAKE_OWN_SET,
   OPEN_COPY,
   OPEN_OWN_SET,
+  PLAY_OWN,
+  PLAY_OWN_HREF,
   SET_FULL,
   markJoin,
   missingNames,
@@ -228,9 +234,20 @@ export function JoinSet({ token, setName, songCount: count, signedIn, chords = t
   if (full) {
     return (
       <div className={bar} data-testid="set-full">
-        <p className={styles.lead}>{SET_FULL}</p>
+        <p className={styles.lead}>
+          {`${SET_FULL} ${chords ? FULL_CAN_OPEN : FULL_CAN_SEE}`}
+        </p>
+        {signedIn ? (
+          <a className={setStyles.secondary} href="/sets" data-testid="full-own-set">
+            {MAKE_OWN_SET}
+          </a>
+        ) : (
+          <a className={styles.primary} href={PLAY_OWN_HREF} data-testid="full-play-own">
+            {PLAY_OWN}
+          </a>
+        )}
         {signedIn ? null : (
-          <a className={setStyles.secondary} href={signinWithJoin(token)} onClick={() => markJoin(token)} data-testid="full-signin">
+          <a className={`${setStyles.textLink} ${styles.quietLink}`} href={signinWithJoin(token)} onClick={() => markJoin(token)} data-testid="full-signin">
             {FULL_SIGNIN}
           </a>
         )}

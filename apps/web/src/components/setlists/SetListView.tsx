@@ -57,8 +57,13 @@
 // that sent one, reloads the list once that DELETE has settled (a refusal says so). An ignored
 // early tap on Undo says "Tap Undo again …". While a DELETE is in flight, ↑ ↓, drag and × wait.
 //
-// A row whose song cannot play says why: "Did not finish" (opens the song's page), "Audio expired" (a link: paste it again and the row
-// plays the new one), "Unavailable" (an upload or a demo song that is gone), "Processing".
+// A row whose song cannot play says why: "Did not finish" (opens the song's page), "Audio expired" (a link: "Make it again" makes its
+// audio, POST itemAudioApi, once per tap, and the row then opens the song's page), "Unavailable" (an upload, which has to be uploaded
+// again, or a demo song that is gone), "Processing".
+//
+// "+ Add songs" (30M): the last row, or the one action of an empty set, on every list that can be edited. Its sheet is AddSongs; the
+// request is sent here. Opening it sends a pending take-out, as every other change does, so the sheet says what the set has now.
+// An add waits for the order and take-outs on their way, and they are not read back over it: see `edits` and `posts`.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { Sheet } from '@/components/play/Sheet';
@@ -84,11 +89,15 @@ import {
   playHref,
   type SetListDetail,
   type SetListItem,
+  canAddSong,
 } from '@/lib/set-lists';
-import { deleteCopyNote, shareCopyNote } from '@/lib/demo-sets';
+import { DEMO_PLAY_NOTE, deleteCopyNote, isDemoSetSongTitle, shareCopyNote } from '@/lib/demo-sets';
+import { NO_LINK, NO_LINK_MSG, itemAudioApi, type MakeAudioResponse } from '@/lib/set-share-join';
+import { practiceEvents } from '@/lib/practice-events';
 import { SHARE_COPY_NOTE } from '@/lib/set-share';
 import { songName } from '@/lib/song-title';
 import { ShareSet } from './ShareSet';
+import { AddSongs, noRepeat, type AddResult, type AddableSong } from './AddSongs';
 import { BandmateSet } from '@/components/set-share/BandmateSet';
 import { readPart } from '@/lib/play/presets';
 import { PLAY_SET } from '@/components/set-share/set-share-ui';
@@ -166,6 +175,19 @@ export const UNDO_MS = 6000;
  *  A time window, not a tap size: the tap-size floor lives only in components/tapTarget.ts (QA-73). */
 export const UNDO_REPEAT_GUARD_MS = 500;
 
+const NO_ANSWER = 'We could not reach stem-loops. Check your connection and try again.';
+const STILL_SAVING = 'Still saving. Try again.';
+type AddErrors = Readonly<Record<string, { title: string; message: string }>>;
+/** The page's one line for adds that failed: which song, or how many, and the latest reason. */
+const notInSet = (errors: AddErrors): string | null => {
+  const all = Object.values(errors);
+  const last = all.at(-1);
+  if (!last) return null;
+  return `${all.length === 1 ? `${last.title} is` : `${all.length} songs are`} not in this set. ${last.message}`;
+};
+export const MAKE_AGAIN = 'Make it again';
+export const MAKE_AGAIN_COST = 'Uses 1 of your monthly songs';
+
 /** Run `fn` after `ms`; returns a cancel. The default is setTimeout (tests capture the delay). */
 export type Schedule = (fn: () => void, ms: number) => () => void;
 const timeoutSchedule: Schedule = (fn, ms) => {
@@ -204,6 +226,10 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   // Rename and, under the list, Delete show in Edit mode.
   const [sharing, setSharing] = useState(false);
   const shareButton = useRef<HTMLButtonElement | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
+  const addButton = useRef<HTMLButtonElement | null>(null);
+  /** "Make it again" per song: on its way, or why it was refused. */
+  const [again, setAgain] = useState<Readonly<Record<string, { busy: boolean; error?: string }>>>({});
   /** The song whose Up and Down show (Edit mode; one at a time). */
   const [moveOpen, setMoveOpen] = useState<string | null>(null);
   const deleteButton = useRef<HTMLButtonElement | null>(null);
@@ -226,7 +252,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   /** True from × until the take-out is pending: a repeat in the same tick is ignored. */
   const removingRef = useRef(false);
   /** Where focus goes after the next render: Undo, a song's ×, or the Edit/Done button. */
-  const focusNext = useRef<{ kind: 'undo' } | { kind: 'remove'; item: string } | { kind: 'edit' } | null>(null);
+  const focusNext = useRef<{ kind: 'undo' } | { kind: 'remove'; item: string } | { kind: 'edit' } | { kind: 'open'; item: string } | null>(null);
   /** The list as last rendered or as a take-out just left it (async paths read this, not a closure). */
   const latest = useRef<SetListDetail | null>(null);
   /** After a move, focus stays on the same song's button in its new place. */
@@ -362,7 +388,9 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
    * set stays as it was, without the offer. from_share is kept, as a copy whose shared set is gone can
    * read as an ordinary set, and that view would drop what the page is saying.
    */
-  const rereadCopy = async () => {
+  const rereadCopy = () => track(edits, rereadNow());
+  const rereadNow = async () => {
+    if (posts.current.size > 0) await settled(posts); // an add on its way must not be read over
     let next: SetListDetail | undefined;
     try {
       const res = await fetch(api, { cache: 'no-store' });
@@ -375,6 +403,24 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       return s.kind === 'ok' ? { kind: 'ok', list: { ...s.list, new_from_owner: undefined } } : s;
     });
   };
+
+  /** Orders, take-outs and re-reads on their way: an add or "Make it again" is sent after them. */
+  const edits = useRef(new Set<Promise<unknown>>());
+  /** Adds and "Make it again" on their way: the list is read again only after them, or it could miss them. */
+  const posts = useRef(new Set<Promise<unknown>>());
+  const track = useCallback(<T,>(on: typeof edits, p: Promise<T>): Promise<T> => {
+    const off = () => void on.current.delete(p);
+    on.current.add(p);
+    p.then(off, off);
+    return p;
+  }, []);
+  const settled = useCallback(async (on: typeof edits) => {
+    while (on.current.size > 0) await Promise.allSettled([...on.current]);
+  }, []);
+  const reload = useCallback(async () => {
+    if (posts.current.size > 0) await settled(posts);
+    await load();
+  }, [load, settled]);
 
   useEffect(() => {
     const ac = new AbortController();
@@ -392,7 +438,9 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
           ? doc?.querySelector<HTMLButtonElement>('[data-testid="set-undo"]')
           : f.kind === 'remove'
             ? doc?.querySelector<HTMLButtonElement>(`[data-item="${f.item}"] [data-remove]`)
-            : null;
+            : f.kind === 'open'
+              ? doc?.querySelector<HTMLElement>(`[data-item="${f.item}"] a`)
+              : null;
       (el ?? editButton.current)?.focus();
     }
     const r = refocus.current;
@@ -443,7 +491,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         ...(keepalive ? { keepalive: true } : {}),
       });
     } catch {
-      setNotice('We could not reach stem-loops. Check your connection and try again.');
+      setNotice(NO_ANSWER);
       return null;
     }
   };
@@ -458,7 +506,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     if (!res?.ok) {
       const b = (await res?.json().catch(() => ({}))) as { message?: string } | undefined;
       if (res) setNotice(b?.message ?? 'We could not move that song. Please try again.');
-      await load();
+      await reload();
     } else {
       setNotice(done);
     }
@@ -474,7 +522,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   /** The take-out being sent now, until its answer (and the reload after a refusal) is in. */
   const sendingRef = useRef<Promise<SetListDetail | null> | null>(null);
   const commitRemoval = (away = false): Promise<SetListDetail | null> => {
-    const sent = sendRemoval(away);
+    const sent = track(edits, sendRemoval(away));
     if (!away) {
       sendingRef.current = sent;
       void sent.finally(() => {
@@ -519,7 +567,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       return next;
     }
     if (res) setNotice('We could not take that song out. Please try again.');
-    await load();
+    await reload();
     return null;
   };
 
@@ -532,8 +580,8 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   // server has it, so a keepalive DELETE that failed brings its song back and nothing is stale.
   const commitRef = useRef(commitRemoval);
   commitRef.current = commitRemoval;
-  const loadRef = useRef(load);
-  loadRef.current = load;
+  const loadRef = useRef(reload);
+  loadRef.current = reload;
   useEffect(() => {
     const win = globalThis.window;
     const doc = globalThis.document;
@@ -550,7 +598,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     // list reloads once (review R2 of #860). `sentRef` is cleared only once it has settled.
     let resyncing: Promise<void> | null = null;
     const resync = (): Promise<void> => {
-      resyncing ??= (async () => {
+      resyncing ??= track(edits, (async () => {
         // A take-out sent by a hide while this one waited is waited for too.
         for (let sent = sentRef.current; sent; sent = sentRef.current) {
           const res = await sent;
@@ -558,7 +606,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
           if (res && !res.ok) setNotice('We could not take that song out. Please try again.');
         }
         await loadRef.current();
-      })().finally(() => {
+      })()).finally(() => {
         resyncing = null;
       });
       return resyncing;
@@ -583,12 +631,13 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       doc?.removeEventListener('visibilitychange', onVisibility);
       onHide();
     };
-  }, []);
+  }, [track]);
 
-  const move = async (itemId: string, dir: 'up' | 'down', on: 'button' | 'toggle' = 'button') => {
+  const move = (itemId: string, dir: 'up' | 'down', on?: 'button' | 'toggle') => track(edits, moveNow(itemId, dir, on));
+  const moveNow = async (itemId: string, dir: 'up' | 'down', on: 'button' | 'toggle' = 'button') => {
     if (!list) return;
     if (busy) {
-      setNotice('Still saving. Try again.');
+      setNotice(STILL_SAVING);
       return;
     }
     // A pending take-out is sent first: the order PUT names every song the server has.
@@ -656,7 +705,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     const to = dropIndex(info.mids, d.from, info.mids[d.from] + dragDelta(e.clientY, info.startY, pageScrollY(), info.startScrollY));
     if (to === d.from) return;
     const item = list.items[d.from];
-    void saveOrder(list, reorderItem(list.items, d.from, to), `Moved ${item.title} to position ${to + 1}.`);
+    void track(edits, saveOrder(list, reorderItem(list.items, d.from, to), `Moved ${item.title} to position ${to + 1}.`));
   };
 
   /** The song Undo just put back, and when: a second tap of a double tap on Undo lands on this song's × (P1). */
@@ -709,6 +758,149 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     setNotice(`Put ${p.item.title} back.`);
     undoneRef.current = { item: p.item.item_id, at: Date.now() };
     focusNext.current = { kind: 'remove', item: p.item.item_id };
+  };
+
+  /** Change the list as it is NOW, for this render and for the async paths that read `latest`. */
+  const patchItems = (change: (items: SetListItem[]) => SetListItem[]) => {
+    const next = (l: SetListDetail): SetListDetail => ({ ...l, items: change(l.items) });
+    if (latest.current) latest.current = next(latest.current);
+    setState((s) => (s.kind === 'ok' ? { kind: 'ok', list: next(s.list) } : s));
+  };
+
+  const openAdd = () => {
+    noteErrors({});
+    setNotice(null);
+    if (pendingRef.current) void commitRemoval();
+    setAddOpen(true);
+  };
+  const closeAdd = () => {
+    setAddOpen(false);
+    sayAdds();
+  };
+  const sendAdd = async ({ job_id, state: songState, source, title }: AddableSong): Promise<AddResult> => {
+    try {
+      const res = await fetch(`${api}/songs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ job_id }), keepalive: true });
+      const b = (await res.json().catch(() => null)) as { item_id?: string; message?: string } | null;
+      if (!res.ok || !b?.item_id) return { ok: false, message: b?.message ?? 'We could not add that song. Please try again.' };
+      const item_id = b.item_id;
+      // The set plays this link under another job already: nothing changed, and the sheet says so.
+      if (latest.current?.items.some((it) => it.item_id === item_id && it.job_id && it.job_id !== job_id)) return { ok: true, already: true };
+      practiceEvents.setListAdd(); // KPI board, as in AddToSetList
+      // 200: the set had it already, which this page may not know (another tab), or under a job that is gone.
+      patchItems((items) =>
+        items.some((it) => it.item_id === item_id)
+          ? items.map((it) => (it.item_id === item_id && !it.job_id ? { ...it, state: songState, job_id, failed_job_id: undefined } : it))
+          : [...items, { item_id, position: items.length, source, title, state: songState, job_id }],
+      );
+      return { ok: true };
+    } catch {
+      return { ok: false, message: NO_ANSWER };
+    }
+  };
+  /** One add at a time, in the order they were tapped: that is the order they get in the set. */
+  const adds = useRef<Promise<unknown>>(Promise.resolve());
+  /** Tapped and not answered yet. The sheet may close first: the page then says so. */
+  const [adding, setAdding] = useState<readonly string[]>([]);
+  /** Adds that failed since the sheet last opened, by job. Kept here: the sheet that asked may be gone. */
+  const [addErrors, setAddErrors] = useState<AddErrors>({});
+  const errorsNow = useRef(addErrors);
+  const noteErrors = (next: AddErrors) => {
+    errorsNow.current = next;
+    setAddErrors(next);
+  };
+  /** The page's words for them, once the sheet no longer shows them on their rows. */
+  const sayAdds = () => {
+    const line = notInSet(errorsNow.current);
+    setNotice((n) => line ?? (n === STILL_SAVING ? null : n));
+  };
+  const addOpenNow = useRef(addOpen);
+  addOpenNow.current = addOpen;
+  const addSong = (song: AddableSong): Promise<AddResult> => {
+    const { [song.job_id]: _again, ...others } = errorsNow.current;
+    noteErrors(others);
+    setSongOps((n) => n + 1); // ↑ ↓ × and drag wait for it
+    setAdding((ids) => [...ids, song.job_id]);
+    unsent.current.add(song.job_id);
+    const added = adds.current
+      .then(() => settled(edits))
+      .then(() => {
+        unsent.current.delete(song.job_id);
+        flushed.current.delete(song.job_id);
+        return track(posts, sendAdd(song));
+      })
+      .then((r) => {
+        if (!r.ok) noteErrors({ ...errorsNow.current, [song.job_id]: { title: song.title, message: r.message } });
+        if (!addOpenNow.current) sayAdds();
+        return r;
+      })
+      .finally(() => {
+        setSongOps((n) => n - 1);
+        setAdding((ids) => ids.filter((x) => x !== song.job_id));
+      });
+    adds.current = added;
+    return added;
+  };
+  /** Adds still waiting for the one before them. Leaving the page sends them now; the server takes a second one of the same song as done. */
+  const unsent = useRef(new Set<string>());
+  /** Those of them sent by leaving: hiding and then closing a page sends each once. */
+  const flushed = useRef(new Set<string>());
+  useEffect(() => {
+    const win = globalThis.window;
+    const doc = globalThis.document;
+    const flush = () => {
+      for (const job_id of unsent.current) {
+        if (flushed.current.has(job_id)) continue;
+        flushed.current.add(job_id);
+        void fetch(`${api}/songs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ job_id }), keepalive: true }).catch(() => {});
+      }
+    };
+    // Hidden counts as leaving, as for a take-out (#798).
+    const onVisibility = () => {
+      if (doc?.visibilityState === 'hidden') flush();
+    };
+    win?.addEventListener('pagehide', flush);
+    doc?.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      win?.removeEventListener('pagehide', flush);
+      doc?.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [api]);
+
+  /** Make an expired link song's audio (it costs a song): why not, or null once the row has its new job. */
+  const sendMakeAgain = async (it: SetListItem): Promise<string | null> => {
+    try {
+      const res = await fetch(itemAudioApi(id, it.item_id), { method: 'POST', cache: 'no-store' });
+      const b = (await res.json().catch(() => null)) as (Partial<MakeAudioResponse> & { error_code?: string; message?: string }) | null;
+      if (!res.ok || !b?.id) return b?.error_code === NO_LINK ? NO_LINK_MSG : b?.message || 'We could not make this song again. Please try again.';
+      let now: Partial<SetListItem> = { state: 'processing', job_id: b.id };
+      if (res.status !== 201) {
+        // They had it already (another tab, a pasted link), so it may be ready: ask.
+        const read = (await fetch(api, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null)) as { list?: SetListDetail } | null;
+        const found = read?.list?.items.find((x) => x.item_id === it.item_id);
+        if (found?.job_id) now = { state: found.state, job_id: found.job_id };
+      }
+      // The button goes with its row's old state: focus goes to the row's link, unless it is elsewhere by now.
+      const at = globalThis.document?.activeElement;
+      if (!at || at === globalThis.document.body || at.closest(`[data-item="${it.item_id}"]`)) focusNext.current = { kind: 'open', item: it.item_id };
+      patchItems((items) => items.map((x) => (x.item_id === it.item_id ? { ...x, ...now } : x)));
+      setNotice(now.state === 'ready' ? `${it.title} is ready.` : `Making ${it.title} again. It takes a few minutes.`);
+      return null;
+    } catch {
+      return NO_ANSWER;
+    }
+  };
+  /** Songs whose "Make it again" is on its way: one request per tap, however fast the taps. The tail of a slow
+   *  double tap can land on the row's new link instead: it opens the page that says how far the song is. */
+  const making = useRef(new Set<string>());
+  const makeAgain = async (it: SetListItem) => {
+    const key = it.item_id;
+    if (making.current.has(key)) return;
+    making.current.add(key);
+    setAgain((a) => ({ ...a, [key]: { busy: true } }));
+    await settled(edits);
+    const error = await track(posts, sendMakeAgain(it));
+    making.current.delete(key);
+    setAgain((a) => ({ ...a, [key]: { busy: false, error: error ?? undefined } }));
   };
 
   const doDelete = async () => {
@@ -767,6 +959,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   }
 
   // A set joined from a bandmate's share link (29C S5): its own view, refreshed by the same load.
+  const addingLine = adding.length === 0 ? null : adding.length === 1 ? 'Adding 1 song…' : `Adding ${adding.length} songs…`;
   if (list.from_share === true && !editCopy)
     return (
       <BandmateSet
@@ -774,6 +967,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         part={readPart()}
         focusTitle={backFromEdit}
         onReload={rereadCopy}
+        news={addingLine ?? notInSet(addErrors)}
         onEdit={() => {
           setBackFromEdit(false);
           setEditCopy(true);
@@ -850,19 +1044,19 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         </p>
       ) : null}
       <p className={styles.status} role="status" aria-live="polite" data-testid="set-notice">
-        {notice ?? ''}
+        {addingLine && !addOpen && notice !== STILL_SAVING ? addingLine : (notice ?? '')}
       </p>
 
       {list.items.length === 0 ? (
         <>
           <p className={styles.status} data-testid="set-empty">
-            No songs yet. Open a song from your song library and choose ⋯ then “Add to set list…”.
+            No songs yet.
           </p>
-          {/* UI audit 12-23: the empty set's next step is a button, not only a sentence. */}
+          {/* An empty set's one next step, so it is the lime one ("Done" gives it up). */}
           {editable ? (
-            <a className={styles.secondary} href="/history" data-testid="set-empty-library">
-              Open song library
-            </a>
+            <button ref={addButton} type="button" className={kit.primary} data-testid="set-add" onClick={openAdd} onKeyDown={noRepeat}>
+              + Add songs
+            </button>
           ) : null}
         </>
       ) : (
@@ -907,6 +1101,10 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
             // One that is still being made opens the page that says how far it is.
             const opens = playable || (it.state === 'processing' && !!it.job_id);
             const href = opens ? playHref(it.job_id as string, list.id) : it.failed_job_id ? failedHref(it.failed_job_id) : null;
+            // Outside Edit, on an account's own set: what brings a song without audio back.
+            const canMake = editable && !editing && it.state === 'expired';
+            const uploadGone = editable && !editing && it.state === 'unavailable' && it.source === 'upload';
+            const asked = again[it.item_id];
             const body = (
               <>
                 <span className={`${styles.pos} ${draggable ? styles.posInHandle : ''}`} aria-hidden="true">
@@ -926,7 +1124,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
             return (
               <li
                 key={it.item_id}
-                className={`${styles.row} ${dragged ? styles.dragging : ''}`}
+                className={`${styles.row} ${dragged ? styles.dragging : ''} ${canMake || uploadGone ? styles.wrapRow : ''}`}
                 style={shift}
                 data-item={it.item_id}
                 data-testid="set-item"
@@ -998,6 +1196,39 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
                     ×
                   </button>
                 ) : null}
+                {canMake ? (
+                  <div className={styles.againRow}>
+                    <button
+                      type="button"
+                      className={kit.secondary}
+                      aria-disabled={asked?.busy || undefined}
+                      aria-describedby={`again-${it.item_id}`}
+                      onClick={() => void makeAgain(it)}
+                      data-testid="set-make-again"
+                    >
+                      {asked?.busy ? 'Starting…' : MAKE_AGAIN}
+                      <span className={styles.srOnly}>: {it.title}</span>
+                    </button>
+                    <span className={styles.againNote} id={`again-${it.item_id}`} data-testid="set-make-again-cost">
+                      {isDemoSetSongTitle(it.title) ? DEMO_PLAY_NOTE : MAKE_AGAIN_COST}
+                    </span>
+                    {asked?.error ? (
+                      <p className={`${styles.error} ${styles.rowError}`} role="alert" data-testid="set-make-again-error">
+                        {asked.error}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
+                {uploadGone ? (
+                  <div className={styles.againRow} data-testid="set-upload-again">
+                    <span className={styles.againNote}>
+                      <a className={styles.textLink} href="/#tool">
+                        Upload the file again
+                      </a>
+                      , then add it here.
+                    </span>
+                  </div>
+                ) : null}
                 {draggable && moveOpen === it.item_id ? (
                   <div className={styles.moveRow} data-testid="set-move-row">
                     <button
@@ -1027,6 +1258,11 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
           })}
         </ol>
       )}
+      {editable && itemCount > 0 ? (
+        <button ref={addButton} type="button" className={styles.addRow} data-testid="set-add" onClick={openAdd} onKeyDown={noRepeat}>
+          + Add songs
+        </button>
+      ) : null}
 
       {editable && editing ? (
         <button ref={deleteButton} type="button" className={`${kit.danger} ${styles.deleteSet}`} data-testid="set-delete" onClick={() => setConfirm(true)}>
@@ -1050,6 +1286,10 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
           copyNote={list.from_share === true ? shareCopyNote(list.items, SHARE_COPY_NOTE) : undefined}
           onLink={setLinkOn}
         />
+      ) : null}
+
+      {editable ? (
+        <AddSongs open={addOpen} onClose={closeAdd} returnFocus={() => addButton.current} inSet={list.items.map((it) => it.job_id)} adding={adding} errors={Object.fromEntries(Object.entries(addErrors).map(([job, e]) => [job, e.message]))} full={!canAddSong(itemCount)} onAdd={addSong} />
       ) : null}
 
       <Sheet open={confirm} onClose={() => setConfirm(false)} labelledBy="delete-set-title" returnFocus={() => deleteButton.current} testId="set-delete-sheet">

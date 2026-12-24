@@ -276,7 +276,7 @@ test('30B: one Share and one Delete, each giving focus back; opening Share makes
   });
 });
 
-test('UI audit 12-23: one Play for the set (first song that can play), gone while editing; empty set offers the library', async () => {
+test('UI audit 12-23: one Play for the set (first song that can play), gone while editing; empty set offers Add songs', async () => {
   await withDom(async (dom) => {
     let items = items3().map((it, i) => (i === 0 ? { ...it, state: 'expired', job_id: null } : it));
     const f = stubFetch(() => [200, { list: { id: LIST, name: 'JAMS', is_demo: false, items } }]);
@@ -304,7 +304,7 @@ test('UI audit 12-23: one Play for the set (first song that can play), gone whil
       assert.ok(del.classList.contains('danger'));
       assert.equal(dom.find('[data-testid="set-actions"]').contains(del), false);
       assert.ok(dom.find('[data-testid="set-items"]').compareDocumentPosition(del) & 4, 'after the list');
-      assert.equal(dom.find('[data-testid="set-empty-library"]'), null);
+      assert.equal(dom.find('[data-testid="set-empty"]'), null);
       await dom.act(() => dom.find('[data-testid="set-edit"]').click());
       assert.ok(dom.find('[data-testid="set-share-top"]'), 'Share is back after Done');
     } finally {
@@ -319,11 +319,13 @@ test('UI audit 12-23: one Play for the set (first song that can play), gone whil
       await dom.act();
       assert.equal(dom.find('[data-testid="set-play"]'), null, 'nothing to play');
       assert.equal(dom.find('[data-testid="set-share-top"]'), null, 'nothing to share');
-      assert.equal(dom.find('[data-testid="set-empty-library"]').getAttribute('href'), '/history');
+      const add = dom.find('[data-testid="set-add"]');
+      assert.deepEqual([add.textContent, add.getAttribute('class')], ['+ Add songs', 'primary'], 'its next step is the lime one');
       // An empty set can still be renamed and deleted, through Edit.
       await dom.act(() => dom.find('[data-testid="set-edit"]').click());
       assert.ok(dom.find('[data-testid="set-rename"]'));
       assert.ok(dom.find('[data-testid="set-delete"]'));
+      assert.deepEqual([...dom.findAll('.primary')].map((b) => b.textContent), ['+ Add songs'], 'and still one lime button: Done gives it up');
     } finally {
       f.restore();
       await dom.unmountAll();

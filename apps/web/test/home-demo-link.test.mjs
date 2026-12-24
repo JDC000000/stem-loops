@@ -1,32 +1,24 @@
-// "Open the full song" (components/landing/DemoLink.tsx openDemo): the one link on the home page that
-// leads to the demo card. The "Try the demo" link under the form is gone: the card it jumped to is the
-// next thing on the page.
-//
-// The markup is read from the server-rendered landing page (helpers/render-landing-page.mjs); the
-// click handler is the real one, transpiled and run against a stub document. What it opens is tested in
-// home-switch-dom.test.mjs, and in real Chromium by packages/web-browser-gate/test/home-demo-link.test.mjs.
+// The home page's layout around the demo card (components/landing/HomeDemo.tsx, styles/landing.css).
+// (The links this file was named for, "Try the demo" and "Open the full song", are gone: the switch and
+// the button for the full song are one card. What the card opens is tested in home-switch-dom.test.mjs,
+// and in real Chromium by packages/web-browser-gate/test/home-demo-link.test.mjs.)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import ts from 'typescript';
+import { fileURLToPath } from 'node:url';
 import { landingPage } from './helpers/render-landing-page.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
-const SRC = readFileSync(join(WEB, 'src/components/landing/DemoLink.tsx'), 'utf8');
 const CSS = readFileSync(join(WEB, 'src/styles/landing.css'), 'utf8');
 const page = await landingPage();
 const html = page.html;
 
-test('one link leads to the demo card, and nothing stands between the form and the card on a phone', () => {
-  const links = [...html.matchAll(/<a\b[^>]*href="#demo"[^>]*>([\s\S]*?)<\/a>/g)].map((m) => m[1]);
-  assert.deepEqual(links, ['Open the full song']);
-  assert.equal((html.match(/\bid="demo"/g) ?? []).length, 1, 'the #demo target is missing or doubled');
-  assert.doesNotMatch(page.textSpaced, /Try the demo/);
-  assert.doesNotMatch(CSS, /demo-jump/, 'styles of the removed link');
+test('nothing stands between the form and the demo card on a phone, and no link jumps to the card', () => {
+  assert.doesNotMatch(html, /href="#demo"/);
+  assert.equal((html.match(/\bid="demo"/g) ?? []).length, 1, 'the #demo card is missing or doubled');
+  assert.doesNotMatch(CSS, /demo-jump|switch-line a/, 'styles of the removed links');
+  assert.equal(existsSync(join(WEB, 'src/components/landing/DemoLink.tsx')), false, 'code of the removed links');
   const formEnd = html.indexOf('</form>');
   const demo = html.indexOf('data-testid="home-demo"');
   assert.ok(formEnd > -1 && demo > formEnd, 'the demo card comes after the form');
@@ -45,98 +37,13 @@ test('the page\'s standalone links ("See plans", "More questions and answers"): 
   assert.match(moreLink[2], /color:\s*var\(--text-primary\)/, 'the link is not white');
 });
 
-test('desktop grid: the form and the card under it share a cell; signed out the demo sits under the switch, signed in beside the H1', () => {
+test('desktop grid: the demo card stands beside the H1 and the form; with a last song, that song does, and the one line is under the form', () => {
   const wide = [...CSS.matchAll(/@media \(min-width: 1040px\) \{[\s\S]*?\n\}/g)].map((m) => m[0]).join('\n');
   assert.match(wide, /\.tool-cell \{ grid-column: 1; grid-row: 2 \/ span 2; \}/, 'the form\'s grid rows changed');
   assert.doesNotMatch(wide, /\.tool \{[^}]*grid-row/, 'the form itself takes no row');
-  assert.doesNotMatch(CSS, /:has\(> \.pick-up\)/, 'no :has for the card');
-  assert.match(wide, /\.home-switch \{ grid-column: 2; grid-row: 1 \/ span 2;/);
-  assert.match(wide, /\n  \.hero-grid:has\(> \.home-switch\) > \.hero-demo \{ grid-row: 3; \}/);
-  assert.match(wide, /\n  \.signed-in-hint \.hero-grid:has\(> \.home-switch\) > \.hero-demo \{ grid-row: 1 \/ span 3; \}/);
-});
-
-/** The real module, transpiled. */
-async function loadDemoLink() {
-  const require = createRequire(join(WEB, 'package.json'));
-  const js = ts
-    .transpileModule(SRC, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } })
-    .outputText.replace(/from ['"]react\/jsx-runtime['"]/, `from ${JSON.stringify(pathToFileURL(require.resolve('react/jsx-runtime')).href)}`);
-  const dir = mkdtempSync(join(tmpdir(), 'demo-link-'));
-  writeFileSync(join(dir, 'DemoLink.mjs'), js);
-  return import(pathToFileURL(join(dir, 'DemoLink.mjs')).href);
-}
-
-const OPENER = 'data-demo-opener';
-/** A page with the demo card in `demoState`, and a click on the link. */
-function stubPage({ withDemo = true, reduce = false, demoState = 'poster', hash = '' } = {}) {
-  const calls = [];
-  const play = { focus: (o) => calls.push(['focus', o]), click: () => calls.push(['click']) };
-  const demo = {
-    dataset: { demoState },
-    scrollIntoView: (o) => calls.push(['scroll', o]),
-    querySelector: (sel) => (sel === '.demo-play' ? play : null),
-  };
-  const state = { __next: 1 };
-  globalThis.document = { getElementById: (id) => (withDemo && id === 'demo' ? demo : null) };
-  globalThis.window = { matchMedia: (q) => ({ matches: reduce && q === '(prefers-reduced-motion: reduce)' }) };
-  globalThis.location = { hash, pathname: '/', search: '?a=1' };
-  globalThis.history = { state, replaceState: (st, _title, url) => calls.push(['replace', st === state, url]) };
-  let prevented = 0;
-  const click = (open, o = {}) => open({
-    button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...o,
-    preventDefault: () => { prevented++; },
-    currentTarget: { setAttribute: (name) => calls.push(['mark', name]) },
-  });
-  return { calls, click, prevented: () => prevented };
-}
-const clean = () => { for (const k of ['document', 'window', 'history', 'location']) delete globalThis[k]; };
-
-test('the handler: scrolls to the card, focuses Play and presses it; reduced motion jumps; off the home page the link is followed', async (t) => {
-  t.after(clean);
-  const { openDemo, DEMO_OPENER } = await loadDemoLink();
-  assert.equal(DEMO_OPENER, OPENER);
-  let p = stubPage();
-  p.click(openDemo);
-  assert.equal(p.prevented(), 1, 'on the home page the jump is handled, not followed');
-  assert.deepEqual(p.calls, [
-    ['scroll', { behavior: 'smooth', block: 'start' }], ['focus', { preventScroll: true }], ['mark', OPENER], ['click'],
-  ]);
-
-  p = stubPage({ reduce: true });
-  p.click(openDemo);
-  assert.deepEqual(p.calls[0], ['scroll', { behavior: 'auto', block: 'start' }], 'reduced motion still scrolls smoothly');
-
-  p = stubPage({ withDemo: false });
-  p.click(openDemo);
-  assert.equal(p.prevented(), 0, 'with no #demo on the page the link must be followed');
-  assert.deepEqual(p.calls, []);
-});
-
-test('an opening or open demo is only scrolled to; an error can be tried again; #demo leaves the address first', async (t) => {
-  t.after(clean);
-  const { openDemo } = await loadDemoLink();
-  for (const [demoState, presses] of [['opening', 0], ['open', 0], ['error', 1], ['poster', 1]]) {
-    const p = stubPage({ demoState });
-    p.click(openDemo);
-    assert.equal(p.calls.filter(([c]) => c === 'click').length, presses, demoState);
-    assert.equal(p.calls.filter(([c]) => c === 'scroll').length, 1, demoState);
-  }
-  const p = stubPage({ hash: '#demo' });
-  p.click(openDemo);
-  assert.deepEqual(p.calls.slice(-2), [['replace', true, '/?a=1'], ['click']]);
-});
-
-test('modified clicks are left to the browser (new tab / window / download / middle button)', async (t) => {
-  t.after(clean);
-  const { openDemo } = await loadDemoLink();
-  for (const mod of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }, { button: 2 }]) {
-    const p = stubPage();
-    p.click(openDemo, mod);
-    assert.equal(p.prevented(), 0, `${JSON.stringify(mod)}: preventDefault was called`);
-    assert.deepEqual(p.calls, [], `${JSON.stringify(mod)}: the handler acted`);
-  }
-});
-
-test('the product name is "stem-loops" and the copy is plain: no "Try it free", no "click here"', () => {
-  assert.doesNotMatch(SRC, /click here|Try it free|Stem Loops|StemLoops/);
+  assert.doesNotMatch(CSS, /:has\(> \./, 'no :has: one card, one place');
+  assert.match(wide, /\n  \.hero-demo \{ grid-column: 2; grid-row: 1 \/ span 3; align-self: start; \}/);
+  assert.match(wide, /\n  \.pick-up-slot \{ grid-column: 2; grid-row: 1 \/ span 3; align-self: start; \}/);
+  assert.match(wide, /\n  \.pick-up-expected \.tool-cell \{ grid-row: 2; \}/);
+  assert.match(wide, /\n  \.pick-up-expected \.hero-demo \{ grid-column: 1; grid-row: 3; \}/);
 });

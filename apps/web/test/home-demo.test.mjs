@@ -26,15 +26,25 @@ test('A4: the paste box comes first, then the demo — both in the hero, after t
   assert.equal((html.match(/data-testid="home-demo"/g) ?? []).length, 1, 'the demo is shown once');
 });
 
-test('the poster says no account is needed ("Demo songs" to someone signed in) and names the first demo song with its BPM and key', () => {
-  assert.match(html, /<p class="demo-kicker"><span class="signed-out-only">No account needed<\/span><span class="signed-in-only">Demo songs<\/span><\/p>/);
-  assert.match(html, /data-testid="home-demo-title"[^>]*>Play a full song</);
-  assert.match(page.textSpaced, /The Royal Sundowners · 102 BPM · A major/);
-  for (const s of ['Lucky Ticket', 'I’m Asking You', 'Offline']) assert.ok(page.textSpaced.includes(s), s);
-  assert.match(html, /<button[^>]*aria-pressed="true"[^>]*data-testid="home-demo-song-lucky-ticket"/);
-  // A4: the demo is shown once, so the poster no longer links its stand-alone page (that page
+test('the card: the full song on the button, the other two demo songs as small choices, each opening on its own tap', () => {
+  const start = html.indexOf('data-testid="home-demo"');
+  const card = html.slice(start, html.indexOf('</section>', start));
+  assert.match(card, /data-testid="home-demo-play"[^>]*>Play the full song</);
+  assert.match(card, /role="group" aria-label="Other demo songs"/);
+  const small = [...card.matchAll(/<button[^>]*class="demo-song"[^>]*data-testid="home-demo-song-([^"]+)"[^>]*>([^<]*)</g)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(small, [['im-asking-you', 'I’m Asking You'], ['offline', 'Offline']]);
+  // A4: the demo is shown once, so the card does not link its stand-alone page (that page
   // stays in the sitemap and llms.txt).
   assert.doesNotMatch(html, /href="\/demo\/lucky-ticket"/, 'the stand-alone demo link is back');
+});
+
+test('a returning player with a last song (html.pick-up-expected, set before paint) gets one line, not the card', () => {
+  assert.match(html, /<button[^>]*class="demo-line"[^>]*data-testid="home-demo-line"[^>]*>[\s\S]*?Try a demo song<\/button>/);
+  const css = readFileSync(join(WEB, 'src/styles/landing.css'), 'utf8');
+  assert.match(css, /^\.demo-line \{ display: none;/m, 'hidden for everybody else');
+  assert.match(css, /^\.demo-line \{[^}]*min-height: 44px;/m);
+  assert.match(css, /^\.pick-up-expected \.demo-card \{ display: none; \}$/m);
+  assert.match(css, /^\.pick-up-expected \.demo-line \{ display: inline-flex; \}$/m);
 });
 
 test('P4.2: no player, no fetch and no audio in the server render; the player is a separate chunk', () => {

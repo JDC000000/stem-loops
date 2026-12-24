@@ -493,7 +493,7 @@ const IMPORT_RE = /import \{[^}]*\bchordsLineShown\b[^}]*\} from '(?:@\/lib\/cho
 // is pinned at its exact copy count, and each has an OFF render elsewhere: HomeDemo in
 // test/p7-copy.test.mjs (the home page with CHORDS_CLAIMS=off), LoopsView in test/loops-page.test.mjs.
 const PROP_SWITCHED = {
-  'src/components/landing/HomeDemo.tsx': 1, // the demo note: "chords in time", ON branch only
+  'src/components/landing/HomeDemo.tsx': 0, // hands the switch to HomeSwitch; no chord word of its own
   // 29C home switch: the chord strip (its "Chords" list label), ON branch only; the OFF home render in
   // test/home-switch.test.mjs proves no chord word or chord name is left.
   'src/components/landing/HomeSwitch.tsx': 3,

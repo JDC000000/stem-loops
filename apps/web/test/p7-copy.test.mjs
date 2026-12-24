@@ -116,12 +116,12 @@ test('SF-3: CHORDS_CLAIMS=off removes EVERY chord claim from the rendered home p
 
 test('SF-3: with the switch off, the rest of the page is intact', () => {
   assert.match(OFF.textSpaced, /Every part on its own fader, on your phone or your computer\./);
-  assert.match(OFF.textSpaced, /The real player: mute any part, loop a section\./);
+  assert.match(OFF.textSpaced, /Lucky Ticket[\s\S]*Vocals on[\s\S]*Play the full song/);
   assert.match(OFF.textSpaced, /On your phone or your computer\. Phones load lighter audio so every part fits\./);
   const qs = [...OFF.html.match(/<section[^>]*id="faq"[\s\S]*?<\/section>/)[0].matchAll(/<summary>([^<]+)<\/summary>/g)].map((m) => m[1]);
   assert.deepEqual(qs.length, 4);
   // And with it on, the default render is unchanged: the chords lines are all there.
-  for (const re of [/The chords in time and every part on its own fader/, /The real player: chords in time/,
+  for (const re of [/The chords in time and every part on its own fader/, /the chorus, on repeat Chords A Em7 A Em7/,
     /Chords in time with the song, with the next one shown/, /How good are the chords\?/]) {
     assert.match(HOME.textSpaced, re);
   }

@@ -15,25 +15,24 @@ const page = await landingPage();
 const html = page.html;
 const off = await renderPage('app/(landing)/page.tsx', { env: { CHORDS_CLAIMS: 'off' } });
 
-/** The switch card's own markup, from its <section> to the next </section>. */
+/** The switch's own markup: from its element to the button for the full song. */
 const card = (h) => {
   const a = h.indexOf('data-testid="home-switch"');
-  assert.ok(a > -1, 'the switch card renders');
-  return h.slice(a, h.indexOf('</section>', a));
+  assert.ok(a > -1, 'the switch renders');
+  return h.slice(a, h.indexOf('data-testid="home-demo-play"', a));
 };
 
-test('order on a phone: H1, the switch card, the paste form, then the demo card (shown once)', () => {
+test('order on a phone: H1, the paste form, then the one demo card with the switch in it', () => {
   const at = (s) => html.indexOf(s);
-  const [h1, sw, tool, demo] = [at('id="h1"'), at('data-testid="home-switch"'), at('id="tool"'), at('data-testid="home-demo"')];
-  assert.ok(h1 > -1 && sw > -1 && tool > -1 && demo > -1);
-  assert.ok(h1 < sw && sw < tool && tool < demo, `h1=${h1} switch=${sw} tool=${tool} demo=${demo}`);
+  const [h1, tool, demo, sw, full] = [at('id="h1"'), at('id="tool"'), at('data-testid="home-demo"'), at('data-testid="home-switch"'), at('data-testid="home-demo-play"')];
+  assert.ok(h1 > -1 && h1 < tool && tool < demo && demo < sw && sw < full, `h1=${h1} tool=${tool} demo=${demo} switch=${sw} full=${full}`);
   assert.equal((html.match(/data-testid="home-switch"/g) ?? []).length, 1);
   assert.equal((html.match(/data-testid="home-demo"/g) ?? []).length, 1);
 });
 
-test('the card: kicker, song, what it is, the switch with vocals ON first, and the way to the full song', () => {
+test('the card: kicker, song, what it is, and the switch with vocals ON first', () => {
   const c = card(html);
-  assert.match(c, /Try it · no account/);
+  assert.match(c, /Try it · no account needed/);
   assert.match(c, />Lucky Ticket</);
   assert.match(c, /The Royal Sundowners · the chorus, on repeat/);
   assert.match(c, /role="group" aria-label="Vocals"/);
@@ -42,7 +41,7 @@ test('the card: kicker, song, what it is, the switch with vocals ON first, and t
   assert.doesNotMatch(c, /role="radio/, 'two pressed buttons, not a radiogroup without arrow keys');
   assert.match(c, /aria-label="Play the chorus"/);
   assert.match(c, /<span aria-live="polite">Press play, then flip the switch\.<\/span>/);
-  assert.match(c, /<a href="#demo">Open the full song<\/a>/);
+  assert.doesNotMatch(c, /<a\b/, 'no link: the button for the full song is right under it');
 });
 
 test('nothing loads until Play: no audio element, no clip URL in the page, the clips are fetched in the tap', () => {
@@ -101,7 +100,7 @@ test('the line under the switch says what you hear, in plain words, with no bann
   assert.equal(lib.switchLine('paused', 'on'), 'Press play, then flip the switch.');
   assert.match(lib.switchLine('playing', 'off'), /^Vocals off: that’s the band without the singer\. Sing along with them\./);
   assert.match(lib.switchLine('playing', 'on'), /^Vocals on: the whole band\./);
-  const all = [lib.SWITCH_KICKER, lib.SWITCH_FACTS, lib.SWITCH_ERROR, ...['idle', 'playing'].flatMap((p) => ['on', 'off'].map((g) => lib.switchLine(p, g)))].join(' ');
+  const all = [lib.SWITCH_KICKER, lib.SWITCH_KICKER_SIGNED_IN, lib.SWITCH_FACTS, lib.SWITCH_ERROR, ...['idle', 'playing'].flatMap((p) => ['on', 'off'].map((g) => lib.switchLine(p, g)))].join(' ');
   assert.doesNotMatch(all, /downloader|stem separator|\brip\b|unlimited|stem loops|Stem Loops/i);
 });
 
@@ -126,7 +125,7 @@ test('the two clips ship, cut from the same stems, small enough for a phone', ()
 
 test('the demo card tells the switch it is opening the full player, first thing in its open()', () => {
   const demo = readFileSync(join(WEB, 'src/components/landing/HomeDemo.tsx'), 'utf8');
-  assert.match(demo, /const open = useCallback\(async \(\) => \{\s*(\/\/[^\n]*\n\s*)*window\.dispatchEvent\(new Event\(DEMO_OPEN_EVENT\)\);/);
+  assert.match(demo, /const open = useCallback\(async \(song: DemoSong, from: HTMLButtonElement\) => \{\s*(\/\/[^\n]*\n\s*)*window\.dispatchEvent\(new Event\(DEMO_OPEN_EVENT\)\);/);
   assert.match(demo, /import \{ DEMO_OPEN_EVENT \} from '@\/lib\/home-switch';/);
   assert.equal(lib.DEMO_OPEN_EVENT, 'stem-loops:demo-open');
 });

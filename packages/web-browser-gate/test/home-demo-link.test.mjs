@@ -1,15 +1,16 @@
-// REAL-BROWSER GATE: the home page's demo cards, and its "Open the full song" link.
+// REAL-BROWSER GATE: the home page's one demo card, and the line a returning player gets instead.
 //
-// The real landing page (app/(landing)/page.tsx: hero, ToolForm, HomeSwitch, HomeDemo) with the
-// real CSS (globals.css + landing.css + landing-color.css), in real Chromium. Checks:
-//   * SIGNED OUT at 320, 390, 1040 and 1280 wide: both cards show, the switch card first, and the
-//     sales text ("What you get", "Questions") is on the page;
-//   * SIGNED IN (html.signed-in-hint, which the boot script sets before paint): one demo card, no
-//     sales text, no free-account line, and nothing of it left in the accessibility tree; from
-//     1040 wide the card is beside the form and level with the top of the hero;
-//   * no sideways scroll in any of these;
-//   * "Open the full song" opens the demo card's player, and focus comes back to it.
-// (The "Try the demo" jump link this file was named for is gone: 2026-12-24 audit.)
+// The real landing page (app/(landing)/page.tsx: hero, ToolForm, HomeDemo with HomeSwitch in it) with
+// the real CSS (globals.css + landing.css + landing-color.css), in real Chromium. Checks:
+//   * SIGNED OUT at 320, 390, 1040 and 1280 wide: the form first, then ONE card with the vocals switch
+//     and "Play the full song"; from 1040 wide the card stands beside the form, level with the H1;
+//   * SIGNED IN without a last song (html.signed-in-hint): the same card, no sales text, no
+//     free-account line, and nothing of them left in the accessibility tree;
+//   * SIGNED IN with a last song (html.pick-up-expected): one line, "Try a demo song", under the form,
+//     no card, and on a computer the held space for the last song beside the form;
+//   * no sideways scroll in any of these; every control of the card is 44 px high or more;
+//   * the button, a small choice and the line open the player, and Back puts focus on the same one.
+// (The "Try the demo" and "Open the full song" links this file was named for are gone: 2026-12-24.)
 //
 // FAILS (never skips) when Chromium or the bundle is missing. Measurements print with CHORD_GATE_LOG=1.
 // BROWSER_GATE_CHROME: a local Chrome binary for a box that cannot download Playwright's Chromium.
@@ -100,43 +101,70 @@ const layout = (page) =>
     return {
       hero: box('.hero-copy'),
       tool: box('#tool'),
+      card: box('.demo-card'),
       sw: box('[data-testid="home-switch"]'),
-      demo: box('#demo'),
-      kicker: document.querySelector('.demo-kicker').innerText.trim(),
+      full: box('[data-testid="home-demo-play"]'),
+      line: box('[data-testid="home-demo-line"]'),
+      slot: box('.pick-up-slot'),
+      low: [...document.querySelectorAll('#demo button')].filter((b) => b.checkVisibility() && b.getBoundingClientRect().height < 44 && !b.closest('.switch-toggle')).map((b) => b.textContent),
+      kicker: document.querySelector('.switch-kicker').innerText.trim(),
       over: document.scrollingElement.scrollWidth - innerWidth,
     };
   });
+const hint = (page, ...cls) => page.evaluate((c) => document.documentElement.classList.add(...c), cls);
+const SALES = [/What you get/, /Questions/, /account is free|free account/i];
 
 for (const [w, h] of [[320, 568], [390, 844], [1040, 800], [1280, 800]]) {
-  test(`home @ ${w}x${h}: signed out has the two cards and the sales text; signed in has one card and neither`, async () => {
+  test(`home @ ${w}x${h}: the form first, one demo card; signed in the same card without the sales text; with a last song one line`, async () => {
     assert.ok(browser && shipped, 'setup did not run');
     const { ctx, page, errors } = await open(shipped, w, h);
+    const wide = w >= 1040;
+    const checkCard = (m, who) => {
+      assert.ok(m.card && m.sw && m.full, `${who}: the card with the switch and the full song`);
+      assert.ok(m.sw.t >= m.card.t && m.full.t >= m.sw.b && m.full.b <= m.card.b, `${who}: switch, then the full song, inside one card`);
+      assert.equal(m.line, null, `${who}: the line and the card are both shown`);
+      assert.equal(m.slot, null, `${who}: an empty slot takes room`);
+      if (wide) {
+        assert.ok(m.card.l >= m.tool.r, `${who}: the card (left ${m.card.l}) is not beside the form (right ${m.tool.r})`);
+        assert.ok(Math.abs(m.card.t - m.hero.t) <= 1, `${who}: the card starts at ${m.card.t}, not level with the H1 (${m.hero.t})`);
+        assert.ok(m.tool.t - m.hero.b <= 32, `${who}: a hole of ${m.tool.t - m.hero.b}px between the lead and the form`);
+      } else {
+        assert.ok(m.card.t >= m.tool.b, `${who}: on one column the card is under the form`);
+        assert.ok(m.card.t - m.tool.b <= 32, `${who}: a hole of ${m.card.t - m.tool.b}px between the form and the card`);
+      }
+      assert.deepEqual(m.low, [], `${who}: controls under 44 px`);
+      assert.ok(m.over <= 0, `${who}: the page scrolls sideways by ${m.over}px`);
+    };
     try {
       const out = await layout(page);
       const outTree = await page.locator('body').ariaSnapshot();
       if (LOG) console.log(`${w}x${h} signed out`, JSON.stringify(out));
-      assert.ok(out.sw && out.demo, 'signed out: both demo cards are on the page');
-      assert.ok(out.sw.b <= out.demo.t + 0.5, 'signed out: the switch card is above the demo card');
-      assert.match(out.kicker, /^No account needed$/i);
-      for (const words of [/What you get/, /Questions/, /account is free|free account/i, /Open the full song/]) assert.match(outTree, words, `signed out: ${words} is missing`);
-      assert.ok(out.over <= 0, `signed out: the page scrolls sideways by ${out.over}px`);
+      checkCard(out, 'signed out');
+      assert.match(out.kicker, /^Try it · no account needed$/i);
+      for (const words of SALES) assert.match(outTree, words, `signed out: ${words} is missing`);
 
-      await page.evaluate(() => document.documentElement.classList.add('signed-in-hint'));
+      await hint(page, 'signed-in-hint');
       const m = await layout(page);
       const tree = await page.locator('body').ariaSnapshot();
       if (LOG) console.log(`${w}x${h} signed in`, JSON.stringify(m));
-      assert.equal(m.sw, null, 'signed in: the switch card is still shown');
-      assert.ok(m.demo, 'signed in: the demo card is gone');
-      assert.match(m.kicker, /^Demo songs$/i);
-      for (const words of [/What you get/, /Questions/, /No account needed/i, /account is free|free account/i, /Open the full song/]) assert.doesNotMatch(tree, words, `signed in: ${words} is still there for a screen reader`);
-      assert.match(tree, /Play the demo/, 'sanity: the accessibility snapshot has the demo card');
-      if (w >= 1040) {
-        assert.ok(m.demo.l >= m.tool.r, `signed in: the demo card (left ${m.demo.l}) is not beside the form (right ${m.tool.r})`);
-        assert.ok(m.demo.t <= m.tool.t, `signed in: the demo card starts at ${m.demo.t}, under the top of the form (${m.tool.t}): a hole where the switch card was`);
-      } else {
-        assert.ok(m.demo.t >= m.tool.b, 'signed in: on one column the demo card is under the form');
-      }
-      assert.ok(m.over <= 0, `signed in: the page scrolls sideways by ${m.over}px`);
+      checkCard(m, 'signed in');
+      assert.match(m.kicker, /^Demo song$/i);
+      for (const words of [...SALES, /No account needed/i]) assert.doesNotMatch(tree, words, `signed in: ${words} is still there for a screen reader`);
+      assert.match(tree, /Play the full song/, 'sanity: the accessibility snapshot has the demo card');
+
+      await hint(page, 'pick-up-expected');
+      const k = await layout(page);
+      const lastTree = await page.locator('body').ariaSnapshot();
+      if (LOG) console.log(`${w}x${h} last song`, JSON.stringify(k));
+      assert.equal(k.card, null, 'with a last song the card is still shown');
+      assert.ok(k.line && k.line.b - k.line.t >= 44 && k.line.b - k.line.t < 60, 'one line, 44 px to tap');
+      assert.ok(k.line.t >= k.tool.b && k.line.t - k.tool.b <= 32 && Math.abs(k.line.l - k.tool.l) <= 1, 'the line stands right under the form');
+      assert.ok(k.slot, 'the space for the last song is held');
+      if (wide) assert.ok(k.slot.l >= k.tool.r && Math.abs(k.slot.t - k.hero.t) <= 1, 'the last song stands beside the form');
+      else assert.ok(k.slot.t >= k.hero.b && k.slot.b <= k.tool.t, 'the last song stands above the form');
+      assert.match(lastTree, /button "Try a demo song"/);
+      assert.doesNotMatch(lastTree, /Lucky Ticket|Vocals on|Play the full song/, 'the hidden card is read out');
+      assert.ok(k.over <= 0, `the page scrolls sideways by ${k.over}px`);
       assert.deepEqual(errors, [], 'the page threw');
     } finally {
       await ctx.close();
@@ -144,32 +172,8 @@ for (const [w, h] of [[320, 568], [390, 844], [1040, 800], [1280, 800]]) {
   });
 }
 
-for (const [w, h] of [[320, 568], [390, 844]]) {
-  test(`"Open the full song" @ ${w}x${h}: the card is scrolled to, and a failed load shows its error and the Play button on the first screen`, async () => {
-    assert.ok(shipped, 'home page bundle (first test) failed');
-    const { ctx, page, errors } = await open(shipped, w, h);
-    try {
-      // The page is about:blank here, so GET /api/demos fails: the error path, as on a dropped network.
-      await page.click('[data-testid="home-switch-line"] a');
-      await page.waitForSelector('[data-testid="home-demo-error"]', { timeout: 10000 });
-      const r = await page.evaluate(() => {
-        const box = (s) => document.querySelector(s).getBoundingClientRect();
-        return { vh: innerHeight, play: box('[data-testid="home-demo-play"]'), error: box('[data-testid="home-demo-error"]') };
-      });
-      if (LOG) console.log(w, h, JSON.stringify(r));
-      assert.ok(r.play.top >= 0 && r.play.bottom <= r.vh, `Play on screen: ${r.play.top}..${r.play.bottom} of ${r.vh}`);
-      assert.ok(r.error.top >= 0 && r.error.bottom <= r.vh, `error on screen: ${r.error.top}..${r.error.bottom} of ${r.vh}`);
-      // Play was disabled while it held focus: focus is given back to it, not left on the body.
-      assert.equal(await page.evaluate(() => document.activeElement?.dataset.testid ?? document.activeElement?.tagName), 'home-demo-play');
-      assert.deepEqual(errors, []);
-    } finally {
-      await ctx.close();
-    }
-  });
-}
-
 /** The real home page at a real origin, so GET /api/demos answers (the player layer is stubbed). */
-async function openServed(built, w, h, { failSlow = false, motion = 'reduce', path = '/' } = {}) {
+async function openServed(built, w, h, { failSlow = false, motion = 'reduce' } = {}) {
   const phone = w < 760;
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, isMobile: phone, hasTouch: phone, reducedMotion: motion });
   const page = await ctx.newPage();
@@ -187,80 +191,66 @@ async function openServed(built, w, h, { failSlow = false, motion = 'reduce', pa
         `<style>${built.css}</style></head><body><div id="root"></div><script>${built.js}</script></body></html>`,
     });
   });
-  await page.goto(`http://gate.test${path}`);
+  await page.goto('http://gate.test/');
   await page.waitForSelector('#cta', { timeout: 30000 });
   return { ctx, page, errors };
 }
-const focused = (page) => page.evaluate(() => {
-  const a = document.activeElement;
-  return a?.closest('[data-testid="home-switch-line"]') ? 'switch-link' : a?.dataset?.testid ?? a?.tagName;
-});
+const focused = (page) => page.evaluate(() => document.activeElement?.dataset?.testid ?? document.activeElement?.tagName);
+const onScreen = (page, id) => page.evaluate((t) => {
+  const b = document.querySelector(`[data-testid="${t}"]`).getBoundingClientRect();
+  return b.top >= 0 && b.bottom <= innerHeight;
+}, id);
 
 for (const [w, h] of [[320, 568], [390, 844], [1180, 820]]) {
-  test(`"Open the full song" @ ${w}x${h}: the browser's Back closes the player and focus is back on the link, on screen; the URL is left alone`, async () => {
-    assert.ok(shipped, 'home page bundle (first test) failed');
-    const { ctx, page, errors } = await openServed(shipped, w, h);
-    try {
-      await page.click('[data-testid="home-switch-line"] a');
-      await page.waitForSelector('#demo[data-demo-state="open"]');
-      assert.equal(new URL(page.url()).hash, '', 'no #demo in the URL');
-      await page.goBack();
-      await page.waitForSelector('#demo[data-demo-state="poster"]');
-      await page.waitForTimeout(100);
-      assert.equal(await focused(page), 'switch-link');
-      const r = await page.evaluate(() => {
-        const b = document.querySelector('[data-testid="home-switch-line"] a').getBoundingClientRect();
-        return { top: b.top, bottom: b.bottom, vh: innerHeight };
-      });
-      assert.ok(r.top >= 0 && r.bottom <= r.vh, `link on screen: ${r.top}..${r.bottom} of ${r.vh}`);
-      assert.deepEqual(errors, []);
-    } finally {
-      await ctx.close();
-    }
-  });
-}
-
-for (const via of ['link', 'play']) {
-  test(`a slow load that fails (opened from the ${via}): focus is on "Play the demo" again, not the body`, async () => {
-    assert.ok(shipped, 'home page bundle (first test) failed');
-    const { ctx, page } = await openServed(shipped, 390, 844, { failSlow: true });
-    try {
-      await page.click(via === 'link' ? '[data-testid="home-switch-line"] a' : '[data-testid="home-demo-play"]');
-      await page.waitForSelector('[data-testid="home-demo-error"]', { timeout: 10000 });
-      await page.waitForTimeout(100);
-      assert.equal(await focused(page), 'home-demo-play');
-    } finally {
-      await ctx.close();
-    }
-  });
-}
-
-test('arriving at /#demo: "Open the full song" then Back still puts focus on the link, on screen', async () => {
-  assert.ok(shipped, 'home page bundle (first test) failed');
-  const { ctx, page, errors } = await openServed(shipped, 390, 844, { path: '/#demo' });
-  try {
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await page.click('[data-testid="home-switch-line"] a');
-    await page.waitForSelector('#demo[data-demo-state="open"]');
-    await page.goBack();
-    await page.waitForSelector('#demo[data-demo-state="poster"]');
-    await page.waitForTimeout(100);
-    assert.equal(await focused(page), 'switch-link');
-    const r = await page.evaluate(() => {
-      const b = document.querySelector('[data-testid="home-switch-line"] a').getBoundingClientRect();
-      return { top: b.top, bottom: b.bottom, vh: innerHeight };
+  for (const id of ['home-demo-play', 'home-demo-song-offline', 'home-demo-line']) {
+    test(`${id} @ ${w}x${h}: opens the player; the browser's Back closes it, focus is back on it, on screen; the URL is left alone`, async () => {
+      assert.ok(shipped, 'home page bundle (first test) failed');
+      const { ctx, page, errors } = await openServed(shipped, w, h);
+      try {
+        if (id === 'home-demo-line') await hint(page, 'signed-in-hint', 'pick-up-expected');
+        await page.click(`[data-testid="${id}"]`);
+        await page.waitForSelector('#demo[data-demo-state="open"]');
+        assert.equal(new URL(page.url()).hash, '');
+        await page.goBack();
+        await page.waitForSelector('#demo[data-demo-state="poster"]');
+        await page.waitForTimeout(100);
+        assert.equal(await focused(page), id);
+        assert.ok(await onScreen(page, id), 'the button is on screen');
+        assert.deepEqual(errors, []);
+      } finally {
+        await ctx.close();
+      }
     });
-    assert.ok(r.top >= 0 && r.bottom <= r.vh, `link on screen: ${r.top}..${r.bottom} of ${r.vh}`);
-    assert.deepEqual(errors, []);
-  } finally {
-    await ctx.close();
   }
-});
+}
+
+for (const [w, h] of [[320, 568], [390, 844]]) {
+  for (const id of ['home-demo-play', 'home-demo-line']) {
+    test(`a slow load that fails (${id} @ ${w}x${h}): the error and the button are both on screen, and focus is on the button again, not the body`, async () => {
+      assert.ok(shipped, 'home page bundle (first test) failed');
+      const { ctx, page } = await openServed(shipped, w, h, { failSlow: true });
+      try {
+        if (id === 'home-demo-line') await hint(page, 'signed-in-hint', 'pick-up-expected');
+        // The button at the very bottom of the screen: the message under the card starts off screen.
+        await page.evaluate((t) => document.querySelector(`[data-testid="${t}"]`).scrollIntoView({ block: 'end' }), id);
+        await page.click(`[data-testid="${id}"]`);
+        await page.waitForSelector('[data-testid="home-demo-error"]', { timeout: 10000 });
+        await page.waitForTimeout(100);
+        assert.equal(await focused(page), id);
+        assert.ok(await onScreen(page, id), 'the button is on screen');
+        assert.ok(await onScreen(page, 'home-demo-error'), 'the error is on screen');
+      } finally {
+        await ctx.close();
+      }
+    });
+  }
+}
 
 test('a slow load that fails, without reduced motion, after the visitor scrolled away: focus returns to Play without moving the page', async () => {
   assert.ok(shipped, 'home page bundle (first test) failed');
   const { ctx, page } = await openServed(shipped, 390, 844, { failSlow: true, motion: 'no-preference' });
   try {
+    await page.evaluate(() => window.scrollTo(0, 300));
     await page.click('[data-testid="home-demo-play"]');
     await page.evaluate(() => window.scrollTo(0, 0));
     const before = await page.evaluate(() => scrollY);
@@ -278,29 +268,10 @@ test('a slow load that fails while the visitor has moved focus elsewhere: focus 
   const { ctx, page } = await openServed(shipped, 390, 844, { failSlow: true });
   try {
     await page.click('[data-testid="home-demo-play"]');
-    await page.focus('.demo-song >> nth=1');
-    const mine = await page.evaluate(() => document.activeElement?.textContent);
+    await page.focus('#cta');
     await page.waitForSelector('[data-testid="home-demo-error"]', { timeout: 10000 });
     await page.waitForTimeout(100);
-    assert.equal(await page.evaluate(() => document.activeElement?.textContent), mine);
-    assert.ok(mine && !/Play the demo/.test(mine), `focus was moved to a song button: ${mine}`);
-  } finally {
-    await ctx.close();
-  }
-});
-
-test('signed in: the demo card opens the player, and Back puts focus on "Play the demo"', async () => {
-  assert.ok(shipped, 'home page bundle (first test) failed');
-  const { ctx, page, errors } = await openServed(shipped, 390, 844);
-  try {
-    await page.evaluate(() => document.documentElement.classList.add('signed-in-hint'));
-    await page.click('[data-testid="home-demo-play"]');
-    await page.waitForSelector('#demo[data-demo-state="open"]');
-    await page.goBack();
-    await page.waitForSelector('#demo[data-demo-state="poster"]');
-    await page.waitForTimeout(100);
-    assert.equal(await focused(page), 'home-demo-play');
-    assert.deepEqual(errors, []);
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'cta');
   } finally {
     await ctx.close();
   }

@@ -281,7 +281,7 @@ test('every trackEvent call site passes literal, non-personal props, at the righ
   const calls = files.flatMap(([f, c]) => [...c.matchAll(/\btrackEvent\(([^;]*?)\);/g)].map((m) => [f, m[1]]))
     .filter(([f]) => f !== 'src/lib/analytics.ts');
   const expected = new Map([
-    ['src/components/landing/HomeDemo.tsx', [`'demo_play', { song: chosen.slug }`]],
+    ['src/components/landing/HomeDemo.tsx', [`'demo_play', { song: song.slug }`]],
     ['src/components/landing/ToolForm.tsx', [`'song_added', { source: isFile ? 'file' : 'link' }`]],
     ['src/components/LoginForm.tsx', [`'signup', {}`]],
   ]);
@@ -316,5 +316,9 @@ test('every trackEvent call site passes literal, non-personal props, at the righ
 test('demo_play sends a slug from the public catalog, nothing a user typed', () => {
   const catalog = read('src/lib/demo-catalog.ts');
   assert.match(catalog, /slug/);
-  assert.match(withoutComments(read('src/components/landing/HomeDemo.tsx')), /useState<DemoSong>\(DEMO_SONGS\[0\]\)/);
+  const demo = withoutComments(read('src/components/landing/HomeDemo.tsx'));
+  assert.match(demo, /const MAIN_SONG = DEMO_SONGS\[0\];\nconst OTHER_SONGS = DEMO_SONGS\.slice\(1\);/);
+  // Every song the card can open is one of those: the button, the two choices and the one line.
+  assert.deepEqual([...demo.matchAll(/opens\((\w+)\)/g)].map((m) => m[1]), ['MAIN_SONG', 's', 'MAIN_SONG']);
+  assert.match(demo, /OTHER_SONGS\.map\(\(s\) =>/);
 });

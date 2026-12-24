@@ -38,8 +38,8 @@ test('returning player: the boot script marks a session cookie before paint, and
   assert.equal(run('a=1'), false, 'signed out');
   assert.equal(run('sb-abc-auth-token-code-verifier=x'), false, 'half-finished sign-in');
   const css = read('src/styles/landing.css');
-  // At every width, not only on a phone: one demo card is enough.
-  assert.match(css, /^\.signed-in-hint \.home-switch \{ display: none; \}$/m);
+  // The one demo card is for everybody; only a returning player with a last song gets the line (home-demo).
+  assert.doesNotMatch(css, /\.signed-in-hint \.(?:home-switch|demo-card|hero-demo)/);
   assert.match(css, /^\.signed-in-only, \.signed-in-hint \.signed-out-only \{ display: none; \}$/m);
   assert.match(css, /^\.signed-in-hint \.signed-in-only \{ display: inline; \}$/m);
 });

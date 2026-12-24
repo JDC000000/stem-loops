@@ -14,7 +14,7 @@ const graph = buildModuleGraph({ name: 'home-switch-dom', entries: ['components/
   // The demo's player is not under test here, only what opens and closes it.
   overrides: {
     'components/landing/DemoPlayerLayer.tsx': `import { createElement } from 'react';
-      export default function DemoPlayerLayer(p) { return createElement('button', { 'data-testid': 'demo-layer', onClick: p.onClose }, 'Back'); }`,
+      export default function DemoPlayerLayer(p) { return createElement('button', { 'data-testid': 'demo-layer', 'data-job': p.jobId, onClick: p.onClose }, 'Back'); }`,
   } });
 after(() => { rmSync(graph.dir, { recursive: true, force: true }); });
 const React = (await import('react')).default;
@@ -173,7 +173,7 @@ test('a tab hidden while loading comes up paused; hiding while playing pauses', 
   });
 });
 
-test('the full demo player opening pauses the loop, and so does the "Open the full song" link', async () => {
+test('the full demo player opening pauses the loop; Play again is the visitor\'s choice', async () => {
   await withDom(async (dom) => {
     const { ctxs, f } = await setup(dom);
     try {
@@ -184,8 +184,6 @@ test('the full demo player opening pauses the loop, and so does the "Open the fu
       assert.equal(ctxs[0].state, 'suspended');
       await tap(dom, 'home-switch-play');
       assert.equal(ctxs[0].state, 'running', 'Play again is the visitor\'s choice');
-      await dom.act(() => { dom.find('[data-testid="home-switch-line"] a').click(); });
-      assert.equal(ctxs[0].state, 'suspended');
     } finally { f.restore(); await dom.unmountAll(); }
   });
 });
@@ -206,12 +204,12 @@ test('a failed load closes its context and shows the error; a retry works and le
   });
 });
 
-test('tapping "Open the full song" while the clips load: the loop comes up paused, not playing off screen', async () => {
+test('opening the full player while the clips load: the loop comes up paused, not playing off screen', async () => {
   await withDom(async (dom) => {
     const { ctxs, f } = await setup(dom);
     try {
       await tap(dom, 'home-switch-play');
-      await dom.act(() => { dom.find('[data-testid="home-switch-line"] a').click(); });
+      await dom.act(() => { dom.window.dispatchEvent(new dom.window.Event(DEMO_OPEN_EVENT)); });
       await f.settle(dom);
       assert.equal(ctxs[0].sources.length, 2);
       assert.equal(ctxs[0].state, 'suspended');
@@ -289,106 +287,64 @@ test('home demo: Back while the player is still opening cancels it, and the late
   });
 });
 
-test('"Open the full song" with the demo opening or open leaves it so: no new history entry, and Back still closes it', async () => {
+/** The whole card, with a /api/demos this test answers, and a stubbed audio graph. */
+async function wholeCard(body) {
   await withDom(async (dom) => {
     const prev = globalThis.fetch;
-    let answer;
-    globalThis.fetch = () => new Promise((resolve) => { answer = resolve; });
+    const ctxs = fakeAudio(dom.window);
+    const demos = [];
+    globalThis.fetch = (url) => String(url) === '/api/demos'
+      ? new Promise((resolve, reject) => { demos.push({
+        ok: () => resolve({ ok: true, status: 200, json: async () => ({ demos: [{ id: 'demo-1', slug: 'lucky-ticket' }, { id: 'demo-2', slug: 'im-asking-you' }, { id: 'demo-3', slug: 'offline' }] }) }),
+        fail: () => reject(new Error('offline')) }); })
+      : Promise.resolve({ ok: true, status: 200, arrayBuffer: async () => ({ tag: url }) });
     const settle = () => dom.act(() => new Promise((r) => setTimeout(r, 50)));
-    const link = () => dom.act(() => { dom.find('[data-testid="home-switch-line"] a').click(); });
+    const until = async (id) => { for (let i = 0; i < 40 && !q(dom, id); i++) await settle(); assert.ok(q(dom, id), id); };
     try {
-      await dom.mount(React.createElement(React.Fragment, null, React.createElement(HomeSwitch), React.createElement(HomeDemo)));
-      await tap(dom, 'home-demo-play');
-      await settle();
-      const entries = dom.window.history.length;
-      await link();
-      await settle();
-      assert.ok(q(dom, 'home-demo-play').disabled, 'still opening');
-      answer({ ok: true, status: 200, json: async () => ({ demos: [{ id: 'demo-1', slug: 'lucky-ticket' }] }) });
-      for (let i = 0; i < 40 && !q(dom, 'demo-layer'); i++) await settle();
-      await link();
-      await settle();
-      assert.ok(q(dom, 'demo-layer'), 'still open');
-      // #1082 round 2: the link leaves the URL alone (with #demo, Back scrolled to the card and lost focus).
-      assert.equal(dom.window.location.hash, '');
-      assert.equal(dom.window.history.length, entries);
-      assert.equal(dom.window.history.state?.sheetDepth, 1);
-      await dom.act(() => { dom.window.history.back(); });
-      await settle();
-      assert.equal(q(dom, 'demo-layer'), null);
-      // With no demo open it OPENS the demo player from that one tap (29C phone test 2: it used to
-      // only scroll to the card, where "Play the demo" was one more tap).
-      await link();
-      assert.ok(q(dom, 'home-demo-play').disabled, 'the player is opening');
-      answer({ ok: true, status: 200, json: async () => ({ demos: [{ id: 'demo-1', slug: 'lucky-ticket' }] }) });
-      for (let i = 0; i < 40 && !q(dom, 'demo-layer'); i++) await settle();
-      assert.ok(q(dom, 'demo-layer'), 'open, with no second tap');
+      await dom.mount(React.createElement(HomeDemo));
+      await body({ dom, ctxs, demos, settle, until });
     } finally { globalThis.fetch = prev; await dom.unmountAll(); }
   });
+}
+const WAYS_IN = [['home-demo-play', 'demo-1'], ['home-demo-song-im-asking-you', 'demo-2'], ['home-demo-song-offline', 'demo-3'], ['home-demo-line', 'demo-1']];
+
+test('the full song, each small choice and the one line: one tap opens that song, pauses the chorus, and closing gives focus back to the same button', async () => {
+  for (const [id, job] of WAYS_IN) {
+    await wholeCard(async ({ dom, ctxs, demos, settle, until }) => {
+      await tap(dom, 'home-switch-play');
+      await settle();
+      assert.equal(ctxs[0].state, 'running');
+      await tap(dom, id);
+      assert.equal(ctxs[0].state, 'suspended', `${id}: two songs at once`);
+      assert.equal(demos.length, 1);
+      for (const [other] of WAYS_IN) assert.ok(q(dom, other).disabled, `${other} can start a second open`);
+      assert.match(q(dom, 'home-demo-play').textContent, /^Opening the player…$/);
+      assert.match(q(dom, 'home-demo-line').textContent, /Opening the player…$/);
+      demos[0].ok();
+      await until('demo-layer');
+      assert.equal(q(dom, 'demo-layer').dataset.job, job, id);
+      await tap(dom, 'demo-layer');
+      await settle();
+      assert.ok(dom.document.activeElement === q(dom, id), `${id}: focus went elsewhere`);
+      assert.equal(ctxs[0].state, 'suspended', 'the chorus stays paused after the player closes');
+    });
+  }
 });
 
-test('"Open the full song" (round 1): scrolls to the card first, so "Opening the player…" and an error show where the visitor looks; the link tries again after an error; closing gives focus back to the link', async () => {
-  await withDom(async (dom) => {
-    const prev = globalThis.fetch;
-    let pend;
-    globalThis.fetch = () => new Promise((resolve, reject) => { pend = { resolve, reject }; });
-    const settle = () => dom.act(() => new Promise((r) => setTimeout(r, 50)));
-    try {
-      await dom.mount(React.createElement(React.Fragment, null, React.createElement(HomeSwitch), React.createElement(HomeDemo)));
-      const demo = dom.find('#demo');
-      const scrolled = [];
-      demo.scrollIntoView = (o) => { scrolled.push(o); };
-      const link = dom.find('[data-testid="home-switch-line"] a');
-      let last;
-      const press = async (init) => {
-        await dom.act(() => {
-          last = new dom.window.MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...init });
-          link.dispatchEvent(last);
-        });
-        return last;
-      };
-
-      // A modified click (new tab) is the browser's: nothing scrolls, nothing opens.
-      const ctrl = await press({ ctrlKey: true });
-      assert.equal(ctrl.defaultPrevented, false);
-      assert.equal(scrolled.length, 0);
-      assert.equal(demo.dataset.demoState, 'poster');
-
-      const first = await press();
-      assert.equal(first.defaultPrevented, true, 'the page does not follow #demo (a history entry would close the demo)');
-      assert.equal(scrolled.length, 1, 'the card is scrolled to first');
-      assert.equal(demo.dataset.demoState, 'opening');
-      assert.match(q(dom, 'home-demo-play').textContent, /Opening the player/);
-
-      // The load fails: the error is in the card the page scrolled to.
-      pend.reject(new Error('offline'));
+test('a load that fails: the error shows, focus is back on the button that was tapped, and the same tap tries again', async () => {
+  for (const id of ['home-demo-song-offline', 'home-demo-line']) {
+    await wholeCard(async ({ dom, demos, settle, until }) => {
+      await tap(dom, id);
+      demos[0].fail();
       await settle();
-      assert.equal(demo.dataset.demoState, 'error');
       assert.ok(q(dom, 'home-demo-error'));
-
-      // The same link tries again.
-      const again = await press();
-      assert.equal(again.defaultPrevented, true);
-      assert.equal(scrolled.length, 2);
-      assert.equal(demo.dataset.demoState, 'opening');
-      pend.resolve({ ok: true, status: 200, json: async () => ({ demos: [{ id: 'demo-1', slug: 'lucky-ticket' }] }) });
-      for (let i = 0; i < 40 && !q(dom, 'demo-layer'); i++) await settle();
-      assert.ok(q(dom, 'demo-layer'));
-
-      // Closing: focus goes back to the link, not to the card's Play (which would move the page).
-      await tap(dom, 'demo-layer');
-      await settle();
-      assert.equal(dom.window.document.activeElement, link);
-
-      // A tap on Play itself still returns focus to Play.
-      await tap(dom, 'home-demo-play');
-      pend.resolve({ ok: true, status: 200, json: async () => ({ demos: [{ id: 'demo-1', slug: 'lucky-ticket' }] }) });
-      for (let i = 0; i < 40 && !q(dom, 'demo-layer'); i++) await settle();
-      await tap(dom, 'demo-layer');
-      await settle();
-      assert.equal(dom.window.document.activeElement, q(dom, 'home-demo-play'));
-    } finally { globalThis.fetch = prev; await dom.unmountAll(); }
-  });
+      assert.ok(dom.document.activeElement === q(dom, id), id);
+      await tap(dom, id);
+      assert.equal(q(dom, 'home-demo-error'), null);
+      demos[1].ok();
+      await until('demo-layer');
+    });
+  }
 });
 
 test('home demo: the player code and the demo ids are fetched once the card is on screen and the page is idle; never with data saving on', async () => {

@@ -156,11 +156,15 @@ export function trainerAnnouncement(prev: TrainerState, next: TrainerState): str
 
 export const LOOP_TRAINER_NAME = 'Speed up as I loop';
 
-/** What the switch will do, or is doing. `section`: what it would loop first, when no loop is on. */
-export function trainerNote(state: TrainerState, section: string | null = null): string {
+/** What the switch will do, or is doing. */
+export function trainerNote(state: TrainerState): string {
   const pct = (i: number) => `${Math.round((STEPS[i] ?? 1) * 100)}%`;
   if (state.on) return `${pct(state.step)} now, loop ${Math.min(state.passes + 1, PASSES_PER_STEP)} of ${PASSES_PER_STEP}. Then ${pct(state.step + 1)}.`;
   if (state.finished) return `Done, you are at ${pct(STEPS.length - 1)}. Turn on to go again.`;
-  if (section) return `Loops ${section}, from ${pct(0)} up to ${pct(STEPS.length - 1)}.`;
   return `Starts at ${pct(0)}, faster every ${PASSES_PER_STEP} loops.`;
+}
+
+/** "1 of 3", beside the speed on the Speed button while it climbs; null otherwise. */
+export function trainerPass(state: TrainerState): string | null {
+  return trainerLabel(state) === null ? null : `${Math.min(state.passes + 1, PASSES_PER_STEP)} of ${PASSES_PER_STEP}`;
 }

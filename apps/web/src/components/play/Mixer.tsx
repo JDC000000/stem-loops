@@ -176,7 +176,7 @@ export function silenceReason(stem: StemState): SilenceReason | null {
 export function silenceText(reason: SilenceReason | null): string {
   switch (reason) {
     case 'muted':
-      return 'Muted';
+      return ''; // the pressed Mute button says it
     case 'solo-elsewhere':
       return 'Silent: another part is on solo';
     case 'silent':
@@ -636,8 +636,9 @@ const Channel = memo(function Channel({
         {/* Design audit #6 (Jon, 2026-11-30): no "80%" readout in the phone
             rows; the slider's position is the level, and `aria-valuetext`
             still speaks it. An unavailable stem says why in its note below. */}
+        {/* Heard with the slider, not drawn: a solo would put the same line under five rows and move them. */}
         {note ? (
-          <p className={styles.rowNote} id={noteId}>
+          <p className={unavailableReason ? styles.rowNote : styles.rowsSr} id={noteId}>
             {note}
           </p>
         ) : null}

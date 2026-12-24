@@ -35,9 +35,9 @@ export interface MixSheetProps {
  * The Mix sheet (design v1.4, P1.3; Phase A D5): a NON-MODAL, half-height
  * bottom sheet (Sheet modal={false}), so the chord stage stays visible and
  * bright above it while mixing. PlayerScreen makes the player body inert while
- * it is open, so Tab and taps never land on what the sheet covers. The header is pinned (title, the Now/Next chord names so the harmony stays in
- * view while mixing, play/pause and Close), one Reset pinned under it, and
- * the six stem rows (name · M · S · slider) scrolling below.
+ * it is open, so Tab and taps never land on what the sheet covers. The header is pinned: title, Reset,
+ * play/pause and Close, all on one line so the six stem rows (name · M · S · slider) fit under it. The
+ * chord names are in it only on a phone on its side, where the sheet covers the stage (the CSS file).
  *
  * Design audit #6 (Jon, 2026-11-30): no presets row and no helper text here.
  * The pills on the play screen lower, mute and solo a part in one tap; the
@@ -90,6 +90,17 @@ export function MixSheet({
         ) : null}
         <button
           type="button"
+          className={styles.reset}
+          data-testid="mix-reset"
+          aria-disabled={clean ? true : undefined}
+          onClick={() => {
+            if (!clean) onReset();
+          }}
+        >
+          Reset<span className={styles.sr}> mix</span>
+        </button>
+        <button
+          type="button"
           className={styles.round}
           aria-label={playing ? 'Pause' : (playLabel ?? 'Play')}
           disabled={!canPlay}
@@ -108,19 +119,6 @@ export function MixSheet({
         </button>
         <button type="button" className={styles.close} onClick={onClose} data-autofocus>
           Close
-        </button>
-      </div>
-      <div className={styles.tools}>
-        <button
-          type="button"
-          className={styles.reset}
-          data-testid="mix-reset"
-          aria-disabled={clean ? true : undefined}
-          onClick={() => {
-            if (!clean) onReset();
-          }}
-        >
-          Reset<span className={styles.sr}> mix</span>
         </button>
       </div>
       <div className={styles.list} role="group" aria-label="Parts">

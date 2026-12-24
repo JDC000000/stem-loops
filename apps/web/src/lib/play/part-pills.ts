@@ -50,8 +50,8 @@ export const PILLS_HOW =
 /**
  * The one visible line that says what a pill does (27C PR-3, review I3): shown
  * under the row until the first tap on a pill in this browser session. It says
- * "hold to solo" because holding a SECTION chip loops (STRIP_HINT, drawn on the
- * strip's top edge, never next to the pills): the two holds differ. The legend
+ * "hold to solo" because holding a SECTION chip loops (the
+ * strip never sits next to the pills): the two holds differ. The legend
  * (PILLS_HOW) already says all of it to assistive tech, so the line is
  * aria-hidden and never repeats it.
  */

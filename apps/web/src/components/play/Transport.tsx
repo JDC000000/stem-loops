@@ -280,6 +280,8 @@ export interface PlayerTransportProps extends TransportProps {
   /** The Speed button; null where the engine offers no speed. */
   readonly speed?: {
     readonly rate: number;
+    /** "1 of 3": which loop at this speed, while "Speed up as I loop" is climbing. */
+    readonly climb?: string | null;
     /** The song is still getting ready to play at `rate`. */
     readonly pending: boolean;
     readonly open: boolean;
@@ -288,8 +290,6 @@ export interface PlayerTransportProps extends TransportProps {
   } | null;
   /** The last song of a set has ended: the green button plays the set again, not the song. */
   readonly onPlaySet?: (() => void) | null;
-  /** Another question is open on the screen, so Play steps back: outlined, still working. */
-  readonly quietPlay?: boolean;
   /** UI audit 12-23 (29C): the computer's one-row transport puts the buttons before the seek line. */
   readonly buttonsFirst?: boolean;
 }
@@ -331,7 +331,6 @@ export function Transport({
   playButtonRef,
   playLabel = null,
   speed = null,
-  quietPlay = false,
   onPlaySet = null,
   audioBlocked = false,
   buttonsFirst = false,
@@ -561,7 +560,6 @@ export function Transport({
         onClick={onButton}
         disabled={aff.action === null}
         aria-label={(aff.action === 'play' && !audioBlocked && playLabel) || (aff.action === 'replay' && onPlaySet ? PLAY_THE_SET : aff.buttonLabel)}
-        data-quiet={quietPlay && aff.action === 'play' ? '' : undefined}
         data-testid="transport-play"
       >
         {aff.action === 'pause' ? <PauseIcon /> : aff.action === 'replay' ? (
@@ -603,7 +601,10 @@ export function Transport({
           onClick={speed.onOpen}
           data-testid="transport-speed"
         >
-          <span className={s.toolName}>Speed</span> <span className={s.toolState}>{`${Math.round(speed.rate * 100)}%`}</span>
+          <span className={s.toolName}>Speed</span> <span className={s.toolState}>
+            {`${Math.round(speed.rate * 100)}%`}
+            {speed.climb ? <Climb pass={speed.climb} /> : null}
+          </span>
         </button>
       ) : null}
     </div>
@@ -630,6 +631,20 @@ export function Transport({
 }
 
 export default Transport;
+
+/** " · 1 of 3", or " · 1/3" where the button is too narrow for the words (the CSS file picks one). */
+function Climb({ pass }: { pass: string }) {
+  const [n, of] = pass.split(' of ');
+  return (
+    <>
+      <span className={s.climbWords}>{` · ${n} of ${of}`}</span>
+      <span className={s.climbShort}>
+        <span className={s.climbDot}> ·</span>
+        {` ${n}/${of}`}
+      </span>
+    </>
+  );
+}
 
 function PlayIcon() {
   return (

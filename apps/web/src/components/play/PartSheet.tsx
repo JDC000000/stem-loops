@@ -19,10 +19,14 @@ export interface PartSheetProps {
   readonly chosen: Part | 'full' | null;
   /** A part to leave out, or null for the whole song. */
   readonly onPick: (part: Part | null) => void;
+  /** The player's own part, once they have said it: they can also hear it alone. */
+  readonly part: Part | null;
+  readonly only: boolean;
+  readonly onOnly: () => void;
 }
 
 /** "Change" on the part line: the five parts and the whole song, one tap each. Playback goes on. */
-export function PartSheet({ open, onClose, returnFocus, stems, chosen, onPick }: PartSheetProps) {
+export function PartSheet({ open, onClose, returnFocus, stems, chosen, onPick, part, only, onOnly }: PartSheetProps) {
   const reasons = PARTS.map((p) => presetBlocked('mine', p, stems)).filter(Boolean);
   return (
     <Sheet open={open} onClose={onClose} labelledBy="part-sheet-title" returnFocus={returnFocus} testId="part-sheet" className={styles.small}>
@@ -67,6 +71,19 @@ export function PartSheet({ open, onClose, returnFocus, stems, chosen, onPick }:
           >
             {WHOLE_SONG}
           </button>
+          {/* To learn the part: the opposite of leaving it out. */}
+          {part && !presetBlocked('solo', part, stems) ? (
+            <button
+              type="button"
+              className={`${styles.choice} ${styles.full}`}
+              aria-pressed={only}
+              data-autofocus={only ? '' : undefined}
+              onClick={onOnly}
+              data-testid="part-pick-only"
+            >
+              {`Hear only ${partLabel(part).toLowerCase()}`}
+            </button>
+          ) : null}
         </div>
         {reasons.length > 0 ? (
           <p className={styles.note} id="part-sheet-why">

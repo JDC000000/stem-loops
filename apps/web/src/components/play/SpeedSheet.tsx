@@ -14,7 +14,7 @@ export interface SpeedSheetProps {
   readonly rate: number;
   readonly pending: boolean;
   readonly onPick: (rate: number) => void;
-  /** "Speed up as I loop"; null when the song has nothing to loop. */
+  /** "Speed up as I loop"; null while no loop is on. */
   readonly speedUp: SpeedUpProps | null;
 }
 

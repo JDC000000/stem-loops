@@ -10,7 +10,7 @@ export interface SpeedUpProps {
   readonly onToggle: () => void;
 }
 
-/** "Speed up as I loop": one switch with its effect under its name. Next to an active loop, and in the Speed sheet. */
+/** "Speed up as I loop": one switch with its effect under its name. In the Speed sheet, while a loop is on. */
 export function SpeedUp({ on, note, onToggle }: SpeedUpProps) {
   return (
     <button type="button" className={styles.up} role="switch" aria-checked={on} onClick={onToggle} data-testid="loop-trainer-toggle">

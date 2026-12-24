@@ -26,9 +26,6 @@ export const LONG_PRESS_SLOP_PX = 10;
  */
 export const SWALLOW_WINDOW_MS = 700;
 
-// The strip's two one-time hints live with the rules they describe.
-export { RUN_HINT, STRIP_HINT } from '@/lib/play/sections';
-
 export interface SectionStripProps {
   /** Display names, in strip order ("Section 1", "Section 2", ...). */
   readonly names: readonly string[];
@@ -44,16 +41,7 @@ export interface SectionStripProps {
   readonly onTap: (i: number) => void;
   /** Long-press or Shift+Enter on chip `i`: loop (the table lives in holdChip). */
   readonly onLongPress: (i: number) => void;
-  /** A line under the strip (STRIP_HINT or RUN_HINT), or nothing. */
-  readonly hint?: string | null;
-  /**
-   * The first-run line ("Tap to jump · hold to loop") drawn on the strip's TOP
-   * edge, left: it names the chips, sits
-   * above them (never next to or under the "my part" pills, where "hold" means
-   * solo), and costs the stage above no height (PR #331 r2 M-1).
-   */
-  readonly firstHint?: string | null;
-  /** The pointer is a mouse: the legend says "Click", like the hint. */
+  /** The pointer is a mouse: the legend says "Click". */
   readonly mouse?: boolean;
 }
 
@@ -93,7 +81,7 @@ export function showChip(list: HTMLElement, chip: HTMLElement, smooth: boolean):
  * The section being played is filled with its colour; a looping one has a white edge and
  * the loop sign, so the two never look alike, also when they are the same section.
  */
-export function SectionLoop({ names, times, tones, current = -1, state, onTap, onLongPress, hint = null, firstHint = null, mouse = false }: SectionStripProps) {
+export function SectionLoop({ names, times, tones, current = -1, state, onTap, onLongPress, mouse = false }: SectionStripProps) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
   const swallow = useRef(false);
@@ -228,17 +216,7 @@ export function SectionLoop({ names, times, tones, current = -1, state, onTap, o
             );
           })}
         </div>
-        {firstHint ? (
-          <span className={styles.first} data-testid="section-first-hint">
-            {firstHint}
-          </span>
-        ) : null}
       </div>
-      {hint ? (
-        <p className={styles.hint} data-testid="section-hint">
-          {hint}
-        </p>
-      ) : null}
     </fieldset>
   );
 }

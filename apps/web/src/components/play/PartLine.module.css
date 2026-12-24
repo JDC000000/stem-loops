@@ -35,7 +35,6 @@
   text-decoration-color: var(--border-control);
   text-underline-offset: 4px;
 }
-.part:disabled { cursor: default; }
 @media (hover: hover) {
   .part:hover .action { color: var(--text-primary); text-decoration-color: currentColor; }
 }

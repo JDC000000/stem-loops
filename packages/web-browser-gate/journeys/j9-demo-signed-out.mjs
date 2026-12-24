@@ -127,9 +127,9 @@ async function ahHa(j, demoId, vp) {
     if (j.check(`${tag}: the section strip has sections`, n > 0, `${n} chips`)) {
       const target = chips.nth(Math.min(2, n - 1));
       const chipText = (await target.innerText()).replace(/\s+/g, ' ');
-      // D16 phase B: a section the worker is sure of is named ("Chorus · 1:50"), the rest "Part N";
+      // D16 phase B: a section the worker is sure of is named ("Chorus · 1:50"), the rest "Section N";
       // #886: a name that repeats in the song is numbered ("Chorus 2 · 2:40").
-      j.check(`${tag}: sections have names ("Part N · m:ss", or a reliable "Chorus · m:ss" / "Chorus 2 · m:ss")`, /^(Part \d+|(Intro|Verse|Chorus|Bridge|Outro)( \d+)?)( ·)? \d+:\d\d$/.test(chipText), `"${chipText}"`);
+      j.check(`${tag}: sections have names ("Section N · m:ss", or a reliable "Chorus · m:ss" / "Chorus 2 · m:ss")`, /^(Section \d+|(Intro|Verse|Chorus|Bridge|Outro)( \d+)?)( ·)? \d+:\d\d$/.test(chipText), `"${chipText}"`);
       // TAP = jump there and play; nothing loops.
       await target.tap();
       await sleep(600);
@@ -143,7 +143,7 @@ async function ahHa(j, demoId, vp) {
       await sleep(600);
       const pressed = await target.getAttribute('aria-pressed');
       const loopOn = await page.locator('[data-testid="transport-loop"]').getAttribute('aria-pressed');
-      const loopText = await page.locator('[data-testid="transport-loop-text"]').innerText().catch(() => '');
+      const loopText = await page.locator('[data-testid="transport-loop"]').innerText().catch(() => '');
       j.check(`${tag}: holding a section loops it`, pressed === 'true' && loopOn === 'true', `chip=${pressed} loop=${loopOn} "${loopText.replace(/\s+/g, ' ')}"`);
       await j.shot(page, `${tag}-03-section-loop`, { fullPage: false });
     }

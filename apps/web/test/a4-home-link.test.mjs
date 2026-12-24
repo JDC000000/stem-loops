@@ -215,29 +215,30 @@ test('home form: one short note under the button: the 5-minute rule before the s
   const notes = [...FORM.matchAll(/<p class="hint cta-note">([\s\S]*?)<\/p>/g)];
   assert.equal(notes.length, 1, 'exactly one note under the button');
   const note = notes[0][1].replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-  assert.equal(note, 'Free account to play your own songs. Long songs: we use the first 5 minutes. Use audio you have the rights to.');
+  assert.equal(note, 'Start free to play your own songs. Long songs: we use the first 5 minutes. Use audio you have the rights to.');
   assert.doesNotMatch(FORM, /trimmed on our end|Uses the first/, 'the long-form trim sentence is back under the button');
   assert.match(TOOL_SRC, /Long songs: we use the first \{MAX_TRACK_MIN\}&nbsp;minutes\./, 'the cap is not fed by the binding');
 });
 
-test('mounted: a started song says "song", never "job": the done panel, its link and the steps list', async () => {
+test('mounted: a started song says "song", never "job": the done panel and its link; no steps list', async () => {
   let panel = '';
-  let steps = null;
+  let steps;
   let link = '';
   const r = await mountForm({
     cookie: true,
     after: async (dom) => {
       await submit(dom, 'https://youtu.be/dQw4w9WgXcQ');
       panel = dom.find('#job').textContent.replace(/\s+/g, ' ').trim();
-      steps = dom.find('#job-stages')?.getAttribute('aria-label');
+      steps = dom.findAll('#job ol, #job li').length;
       link = dom.find('.job-actions a')?.textContent ?? '';
     },
   });
   assert.equal(r.posts.length, 1);
   assert.match(panel, /Song started/);
-  assert.match(panel, /Opening your song\. The player opens there when the last stage finishes\./);
+  assert.match(panel, /Opening your song\. It opens in the player when it is ready\./);
   assert.equal(link.trim(), 'Open your song');
-  assert.equal(steps, 'Steps');
+  // The form hands over to the song's page before any step could light, so it lists none.
+  assert.equal(steps, 0);
   assert.doesNotMatch(panel, /\bjobs?\b/i);
 });
 
@@ -599,6 +600,7 @@ const ACCOUNT_LOCAL_934 = [
   ['sl.play.speed.v1.job-a', '0.75'],
   ['sl.play.transpose.v1.job-a', '2'],
   ['sl-last-opened', '{"job-a":1}'],
+  ['sl.play.resume.v1', '{"job-a":{"at":47,"name":"Verse","saved":1}}'],
   ['sl.play.partNames.v1:job-a', '{"0":"Verse"}'],
   ['stem-loops-history', '[{"id":"x","at":1}]'],
   ['stem-loops-chord-edit-buffer', '[]'],
@@ -606,7 +608,7 @@ const ACCOUNT_LOCAL_934 = [
 ];
 // #945: what an involuntary sign-out keeps (device-only), every edit bucket included.
 const DEVICE_ONLY_945 = ['sl.play.partNames.v1:job-a', 'stem-loops-chord-edit-buffer', 'stem-loops-chord-edit-buffer:u1'];
-const RESIDUE_934 = ['sl.linkStart:https://www.youtube.com/watch?v=aaaaaaaaaaa', 'sl.pendingLink.claim', 'sl.play.speed.v1.job-a', 'sl.play.transpose.v1.job-a', 'sl-last-opened', 'sl.play.partNames.v1:job-a', 'stem-loops-history', 'stem-loops-chord-edit-buffer'];
+const RESIDUE_934 = ['sl.linkStart:https://www.youtube.com/watch?v=aaaaaaaaaaa', 'sl.pendingLink.claim', 'sl.play.speed.v1.job-a', 'sl.play.transpose.v1.job-a', 'sl-last-opened', 'sl.play.resume.v1', 'sl.play.partNames.v1:job-a', 'stem-loops-history', 'stem-loops-chord-edit-buffer'];
 const MIXER_934 = [['sl.play.mixer.v1.job-a', '{}'], ['sl.play.mixer.v1.job-b', '{}']];
 
 test('/login (#934, #945): a SIGNED_OUT event clears saved link, residue, per-song settings, history, mixer memory; keeps part names and unsent edits; tells the other tabs', async () => {

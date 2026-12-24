@@ -12,6 +12,7 @@ import { landingPage } from './helpers/render-landing-page.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = readFileSync(join(WEB, 'src/components/landing/HomeDemo.tsx'), 'utf8');
+const LOADER = readFileSync(join(WEB, 'src/components/landing/demo-loader.ts'), 'utf8');
 const page = await landingPage();
 const html = page.html;
 
@@ -26,15 +27,25 @@ test('A4: the paste box comes first, then the demo — both in the hero, after t
   assert.equal((html.match(/data-testid="home-demo"/g) ?? []).length, 1, 'the demo is shown once');
 });
 
-test('the poster says no account is needed and names the first demo song with its BPM and key', () => {
-  assert.match(html, /<p class="demo-kicker">No account needed<\/p>/);
-  assert.match(html, /data-testid="home-demo-title"[^>]*>Play a full song</);
-  assert.match(page.textSpaced, /The Royal Sundowners · 102 BPM · A major/);
-  for (const s of ['Lucky Ticket', 'I’m Asking You', 'Offline']) assert.ok(page.textSpaced.includes(s), s);
-  assert.match(html, /<button[^>]*aria-pressed="true"[^>]*data-testid="home-demo-song-lucky-ticket"/);
-  // A4: the demo is shown once, so the poster no longer links its stand-alone page (that page
+test('the card: the full song on the button, the other two demo songs as small choices, each opening on its own tap', () => {
+  const start = html.indexOf('data-testid="home-demo"');
+  const card = html.slice(start, html.indexOf('</section>', start));
+  assert.match(card, /data-testid="home-demo-play"[^>]*>Play the full song</);
+  assert.match(card, /role="group" aria-label="Play another demo song"/);
+  const small = [...card.matchAll(/<button[^>]*class="demo-song"[^>]*data-testid="home-demo-song-([^"]+)"[^>]*>([^<]*)</g)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(small, [['im-asking-you', '“I’m Asking You”'], ['offline', '“Offline”']]);
+  // A4: the demo is shown once, so the card does not link its stand-alone page (that page
   // stays in the sitemap and llms.txt).
   assert.doesNotMatch(html, /href="\/demo\/lucky-ticket"/, 'the stand-alone demo link is back');
+});
+
+test('a returning player with a last song (html.pick-up-expected, set before paint) gets one line, not the card', () => {
+  assert.match(html, /<button[^>]*class="demo-line"[^>]*data-testid="home-demo-line"[^>]*>[\s\S]*?Try a demo song<\/button>/);
+  const css = readFileSync(join(WEB, 'src/styles/landing.css'), 'utf8');
+  assert.match(css, /^\.demo-line \{ display: none;/m, 'hidden for everybody else');
+  assert.match(css, /^\.demo-line \{[^}]*min-height: 44px;/m);
+  assert.match(css, /^\.pick-up-expected \.demo-card \{ display: none; \}$/m);
+  assert.match(css, /^\.pick-up-expected \.demo-line \{ display: inline-flex; \}$/m);
 });
 
 test('P4.2: no player, no fetch and no audio in the server render; the player is a separate chunk', () => {
@@ -43,13 +54,18 @@ test('P4.2: no player, no fetch and no audio in the server render; the player is
   const code = SRC.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   assert.doesNotMatch(code, /^import[^;]*DemoPlayerLayer/m, 'the player layer is statically imported');
   assert.doesNotMatch(code, /^import[^;]*(components\/play|jobs\/\[id\])/m, 'the player is statically imported');
-  // The player's code and the demo ids are asked for in ONE place, and nothing asks for audio.
-  const warm = /function warmUp\([\s\S]*?\n\}/.exec(code)?.[0] ?? '';
+  // The player's code and the demo ids are asked for in ONE place, and nothing asks for audio. Since
+  // 30B's package E that place is demo-loader.ts (shared with the waiting page); this card only calls it.
+  const loader = LOADER.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  assert.match(code, /from '\.\/demo-loader'/);
+  assert.equal((code.match(/fetch\(|import\(/g) ?? []).length, 0, 'the card asks for something itself again');
+  const warm = /function warmUp\([\s\S]*?\n\}/.exec(loader)?.[0] ?? '';
   assert.match(warm, /import\('\.\/DemoPlayerLayer'\)/);
   assert.match(warm, /fetch\('\/api\/demos'[,)]/);
-  assert.equal((code.match(/fetch\(/g) ?? []).length, 1, 'a second fetch crept in');
-  assert.equal((code.match(/import\(/g) ?? []).length, 1);
-  assert.doesNotMatch(code, /\/stems|loadStems|requestManifestEarly/, 'the home page asks for audio before the tap');
+  assert.equal((loader.match(/fetch\(/g) ?? []).length, 1, 'a second fetch crept in');
+  assert.equal((loader.match(/import\(/g) ?? []).length, 1);
+  assert.doesNotMatch(loader, /^import(?!\s+type)[^;]*from/m, 'the loader statically imports something');
+  for (const c of [code, loader]) assert.doesNotMatch(c, /\/stems|loadStems|requestManifestEarly/, 'the home page asks for audio before the tap');
 });
 
 test('one lime action per view (brand v2.3 A3): the demo Play is not btn-primary', () => {
@@ -66,7 +82,7 @@ test('pickDemoJob: the chosen song when the API has it; else the first playable 
   const { pickDemoJob } = await import(
     'data:text/javascript;base64,' +
       Buffer.from(
-        `export ${/export function pickDemoJob[\s\S]*?\n\}/.exec(toJs(SRC))[0].replace(/^export /, '')}`,
+        `export ${/export function pickDemoJob[\s\S]*?\n\}/.exec(toJs(LOADER))[0].replace(/^export /, '')}`,
       ).toString('base64')
   );
   const demos = [
@@ -83,9 +99,18 @@ test('the layer is portalled out of the page main and makes the rest of the page
   const layer = readFileSync(join(WEB, 'src/components/landing/DemoPlayerLayer.tsx'), 'utf8');
   assert.match(layer, /createPortal\(/);
   assert.match(layer, /setAttribute\('inert', ''\)/);
-  assert.match(layer, /signedIn=\{false\}/, 'the layer must say "Back to home"');
+  // Signed out unless the opener says otherwise: the home card does not (main's behaviour), so its
+  // back arrow says "Back to home"; only the waiting page (WaitDemo.tsx) opens it signed in.
+  assert.match(layer, /\{ jobId, onClose, signedIn = false, backLabel, bar \}: DemoLayerProps/, 'the layer must say "Back to home"');
+  assert.match(layer, /<JobView id=\{jobId\} signedIn=\{signedIn\}/);
+  assert.match(SRC, /<Layer jobId=\{state\.jobId\} onClose=\{close\} \/>/, 'the home card opens the demo signed in');
   // Both pages that open a demo tell JobView so: it asks for the stem list at once.
   assert.match(layer, /<JobView [^>]*\sdemo\s*\/>/);
   assert.match(readFileSync(join(WEB, 'src/app/demo/[slug]/page.tsx'), 'utf8'), /<JobView [^>]*\sdemo\s*\/>/);
   assert.match(layer, /onBack=\{onClose\}/, 'the back arrow must close the layer in place');
+});
+
+test('the demo layer renders the bar it is handed', () => {
+  const layer = readFileSync(join(WEB, 'src/components/landing/DemoPlayerLayer.tsx'), 'utf8');
+  assert.match(layer, /\{hasBar \? <div className=\{styles\.bar\}>\{bar\}<\/div> : null\}/);
 });

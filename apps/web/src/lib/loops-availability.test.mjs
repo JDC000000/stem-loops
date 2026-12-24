@@ -4,13 +4,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   LOOPS_WINDOW_MS,
-  LOOPS_CLOSED_COPY,
   loopsWindowOpen,
   loopsWindowEnd,
   expiresAtMsOf,
   jobIdFrom,
 } from './loops/availability.ts';
-import { FREE_RETENTION_HOURS, RETENTION_MS } from './retention.ts';
+import { RETENTION_MS } from './retention.ts';
 
 const T = Date.parse('2026-11-14T12:00:00.000Z');
 
@@ -70,15 +69,58 @@ test('jobIdFrom reads an id out of a bare id, a job link or a loops link, lowerc
   assert.equal(jobIdFrom(null), null);
 });
 
-test('closed copy: plain, says Free\'s 7 days (FREE_RETENTION_HOURS), uses "on our end", and every reason has a sentence', () => {
-  assert.deepEqual(Object.keys(LOOPS_CLOSED_COPY).sort(), ['expired', 'no_stems', 'not_found']);
-  const freeDays = FREE_RETENTION_HOURS / 24;
-  assert.equal(freeDays, 7);
-  assert.match(LOOPS_CLOSED_COPY.expired, new RegExp(`within ${freeDays} days of splitting it on Free`));
-  assert.match(LOOPS_CLOSED_COPY.not_found, new RegExp(`deleted ${freeDays} days after it is split`));
-  assert.match(LOOPS_CLOSED_COPY.expired, /on our end/);
-  for (const v of Object.values(LOOPS_CLOSED_COPY)) {
-    assert.doesNotMatch(v, /on our side/);
-    assert.doesNotMatch(v, /up to 5 minutes|refused/);
+
+// ═══ Round 4 (code review B1b / M4): no per-song deadline; one general line from lib/retention.ts ═══
+import { LOOPS_RETENTION_NOTE, retentionWords, expiredOnLabel, songFailureLine } from './loops/availability.ts';
+import * as availability from './loops/availability.ts';
+import { FREE_RETENTION_HOURS, PAID_RETENTION_GRACE_DAYS } from './retention.ts';
+
+test('round 4: the /loops retention line is built from the retention constants and keeps the keep line', () => {
+  assert.equal(retentionWords(168), '7 days');
+  assert.equal(retentionWords(24), '1 day');
+  assert.equal(retentionWords(36), '36 hours');
+  assert.equal(
+    LOOPS_RETENTION_NOTE,
+    `Songs you add on Free are kept ${retentionWords(FREE_RETENTION_HOURS)}; on Pro and Studio, while you subscribe plus ${PAID_RETENTION_GRACE_DAYS} days. Download what you want to keep.`,
+  );
+  assert.match(LOOPS_RETENTION_NOTE, /Download what you want to keep\.$/);
+  assert.ok(!('expiryLabel' in availability) && !('rowExpiryLabel' in availability), 'no per-song expiry helper is left to call');
+});
+
+test('expiredOnLabel: the day a closed song expired, or nothing', () => {
+  const prevTZ = process.env.TZ;
+  process.env.TZ = 'UTC';
+  try {
+    assert.equal(expiredOnLabel(Date.parse('2026-12-23T08:00:00.000Z')), 'Dec 23');
+  } finally {
+    if (prevTZ === undefined) delete process.env.TZ;
+    else process.env.TZ = prevTZ;
   }
+  assert.equal(expiredOnLabel(null), null);
+});
+
+test('round 4 (Fable m1): the worker\u2019s real failure lines keep their cause; only "video" becomes "song"', () => {
+  // Verbatim user_message strings from apps/worker/src/worker/errors.py.
+  const cases = [
+    ['That video is too long. Pick a shorter one, or trim the audio and upload the file instead.',
+      'That song is too long. Pick a shorter one, or trim the audio and upload the file instead.'],
+    ['That video is too long. The maximum length is 15 minutes. Pick a shorter one, or trim the audio and upload the file instead.',
+      'That song is too long. The maximum length is 15 minutes. Pick a shorter one, or trim the audio and upload the file instead.'],
+    ["This video is age-restricted, so we can't use it.", "This song is age-restricted, so we can't use it."],
+    ['This video is private or unavailable.', 'This song is private or unavailable.'],
+    ["This video isn't available here. You can upload your own audio file instead.", "This song isn't available here. You can upload your own audio file instead."],
+    ['YouTube is temporarily blocking automated access for this video. Try again in a few minutes.',
+      'YouTube is temporarily blocking automated access for this song. Try again in a few minutes.'],
+    ["We couldn't read that file. Upload an audio or video file, such as mp3, wav, m4a, flac or mp4.",
+      "We couldn't read that file. Upload an audio or video file, such as mp3, wav, m4a, flac or mp4."],
+    ["We couldn't read the audio in that video, so we didn't process it. Try another link, or upload the audio file instead.",
+      "We couldn't read the audio in that song, so we didn't process it. Try another link, or upload the audio file instead."],
+    ["Live streams aren't supported. Paste a link to a regular (non-live) video.",
+      "Live streams aren't supported. Paste a link to a regular (non-live) video."],
+    ['Stem separation failed for this song. Try a different song.', 'Stem separation failed for this song. Try a different song.'],
+    ["Something went wrong on our end. We've logged it — please try again.", "Something went wrong on our end. We've logged it — please try again."],
+  ];
+  for (const [worker, want] of cases) assert.equal(songFailureLine(worker), want);
+  assert.equal(songFailureLine('  '), null);
+  assert.equal(songFailureLine(null), null);
 });

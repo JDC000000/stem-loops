@@ -69,7 +69,7 @@
     width: min(720px, calc(100% - 64px));
     max-height: calc(100% - 96px);
     border-radius: var(--radius-lg);
-    padding-bottom: 16px;
+    padding: 20px;
   }
   .handleZone { display: none; }
 }

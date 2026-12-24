@@ -3,7 +3,8 @@
 //
 // 1. Each of the three layouts, rendered for real, ends with the SAME SiteFooter the home, help
 //    and legal pages use (components/landing/SiteChrome.tsx), after the page body, with /terms and
-//    /privacy links, and with the icon sprite its "up" icon points at.
+//    /privacy links. No "up" arrow: it pointed at another page ("Go to the home page"), which the
+//    wordmark and "Play along" already do. Only the home page has one, up to its own form.
 // 2. The footer's styles load on every route (globals.css), not only inside the landing group,
 //    and live in one place (landing.css no longer carries a second copy).
 // 3. Sign-up mode shows one line, linked, under Create account; sign-in and reset do not.
@@ -17,6 +18,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { compile, navigationStub, chromePortalStub, toMarkup } from './helpers/render-chrome.mjs';
+import { renderPage } from './helpers/render-landing-page.mjs';
 import { loadLoginForm } from './helpers/render-login-form.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -50,8 +52,9 @@ for (const [route, file] of Object.entries(LAYOUTS)) {
     assert.match(foot, /<a href="\/terms">Terms<\/a>/, `${route}: no Terms link in the footer`);
     assert.match(foot, /<a href="\/privacy">Privacy<\/a>/, `${route}: no Privacy link in the footer`);
     assert.match(foot, /aria-label="Help and legal"/);
-    // The footer's "Go to the home page" icon is a <use href="#i-up">: its symbol must be on the page.
-    assert.match(html, /<symbol id="i-up"/, `${route}: the footer icon has no sprite to point at`);
+    assert.doesNotMatch(foot, /class="back-top"|#i-up/, `${route}: an "up" arrow that leaves the page`);
+    // An icon is a <use href="#i-...">: its symbol must be on the page.
+    for (const [, id] of foot.matchAll(/<use href="#([^"]+)"/g)) assert.ok(html.includes(`<symbol id="${id}"`), `${route}: the footer icon ${id} has no sprite to point at`);
   });
 
   test(`${route}: the layout reuses SiteFooter from SiteChrome (no forked footer)`, () => {
@@ -60,6 +63,16 @@ for (const [route, file] of Object.entries(LAYOUTS)) {
     assert.match(src, /<SiteFooter \/>/);
   });
 }
+
+test('the 404 has one way on, named as the top bar names it, with no arrow; the home footer keeps "Paste a song"', async () => {
+  const { html } = await renderPage('app/not-found.tsx');
+  const main = html.match(/<main[\s\S]*<\/main>/)[0];
+  assert.deepEqual([...main.matchAll(/<a\b[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g)].map((m) => [m[1], m[2]]), [['/', 'Go to Play along']]);
+  assert.doesNotMatch(html, /#i-|class="back-top"/, 'the 404 page draws no icon');
+  const [chrome] = compile(['components/landing/SiteChrome.tsx'], { 'next/navigation': navigationStub('/') });
+  const { SiteFooter } = await import(chrome);
+  assert.match(await toMarkup(React.createElement(SiteFooter, { onLanding: true })), /class="back-top"[^>]*>[\s\S]*#i-up[\s\S]*Paste a song<\/a>/);
+});
 
 test('footer styles load on every route and have one home', () => {
   assert.match(read('src/app/globals.css'), /@import '\.\.\/styles\/site-footer\.css';/);

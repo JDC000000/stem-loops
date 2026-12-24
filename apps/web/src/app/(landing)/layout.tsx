@@ -1,4 +1,5 @@
 import { IconSprite } from '@/components/landing/Icons';
+import { SignedInHint } from '@/components/landing/SignedInHint';
 import { PICK_UP_EXPECTED_CLASS, PICK_UP_SHOWN_KEY } from '@/lib/pick-up';
 import '@/styles/landing.css';
 import '@/styles/landing-color.css';
@@ -7,7 +8,7 @@ import '@/styles/landing-color.css';
 
 // (3) a device that showed "Pick up where you left off" last time, and still holds a session
 // cookie, gets html.pick-up-expected: its space above the paste box is held before first paint
-// (components/landing/PickUpCard.tsx). The cookie test is lib/session-hint.ts hasSessionCookie.
+// (components/landing/PickUpCard.tsx), and the demo card is one line (landing.css). The cookie test is lib/session-hint.ts hasSessionCookie.
 // The flag is the card's last height in px ('0' = nothing to show), so the held space matches it.
 const PICK_UP_BOOT =
   `try{var h=+localStorage.getItem('${PICK_UP_SHOWN_KEY}'),d=document.documentElement;if(h>0&&/(?:^|;\\s*)sb-[^=;]+-auth-token(?:\\.\\d+)?=[^;]/.test(document.cookie))` +
@@ -32,6 +33,7 @@ export default function LandingLayout({ children }: { children: React.ReactNode 
       <noscript>
         <p className="noscript">The tool and the audio example need JavaScript.</p>
       </noscript>
+      <SignedInHint />
       <IconSprite />
       {children}
     </div>
@@ -39,8 +41,8 @@ export default function LandingLayout({ children }: { children: React.ReactNode 
 }
 
 /** (3) html.signed-in-hint when this browser holds a session cookie (lib/session-hint.ts
- *  hasSessionCookie): a returning player's phone skips the home switch card (landing.css),
- *  decided before first paint so nothing moves. A hint only: no auth decision rests on it. */
+ *  hasSessionCookie): a returning player gets the home page without "What you
+ *  get" and the questions (landing.css), decided before first paint so nothing moves. A hint only: no auth decision rests on it. */
 function signedInHint(): string {
   return `try{if(/(?:^|;\\s*)sb-[^=;]+-auth-token(?:\\.\\d+)?=[^;]/.test(document.cookie))document.documentElement.classList.add('signed-in-hint')}catch(e){}`;
 }

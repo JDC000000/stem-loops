@@ -144,9 +144,9 @@ test('linked from nowhere, rendered: the home page, /help, /privacy and /terms (
 test('competitor columns are pinned to what 29G checked on the listings (December 2026): any edit needs a recheck', async () => {
   const mod = await import(compile(['components/search/SearchPage.tsx'])[0]);
   const col = (k) => mod.searchPageContent(k, { chords: true, links: true }).table.rows.map((r) => `${r[0]}: ${r[2]}`);
-  // Our own column too: each cell was checked against the player (PartPills tap cycle, Speed Beta).
+  // Our own column too: each cell was checked against the player (the Mix sheet's Mute and slider, the Speed button's Beta).
   const ours = (k) => mod.searchPageContent(k, { chords: true, links: true }).table.rows.map((r) => `${r[0]}: ${r[1]}`);
-  assert.deepEqual(ours('moises'), ['Made for: Practicing one song at a time', 'Chords in time: Yes, with the next chord shown', 'Loop a section: Hold a section to loop it', 'Turn your instrument down: Tap it: quieter, tap again: muted']);
+  assert.deepEqual(ours('moises'), ['Made for: Practicing one song at a time', 'Chords in time: Yes, with the next chord shown', 'Loop a section: Hold a section to loop it', 'Turn your instrument down: Yes: mute it, or lower its volume']);
   assert.deepEqual(ours('chordify'), ['Chords in time: Yes', 'Mute guitar, keep the band: Yes', 'Slow down, same pitch: Yes, 90% or 75% (Beta)', 'Loop the tricky section: Yes']);
   for (const k of ['moises', 'chordify', 'bass']) assert.doesNotMatch(JSON.stringify(mod.searchPageContent(k, { chords: true, links: true })), /in a minute|instantly|seconds/i, `${k}: no speed promise (/help: "usually a few minutes")`);
   assert.deepEqual(col('moises'), [

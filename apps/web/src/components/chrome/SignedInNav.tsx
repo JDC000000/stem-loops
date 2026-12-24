@@ -65,8 +65,6 @@ type Item = {
   /** The aria-current value when `match` holds; default "page". */
   current?: (p: string) => AriaCurrent | null;
   outlined?: true;
-  /** Set on the two product items: the tag shown beside the wordmark. */
-  product?: string;
   /** The phone label, when it differs from the desktop one (Play, Songs). */
   short?: string;
   /** Desktop only: not in the phone bar (it lives on /account and in the footer). */
@@ -115,7 +113,7 @@ export default function SignedInNav({ signedIn }: SignedInNavProps) {
   // "Play along" is current on the landing too: the landing IS the Play along
   // product page (2026-11-15), as /loops is Download loops'.
   const items: Item[] = [
-    { label: 'Play along', short: 'Play', href: '/', match: (p) => p === '/' || p.startsWith('/jobs/'), product: 'Play along' },
+    { label: 'Play along', short: 'Play', href: '/', match: (p) => p === '/' || p.startsWith('/jobs/') },
     // Current on /history and on the set-list pages, /sets and /sets/<id> (B2 follow-up): set
     // lists have no item of their own (three phone items, A4), and they are lists of library songs.
     // There it is the current section, not the page: aria-current="true" (review R1, S1).
@@ -123,7 +121,7 @@ export default function SignedInNav({ signedIn }: SignedInNavProps) {
     { label: 'Song library', short: 'Songs', href: '/history', match: isSongLibraryPath, current: songLibraryCurrent, ...(showAccount ? {} : { wideOnly: true as const }) },
     // Jon 2026-12-23: Song library comes second, before Download loops (Play along, Song library,
     // Download loops, Pricing, Account).
-    { label: 'Download loops', href: '/loops', match: (p) => p === '/loops' || p.startsWith('/loops/'), product: 'Download loops', wideOnly: true },
+    { label: 'Download loops', href: '/loops', match: (p) => p === '/loops' || p.startsWith('/loops/'), wideOnly: true },
     // P6 (Jon, 2026-11-17): Pricing is in the bar, signed in and out, on every
     // page including the landing. It belongs to neither product, so it carries
     // no `product` tag.
@@ -135,13 +133,8 @@ export default function SignedInNav({ signedIn }: SignedInNavProps) {
       : { label: 'Sign in', href: signInHref, match: (p) => p === '/login', outlined: true },
   ];
 
-  // Story 7.4: say which product you are in. The current pill does on a wide
-  // screen; the tag beside the wordmark carries it too. Below 760px: on Play
-  // along pages the tag gives way to the three items (the current "Play" item
-  // says it); on /loops, which has no phone item, the tag stays, small, under the
-  // wordmark (signed-in-nav.css), so Story 8.4 holds at every width. Off a product page there is no tag: /history,
-  // /account, /pricing and the legal pages belong to neither.
-  const product = items.find((it) => it.product && it.match(pathname))?.product ?? null;
+  // Story 7.4: the current item says which product you are in. On a phone, where Download loops has no item,
+  // the page's own heading does.
 
   return (
     <header className="sin-bar">
@@ -152,11 +145,6 @@ export default function SignedInNav({ signedIn }: SignedInNavProps) {
             <span className="sin-dash">-</span>
             <span className="sin-loops">loops</span>
           </a>
-          {product && (
-            <span className="sin-product" data-testid="sin-product" data-product={product}>
-              {product}
-            </span>
-          )}
         </div>
 
         <nav id="sin-menu" className="sin-nav" aria-label="Main">

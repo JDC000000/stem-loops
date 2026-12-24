@@ -1,5 +1,5 @@
-// Prove the chord-chip gate is not vacuous: apply each known-bad edit to
-// ChordOverlay.tsx, confirm the edit is VALID (tsc exits 0), run the gate and
+// Prove the chord sheet's fit gate (test/chord-chip-fit.test.mjs) is not vacuous: apply each
+// known-bad edit to the sheet or the site's CSS, confirm the edit is VALID (tsc exits 0), run the gate and
 // require it to FAIL, then restore the file BY COPY and prove the restore.
 //
 //   node scripts/prove-non-vacuous.mjs <path-to-apps/web> [mutation-name ...]
@@ -59,89 +59,58 @@ const GATE_PKG = resolve(HERE, '..');
 // effects: no argv reads, no usage exit.
 let WEB = '';
 let JOURNAL = '';
-const TSX = 'src/components/ChordOverlay.tsx';
+const TSX = 'src/components/ChordSheet.tsx';
+const SHEET_CSS = 'src/components/ChordSheet.module.css';
+const OVERLAY = 'src/components/ChordOverlay.tsx';
 const CSS = 'src/app/globals.css';
 const abs = (f) => join(WEB, f);
 const sha = (p) => createHash('sha256').update(readFileSync(p)).digest('hex');
 
-const LABEL = "{density === 'tick' ? null : text}";
-const CSS_ANCHOR = '.co-scroll{scrollbar-width:auto;scrollbar-color:rgba(255,255,255,.55) rgba(255,255,255,.12)}';
-const HOOK_ANCHOR = 'const canZoomFurther = pps < maxPps * 0.999;';
-const CHIP_STYLE = "const chipStyle: CSSProperties = {\n  background: '#1e40af',";
-const COLOR_ANCHOR = "const chipStyle: CSSProperties = {\n  background: '#1e40af',\n  color: '#fff',";
-const CONTAINER_ANCHOR = "  minHeight: '96px',\n";
+const NAME = '<ChordName text={n} />';
 const GLOBAL_ANCHOR = '* {\n  font-synthesis: none;\n}';
-const DENSITY_ANCHOR = 'const density = chipDensity(w, measureLabel(text, CHIP_FONT_PX));';
-const PAD_ANCHOR = '`0 ${CHIP_FULL_PAD_PX / 2}px`';
-const effect = (assign) =>
-  `${HOOK_ANCHOR}\n  useEffect(() => {\n    document\n      .querySelectorAll<HTMLButtonElement>('[data-testid^="chord-chip-"]')\n      .forEach((b) => {\n        ${assign}\n      });\n  });`;
+const CHORD_RULE = '.chord { min-width: 0; overflow-wrap: anywhere; }';
+const DENSE_RULE = ".bar[data-dense] { font-size: 14px; }\n.bar[aria-current='true']";
+const PLAIN_BAR = '  background: var(--bg-elevated);\n  color: var(--text-secondary);';
+const chordRule = (more) => `.chord { min-width: 0; overflow-wrap: anywhere; ${more} }`;
+const site = (rule) => `${GLOBAL_ANCHOR}\n${rule}`;
 
 // `file` is the file the anchor lives in. Each mutation edits exactly one.
 const MUTATIONS = [
-  // ---- round 1 -----------------------------------------------------------
-  { name: 'span-wrapper', file: TSX, anchor: LABEL,
-    to: "{density === 'tick' ? null : <span style={{ letterSpacing: '0.05em', fontWeight: 700 }}>{text}</span>}" },
-  { name: 'bare-b', file: TSX, anchor: LABEL, to: "{density === 'tick' ? null : <b>{text}</b>}" },
-  { name: 'stylesheet-border-important', file: TSX, anchor: CSS_ANCHOR,
-    to: `${CSS_ANCHOR}\n.co-scroll button{border:4px solid transparent !important}` },
-  // The wrapped (<560px) layout has no .co-scroll ancestor, so the rule above
-  // cannot reach it; this variant selects the chips themselves and does.
-  { name: 'stylesheet-border-important-chip-selector', file: TSX, anchor: CSS_ANCHOR,
-    to: `${CSS_ANCHOR}\n[data-testid^="chord-chip-"]{border:4px solid transparent !important}` },
-  { name: 'imperative-padding', file: TSX, anchor: HOOK_ANCHOR, to: effect("b.style.padding = '0 14px';") },
-  { name: 'imperative-border', file: TSX, anchor: HOOK_ANCHOR, to: effect("b.style.border = '4px solid transparent';") },
-  { name: 'height-quarter', file: TSX, anchor: 'height: `${heightPx}px`,', to: 'height: `${heightPx / 4}px`,' },
-  // ---- round 2, block 1: a sub-pixel defect Chromium visibly ellipsizes -----
-  { name: 'padding-plus-0.1px', file: TSX, anchor: PAD_ANCHOR, to: '`0 ${CHIP_FULL_PAD_PX / 2 + 0.1}px`' },
-  { name: 'container-tabular-nums', file: TSX, anchor: CONTAINER_ANCHOR,
-    to: `${CONTAINER_ANCHOR}  fontVariantNumeric: 'tabular-nums',\n` },
-  // ---- round 2, block 2: the font-family and font-style channels ------------
-  { name: 'globals-button-monospace', file: CSS, anchor: GLOBAL_ANCHOR,
-    to: `${GLOBAL_ANCHOR}\nbutton{font-family:ui-monospace,monospace}` },
-  { name: 'chipstyle-fontfamily-monospace', file: TSX, anchor: CHIP_STYLE,
-    to: `${CHIP_STYLE}\n  fontFamily: 'monospace',` },
-  { name: 'stylesheet-chip-fontfamily-monospace', file: TSX, anchor: CSS_ANCHOR,
-    to: `${CSS_ANCHOR}\n[data-testid^="chord-chip-"]{font-family:monospace}` },
-  { name: 'effect-fontfamily-monospace', file: TSX, anchor: HOOK_ANCHOR, to: effect("b.style.fontFamily = 'monospace';") },
-  { name: 'chipstyle-fontstyle-italic', file: TSX, anchor: CHIP_STYLE,
-    to: `${CHIP_STYLE}\n  fontStyle: 'italic',` },
-  // ---- round 2, also-fix --------------------------------------------------
-  // most names vanish while the chip still claims a full density
-  { name: 'names-vanish', file: TSX, anchor: LABEL,
-    to: "{density === 'tick' || text.length > 3 ? null : text}" },
-  // the N.C. excuse must not hide a regression on that chip
-  { name: 'bare-b-on-N.C.-only', file: TSX, anchor: LABEL,
-    to: "{density === 'tick' ? null : run.kind === 'none' ? <b>{text}</b> : text}" },
-  // invisible text
-  { name: 'chipstyle-opacity-0', file: TSX, anchor: CHIP_STYLE, to: `${CHIP_STYLE}\n  opacity: 0,` },
+  // ---- a name that does not fit its bar --------------------------------------
+  // (nowrap alone is no fault: a <wbr> still breaks, so every name still fits.)
+  { name: 'names-too-big', file: SHEET_CSS, anchor: CHORD_RULE, to: chordRule('white-space: nowrap; font-size: 24px;') },
+  { name: 'site-button-big-and-nowrap', file: CSS, anchor: GLOBAL_ANCHOR, to: site('button span{white-space:nowrap;font-size:24px}') },
+  { name: 'bar-a-quarter-as-tall', file: SHEET_CSS, anchor: '  min-height: 48px;', to: '  height: 12px;' },
+  { name: 'fixed-bar-height', file: SHEET_CSS, anchor: '  min-height: 48px;', to: '  height: 48px;' },
+  { name: 'names-share-one-spot', file: SHEET_CSS, anchor: CHORD_RULE, to: chordRule('position: absolute;') },
+  // ---- a name broken in the middle of a word ---------------------------------
+  { name: 'no-break-before-the-bass-note', file: TSX, anchor: '{i > 0 ? <wbr /> : null}', to: '{null}' },
+  { name: 'name-breaks-anywhere', file: SHEET_CSS, anchor: CHORD_RULE, to: chordRule('word-break: break-all;') },
+  { name: 'long-names-get-bigger', file: SHEET_CSS, anchor: DENSE_RULE, to: DENSE_RULE.replace('14px', '26px') },
+  // `bare-b`: a wrapper that sets every name bold and spaced out, so it is wider than the bar was made for.
+  { name: 'bare-b', file: TSX, anchor: NAME, to: '<b style={{ letterSpacing: \'0.5em\' }}><ChordName text={n} /></b>' },
+  // ---- a name too small, too faint or in the wrong face ----------------------
+  { name: 'long-names-10px', file: SHEET_CSS, anchor: DENSE_RULE, to: DENSE_RULE.replace('14px', '10px') },
+  { name: 'faint-names', file: SHEET_CSS, anchor: PLAIN_BAR, to: '  background: var(--bg-elevated);\n  color: #555;' },
+  { name: 'half-transparent-bars', file: SHEET_CSS, anchor: PLAIN_BAR, to: `${PLAIN_BAR}\n  opacity: 0.4;` },
+  { name: 'site-button-monospace', file: CSS, anchor: GLOBAL_ANCHOR, to: site('button span{font-family:ui-monospace,monospace}') },
+  // ---- a name that is not painted --------------------------------------------
+  { name: 'colour-transparent', file: SHEET_CSS, anchor: PLAIN_BAR, to: '  background: var(--bg-elevated);\n  color: transparent;' },
+  { name: 'current-chord-transparent', file: OVERLAY, anchor: 'color: isCurSlot ? CHORD_NOW : undefined', to: "color: isCurSlot ? 'transparent' : undefined" },
+  { name: 'clipped-away', file: SHEET_CSS, anchor: CHORD_RULE, to: chordRule('clip-path: inset(0 0 0 100%);') },
+  // A cover that belongs to the bar itself: every box and style is right, only the pixels know.
+  { name: 'covered-by-the-bar', file: CSS, anchor: GLOBAL_ANCHOR,
+    to: site("button{position:relative}\nbutton::after{content:'';position:absolute;inset:0;background:#1e40af;pointer-events:none}") },
+  // ---- names or bars that are not there, bars on top of each other -----------
+  { name: 'long-names-left-out', file: TSX, anchor: NAME, to: '{n.length > 3 ? null : <ChordName text={n} />}' },
+  { name: 'only-the-first-chord-of-a-bar', file: TSX, anchor: 'const chords = names.map((n, i) => (', to: 'const chords = names.slice(0, 1).map((n, i) => (' },
+  { name: 'site-button-min-width', file: CSS, anchor: GLOBAL_ANCHOR, to: site('main button{min-width:120px !important}') },
+  { name: 'no-bar-is-marked', file: TSX, anchor: "'aria-current': current ? ('true' as const) : undefined,", to: "'aria-current': undefined," },
   // CONTROL, not a mutant of the product: a file that compiles (tsc exit 0) but
   // cannot be bundled. It must be classified CRASH. If this ever reads KILLED,
   // the classifier is counting crashes as kills again.
-  { name: 'control-unbundleable', file: TSX, expect: 'CRASH', anchor: 'const GUTTER_PX = 44;',
-    to: "// @ts-ignore\nimport 'does-not-exist-zzz';\nconst GUTTER_PX = 44;" },
-  // ---- round 3: the routes round 2 found that NOTHING caught ----------------
-  // Route 1: `::first-line` is not the chip's own computed style, so a per-chip
-  // font-style read never sees it; the gate must see it as WIDTH.
-  { name: 'globals-first-line-italic', file: CSS, anchor: GLOBAL_ANCHOR,
-    to: `${GLOBAL_ANCHOR}\nbutton::first-line{font-style:italic}` },
-  // Route 2: a natural touch-target edit; wider chips cover their neighbours' text.
-  { name: 'globals-button-min-width-44', file: CSS, anchor: GLOBAL_ANCHOR,
-    to: `${GLOBAL_ANCHOR}\nbutton{min-width:44px}` },
-  // Invisible text through channels the alpha check never read.
-  { name: 'globals-button-text-fill-transparent', file: CSS, anchor: GLOBAL_ANCHOR,
-    to: `${GLOBAL_ANCHOR}\nbutton{-webkit-text-fill-color:transparent}` },
-  { name: 'chipstyle-clippath-inset', file: TSX, anchor: CHIP_STYLE,
-    to: `${CHIP_STYLE}\n  clipPath: 'inset(0 0 0 100%)',` },
-  // A cover that belongs to the chip itself: elementFromPoint says "the chip"
-  // (a pseudo-element is its owner), only the pixels know the text is gone.
-  { name: 'globals-button-after-cover', file: CSS, anchor: GLOBAL_ANCHOR,
-    to: `${GLOBAL_ANCHOR}\nbutton::after{content:'';position:absolute;inset:0;background:#1e40af;pointer-events:none}` },
-  // Route 3: names turned into honest ticks (data-density="tick", no text node).
-  // Fits are never violated and no count is wrong; only "a tick must be
-  // justified" can see it. Both layouts.
-  { name: 'ticks-for-long-names', file: TSX, anchor: DENSITY_ANCHOR,
-    to: `const density0 = chipDensity(w, measureLabel(text, CHIP_FONT_PX));\n  const density = density0 !== 'tick' && text.length > 3 ? 'tick' : density0;` },
-  { name: 'chipstyle-color-transparent', file: TSX, anchor: COLOR_ANCHOR, to: "const chipStyle: CSSProperties = {\n  background: '#1e40af',\n  color: 'transparent'," },
+  { name: 'control-unbundleable', file: TSX, expect: 'CRASH', anchor: 'const DENSE_CHARS = 5;',
+    to: "// @ts-ignore\nimport 'does-not-exist-zzz';\nconst DENSE_CHARS = 5;" },
 ];
 
 // Spawn ASYNCHRONOUSLY, in its own process group, so that (a) signal handlers on
@@ -332,12 +301,17 @@ async function main() {
     // instruments should show both: the class-level one must not be hiding behind
     // a cheaper one that happens to be listed first).
     const KINDS = [
-      ['text sticking out (width)', /GATE-FAIL \d+ chord chip\(s\) have text sticking out/],
-      ['characters not painted (pixels)', /GATE-FAIL \d+ character\(s\) are not painted/],
-      ['ticks not justified', /GATE-FAIL \d+ tick\(s\) are not justified/],
-      ['measurement not of the chip as shipped (style)', /GATE-FAIL \d+ chip measurement\(s\) are not of the chip/],
-      ['did not look at the dataset (counts)', /GATE-FAIL the gate did not look at the dataset/],
-      ['pinned font did not paint', /GATE-FAIL the pinned font did not paint/],
+      ['sticks out of its bar', /sticks out of its bar by/],
+      ['broken inside a word', /breaks inside a word/],
+      ['too small', /" in sheet-bar-\d+ is [\d.]+px/],
+      ['too faint', /:1 on its bar/],
+      ['another font', /not the page's font/],
+      ['no text box', /has no text box/],
+      ['not painted (pixels)', /is not painted/],
+      ['names or bars over each other', /drawn over each other|sheet-bar-\d+ overlap/],
+      ['sheet scrolls sideways', /scrolls sideways/],
+      ['bar being played', /bars are marked as playing/],
+      ['did not look at the dataset (counts)', /did not look at the dataset/],
     ];
     const fired = KINDS.map(([name, re]) => [name, r.tests.filter((t) => !t.ok && re.test(t.block)).length]).filter(([, n]) => n > 0);
     if (fired.length) console.log(`instruments fired (tests of ${r.fail} failing): ${fired.map(([n, k]) => `${n} x${k}`).join('; ')}`);

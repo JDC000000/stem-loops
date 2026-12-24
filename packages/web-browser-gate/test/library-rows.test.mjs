@@ -11,7 +11,7 @@
 // checks that:
 //   * a long title gets most of the row's width and up to two lines (it is
 //     never cut to one line while a second would fit);
-//   * a failed song shows a visible "Failed" chip (a 22 px pill) and no video
+//   * a failed song shows a visible "Didn’t finish" (plain words on their own line) and no video
 //     still; a processing song a "Processing" chip (UI audit 12-23: a quiet 18 px
 //     filled chip whose 11 px+ text fits it); a ready song no chip;
 //   * no <img> is left on the page in a broken state, and each broken one is
@@ -33,6 +33,11 @@ const esbuild = require('esbuild');
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB = resolve(process.env.CHORD_GATE_SRC ?? join(HERE, '../../../apps/web'));
 const LONG_TITLE = 'The Royal Sundowners — Lucky Ticket (Official Audio, Remastered 2026 Extended Version)';
+// The row shows the song first and the artist on the line below (lib/song-title.ts).
+const LONG_SONG = 'Lucky Ticket (Official Audio, Remastered 2026 Extended Version)';
+const LONG_ARTIST = 'The Royal Sundowners';
+// An artist and key too long for one line on a phone: both are shown whole, on two lines.
+const WIDE_ARTIST = 'Creedence Clearwater Revival Band';
 
 function rows() {
   const now = Date.now();
@@ -43,6 +48,7 @@ function rows() {
     { ...base, id: 'aaaaaaaa-0000-4000-8000-0000000000a2', title: null, youtube_url: 'https://www.youtube.com/watch?v=9bZkp7q19f0', status: 'failed', created_at: iso(now - 120e3) },
     { ...base, id: 'aaaaaaaa-0000-4000-8000-0000000000a3', title: 'Still cooking', youtube_url: 'https://youtu.be/kJQP7kiw5Fk', status: 'separating', created_at: iso(now - 180e3) },
     { ...base, id: 'aaaaaaaa-0000-4000-8000-0000000000a4', title: null, original_filename: 'take-5.mp3', youtube_url: null, status: 'done', created_at: iso(now - 240e3) },
+    { ...base, id: 'aaaaaaaa-0000-4000-8000-0000000000a5', title: `${WIDE_ARTIST} — Born Down`, youtube_url: 'https://youtu.be/kJQP7kiw5Fk', status: 'done', bpm: 128, musical_key: 'C# minor', created_at: iso(now - 300e3) },
   ];
 }
 
@@ -108,12 +114,16 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
       const m = await page.evaluate(() => {
         const out = [];
-        const WANT = { a1: 'ready', a2: 'failed', a3: 'processing', a4: 'ready' };
+        const WANT = { a1: 'ready', a2: 'failed', a3: 'processing', a4: 'ready', a5: 'ready' };
         for (const a of document.querySelectorAll('li a[href^="/jobs/"]')) {
           // The row's title: the page's title element, else (an older page) the row's text span.
           const t = a.querySelector('[data-testid="song-title"]') ?? a.querySelector('.jp-row-id') ?? a;
           const chip = a.querySelector('[data-testid="song-status"]');
           const ph = a.querySelector('[data-testid="song-thumb-placeholder"]');
+          const meta = a.querySelector('[data-testid="song-meta"]');
+          // One entry per line of text, by its top edge; `cut` when any part is clipped or runs out of its box.
+          const lines = (el) => { const r = document.createRange(); r.selectNodeContents(el); return new Set([...r.getClientRects()].map((c) => Math.round(c.top))).size; };
+          const cut = (el) => [el, ...el.querySelectorAll('*')].some((e) => getComputedStyle(e).textOverflow === 'ellipsis' || (e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1) || e.getBoundingClientRect().right > a.getBoundingClientRect().right);
           const tcs = getComputedStyle(t);
           const lh = parseFloat(tcs.lineHeight) || parseFloat(tcs.fontSize) * 1.2; // 'normal' -> ~1.2em
           const ar = a.getBoundingClientRect();
@@ -122,13 +132,15 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
           out.push({
             state: WANT[a.getAttribute('href').slice(-2)],
             title: t.textContent,
+            text: a.textContent,
+            meta: meta ? { text: meta.textContent, lines: lines(meta), cut: cut(meta), keyLines: meta.lastElementChild ? lines(meta.lastElementChild) : 0 } : null,
             titleW: t.getBoundingClientRect().width,
             titleLines: Math.round(t.getBoundingClientRect().height / lh),
             titleClipped: t.scrollHeight > t.clientHeight + 1,
             rowW: ar.width,
             rowH: ar.height,
             chip: chip ? {
-              text: chip.textContent, h: cr.height, r: cs.borderTopLeftRadius, visible: cr.width > 0 && cs.visibility !== 'hidden',
+              text: chip.textContent, h: cr.height, w: cr.width, r: cs.borderTopLeftRadius, visible: cr.width > 0 && cs.visibility !== 'hidden',
               font: parseFloat(cs.fontSize), fits: chip.scrollWidth <= chip.clientWidth + 1 && chip.scrollHeight <= chip.clientHeight + 1,
               color: cs.color,
             } : null,
@@ -140,37 +152,41 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
       });
       const f = [];
       const tag = `${w}x${h}`;
-      if (m.rows.length !== 4) f.push(`${tag}: ${m.rows.length} rows rendered, want 4`);
+      if (m.rows.length !== 5) f.push(`${tag}: ${m.rows.length} rows rendered, want 5`);
       if (thumbs === 0) f.push(`${tag}: no thumbnail was requested, so the broken-image case tested nothing`);
-      const long = m.rows.find((r) => r.title === LONG_TITLE);
+      const long = m.rows.find((r) => r.title === LONG_SONG);
       if (!long) f.push(`${tag}: the long title is not listed`);
       else {
         if (long.titleW < long.rowW * 0.6) f.push(`${tag}: the title gets ${long.titleW.toFixed(0)}px of a ${long.rowW.toFixed(0)}px row`);
         if (long.titleLines < 2) f.push(`${tag}: the long title is on ${long.titleLines} line(s), want 2`);
+        if (!long.text.includes(LONG_ARTIST)) f.push(`${tag}: the artist is not on the row`);
         if (long.titleLines > 2) f.push(`${tag}: the long title runs to ${long.titleLines} lines, want at most 2`);
       }
+      const wide = m.rows.find((r) => r.title === 'Born Down')?.meta;
+      if (!wide || !wide.text.startsWith(`${WIDE_ARTIST} · `) || !/C(#|♯) minor$/.test(wide.text)) f.push(`${tag}: artist and key are not whole: ${JSON.stringify(wide)}`);
+      else if (wide.lines !== 2 || wide.cut || wide.keyLines !== 1) f.push(`${tag}: artist and key must take two lines, uncut, the key on one: ${JSON.stringify(wide)}`);
       for (const r of m.rows) {
         const rt = `${tag} [${r.state}] "${r.title}"`;
         if (r.rowH < 44) f.push(`${rt}: row is ${r.rowH.toFixed(1)}px tall`);
         for (const i of r.imgs) if (i.broken) f.push(`${rt}: a broken <img> is still on the page`);
         if (r.state === 'failed') {
-          if (!r.chip || r.chip.text !== 'Failed' || !r.chip.visible) f.push(`${rt}: no visible "Failed" chip (${JSON.stringify(r.chip)})`);
+          if (!r.chip || r.chip.text !== 'Didn’t finish' || !r.chip.visible) f.push(`${rt}: no visible "Didn’t finish" (${JSON.stringify(r.chip)})`);
           if (r.imgs.length) f.push(`${rt}: a failed song shows a video still`);
           if (/https?:/.test(r.title)) f.push(`${rt}: the title is the raw URL`);
         } else if (r.state === 'processing') {
           if (!r.chip || r.chip.text !== 'Processing') f.push(`${rt}: no "Processing" chip`);
         } else if (r.chip) f.push(`${rt}: a ${r.state} song carries a chip "${r.chip.text}"`);
-        // "Failed" keeps the 22px outlined pill; the neutral chip is the audit's 18px filled chip.
-        // Either way its text is >= 11px, fits inside it, and the row stays a >= 60px target.
-        if (r.chip && r.state === 'failed' && (Math.abs(r.chip.h - 22) > 0.5 || parseFloat(r.chip.r) < 11)) f.push(`${rt}: chip is ${r.chip.h}px tall, radius ${r.chip.r} (want a 22px pill)`);
+        // "Didn’t finish" is plain words, 14px, on a line of its own; the neutral chip is 18px, filled.
+        // Either way its text is >= 13px, fits inside it, and the row stays a >= 60px target.
+        if (r.chip && r.state === 'failed' && (r.chip.font !== 14 || parseFloat(r.chip.r) !== 0 || r.chip.w < r.titleW - 1)) f.push(`${rt}: ${JSON.stringify(r.chip)} (want 14px words on their own line, no pill)`);
         if (r.chip && r.state !== 'failed' && Math.abs(r.chip.h - 18) > 0.5) f.push(`${rt}: chip is ${r.chip.h}px tall (want the 18px chip)`);
-        if (r.chip && (r.chip.font < 11 || !r.chip.fits)) f.push(`${rt}: chip text is not readable (${r.chip.font}px, fits ${r.chip.fits})`);
+        if (r.chip && (r.chip.font < 13 || !r.chip.fits)) f.push(`${rt}: chip text is not readable (${r.chip.font}px, fits ${r.chip.fits})`);
         if (r.chip && r.chip.color === 'rgba(0, 0, 0, 0)') f.push(`${rt}: chip text is transparent`);
         if (r.rowH < 60 - 0.5) f.push(`${rt}: row is ${r.rowH.toFixed(1)}px tall, want the 60px row`);
       }
-      // Every linked song (all but the upload) had its thumbnail fail: each must have a stand-in.
-      for (const r of m.rows.filter((x) => x.title !== 'take-5.mp3')) {
-        if (!r.ph) f.push(`${tag} [${r.state}] "${r.title}": no placeholder where the thumbnail failed`);
+      // Every linked song had its thumbnail fail and the upload never had one: each row has a stand-in.
+      for (const r of m.rows) {
+        if (!r.ph) f.push(`${tag} [${r.state}] "${r.title}": no placeholder where there is no picture`);
         else if (Math.abs(r.ph.w - 64) > 0.5 || Math.abs(r.ph.h - 36) > 0.5) f.push(`${tag}: placeholder is ${r.ph.w}x${r.ph.h}, want 64x36`);
       }
       if (m.docOver > 0) f.push(`${tag}: the page scrolls sideways by ${m.docOver}px`);

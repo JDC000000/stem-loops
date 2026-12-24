@@ -95,14 +95,16 @@ async function open([width, height], percent, snap = SNAP, stored = {}, inSet = 
       });
     if (pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
     if (pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
+    if (pathname.endsWith('/play-chords') && !chords) return route.fulfill({ status: 500, body: 'no' });
     if (pathname.endsWith('/play-chords')) return route.fulfill(json({ signed_url: '/signed.json', expires_in_sec: 60 }));
     if (pathname === '/signed.json') return route.fulfill(json(chords));
     if (pathname === '/api/set-lists/demo') return route.fulfill(json({ list: LIST }));
     return route.fulfill({ status: 404, body: 'not found' });
   });
   await page.goto(`http://gate.test/${inSet ? '?set=demo' : ''}`);
-  await page.waitForSelector(snap.positionSec > 0 ? '[data-testid="now-shape"]' : '[data-testid="start-card"]');
-  if (inSet) await page.waitForSelector('[data-testid="set-next"]');
+  // At the end of a set song the countdown card stands over the chords; a part already known has no start card.
+  await page.waitForSelector(snap.status === 'ended' ? '[data-testid="set-next-stop"]' : snap.positionSec > 0 ? '[data-testid="now-shape"]' : stored['sl.play.part.v1'] ? '[data-testid="part-line-text"]' : '[data-testid="start-card"]');
+  if (inSet && snap.status !== 'ended') await page.waitForSelector('[data-testid="set-next"]');
   await settle(page);
   return { ctx, page, errors };
 }
@@ -126,9 +128,15 @@ const faults = (scope) => {
     let hidden = false;
     for (let a = el; a && a !== document.body; a = a.parentElement) {
       const cs = getComputedStyle(a);
-      if (cs.clip !== 'auto') { hidden = true; break; } // for screen readers only
+      if (cs.clip !== 'auto' || cs.clipPath === 'inset(50%)') { hidden = true; break; } // for screen readers only
       if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
       const b = a.getBoundingClientRect();
+      // The section strip is one row that slides sideways: what is past its edge is out of view, not cut.
+      if (a.closest('[data-testid="section-strip"]') && cs.overflowX === 'auto') {
+        if (r.left >= b.left && r.right <= b.right) continue;
+        hidden = true;
+        break;
+      }
       if (r.left < b.left - 1 || r.right > b.right + 1) out.push(`cut sideways: "${word}"`);
       if (cs.overflowY === 'hidden' && (r.top + slack < b.top - 1 || r.bottom - slack > b.bottom + 1)) out.push(`cut: "${word}"`);
       if (cs.overflowY !== 'hidden') {
@@ -163,7 +171,7 @@ for (const vp of [[320, 568], [390, 844], [1024, 768]])
     try {
       await page.waitForSelector('[data-testid="set-next-stop"]');
       if (SHOTS) await page.screenshot({ path: `${SHOTS}/large-${vp.join('x')}-next.png` });
-      assert.deepEqual(await page.evaluate(faults, '[data-testid="set-next-row"]'), []);
+      assert.deepEqual(await page.evaluate(faults, '[data-testid="next-card"]'), []);
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();
@@ -283,7 +291,7 @@ for (const vp of [[320, 568], [360, 800], [390, 844]]) {
       assert.deepEqual(await page.evaluate(unreachable, '[data-testid="start-card"] button'), []);
       const covered = await page.evaluate(() => {
         const c = document.querySelector('[data-testid="start-card"]').getBoundingClientRect();
-        return [...document.querySelectorAll('[data-testid="part-pills"] button, [data-testid="transport"], [data-testid="transport"] button')]
+        return [...document.querySelectorAll('[data-testid="section-strip"] button, [data-testid="transport"], [data-testid="transport"] button')]
           .filter((e) => { const r = e.getBoundingClientRect(); return r.top < c.bottom - 0.5 && c.top < r.bottom - 0.5; })
           .map((e) => e.getAttribute('data-testid') || e.textContent.trim());
       });
@@ -326,17 +334,41 @@ for (const vp of [[320, 568], [360, 800], [390, 844]])
       }
     });
 
+// The reason there are no chords stands after the choices here: under the card's end it left them no room.
+for (const vp of [[320, 568], [375, 667]])
+  test(`${vp.join('x')}, text at 200 %, no chords: every part is whole, and the reason can be reached`, async () => {
+    const { ctx, page, errors } = await open(vp, 200, { ...SNAP, status: 'ready', positionSec: 0 }, {}, false, null);
+    try {
+      const why = page.locator('[data-testid="start-card"] [data-testid="completed-job-message"]');
+      await why.waitFor({ state: 'attached' });
+      await settle(page);
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/large-${vp.join('x')}-nochords.png` });
+      assert.deepEqual(await page.evaluate(partsOutOfView), []);
+      assert.deepEqual(await page.evaluate(unreachable, '[data-testid="start-card"] button'), []);
+      await why.evaluate((e) => e.scrollIntoView({ block: 'end' }));
+      const seen = await why.evaluate((e) => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.left + 4, r.bottom - 4)); });
+      assert.ok(seen, 'the reason cannot be reached');
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+// A part already known gets no card: one line by Play says who is playing and opens the part sheet.
 for (const vp of [[320, 568], [360, 800], [390, 844]])
-  test(`${vp.join('x')}, text at 200 %, a remembered part: the start and "Play the whole song" are in view, and a third choice shows below`, async () => {
+  test(`${vp.join('x')}, text at 200 %, a remembered part: no card, the line that names it is whole, and every choice of its sheet can be reached`, async () => {
     const { ctx, page, errors } = await open(vp, 200, { ...SNAP, status: 'ready', positionSec: 0 }, { 'sl.play.part.v1': 'guitar' });
     try {
       if (SHOTS) await page.screenshot({ path: `${SHOTS}/large-${vp.join('x')}-again.png` });
-      assert.deepEqual(await page.evaluate(partsOutOfView), []);
-      const show = await page.evaluate(() => {
-        const box = (id) => document.querySelector(`[data-testid="${id}"]`).getBoundingClientRect();
-        return [box('start-card').bottom - box('start-whole').bottom, box('start-card').bottom - box('start-change').top];
-      });
-      assert.ok(show[0] > 0 && show[1] >= 16, `whole song ${show[0]}px, "Change instrument" ${show[1]}px above the card's end`);
+      assert.equal(await page.locator('[data-testid="start-card"]').count(), 0);
+      assert.deepEqual(await page.evaluate(unreachable, '[data-testid="part-change"], [data-testid="transport"] button'), []);
+      const line = await page.$eval('[data-testid="part-line-text"]', (e) => [e.textContent, e.scrollWidth - e.clientWidth]);
+      assert.match(line[0], /guitar/i);
+      assert.ok(line[1] <= 0, `"${line[0]}" is cut by ${line[1]}px`);
+      await page.tap('[data-testid="part-change"]');
+      await page.waitForSelector('[data-testid="part-sheet"]');
+      await settle(page);
+      assert.deepEqual(await page.evaluate(faults, '[data-testid="part-sheet"]'), []);
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();
@@ -347,8 +379,8 @@ for (const vp of [[320, 568], [360, 800], [390, 844]])
 const transportFaults = () => {
   const out = [];
   const box = (id) => document.querySelector(`[data-testid="${id}"]`);
-  const loop = box('transport-loop-text');
-  if (loop.scrollWidth > loop.clientWidth) out.push('the line over the seek bar is cut');
+  const line = box('part-line-text');
+  if (line.scrollWidth > line.clientWidth) out.push('the line that names the part is cut');
   const words = [];
   const walker = document.createTreeWalker(box('transport'), NodeFilter.SHOW_TEXT);
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
@@ -356,7 +388,7 @@ const transportFaults = () => {
     const range = document.createRange();
     range.selectNodeContents(n);
     const r = range.getBoundingClientRect();
-    const own = n.parentElement.closest('button, [data-testid="transport-speed"]')?.getBoundingClientRect();
+    const own = n.parentElement.closest('button')?.getBoundingClientRect();
     if (own && (r.left < own.left || r.right > own.right || r.top < own.top || r.bottom > own.bottom)) out.push(`outside its box: ${n.data}`);
     if (r.left < 0 || r.right > innerWidth) out.push(`off the side: ${n.data}`);
     words.push([n.data, r]);
@@ -374,27 +406,24 @@ for (const vp of [[320, 568], [360, 800], [390, 844]])
     const { ctx, page } = await open(vp, 200, { ...SNAP, status: 'ready', playbackRate: 0.75, loop: SECTIONS[1] }, { 'sl.play.part.v1': 'guitar' });
     try {
       if (SHOTS) await page.screenshot({ path: `${SHOTS}/large-${vp.join('x')}-transport.png` });
-      assert.match(await page.textContent('[data-testid="transport-loop-text"]'), /^Play mutes guitar · Looping /);
-      assert.match(await page.textContent('[data-testid="transport-mix"]'), /muted/);
+      assert.match(await page.textContent('[data-testid="part-line-text"]'), /guitar/i);
+      assert.equal(await page.getAttribute('[data-testid="transport-loop"]', 'aria-pressed'), 'true');
+      assert.match(await page.textContent('[data-testid="transport-speed"]'), /75%/);
       assert.deepEqual(await page.evaluate(transportFaults), []);
       // The browser also enlarges a line height given in px (18px to 36px), so the speed pill sets its own.
-      const lines = await page.$eval('[data-testid="transport-speed"]', (e) => parseFloat(getComputedStyle(e).lineHeight) / parseFloat(getComputedStyle(e).fontSize));
+      const lines = await page.$eval('[data-testid="transport-speed"] span + span', (e) => parseFloat(getComputedStyle(e).lineHeight) / parseFloat(getComputedStyle(e).fontSize));
       assert.ok(lines < 1.4, `the speed pill's line is ${lines} times its letters`);
     } finally {
       await ctx.close();
     }
   });
 
-test('360x800, text at 100 %, looping: "Play mutes guitar" is not cut', async () => {
+test('360x800, text at 100 %, looping: the line that names the part is not cut', async () => {
   const { ctx, page } = await open([360, 800], 100, { ...SNAP, status: 'ready', loop: { ...SECTIONS[1], endSec: SECTIONS[2].endSec } }, { 'sl.play.part.v1': 'guitar' });
   try {
-    const inside = await page.$eval('[data-testid="transport-loop-text"]', (e) => {
-      const range = document.createRange();
-      range.setStart(e.firstChild, 0);
-      range.setEnd(e.firstChild, 'Play mutes guitar'.length);
-      return range.toString() === 'Play mutes guitar' && range.getBoundingClientRect().right <= e.getBoundingClientRect().right;
-    });
-    assert.ok(inside);
+    const [text, cut] = await page.$eval('[data-testid="part-line-text"]', (e) => [e.textContent, e.scrollWidth - e.clientWidth]);
+    assert.match(text, /guitar/i);
+    assert.ok(cut <= 0, `"${text}" is cut by ${cut}px`);
   } finally {
     await ctx.close();
   }

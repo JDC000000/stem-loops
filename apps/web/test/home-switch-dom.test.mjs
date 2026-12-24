@@ -6,21 +6,22 @@
 // set inside the tap), or sample-accurate sync (the fake only records what was scheduled).
 import { test, after } from 'node:test';
 import assert from './helpers/dom-assert.mjs';
-import { rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { buildModuleGraph } from './helpers/module-graph.mjs';
 import { withDom } from './helpers/dom.mjs';
 
-const graph = buildModuleGraph({ name: 'home-switch-dom', entries: ['components/landing/HomeSwitch.tsx', 'components/landing/HomeDemo.tsx'],
+const graph = buildModuleGraph({ name: 'home-switch-dom', entries: ['components/landing/HomeSwitch.tsx', 'components/landing/HomeDemo.tsx', 'components/landing/SignedInHint.tsx'],
   // The demo's player is not under test here, only what opens and closes it.
   overrides: {
     'components/landing/DemoPlayerLayer.tsx': `import { createElement } from 'react';
-      export default function DemoPlayerLayer(p) { return createElement('button', { 'data-testid': 'demo-layer', onClick: p.onClose }, 'Back'); }`,
+      export default function DemoPlayerLayer(p) { return createElement('button', { 'data-testid': 'demo-layer', 'data-job': p.jobId, onClick: p.onClose }, 'Back'); }`,
   } });
 after(() => { rmSync(graph.dir, { recursive: true, force: true }); });
 const React = (await import('react')).default;
 const { HomeSwitch } = await import(graph.url('components/landing/HomeSwitch.tsx'));
 const { HomeDemo } = await import(graph.url('components/landing/HomeDemo.tsx'));
-const { DEMO_OPEN_EVENT, SWITCH_CHORDS } = await import('../src/lib/home-switch.ts');
+const { SignedInHint } = await import(graph.url('components/landing/SignedInHint.tsx'));
+const { DEMO_OPEN_EVENT, SWITCH_FACTS } = await import('../src/lib/home-switch.ts');
 
 /** A fake Web Audio graph that records what the component asks of it. */
 function fakeAudio(win) {
@@ -79,7 +80,7 @@ async function setup(dom) {
   const ctxs = fakeAudio(dom.window);
   const f = fakeFetch();
   dom.window.navigator.audioSession = { type: 'auto' };
-  await dom.mount(React.createElement(HomeSwitch, { chordsShown: true }));
+  await dom.mount(React.createElement(HomeSwitch));
   return { ctxs, f };
 }
 
@@ -101,7 +102,7 @@ test('Play: marks the audio session as playback in the tap, loads both clips, th
       assert.equal(a.loop && b.loop, true);
       assert.deepEqual([a.loopStart, b.loopStart], [0.25, 0.25]);
       assert.equal(q(dom, 'home-switch-play').getAttribute('aria-label'), 'Pause');
-      assert.match(line(dom), /^Vocals on: the whole band\./);
+      assert.equal(line(dom), SWITCH_FACTS);
     } finally { f.restore(); await dom.unmountAll(); }
   });
 });
@@ -121,23 +122,7 @@ test('the switch moves the sound between the clips, before Play and while playin
       assert.deepEqual(level(), [1, 0]);
       assert.equal(ctxs[0].gains[0].gain.events.at(-1)[0], 'ramp', 'a short ramp, never a hard cut');
       assert.equal(q(dom, 'home-switch-vocals-on').getAttribute('aria-pressed'), 'true');
-      assert.match(line(dom), /^Vocals on/);
-    } finally { f.restore(); await dom.unmountAll(); }
-  });
-});
-
-test('no chord is amber at the start: a clock just before the loop starts shows the first chord, not the last', async () => {
-  await withDom(async (dom) => {
-    const { ctxs, f } = await setup(dom);
-    try {
-      await tap(dom, 'home-switch-play');
-      await f.settle(dom);
-      const cur = dom.find('[data-testid="home-switch-chords"] li[aria-current="true"]');
-      assert.equal(cur.textContent, 'A', `first chord, not ${SWITCH_CHORDS.at(-1)[1]}`);
-      ctxs[0].currentTime = 0.05 + 2.6; // into the second chord
-      await dom.nextFrame();
-      assert.equal(dom.find('[data-testid="home-switch-chords"] li[aria-current="true"]').textContent, 'Em7');
-      assert.equal(dom.findAll('[data-testid="home-switch-chords"] li[aria-current="true"]').length, 1);
+      assert.equal(line(dom), SWITCH_FACTS);
     } finally { f.restore(); await dom.unmountAll(); }
   });
 });
@@ -173,7 +158,7 @@ test('a tab hidden while loading comes up paused; hiding while playing pauses', 
   });
 });
 
-test('the full demo player opening pauses the loop, and so does the "Open the full song" link', async () => {
+test('the full demo player opening pauses the loop; Play again is the visitor\'s choice', async () => {
   await withDom(async (dom) => {
     const { ctxs, f } = await setup(dom);
     try {
@@ -184,8 +169,6 @@ test('the full demo player opening pauses the loop, and so does the "Open the fu
       assert.equal(ctxs[0].state, 'suspended');
       await tap(dom, 'home-switch-play');
       assert.equal(ctxs[0].state, 'running', 'Play again is the visitor\'s choice');
-      await dom.act(() => { dom.find('[data-testid="home-switch-line"] a').click(); });
-      assert.equal(ctxs[0].state, 'suspended');
     } finally { f.restore(); await dom.unmountAll(); }
   });
 });
@@ -206,12 +189,12 @@ test('a failed load closes its context and shows the error; a retry works and le
   });
 });
 
-test('tapping "Open the full song" while the clips load: the loop comes up paused, not playing off screen', async () => {
+test('opening the full player while the clips load: the loop comes up paused, not playing off screen', async () => {
   await withDom(async (dom) => {
     const { ctxs, f } = await setup(dom);
     try {
       await tap(dom, 'home-switch-play');
-      await dom.act(() => { dom.find('[data-testid="home-switch-line"] a').click(); });
+      await dom.act(() => { dom.window.dispatchEvent(new dom.window.Event(DEMO_OPEN_EVENT)); });
       await f.settle(dom);
       assert.equal(ctxs[0].sources.length, 2);
       assert.equal(ctxs[0].state, 'suspended');
@@ -289,146 +272,173 @@ test('home demo: Back while the player is still opening cancels it, and the late
   });
 });
 
-test('"Open the full song" with the demo opening or open leaves it so: no new history entry, and Back still closes it', async () => {
+/** The whole card, with a /api/demos this test answers, and a stubbed audio graph. */
+async function wholeCard(body) {
   await withDom(async (dom) => {
     const prev = globalThis.fetch;
-    let answer;
-    globalThis.fetch = () => new Promise((resolve) => { answer = resolve; });
+    const ctxs = fakeAudio(dom.window);
+    const demos = [];
+    globalThis.fetch = (url) => String(url) === '/api/demos'
+      ? new Promise((resolve, reject) => { demos.push({
+        ok: () => resolve({ ok: true, status: 200, json: async () => ({ demos: [{ id: 'demo-1', slug: 'lucky-ticket' }, { id: 'demo-2', slug: 'im-asking-you' }, { id: 'demo-3', slug: 'offline' }] }) }),
+        none: () => resolve({ ok: true, status: 200, json: async () => ({ demos: [] }) }),
+        fail: () => reject(new Error('offline')) }); })
+      : Promise.resolve({ ok: true, status: 200, arrayBuffer: async () => ({ tag: url }) });
     const settle = () => dom.act(() => new Promise((r) => setTimeout(r, 50)));
-    const link = () => dom.act(() => { dom.find('[data-testid="home-switch-line"] a').click(); });
+    const until = async (id) => { for (let i = 0; i < 40 && !q(dom, id); i++) await settle(); assert.ok(q(dom, id), id); };
     try {
-      await dom.mount(React.createElement(React.Fragment, null, React.createElement(HomeSwitch), React.createElement(HomeDemo)));
-      await tap(dom, 'home-demo-play');
-      await settle();
-      const entries = dom.window.history.length;
-      await link();
-      await settle();
-      assert.ok(q(dom, 'home-demo-play').disabled, 'still opening');
-      answer({ ok: true, status: 200, json: async () => ({ demos: [{ id: 'demo-1', slug: 'lucky-ticket' }] }) });
-      for (let i = 0; i < 40 && !q(dom, 'demo-layer'); i++) await settle();
-      await link();
-      await settle();
-      assert.ok(q(dom, 'demo-layer'), 'still open');
-      // #1082 round 2: the link leaves the URL alone (with #demo, Back scrolled to the card and lost focus).
-      assert.equal(dom.window.location.hash, '');
-      assert.equal(dom.window.history.length, entries);
-      assert.equal(dom.window.history.state?.sheetDepth, 1);
-      await dom.act(() => { dom.window.history.back(); });
-      await settle();
-      assert.equal(q(dom, 'demo-layer'), null);
-      // With no demo open it OPENS the demo player from that one tap (29C phone test 2: it used to
-      // only scroll to the card, where "Play the demo" was one more tap).
-      await link();
-      assert.ok(q(dom, 'home-demo-play').disabled, 'the player is opening');
-      answer({ ok: true, status: 200, json: async () => ({ demos: [{ id: 'demo-1', slug: 'lucky-ticket' }] }) });
-      for (let i = 0; i < 40 && !q(dom, 'demo-layer'); i++) await settle();
-      assert.ok(q(dom, 'demo-layer'), 'open, with no second tap');
+      await dom.mount(React.createElement(HomeDemo));
+      await body({ dom, ctxs, demos, settle, until });
     } finally { globalThis.fetch = prev; await dom.unmountAll(); }
+  });
+}
+const WAYS_IN = [['home-demo-play', 'demo-1'], ['home-demo-song-im-asking-you', 'demo-2'], ['home-demo-song-offline', 'demo-3'], ['home-demo-line', 'demo-1']];
+
+test('the full song, each small choice and the one line: one tap opens that song, pauses the chorus, and closing gives focus back to the same button', async () => {
+  for (const [id, job] of WAYS_IN) {
+    await wholeCard(async ({ dom, ctxs, demos, settle, until }) => {
+      await tap(dom, 'home-switch-play');
+      await settle();
+      assert.equal(ctxs[0].state, 'running');
+      await tap(dom, id);
+      assert.equal(ctxs[0].state, 'suspended', `${id}: two songs at once`);
+      assert.equal(demos.length, 1);
+      for (const [other] of WAYS_IN) assert.ok(q(dom, other).disabled, `${other} can start a second open`);
+      assert.match(q(dom, 'home-demo-play').textContent, /^Opening the player…$/);
+      assert.match(q(dom, 'home-demo-line').textContent, /Opening the player…$/);
+      demos[0].ok();
+      await until('demo-layer');
+      assert.equal(q(dom, 'demo-layer').dataset.job, job, id);
+      await tap(dom, 'demo-layer');
+      await settle();
+      assert.ok(dom.document.activeElement === q(dom, id), `${id}: focus went elsewhere`);
+      assert.equal(ctxs[0].state, 'suspended', 'the chorus stays paused after the player closes');
+    });
+  }
+});
+
+test('the chorus started while "Opening the player…" shows stops when the player opens: never two sounds', async () => {
+  // Paused by the tap, then started again.
+  await wholeCard(async ({ dom, ctxs, demos, settle, until }) => {
+    await tap(dom, 'home-switch-play');
+    await settle();
+    await tap(dom, 'home-demo-play');
+    await tap(dom, 'home-switch-play');
+    assert.equal(ctxs[0].state, 'running', 'their choice, until the player is there');
+    demos[0].ok();
+    await until('demo-layer');
+    assert.equal(ctxs[0].state, 'suspended');
+    assert.equal(q(dom, 'home-switch-play').getAttribute('aria-label'), 'Play the chorus');
+  });
+  // Started for the first time, and its clips arrive only after the player opened.
+  await wholeCard(async ({ dom, ctxs, demos, settle, until }) => {
+    const answer = globalThis.fetch;
+    let clips;
+    const held = new Promise((r) => { clips = r; });
+    globalThis.fetch = async (url) => { if (String(url) !== '/api/demos') await held; return answer(url); };
+    await tap(dom, 'home-demo-play');
+    await tap(dom, 'home-switch-play');
+    demos[0].ok();
+    await until('demo-layer');
+    clips();
+    await settle();
+    assert.equal(ctxs[0].sources.length, 2, 'sanity: the clips did arrive');
+    assert.equal(ctxs[0].state, 'suspended');
+  });
+  // The sound was still coming back (a slow resume) when the player opened.
+  await wholeCard(async ({ dom, ctxs, demos, settle, until }) => {
+    await tap(dom, 'home-switch-play');
+    await settle();
+    await tap(dom, 'home-demo-play');
+    let resumed;
+    ctxs[0].resume = function () { return new Promise((r) => { resumed = () => { this.state = 'running'; r(); }; }); };
+    await tap(dom, 'home-switch-play');
+    demos[0].ok();
+    await until('demo-layer');
+    await dom.act(() => resumed());
+    await settle();
+    assert.equal(ctxs[0].state, 'suspended');
+    assert.equal(q(dom, 'home-switch-play').getAttribute('aria-label'), 'Play the chorus');
+  });
+  // A player that never opens (no answer, or no demo in it) leaves the chorus alone.
+  for (const no of ['fail', 'none']) await wholeCard(async ({ dom, ctxs, demos, settle }) => {
+    await tap(dom, 'home-demo-play');
+    await tap(dom, 'home-switch-play');
+    await settle();
+    demos[0][no]();
+    await settle();
+    assert.ok(q(dom, 'home-demo-error'));
+    assert.equal(ctxs[0].state, 'running');
   });
 });
 
-test('"Open the full song" (round 1): scrolls to the card first, so "Opening the player…" and an error show where the visitor looks; the link tries again after an error; closing gives focus back to the link', async () => {
-  await withDom(async (dom) => {
-    const prev = globalThis.fetch;
-    let pend;
-    globalThis.fetch = () => new Promise((resolve, reject) => { pend = { resolve, reject }; });
-    const settle = () => dom.act(() => new Promise((r) => setTimeout(r, 50)));
-    try {
-      await dom.mount(React.createElement(React.Fragment, null, React.createElement(HomeSwitch), React.createElement(HomeDemo)));
-      const demo = dom.find('#demo');
-      const scrolled = [];
-      demo.scrollIntoView = (o) => { scrolled.push(o); };
-      const link = dom.find('[data-testid="home-switch-line"] a');
-      let last;
-      const press = async (init) => {
-        await dom.act(() => {
-          last = new dom.window.MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...init });
-          link.dispatchEvent(last);
-        });
-        return last;
-      };
-
-      // A modified click (new tab) is the browser's: nothing scrolls, nothing opens.
-      const ctrl = await press({ ctrlKey: true });
-      assert.equal(ctrl.defaultPrevented, false);
-      assert.equal(scrolled.length, 0);
-      assert.equal(demo.dataset.demoState, 'poster');
-
-      const first = await press();
-      assert.equal(first.defaultPrevented, true, 'the page does not follow #demo (a history entry would close the demo)');
-      assert.equal(scrolled.length, 1, 'the card is scrolled to first');
-      assert.equal(demo.dataset.demoState, 'opening');
-      assert.match(q(dom, 'home-demo-play').textContent, /Opening the player/);
-
-      // The load fails: the error is in the card the page scrolled to.
-      pend.reject(new Error('offline'));
+test('the one line goes away while its demo opens or is open: focus lands on the card\u2019s full-song button, not on the body', async () => {
+  for (const how of ['close', 'fail']) {
+    await wholeCard(async ({ dom, demos, settle, until }) => {
+      const line = q(dom, 'home-demo-line');
+      await tap(dom, 'home-demo-line');
+      // PickUpCard gave the held space up: display:none, so no boxes, and focus() on it does nothing.
+      line.getClientRects = () => [];
+      line.focus = () => {};
+      if (how === 'close') {
+        demos[0].ok();
+        await until('demo-layer');
+        await tap(dom, 'demo-layer');
+      } else demos[0].fail();
       await settle();
-      assert.equal(demo.dataset.demoState, 'error');
+      assert.ok(dom.document.activeElement === q(dom, 'home-demo-play'), how);
+    });
+  }
+});
+
+test('an old /#demo link: opening the player takes the hash off, and nothing else of the address', async () => {
+  for (const [from, to] of [['/?a=1#demo', '/?a=1'], ['/#faq', '/#faq']]) {
+    await wholeCard(async ({ dom, demos, until }) => {
+      const at = () => dom.window.location.pathname + dom.window.location.search + dom.window.location.hash;
+      dom.window.history.replaceState({ mine: 1 }, '', from);
+      await tap(dom, 'home-demo-play');
+      assert.equal(at(), to);
+      demos[0].ok();
+      await until('demo-layer');
+      assert.equal(at(), to);
+    });
+  }
+});
+
+test('html.signed-in-hint is set before paint also when home is reached by a link inside the app, and goes after signing out', async () => {
+  await withDom(async (dom) => {
+    const has = () => dom.document.documentElement.classList.contains('signed-in-hint');
+    dom.document.cookie = 'sb-test-auth-token=x';
+    let atPaint = null;
+    // A child's layout effect, like the browser's paint, comes after SignedInHint's own.
+    const After = () => { React.useLayoutEffect(() => { atPaint = has(); }, []); return null; };
+    const el = () => React.createElement(React.Fragment, null, React.createElement(SignedInHint), React.createElement(After));
+    await dom.mount(el());
+    assert.equal(atPaint, true, 'in the commit, not after it');
+    await dom.unmountAll();
+    dom.document.cookie = 'sb-test-auth-token=; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+    await dom.mount(el());
+    assert.equal(has(), false);
+    await dom.unmountAll();
+  });
+  const layout = readFileSync(new URL('../src/app/(landing)/layout.tsx', import.meta.url), 'utf8');
+  assert.match(layout, /<SignedInHint \/>/);
+});
+
+test('a load that fails: the error shows, focus is back on the button that was tapped, and the same tap tries again', async () => {
+  for (const id of ['home-demo-song-offline', 'home-demo-line']) {
+    await wholeCard(async ({ dom, demos, settle, until }) => {
+      await tap(dom, id);
+      demos[0].fail();
+      await settle();
       assert.ok(q(dom, 'home-demo-error'));
-
-      // The same link tries again.
-      const again = await press();
-      assert.equal(again.defaultPrevented, true);
-      assert.equal(scrolled.length, 2);
-      assert.equal(demo.dataset.demoState, 'opening');
-      pend.resolve({ ok: true, status: 200, json: async () => ({ demos: [{ id: 'demo-1', slug: 'lucky-ticket' }] }) });
-      for (let i = 0; i < 40 && !q(dom, 'demo-layer'); i++) await settle();
-      assert.ok(q(dom, 'demo-layer'));
-
-      // Closing: focus goes back to the link, not to the card's Play (which would move the page).
-      await tap(dom, 'demo-layer');
-      await settle();
-      assert.equal(dom.window.document.activeElement, link);
-
-      // A tap on Play itself still returns focus to Play.
-      await tap(dom, 'home-demo-play');
-      pend.resolve({ ok: true, status: 200, json: async () => ({ demos: [{ id: 'demo-1', slug: 'lucky-ticket' }] }) });
-      for (let i = 0; i < 40 && !q(dom, 'demo-layer'); i++) await settle();
-      await tap(dom, 'demo-layer');
-      await settle();
-      assert.equal(dom.window.document.activeElement, q(dom, 'home-demo-play'));
-    } finally { globalThis.fetch = prev; await dom.unmountAll(); }
-  });
-});
-
-test('signed in, the window goes under 1040px and CSS hides the card: the chorus pauses (no Pause button left on screen)', async () => {
-  await withDom(async (dom) => {
-    const listeners = new Set();
-    const real = dom.window.matchMedia?.bind(dom.window);
-    dom.window.matchMedia = (query) => (query === '(max-width: 1039px)'
-      ? { matches: false, media: query, addEventListener: (_t, fn) => listeners.add(fn), removeEventListener: (_t, fn) => listeners.delete(fn) }
-      : real(query));
-    const { ctxs, f } = await setup(dom);
-    const cross = () => dom.act(async () => { for (const fn of [...listeners]) fn(); await Promise.resolve(); });
-    try {
-      await tap(dom, 'home-switch-play');
-      await f.settle(dom);
-      assert.equal(q(dom, 'home-switch-play').getAttribute('aria-label'), 'Pause');
-      // Crossing the width with the card still shown (signed out) keeps it playing.
-      await cross();
-      assert.equal(q(dom, 'home-switch-play').getAttribute('aria-label'), 'Pause');
-      // Signed in: landing.css hides the card under 1040px.
-      q(dom, 'home-switch').style.display = 'none';
-      await cross();
-      assert.equal(ctxs[0].state, 'suspended');
-      assert.equal(q(dom, 'home-switch-play').getAttribute('aria-label'), 'Play the chorus');
-    } finally { f.restore(); await dom.unmountAll(); }
-    assert.equal(listeners.size, 0, 'the listener goes with the card');
-  });
-});
-
-test('hidden while the clips load: it comes up paused; and a browser with no matchMedia still mounts', async () => {
-  await withDom(async (dom) => {
-    dom.window.matchMedia = undefined;
-    const { ctxs, f } = await setup(dom);
-    try {
-      await tap(dom, 'home-switch-play');
-      q(dom, 'home-switch').style.display = 'none';
-      await f.settle(dom);
-      assert.equal(ctxs[0].state, 'suspended');
-      assert.equal(q(dom, 'home-switch-play').getAttribute('aria-label'), 'Play the chorus');
-    } finally { f.restore(); await dom.unmountAll(); }
-  });
+      assert.ok(dom.document.activeElement === q(dom, id), id);
+      await tap(dom, id);
+      assert.equal(q(dom, 'home-demo-error'), null);
+      demos[1].ok();
+      await until('demo-layer');
+    });
+  }
 });
 
 test('home demo: the player code and the demo ids are fetched once the card is on screen and the page is idle; never with data saving on', async () => {

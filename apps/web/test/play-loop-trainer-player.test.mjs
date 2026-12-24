@@ -113,18 +113,25 @@ async function scene(saved, body) {
     const t = {
       dom, rig, q,
       tap: (id) => dom.act(() => q(id).click()),
+      /** In the Speed sheet, opened when it is closed (it closes itself after a pick or the switch). */
+      sheet: async (id) => { if (!q('speed-sheet')) await t.tap('transport-speed'); await t.tap(id); },
       at: (positionSec) => dom.act(() => rig.set({ positionSec })),
       /** Play to the loop's end and wrap to its start. */
       wrap: async () => { await t.at(60); await t.at(65.9); await t.at(47.05); },
       remembered: () => globalThis.localStorage.getItem(KEY),
       rate: () => rig.engine.getSnapshot().playbackRate,
-      pill: () => q('transport-speed')?.textContent.replace(/^Speed /, '') ?? null,
-      on: () => q('loop-trainer-toggle')?.getAttribute('aria-pressed') === 'true',
+      pill: () => q('transport-speed')?.textContent ?? null,
+      /** The switch in the Speed sheet; looks, then closes the sheet again. */
+      on: async () => {
+        if (!q('speed-sheet')) await t.tap('transport-speed');
+        const on = q('loop-trainer-toggle')?.getAttribute('aria-checked') === 'true';
+        await dom.act(() => q('speed-sheet').querySelector('button').click());
+        return on;
+      },
     };
     try {
       await t.tap('start-whole');
       await dom.act(() => rig.engine.setLoop(LOOP));
-      await t.tap('player-more');
       await body(t);
     } finally {
       await dom.unmountAll();
@@ -138,21 +145,21 @@ async function scene(saved, body) {
 test('the trainer never writes the remembered speed; off mid-run puts the earlier speed back', async () => {
   await scene('0.9', async (t) => {
     assert.equal(t.rate(), 0.9, 'the song opened at its remembered 90%');
-    await t.tap('loop-trainer-toggle');
-    assert.equal(t.on(), true);
+    await t.sheet('loop-trainer-toggle');
+    assert.equal(await t.on(), true);
     assert.equal(t.rate(), 0.75);
     assert.equal(t.remembered(), '0.9', 'the 75% step is not remembered');
     await t.wrap();
-    assert.equal(t.pill(), '75% · 2/3');
-    await t.tap('loop-trainer-toggle');
-    assert.equal(t.on(), false);
+    assert.equal(t.pill(), '75% 2 of 3');
+    await t.sheet('loop-trainer-toggle');
+    assert.equal(await t.on(), false);
     assert.equal(t.rate(), 0.9, 'back to the speed from before the trainer');
     assert.equal(t.remembered(), '0.9');
     // On again, then the loop goes away: the same.
-    await t.tap('loop-trainer-toggle');
+    await t.sheet('loop-trainer-toggle');
     assert.equal(t.rate(), 0.75);
     await t.dom.act(() => t.rig.engine.setLoop(null));
-    assert.equal(t.on(), false);
+    assert.equal(await t.on(), false);
     assert.equal(t.rate(), 0.9);
     assert.equal(t.remembered(), '0.9');
   });
@@ -160,22 +167,22 @@ test('the trainer never writes the remembered speed; off mid-run puts the earlie
 
 test('finishing stays at 100% without writing; a manual pick while running turns it off and is remembered', async () => {
   await scene('0.9', async (t) => {
-    await t.tap('loop-trainer-toggle');
+    await t.sheet('loop-trainer-toggle');
     for (let i = 0; i < 6; i++) await t.wrap();
-    assert.equal(t.on(), false, 'finished');
+    assert.equal(await t.on(), false, 'finished');
     assert.equal(t.rate(), 1, 'stays at 100%');
     assert.equal(t.remembered(), '0.9', 'not written: the song still opens at 90% next time');
-    await t.tap('loop-trainer-toggle');
+    await t.sheet('loop-trainer-toggle');
     assert.equal(t.rate(), 0.75);
-    await t.tap('speed-75');
-    assert.equal(t.on(), false, 'a manual pick turns it off');
+    await t.sheet('speed-75');
+    assert.equal(await t.on(), false, 'a manual pick turns it off');
     assert.equal(t.rate(), 0.75, 'and keeps the pick');
     assert.equal(t.remembered(), '0.75', 'the manual pick is remembered, as before');
   });
   await scene(null, async (t) => {
-    await t.tap('loop-trainer-toggle');
-    await t.tap('speed-90');
-    assert.equal(t.on(), false);
+    await t.sheet('loop-trainer-toggle');
+    await t.sheet('speed-90');
+    assert.equal(await t.on(), false);
     assert.equal(t.rate(), 0.9);
     assert.equal(t.remembered(), '0.9');
   });
@@ -183,25 +190,25 @@ test('finishing stays at 100% without writing; a manual pick while running turns
 
 test('a lock-screen seek resets the pass count like an on-screen one', async () => {
   await scene(null, async (t) => {
-    await t.tap('loop-trainer-toggle');
+    await t.sheet('loop-trainer-toggle');
     await t.wrap();
-    assert.equal(t.pill(), '75% · 2/3');
+    assert.equal(t.pill(), '75% 2 of 3');
     await t.at(64);
     await t.dom.act(() => t.rig.media.onSeek(47));
     assert.equal(t.rig.engine.getSnapshot().positionSec, 47, 'the engine seeked');
-    assert.equal(t.pill(), '75% · 1/3', 'passes reset');
+    assert.equal(t.pill(), '75% 1 of 3', 'passes reset');
   });
 });
 
-test('speed stops working after the start: the trainer turns off and the pill shows no 75%', async () => {
+test('speed stops working after the start: the trainer turns off and nothing says 75%', async () => {
   await scene(null, async (t) => {
-    await t.tap('loop-trainer-toggle');
-    assert.equal(t.pill(), '75% · 1/3');
+    await t.sheet('loop-trainer-toggle');
+    assert.equal(t.pill(), '75% 1 of 3');
     // The stretch fails: the engine falls back to 100% and can no longer slow down.
     t.rig.engine.canChangeSpeed = false;
     await t.dom.act(() => t.rig.set({ playbackRate: 1 }));
-    assert.equal(t.q('loop-trainer-toggle'), null, 'no Speed group');
-    assert.doesNotMatch(t.pill() ?? '', /75%/);
+    assert.equal(t.pill(), null, 'no Speed button, so nothing says 75%');
+    assert.equal(t.q('speed-sheet'), null);
     assert.equal(t.remembered(), null, 'nothing written');
   });
 });

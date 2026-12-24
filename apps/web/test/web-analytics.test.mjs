@@ -281,9 +281,11 @@ test('every trackEvent call site passes literal, non-personal props, at the righ
   const calls = files.flatMap(([f, c]) => [...c.matchAll(/\btrackEvent\(([^;]*?)\);/g)].map((m) => [f, m[1]]))
     .filter(([f]) => f !== 'src/lib/analytics.ts');
   const expected = new Map([
-    ['src/components/landing/HomeDemo.tsx', [`'demo_play', { song: chosen.slug }`]],
+    ['src/components/landing/HomeDemo.tsx', [`'demo_play', { song: song.slug }`]],
     ['src/components/landing/ToolForm.tsx', [`'song_added', { source: isFile ? 'file' : 'link' }`]],
     ['src/components/LoginForm.tsx', [`'signup', {}`]],
+    // 30B R1: the same demo visit, from the waiting page's "Play a demo song".
+    ['src/components/play/WaitDemo.tsx', [`'demo_play', { song: song.slug }`]],
   ]);
   const got = new Map();
   for (const [f, args] of calls) got.set(f, [...(got.get(f) ?? []), args.trim()]);
@@ -295,6 +297,9 @@ test('every trackEvent call site passes literal, non-personal props, at the righ
   // signup only after the route said ok.
   const demo = files.find(([f]) => f.endsWith('HomeDemo.tsx'))[1];
   assert.match(demo, /if \(id\) trackEvent\('demo_play'/);
+  // The waiting page's: only after a demo job id resolved (no id throws before it).
+  const wait = files.find(([f]) => f.endsWith('WaitDemo.tsx'))[1];
+  assert.match(wait, /if \(!jobId\) throw new Error\('no demo'\);[\s\S]*?setOpen\(\{ jobId, Layer \}\);\n\s*trackEvent\('demo_play'/);
   const tool = files.find(([f]) => f.endsWith('ToolForm.tsx'))[1];
   // The very next statement after addToHistory, same indentation (review S-5), guarded ONLY by
   // `!existing` (#372: a dedupe hit re-opens a live song and is not a new one), so
@@ -316,5 +321,10 @@ test('every trackEvent call site passes literal, non-personal props, at the righ
 test('demo_play sends a slug from the public catalog, nothing a user typed', () => {
   const catalog = read('src/lib/demo-catalog.ts');
   assert.match(catalog, /slug/);
-  assert.match(withoutComments(read('src/components/landing/HomeDemo.tsx')), /useState<DemoSong>\(DEMO_SONGS\[0\]\)/);
+  assert.match(withoutComments(read('src/components/play/WaitDemo.tsx')), /const song = DEMO_SONGS\[index % DEMO_SONGS\.length\];/);
+  const demo = withoutComments(read('src/components/landing/HomeDemo.tsx'));
+  assert.match(demo, /const MAIN_SONG = DEMO_SONGS\[0\];\nconst OTHER_SONGS = DEMO_SONGS\.slice\(1\);/);
+  // Every song the card can open is one of those: the button, the two choices and the one line.
+  assert.deepEqual([...demo.matchAll(/opens\((\w+)\)/g)].map((m) => m[1]), ['MAIN_SONG', 's', 'MAIN_SONG']);
+  assert.match(demo, /OTHER_SONGS\.map\(\(s\) =>/);
 });

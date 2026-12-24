@@ -235,18 +235,19 @@ export default async function run() {
       await play.waitFor({ state: 'visible' });
       await page.waitForFunction(() => document.querySelector('[data-testid="transport-play"]')?.getAttribute('aria-label') === 'Play', null, { timeout: 15_000 });
       // Design audit #4 (2026-11-30): the iPhone is on the light-audio path, and a first visit
-      // shows no "Phones get lighter audio" notice bar; the part pills are displayed.
-      const firstLook = await page.evaluate(() => {
-        const pl = document.querySelector('[data-testid="part-pills"]');
-        return { notice: document.querySelector('[data-testid="player-notice"]')?.textContent ?? null, pills: !!pl && getComputedStyle(pl).display !== 'none' };
-      });
-      j.check('design audit #4: no notice bar on a first visit, and the part pills show', firstLook.notice === null && firstLook.pills, JSON.stringify(firstLook));
+      // shows no "Phones get lighter audio" notice bar; the card asks what you play.
+      const seen = (id) => page.evaluate((t) => { const el = document.querySelector(`[data-testid="${t}"]`); return el?.checkVisibility() ? el.textContent : null; }, id);
+      const notice = await seen('player-notice');
+      const card = await seen('start-card');
+      j.check('design audit #4: no notice bar on a first visit, and the card asks what you play', notice === null && !!card, JSON.stringify({ notice, card }));
 
       // 1. Play
       await play.tap();
       await waitLabel(page, 'Pause');
       await sleep(300);
       t.play0 = await snap(page);
+      const line = await seen('part-line-text');
+      j.check('while it plays the card is gone and the line by Play says who is playing', !!line && (await seen('start-card')) === null, `"${line}"`);
       await sleep(ADVANCE_WAIT_MS);
       t.play1 = await snap(page);
       await j.shot(page, '01-playing', { fullPage: false });
@@ -280,14 +281,14 @@ export default async function run() {
         .catch(() => {});
       t.seek = await snap(page);
       const deadline = Date.now() + (END_LEAD_SEC + 10) * 1000;
-      while (Date.now() < deadline && (await label()) !== 'Replay') await sleep(250);
+      while (Date.now() < deadline && (await label()) !== 'Play again') await sleep(250);
       await sleep(500); // let the last voices' `ended` events land
       t.ended = await snap(page);
       await j.shot(page, '02-ended', { fullPage: false });
-      // QA-09 (#555): at the end, ⟲ goes to the song's start and says so (the seek itself is
-      // pinned in apps/web/test/s3-polish-qa.test.mjs; tapping it here would change step 6).
-      const restartName = await page.locator('[data-testid="transport-restart"]').getAttribute('aria-label').catch(() => null);
-      j.check('QA-09: at the end, ⟲ is "Back to the start of the song"', restartName === 'Back to the start of the song', `label=${restartName} after ${t.ended?.label}`);
+      // At the end the big button says "Play again", and no second arrow beside it says the same.
+      const restarts = await page.locator('[data-testid="transport-restart"]').count();
+      const again = (await play.innerText().catch(() => '')).trim();
+      j.check('at the end the button reads "Play again" and stands alone', restarts === 0 && again === 'Play again', `"${again}", ${restarts} restart arrows`);
 
       // 6. Replay after the end (#545)
       await play.tap();

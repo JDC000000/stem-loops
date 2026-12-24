@@ -151,6 +151,13 @@ test('drag the first song below the last: ONE PUT of the whole new order, the sa
       assert.deepEqual(order(), [ids[1], ids[2], ids[0]], 'the list shows the new order at once');
       assert.match(dom.find('[data-testid="set-notice"]').textContent, /^Moved Wonderwall to position 3\.$/);
       assert.equal(dom.find('[data-drag="true"]'), null, 'no row is left in the dragging state');
+      // The click a drag ends with does not open Up and Down; a plain tap on the dots does.
+      await dom.act(() => h.click());
+      assert.equal(dom.findAll('[data-move]').length, 0, 'the end of a drag is not a tap');
+      await dom.pointer('pointerdown', handle(0), { clientX: 20, clientY: 126 });
+      await dom.pointer('pointerup', handle(0), { clientX: 20, clientY: 126 });
+      await dom.act(() => handle(0).click());
+      assert.equal(dom.findAll('[data-move]').length, 2, 'a tap shows them');
     } finally {
       f.restore();
       await dom.unmountAll();
@@ -318,12 +325,13 @@ test('the handle is 44px, never scrolls the page on touch, and the dragged row i
   assert.doesNotMatch(css, /#a3e635|--accent|--chord-now/, 'no lime and no amber on the set-list page');
 });
 
-test('the Demo set and a one-song list have no drag handle; Move buttons stay on editable lists (in Edit mode)', async () => {
+test('the Demo set and a one-song list have no drag handle or Move buttons; a longer editable list has both (in Edit mode)', async () => {
   await withDom(async (dom) => {
+    let count = 1;
     const f = stubFetch((url) =>
       url.includes('/demo')
         ? [200, { list: { id: 'demo', name: 'Demo set', is_demo: true, items: items() } }]
-        : [200, { list: { id: LIST, name: 'ONE', is_demo: false, items: items().slice(0, 1) } }],
+        : [200, { list: { id: LIST, name: 'ONE', is_demo: false, items: items().slice(0, count) } }],
     );
     try {
       await dom.mount(React.createElement(SetListView, { id: 'demo' }));
@@ -334,7 +342,17 @@ test('the Demo set and a one-song list have no drag handle; Move buttons stay on
       await dom.act();
       await dom.act(() => dom.find('[data-testid="set-edit"]').click());
       assert.equal(dom.findAll('[data-testid="set-drag"]').length, 0, 'one song: nothing to reorder');
-      assert.equal(dom.findAll('[data-move]').length, 2, 'Move up / Move down are still there');
+      // 30B: Up and Down sit behind the song's name, and one song has nowhere to move.
+      assert.equal(dom.findAll('[data-move-toggle]').length, 0, 'one song: no name to tap for Move');
+      assert.equal(dom.findAll('[data-move]').length, 0);
+      assert.equal(dom.findAll('[data-remove]').length, 1, 'Edit mode is on: the song can be taken out');
+      await dom.unmountAll();
+      count = 2;
+      await dom.mount(React.createElement(SetListView, { id: LIST }));
+      await dom.act();
+      await dom.act(() => dom.find('[data-testid="set-edit"]').click());
+      await dom.act(() => dom.find('[data-move-toggle]').click());
+      assert.equal(dom.findAll('[data-move]').length, 2, 'Move up / Move down, under the tapped name');
     } finally {
       f.restore();
       await dom.unmountAll();

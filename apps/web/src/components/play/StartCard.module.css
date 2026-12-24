@@ -73,6 +73,8 @@
 /* Large text: the sentence stands under the parts, clear of the X. */
 .text.after { margin: 0; padding-right: 0; }
 .why { margin: 0; font-size: 13px; line-height: 1.35; color: var(--text-secondary); }
+/* Over the fade of a card that scrolls, so it is never dimmed. */
+.noChords { position: relative; z-index: 1; background: var(--bg-elevated); }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .part,
 .quiet {
@@ -85,13 +87,12 @@
   cursor: pointer;
 }
 /* Three then two on a narrow card, all five in one row on a wide one (never four and a
-   lone fifth); a bigger text size wraps to fewer, never cut. Outlined pills, not white slabs
+   lone fifth); a bigger text size wraps to fewer, never cut. Outlined, not white slabs
    (UI audit 12-23, 29C): the edge is --border-control (>= 3:1). */
 .part {
   flex: 1 1 30%;
   min-width: min-content;
   border-width: 1.5px;
-  border-radius: 9999px;
   background: transparent;
   color: var(--text-primary);
   font-size: 16px;
@@ -100,7 +101,6 @@
 @container (min-width: 390px) {
   .part { flex-basis: 0; }
 }
-.part.main { flex-basis: 100%; min-height: 52px; font-size: min(18px, calc(28px / var(--text-scale, 1))); }
 .part[aria-disabled='true'] {
   background: none;
   border-color: var(--border-control);
@@ -110,7 +110,6 @@
 }
 .quiet {
   flex: 1 1 auto;
-  border-radius: 9999px;
   background: none;
   color: var(--text-primary);
   font-size: 15px;
@@ -143,7 +142,6 @@
   color: var(--text-primary);
 }
 .pending ~ .quiet { flex: 0 0 auto; }
-.count { font-size: 14px; color: var(--text-secondary); white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* The load, along the card's top edge: no layout height. */
 .bar { position: absolute; top: 0; left: 0; height: 3px; background: var(--text-primary); }
 .close {
@@ -206,6 +204,11 @@
 @media (max-height: 499px) and (min-width: 560px) {
   .anchor { max-width: none; margin: 0; }
   .card { right: auto; margin: 0; width: calc(55% - 24px); max-width: calc(100% - 300px); }
+}
+/* A short phone on its side, and no chords: the reason takes the sentence's place, so every choice stays in view.
+   Not when the sentence says why the first tap started nothing. */
+@media (orientation: landscape) and (max-height: 400px) {
+  .card:has(.noChords) .text:not([data-missed]) { display: none; }
 }
 /* A small portrait phone (320x568): tighter, so the whole card fits above the section strip. */
 @media (max-height: 599px) and (max-width: 559px) {

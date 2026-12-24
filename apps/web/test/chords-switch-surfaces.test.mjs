@@ -90,12 +90,12 @@ function chordHits(r, strip = []) {
 // ── 1. /help ───────────────────────────────────────────────────────────────────────────────
 test('C-12 /help: the switch OFF leaves no chord claim in text, markup or metadata', () => {
   assert.ok(/chord/i.test(ON.help.textSpaced), 'sanity: with the switch on, /help talks about chords');
-  assert.match(ON.help.textSpaced, /a chord track running above them/);
+  assert.match(ON.help.textSpaced, /every part of the song on its own fader and the chords moving above them\./);
   assert.match(ON.help.textSpaced, /How good are the chords\?/);
   assert.match(ON.help.textSpaced, /the audio goes to an outside service that splits it into stems\. We estimate the chords on our own server\./);
   assert.deepEqual(chordHits(OFF.help), []);
   // The rest of /help is intact.
-  assert.match(OFF.help.textSpaced, /What do I actually get\? A player, in your browser, with the song’s six stems on their own faders\. Mute the guitar/);
+  assert.match(OFF.help.textSpaced, /What do I actually get\? A player, in your browser, with every part of the song on its own fader\. Mute the guitar/);
   assert.match(OFF.help.textSpaced, /How long does it take\?/);
   assert.match(OFF.help.textSpaced, /What happens to my files\?/);
   assert.doesNotMatch(OFF.help.metaSpaced, /og-image-v4/);
@@ -228,14 +228,14 @@ test('C-14: no "about 1–3 minutes" (or any measured-looking duration) on /help
   }
 });
 
-// ── QW-4: /help says where Speed and Capo / transpose are; Capo only with the switch ON ──────
-test('QW-4: /help answers the tempo question with the ⋯ menu; the Capo sentence leaves with the switch OFF', () => {
-  const speed = /Can I slow a song down, or change its key\? Slow it down, yes: in the player\u2019s \u22ef menu, Speed \(Beta\) plays the song at 90% or 75% without changing its pitch, in browsers that can do it\./;
+// ── QW-4: /help says where Speed (by Play) and Capo / transpose (the menu) are; Capo only with the switch ON ──────
+test('QW-4: /help answers the tempo question with the Speed button; the Capo sentence leaves with the switch OFF', () => {
+  const speed = /Can I slow a song down, or change its key\? Slow it down, yes: the Speed button \(Beta\), beside Play, plays the song at 90% or 75% without changing its pitch, in browsers that can do it\./;
   for (const r of [ON.help, OFF.help]) {
     assert.match(r.textSpaced, speed);
     assert.doesNotMatch(r.textSpaced, /Not yet\.|is next, and a capo/);
   }
-  assert.match(ON.help.textSpaced, /The same menu has Capo \/ transpose, which moves the chord names to a capo or another key; the audio itself stays in its own key\./);
+  assert.match(ON.help.textSpaced, /The player\u2019s \u22ef menu has Capo \/ transpose, which moves the chord names to a capo or another key; the audio itself stays in its own key\./);
   assert.doesNotMatch(OFF.help.textSpaced, /\bcapo\b|transpose/i);
   assert.match(OFF.help.textSpaced, /Changing the key is not offered: the song plays in its own key\./);
 });
@@ -380,17 +380,19 @@ const ALLOW = {
   'src/app/admin/kpi/KpiView.tsx': [2, 'Jon-only /admin/kpi: "Chord edits" count labels, admin copy, no promise to a user'],
   'src/lib/admin/kpi.ts': [4, 'Jon-only /admin/kpi aggregates: the chord_edits table name in SQL and field names, no copy'],
   // the player and its chord track: render THE JOB'S OWN chord data, or "No chords for this song."
-  'src/components/ChordOverlay.tsx': [31, 'player chord track: testids, aria-labels, pickers and the "tap a chord" / "click a chord" hint for the job\'s own chords'],
-  'src/components/ChordOverlay.helpers.ts': [26, 'player chord track helpers: labels for the job\'s own chord runs ("No chord", "Unknown chord", kind === \'chord\'); +1 QW-9 not_attempted copy, shown only on a job with no chords'],
+  'src/components/ChordOverlay.tsx': [19, 'player chord track: testids, aria-labels, pickers, the kind "chord" of this job\'s own chords and the "tap a chord" / "click a chord" hint for the job\'s own chords'],
+  'src/components/ChordSheet.tsx': [2, 'the chord sheet of a song that has chords: a test id, and "Chord 3" as a cell\'s name when there are no bars'],
+  'src/components/ChordOverlay.helpers.ts': [25, 'player chord track helpers: labels for the job\'s own chord runs ("No chord", "Unknown chord", kind === \'chord\'); +1 QW-9 not_attempted copy, shown only on a job with no chords'],
   'src/components/ChordPhone.helpers.ts': [3, 'player chord track helpers (phone)'],
-  'src/lib/home-switch.ts': [0, 'comments only (the home switch\'s chord timeline data; the card that shows it reads the switch as a prop)'],
+  'src/components/landing/HomeDemo.tsx': [0, 'comments only (what the demo host does not carry)'],
   'src/components/now-fit.ts': [0, 'comments only (the phone stage\'s Now fit math, #993 PR-26)'],
   'src/components/tapTarget.ts': [0, 'comments only (the shared tap floor, QA-73)'],
+  'src/components/play/DemoEnd.tsx': [0, 'the end of a demo: "chord" is only in its comments; play-signup-card.test.mjs checks that its words promise none'],
   'src/components/play/PlayerScreen.tsx': [12, 'player: NO_CHORDS_LINE ("No chords for this song.") and no-chords testids; the ⋯ "Chords: Simple / Detailed" view toggle (Phase A, D6) over the job\'s own chords'],
   'src/components/play/ChordShapeSheet.tsx': [0, 'the shape sheet: how to hold one of this job\'s own chords'],
   'src/components/play/ChordShape.tsx': [0, 'comments only (the chord diagrams)'],
   'src/lib/play/chord-shapes.ts': [0, 'comments only (the shapes behind the shape sheet)'],
-  'src/components/play/StartCard.tsx': [1, 'the start card\'s close button ("Close and show the chords"): it uncovers this job\'s own chord stage, no promise about new songs'],
+  'src/components/play/StartCard.tsx': [3, 'the start card\'s close button ("Close and show the chords"): it uncovers this job\'s own chord stage, no promise about new songs; and two test ids of that stage\'s rows (STAGE_ROWS), not copy'],
   'src/components/play/TransposeMenuItem.tsx': [2, 'the ⋯ "Capo / transpose" stepper (Phase C, C4) and its "Easiest: Capo N" row with the chords it gives (#1113): a display shift of the job\'s own chords, no promise about new songs'],
   'src/lib/play/easiest-capo.ts': [0, 'comments only (the advice behind the easiest capo row, #1113)'],
   'src/lib/play/transpose.ts': [0, 'comments only (the Capo / transpose display layer, Phase C C4)'],
@@ -401,8 +403,7 @@ const ALLOW = {
   'src/lib/play/chord-mode.ts': [1, 'the stored Simple / Detailed chord-view choice (Phase A, D6): a storage key, no promise'],
   'src/components/play/MixSheet.tsx': [0, 'comments only'],
   'src/components/play/Player.tsx': [0, 'comments only'],
-  'src/components/play/Presets.tsx': [0, 'comments only'],
-  'src/components/play/Transport.tsx': [0, 'comments only'],
+  'src/components/play/EndCard.tsx': [0, 'comments only'],
   'src/lib/play/background-audio.ts': [0, 'comments only'],
   'src/lib/read-rate-limit.ts': [0, 'comments only (names the /play-chords route it limits)'],
   'src/lib/play/engine.ts': [0, 'comments only'],
@@ -441,7 +442,7 @@ const ALLOW = {
   'src/app/api/s/[token]/songs/[item]/chords/route.ts': [2, 'API: the log line and the "could not load these chords" error'],
   'src/app/s/[token]/page.tsx': [0, 'comments and the CHORDS_UNAVAILABLE import only'],
   'src/app/s/[token]/[item]/page.tsx': [0, 'comments and the CHORDS_UNAVAILABLE import only'],
-  'src/components/share/SharedChart.tsx': [5, 'the chart of a song that has chords: loading, error and view-toggle labels, test ids'],
+  'src/components/share/SharedChart.tsx': [7, 'the chart of a song that has chords: loading, error, "Chord options" and view-toggle labels, test ids'],
   'src/lib/set-share-server.ts': [0, 'comments and code names only'],
   'src/lib/set-share.ts': [5, 'the share DISCLOSURE (what a link shows, and for a copy which chords it does NOT pass on), "Chords aren’t available", and the API path'],
   // A copied set (step 2): chords the shared songs already have, no promise to a new song.
@@ -451,8 +452,8 @@ const ALLOW = {
   'src/lib/kept-chords-server.ts': [2, 'server log lines (a read, check or delete that failed); never shown'],
   'src/app/api/set-lists/[id]/route.ts': [0, 'code names only'],
   'src/app/api/set-lists/[id]/songs/route.ts': [0, 'code names only'],
-  'src/components/set-share/set-share-ui.ts': [11, 'a shared set is its chord charts: the three lines that say a set has none right now, the "No chords here right now" row, the join line, the lead above the button, the "Chords now" chip and the chart button notes (29C S3/S5)'],
-  'src/components/set-share/BandmateSet.tsx': [1, 'the member chords route for a copied chart (29C S5)'],
+  'src/components/set-share/set-share-ui.ts': [7, 'a shared set is its chord charts: the lines that say a set has none right now, the "No chords here right now" row, the "Tap a song to see its chords" line (shown only when a song has a chart), the "You can read the chords now" line on a copy (shown only when a chart was copied) and the chart view notes (29C S3/S5)'],
+  'src/components/set-share/BandmateSet.tsx': [3, 'the member chords route for a copied chart, and the two checks of the "chords" row kind that pick the line over a copy\'s songs (29C S5)'],
   'src/lib/demo-sets.ts': [3, 'deleting a demo set copy takes away the chords that came with it, and sharing it does not pass them on: warnings, not promises'],
   'src/lib/demo-sets-server.ts': [1, 'the SQL that reads the worker\'s chords marker: not copy'],
   'src/components/library/DemoSets.tsx': [2, 'the demo sets carry charts already made; a set with one missing is refused (NOT_READY), so this promises nothing about a new song'],
@@ -503,14 +504,9 @@ const SWITCHED = {
 };
 const IMPORT_RE = /import \{[^}]*\bchordsLineShown\b[^}]*\} from '(?:@\/lib\/chords-claim|\.\.\/chords-claim\.ts|\.\/chords-claim)'/;
 // Client components cannot read the server environment, so they take the switch as a prop. Each
-// is pinned at its exact copy count, and each has an OFF render elsewhere: HomeDemo in
-// test/p7-copy.test.mjs (the home page with CHORDS_CLAIMS=off), LoopsView in test/loops-page.test.mjs.
+// is pinned at its exact copy count, and each has an OFF render elsewhere: LoopsView in test/loops-page.test.mjs.
 const PROP_SWITCHED = {
-  'src/components/landing/HomeDemo.tsx': 1, // the demo note: "chords in time", ON branch only
-  // 29C home switch: the chord strip (its "Chords" list label), ON branch only; the OFF home render in
-  // test/home-switch.test.mjs proves no chord word or chord name is left.
-  'src/components/landing/HomeSwitch.tsx': 3,
-  'src/app/loops/LoopsView.tsx': 1, // "The stems and chords are still in the player.", ON branch only
+  'src/app/loops/LoopsView.tsx': 1, // "The parts and chords are still in the player.", ON branch only
   'src/components/landing/what-you-get.ts': 2, // the Chords proof point; whatYouGet(chordsShown) is called by the home page
 };
 const PROP_RE = /\bchordsShown\b/g;

@@ -3,10 +3,12 @@
 //
 //   signed in: /history lists two EXPIRED songs (a link and an upload; library_entries rows
 //   written here by SQL, the shape the worker's retention sweep writes) → each row: title 16 px,
-//   "BPM · key" 13 px, "Audio expired", no amber → the link offers "Re-make · uses 1 of your
-//   songs" (>= 44 px), the upload "Upload again" → search narrows / "No songs match" → sort
+//   "BPM · key" 13 px, "Audio expired", no amber → the link offers "Make it again"
+//   (>= 44 px), the upload "Upload again" → search narrows / "No songs match" → sort
 //   control (Recent / A–Z) → Remove asks first and removes → Re-make is ONE tap to the
 //   job page (360×800; the POST is checked and answered by the journey, as j10 does).
+//   The search and the sort show from eight songs (LibraryList TOOLS_FROM_SONGS), so the user also
+//   has six other expired songs; with two songs the journey checks there are no tools.
 //   signed out: /history says "Sign in to see your library."
 //
 // Writes nothing outside its own user's rows.
@@ -35,6 +37,14 @@ function seedEntries(userId, tag, width) {
   return { link: first(link), upload: first(upload) };
 }
 
+/** Six more expired songs: with the two above that makes eight, from where search and sort show. */
+function seedSix(userId) {
+  sql(
+    `INSERT INTO library_entries (user_id, input_kind, original_filename, title)
+     SELECT '${userId}', 'upload', 'practice take ' || n || '.wav', 'practice take ' || n FROM generate_series(1, 6) AS n`,
+  );
+}
+
 async function walk(j, vp, user) {
   const tag = `${vp.width}x${vp.height}`;
   const ids = seedEntries(user.user_id, tag.replace('x', ''), vp.width);
@@ -61,7 +71,7 @@ async function walk(j, vp, user) {
     j.check(`${tag}: expired title is 16 px`, m.title === 16, String(m.title));
     j.check(`${tag}: "BPM · key" is 13 px`, m.meta === 13 && m.metaText === '102 BPM · A major', JSON.stringify([m.meta, m.metaText]));
     j.check(`${tag}: says "Audio expired"`, m.chip === 'Audio expired', m.chip);
-    j.check(`${tag}: Re-make reads "Re-make · uses 1 of your songs" and is >= 44 px tall`, m.btn.text === 'Re-make · uses 1 of your songs' && m.btn.h >= 44, JSON.stringify(m.btn));
+    j.check(`${tag}: Re-make reads "Make it again" and is >= 44 px tall`, m.btn.text === 'Make it again' && m.btn.h >= 44, JSON.stringify(m.btn));
     j.check(`${tag}: no amber on the row`, !m.amber);
     j.check(`${tag}: no sideways scroll`, m.hscroll <= 0, String(m.hscroll));
     // Jon, 2026-11-30: no per-song deletion countdown on any row ("deleted in 356 days"). The
@@ -74,6 +84,12 @@ async function walk(j, vp, user) {
     j.check(`${tag}: the upload offers "Upload again", not Re-make`, (await up.locator('[data-testid="library-upload-again"]').count()) === 1 && (await up.locator('[data-testid="library-remake"]').count()) === 0);
     await j.shot(page, `${tag}-01-library-expired`, { fullPage: false });
 
+    if (vp === VIEWPORTS[0]) {
+      j.check(`${tag}: two songs, so no search box and no sort`, (await page.locator('[data-testid="library-tools"]').count()) === 0);
+      seedSix(user.user_id);
+      await page.reload();
+      await row.waitFor({ timeout: 20_000 });
+    }
     await page.locator('[data-testid="library-search"]').fill(`lucky ${vp.width}`);
     j.check(`${tag}: search "lucky ${vp.width}" leaves the one match`, (await page.locator('[data-testid="library-entry"]').count()) === 1);
     await j.shot(page, `${tag}-02-search-hit`, { fullPage: false });

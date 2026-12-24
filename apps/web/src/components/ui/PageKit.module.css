@@ -79,8 +79,6 @@
   gap: 12px 8px;
   margin: 20px 0 24px;
 }
-/* A column of one action and its notes (the bandmate's "Play along" over the chart). */
-.actions.stack { flex-direction: column; align-items: stretch; gap: 6px; }
 
 .primary,
 .secondary,
@@ -91,7 +89,7 @@
   gap: 8px;
   min-height: var(--touch-min);
   padding: 0 18px;
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-md);
   font: inherit;
   font-size: 15px;
   font-weight: 600;
@@ -106,7 +104,8 @@
   color: var(--accent-text);
   max-width: 100%;
 }
-.primary:hover { background: var(--accent-hover); }
+/* Only where there is a mouse: on a phone the hover stays after the tap and the button looks washed out. */
+@media (hover: hover) { .primary:hover { background: var(--accent-hover); } }
 .primary > .label { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .actions > .primary { padding: 0 22px; }
 .secondary {
@@ -131,7 +130,6 @@
 /* Desktop: the lime action stands a little apart from the ghost pills beside it. */
 @media (min-width: 521px) {
   .actions > .primary { margin-right: 16px; }
-  .actions.stack > .primary { margin-right: 0; }
 }
 
 /* Phone: the primary takes the whole first row; the other actions keep their natural width on
@@ -147,6 +145,18 @@
   }
   .actions > .secondary { flex: 0 0 auto; padding: 0 18px; }
   .actions .danger { flex: 0 0 auto; }
+  /* A set's three short actions stay on one row: the primary takes what the other two leave. */
+  .actions.oneRow { gap: 8px; }
+  .actions.oneRow > .primary { flex: 1 1 auto; padding: 0 16px; }
+  .actions.oneRow > .secondary { padding: 0 16px; }
+}
+/* The narrowest phones: Play on its own row, the other two share the next. */
+@media (max-width: 359px) {
+  .actions.oneRow:not(:has(> .danger)) > .primary { flex-basis: 100%; }
+  .actions.oneRow:not(:has(> .danger)) > .secondary {
+    flex-grow: 1;
+    flex-basis: 0;
+  }
 }
 
 .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

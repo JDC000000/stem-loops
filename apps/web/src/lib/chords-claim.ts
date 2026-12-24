@@ -21,8 +21,8 @@
 // The dynamic routes that make the claim (/pricing and /loops metadata, the loops page note) and
 // the welcome email read it per request / per send, from the same deployment's environment.
 // Server-side only: a client component cannot read process.env (only NEXT_PUBLIC_* values are
-// inlined), so the client components that make the claim (HomeDemo, LoopsView) receive the value
-// as a prop from the server page that renders them.
+// inlined), so the client component that makes the claim (LoopsView) receives the value
+// as a prop from the server page that renders it.
 //
 // /terms and /privacy promise "the date above shows the latest version", and the switch changes
 // their text. CHORDS_CLAIMS_CHANGED_ON (YYYY-MM-DD, optional) is the date of the flip: each legal
@@ -31,7 +31,7 @@
 //
 // Surfaces that read it:
 //   - home: the hero lead, the "What you get" Chords line (components/landing/what-you-get.ts),
-//     the demo poster's note (components/landing/HomeDemo.tsx, via a prop), the home FAQ
+//     the home FAQ
 //     (components/landing/faq.tsx), the Open Graph description, image and its alt text;
 //   - /help (components/landing/faq.tsx): "What do I actually get?", "How good are the chords?"
 //     (leaves the page), "Do I need an account?", "What happens to my files?";

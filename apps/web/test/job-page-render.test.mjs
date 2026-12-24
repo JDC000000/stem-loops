@@ -184,14 +184,31 @@ const inputTrimMod = put('input-trim.mjs', toJs(read('src/lib/input-trim.ts')));
 const jobLabelMod = put('job-label.mjs', toJs(read('src/lib/job-label.ts')));
 const jobRetryInfoMod = put('job-retry-info.mjs', toJs(read('src/lib/job-retry-info.ts')));
 // The REAL processing heading (QA A-04), wired to the real job-label module.
+// 30B package E: the real song-name and progress helpers (pure), and a WaitDemo stub.
+const songTitleMod = put('song-title.mjs', toJs(read('src/lib/song-title.ts')));
+const jobProgressLibMod = put('job-progress-lib.mjs', toJs(read('src/lib/job-progress.ts')));
+const waitDemoMod = put(
+  'WaitDemo.mjs',
+  `import { createElement } from 'react';
+   // WaitDemo stub (30B package E): its last props are kept for a test to read and drive; the card shows only when offered.
+   export const seen = { props: null };
+   export function WaitDemo(props) {
+     seen.props = props;
+     return props.offer ? createElement('div', { 'data-testid': 'wait-demo', 'data-state': props.state.kind, 'data-song': props.songName }) : null;
+   }`,
+);
 const processingHeadingMod = put(
   'ProcessingHeading.mjs',
-  toJs(read('src/components/ProcessingHeading.tsx')).replace(/from ['"]@\/lib\/job-label['"]/g, `from '${jobLabelMod}'`),
+  toJs(read('src/components/ProcessingHeading.tsx')).replace(/from ['"]@\/lib\/job-label['"]/g, `from '${jobLabelMod}'`)
+    .replace(/from ['"]@\/lib\/song-title['"]/g, `from '${songTitleMod}'`),
 );
 // The REAL demo catalog (pure data; Slice 2a): a demo song's title and artist come from it.
 const demoCatalogMod = put('demo-catalog.mjs', toJs(read('src/lib/demo-catalog.ts')));
 
 const jobViewJs = toJs(read('src/app/jobs/[id]/JobView.tsx'))
+  .replace(/from ['"]@\/components\/play\/WaitDemo['"]/g, `from '${waitDemoMod}'`)
+  .replace(/from ['"]@\/lib\/job-progress['"]/g, `from '${jobProgressLibMod}'`)
+  .replace(/from ['"]@\/lib\/song-title['"]/g, `from '${songTitleMod}'`)
   // bare 'react' only — 'react/jsx-runtime' must stay real
   .replace(/from ['"]react['"]/g, `from '${reactShim}'`)
   .replace(/from ['"]@\/components\/play\/Player['"]/g, `from '${playerMod}'`)
@@ -365,10 +382,11 @@ test('FG-2: the job body renders NO chord overlay of its own', () => {
 
 test('a failed job renders its own box and mounts no player', () => {
   const html = renderJob({ ...DONE_JOB, status: 'failed', error_message_user: 'nope' });
-  assert.match(html, /Something went wrong/);
+  // 30B R2: the heading names the song ("Something went wrong" did not say which one).
+  assert.doesNotMatch(html, /Something went wrong/);
   assert.doesNotMatch(html, /data-testid="player"/, 'a failed job must not mount a player');
   // Design D13 R1: failure is announced. #896: the alert is the heading and reason only.
-  assert.match(html, /<div class="jp-failed" data-testid="job-failed"[^>]*><div role="alert" data-testid="job-failed-alert"><h1[^>]*>Something went wrong<\/h1><p[^>]*>nope<\/p><\/div>/);
+  assert.match(html, /<div class="jp-failed" data-testid="job-failed"[^>]*><div role="alert" data-testid="job-failed-alert"><h1[^>]*>We couldn’t finish “take-5\.mp3”<\/h1><p[^>]*>nope<\/p><\/div>/);
 });
 
 // W4 overnight browser journey j3 (2026-11-12): with the Replicate mock answering
@@ -377,12 +395,12 @@ test('a failed job renders its own box and mounts no player', () => {
 // stored sentence (errors.py), rendered verbatim, and it sends the user off to change
 // songs over our outage. For SEPARATION_FAILED only, the box speaks from ERROR_COPY.
 const WORKER_SEPARATION_SENTENCE = 'Stem separation failed for this song. Try a different song.';
-const SEPARATION_BOX =
-  "Splitting the song didn't finish, because of a problem on our end, not your song. Add the same song again in a few minutes.";
+// 30B R2: no action sentence any more; the box's one button is the next step, so the two cannot disagree.
+const SEPARATION_BOX = 'Something broke on our end. Your song is fine.';
 
 /** The decoded text of the failed box's sentence (the <p> after its <h1>). */
 function failedBoxText(html) {
-  const m = html.match(/Something went wrong<\/h1><p[^>]*>([\s\S]*?)<\/p>/);
+  const m = html.match(/data-testid="job-failed-alert"><h1[^>]*>We couldn’t finish [^<]*<\/h1><p[^>]*>([\s\S]*?)<\/p>/);
   assert.ok(m, 'no failed box sentence rendered');
   return m[1]
     .replace(/&#x27;|&#39;/g, "'")
@@ -397,7 +415,7 @@ const failed = (error_code, error_message_user) =>
 
 test('failed SEPARATION_FAILED job: copy says it was our end, not the song, and does not send them to another song', () => {
   const html = failed('SEPARATION_FAILED', WORKER_SEPARATION_SENTENCE);
-  assert.match(html, /Something went wrong/);
+  assert.match(html, /We couldn’t finish “take-5\.mp3”/);
   assert.doesNotMatch(html, /different song/i, 'a provider outage must not tell the user to change songs');
   assert.doesNotMatch(html, /another song/i, 'a provider outage must not tell the user to change songs');
   assert.doesNotMatch(html, /failed for this track/i, 'a provider outage must not be pinned on the track');
@@ -405,8 +423,9 @@ test('failed SEPARATION_FAILED job: copy says it was our end, not the song, and 
   // The whole sentence, exactly: pins the wording, the single space between headline
   // and action, and that nothing (a code, a reason) is appended.
   assert.equal(failedBoxText(html), SEPARATION_BOX);
-  // The action matches the box's only button, which takes the user to add a track.
-  assert.match(html, /Start a new song/);
+  // The box's only button takes the user to add the song again (30B R2: no sentence that could disagree with it).
+  assert.match(html, /data-testid="job-upload-again"[^>]*>Upload again</);
+  assert.doesNotMatch(failedBoxText(html), /Add the same song again/);
 });
 
 test('failed SEPARATION_FAILED job with no stored sentence still gets the web sentence', () => {
@@ -424,7 +443,6 @@ const WORKER_SENTENCE_CASES = [
   ['VideoBlocklistedError', 'DOWNLOAD_PRIVATE', "This video isn't available here. You can upload your own audio file instead."],
   ['reaper poison', 'INTERNAL_ERROR', 'Processing failed after repeated attempts. Please try again.'],
   ['ExtractionFailedError (audit F29)', 'EXTRACTION_FAILED', 'This song is too short or has no steady beat. Try a longer song with a clear beat.'],
-  ['UploadFailedError (audit F42)', 'UPLOAD_FAILED', "We separated your stems but couldn't save them. Add the song again to retry."],
   ['DownloadAgeRestrictedError (audit F80)', 'DOWNLOAD_AGE_RESTRICTED', "This video is age-restricted, so we can't use it."],
   ['DownloadInvalidUrlError (audit F76)', 'DOWNLOAD_INVALID_URL', "That doesn't look like a YouTube link. Paste a full youtube.com or youtu.be link."],
   ['DownloadTimeoutError', 'DOWNLOAD_TIMEOUT', "We couldn't reach that video in time. Check the link and try again."],
@@ -440,8 +458,17 @@ for (const [label, code, sentence] of WORKER_SENTENCE_CASES) {
   });
 }
 
+// 30B R2: UPLOAD_FAILED joined the web map's allow-list (lib/error-copy.ts FAILED_JOB_COPY_OVERRIDES). Its one
+// worker class (errors.py UploadFailedError) has no subclass with a sentence of its own, and the worker's
+// "We separated your stems" is the jargon the site no longer shows.
+const WORKER_UPLOAD_FAILED_SENTENCE = "We separated your stems but couldn't save them. Add the song again to retry.";
+test('failed UPLOAD_FAILED job: the web sentence, not the worker\'s "stems" one', () => {
+  assert.equal(failedBoxText(failed('UPLOAD_FAILED', WORKER_UPLOAD_FAILED_SENTENCE)), "We got your song ready but couldn't save it.");
+  assert.equal(failedBoxText(failed('UPLOAD_FAILED', null)), "We got your song ready but couldn't save it.");
+});
+
 test('failed job: no raw error code ever reaches the box, for any code the map or worker knows', () => {
-  for (const [, code, sentence] of [['', 'SEPARATION_FAILED', WORKER_SEPARATION_SENTENCE], ...WORKER_SENTENCE_CASES]) {
+  for (const [, code, sentence] of [['', 'SEPARATION_FAILED', WORKER_SEPARATION_SENTENCE], ['', 'UPLOAD_FAILED', WORKER_UPLOAD_FAILED_SENTENCE], ...WORKER_SENTENCE_CASES]) {
     const html = failed(code, sentence);
     assert.doesNotMatch(failedBoxText(html), /\b[A-Z]+(?:_[A-Z]+)+\b/, `a code-shaped token leaked for ${code}`);
     assert.ok(!html.includes(code), `the raw error code ${code} must never reach the page`);
@@ -482,9 +509,17 @@ test('stalled QUEUED job: says so, offers Check again and a way out, and shows n
   assert.match(html, /role="alert"/);
   assert.match(html, /waiting in line for more than 90 minutes/);
   assert.match(html, />Check again</);
+  assert.equal((html.match(/Start a new song/g) ?? []).length, 1, 'the way out is offered once');
+  assert.match(html, /<h1[^>]*>“slow\.mp3” is taking too long<\/h1>/, 'the song is named');
   assert.match(html, /href="\/"[^>]*>Start a new song/);
   assert.doesNotMatch(html, /data-testid="job-progress"/, 'a progress bar over a stalled job is the lie');
   assert.doesNotMatch(html, /Processing…|Getting your song ready/);
+});
+
+test('stalled job with no name yet: the heading claims none, and no small line is under 14 px', () => {
+  const html = renderJob({ ...QUEUED_JOB, title: null, original_filename: null }, { kind: 'stalled', stall: 'queued' });
+  assert.match(html, /<h1[^>]*>This is taking too long<\/h1>/);
+  assert.doesNotMatch(read('src/app/jobs/[id]/JobView.tsx'), /--text-(xs|sm|label)|fontSize: '?1[0-3]\b/);
 });
 
 test('stalled ACTIVE job names the reaper-derived window, not the queue one', () => {
@@ -719,7 +754,8 @@ test('A-04: a very long unbroken string wraps (overflow-wrap: anywhere) and a UR
   const html = renderJob({ ...DONE_JOB, status: 'separating', title: LONG });
   const tag = html.match(/<h1[^>]*data-testid="job-heading"[^>]*>/)?.[0] ?? '';
   assert.match(tag, /overflow-wrap:anywhere/, 'the heading does not wrap a long unbroken string');
-  assert.match(tag, /max-width:100%/, 'the heading is not bounded by its column');
+  // 30B: the heading and the artist line under it share one column, bounded like the page's other blocks.
+  assert.match(html, /<div style="width:100%;max-width:560px;min-width:0"><h1[^>]*data-testid="job-heading"/, 'the heading is not bounded by its column');
   // A pathological link: the short form is still short.
   const url = `https://www.youtube.com/watch?v=${'x'.repeat(300)}`;
   const h = headingOf(renderJob({ ...DONE_JOB, status: 'separating', title: null, original_filename: null, youtube_url: url }));
@@ -756,4 +792,30 @@ test('an ordinary job is unchanged: its own label, no artist prop, "Download loo
   assert.equal(p.loopsHref, `/loops?job=${DONE_JOB.id}`);
   assert.deepEqual(p.songInfo, []);
   assert.equal('onBack' in p, false);
+});
+
+// ── 29B (design jury round 1 on 30B's package E): the waiting page's order and the bar's name ──
+const waitSeen = (await import(pathToFileURL(join(dir, 'WaitDemo.mjs')).href)).seen;
+
+test('29B: the waiting page offers the demo, and "Start a new song" is the LAST thing on it', () => {
+  const html = renderJob({ ...QUEUED_JOB, status: 'separating', updated_at: new Date().toISOString() });
+  const demoAt = html.indexOf('data-testid="wait-demo"');
+  const newAt = html.indexOf('Start a new song');
+  assert.ok(demoAt > -1, 'the demo card is offered while the song is made');
+  assert.ok(html.indexOf('data-testid="job-progress"') > -1 && html.indexOf('data-testid="job-progress"') < demoAt, 'progress first, then the demo');
+  assert.ok(newAt > demoAt, '"Start a new song" comes after the demo card');
+  const links = [...html.matchAll(/<a [^>]*>([^<]*)<\/a>/g)].map((m) => m[1]);
+  assert.match(links.at(-1), /^Start a new song/, `the last link is "Start a new song" (links: ${links.join(' | ')})`);
+  assert.equal(html.slice(newAt).includes('data-testid='), false, 'nothing with a test id renders after it');
+});
+
+test('29B: the demo bar is handed the song\'s own name, or null when there is none yet', () => {
+  renderJob({ ...QUEUED_JOB, status: 'separating', title: 'Lucky Ticket', updated_at: new Date().toISOString() });
+  assert.equal(waitSeen.props.songName, 'Lucky Ticket');
+  assert.equal(waitSeen.props.offer, true);
+  renderJob({ ...QUEUED_JOB, status: 'downloading', original_filename: null, youtube_url: 'https://www.youtube.com/watch?v=abcdefghijk', updated_at: new Date().toISOString() });
+  assert.equal(waitSeen.props.songName, null, 'a link with no title yet is not named "YouTube song"');
+  renderJob({ ...DONE_JOB, status: 'failed', title: 'Lucky Ticket', error_message_user: 'nope' });
+  assert.equal(waitSeen.props.offer, false, 'no demo offered on a failed page');
+  assert.deepEqual(waitSeen.props.state, { kind: 'failed' });
 });

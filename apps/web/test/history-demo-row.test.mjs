@@ -67,7 +67,7 @@ async function render(rows) {
       text: li.textContent,
       thumb: li.querySelector('img[data-testid="song-thumb"]'),
       // Empty, childless <span>s: the countdown's old meta line rendered with nothing in it.
-      emptySpans: [...li.querySelectorAll('span')].filter((x) => x.children.length === 0 && x.textContent === '').length,
+      emptySpans: [...li.querySelectorAll('span')].filter((x) => x.children.length === 0 && x.textContent === '' && x.dataset.testid !== 'song-thumb-placeholder').length,
     }));
   });
 }
@@ -133,7 +133,7 @@ test('/history signed out (GET /api/library 401): a browser-only entry shows no 
       return [...host.querySelectorAll('li')].map((li) => ({
         href: li.querySelector('a')?.getAttribute('href'),
         text: li.textContent,
-        emptySpans: [...li.querySelectorAll('span')].filter((x) => x.children.length === 0 && x.textContent === '').length,
+        emptySpans: [...li.querySelectorAll('span')].filter((x) => x.children.length === 0 && x.textContent === '' && x.dataset.testid !== 'song-thumb-placeholder').length,
       }));
     });
     const row = items.find((i) => i.href === `/jobs/${BROWSER}`);
@@ -196,7 +196,7 @@ async function renderRows(rows, poke) {
   });
 }
 
-test('A-06: a failed song carries a "Failed" chip and no thumbnail; a processing one says so; a ready one has no chip', async () => {
+test('A-06: a failed song says "Didn’t finish" and no thumbnail; a processing one says so; a ready one has no chip', async () => {
   const now = Date.now();
   const FAILED = 'ffffffff-0000-4000-8000-000000000004';
   const BUSY = 'bbbbbbbb-0000-4000-8000-000000000005';
@@ -209,7 +209,7 @@ test('A-06: a failed song carries a "Failed" chip and no thumbnail; a processing
   ]);
   const by = Object.fromEntries(rows.map((r) => [r.href.slice(6), r]));
   assert.equal(by[FAILED].state, 'failed');
-  assert.equal(by[FAILED].chip, 'Failed', 'a failed song has no status chip');
+  assert.equal(by[FAILED].chip, 'Didn’t finish', 'a failed song does not say so');
   assert.equal(by[FAILED].img, null, 'a failed song still shows a video still (looks playable)');
   assert.ok(by[FAILED].placeholder, 'a failed song has no neutral stand-in for its picture');
   assert.equal(by[FAILED].title, 'YouTube song', 'a link with no title is listed as "YouTube song", not the raw URL or a video ID');

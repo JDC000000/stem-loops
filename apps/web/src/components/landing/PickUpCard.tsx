@@ -1,8 +1,8 @@
 'use client';
 
 // "Pick up where you left off" on the home page (Jon 2026-12-22, idea 5; lib/pick-up.ts).
-// For a returning signed-in player: the last song they opened, the part they play, one Play
-// button, and this week's minutes when there is at least one.
+// For a returning signed-in player: the last song they opened, the part they play and one Play
+// button.
 //
 // RENDERS NOTHING until it knows, and nothing at all for:
 //   * a signed-out visitor (no session cookie: no request is made, lib/session-hint.ts);
@@ -20,19 +20,18 @@
 // (the space closes once) and the saved height is cleared, so the next visit holds nothing. On a
 // network that is always slower than HOLD_MS, that close (the paste box moves up once) comes back on
 // every second visit: the visit after it shows the card below and saves its height again.
-// The card's height depends only on the screen width: a one-line title cut with an ellipsis, and a
-// facts line that always keeps room for two lines, even when empty.
+// The card's height depends only on the screen width: a one-line title and a one-line artist, each cut
+// with an ellipsis, and a facts line that always keeps room for two lines, even when empty.
 //
 // The page is static and CDN-cached, so all of this happens in the browser after mount.
 import { useEffect, useRef, useState } from 'react';
 import { mayBeSignedIn } from '@/lib/session-hint';
 import { readLastOpened } from '@/lib/library';
 import { readPart, type Part } from '@/lib/play/presets';
+import { readResume } from '@/lib/play/resume';
 import {
   PICK_UP_EXPECTED_CLASS,
   PICK_UP_SHOWN_KEY,
-  PICK_UP_KICKER,
-  PICK_UP_PLAY,
   localWeekStartMs,
   pickUpCandidates,
   pickUpView,
@@ -136,7 +135,7 @@ export function PickUpCard({ deps = browserDeps, place }: { deps?: PickUpDeps; p
         const qs = new URLSearchParams({ ids: ids.join(','), since: String(localWeekStartMs(deps.now())) });
         const res = await deps.fetch(`/api/users/me/pick-up?${qs.toString()}`, { cache: 'no-store', credentials: 'same-origin' });
         if (!res.ok) return remember(store, 0); // a refusal now is likely next time too
-        const v = pickUpView(await res.json(), deps.part());
+        const v = pickUpView(await res.json(), deps.part(), (id) => readResume(id, store));
         if (!v) remember(store, 0);
         if (live && v && !late) {
           shown = true;
@@ -159,17 +158,23 @@ export function PickUpCard({ deps = browserDeps, place }: { deps?: PickUpDeps; p
   if (!view) return null;
   return (
     <section ref={card} className="pick-up" aria-labelledby="pick-up-h" data-testid="pick-up">
-      <p className="pick-up-kicker">{PICK_UP_KICKER}</p>
+      <p className="pick-up-kicker">{view.kicker}</p>
       <h2 id="pick-up-h" className="pick-up-title" data-testid="pick-up-title">
         {view.title}
       </h2>
+      <p className="pick-up-artist" data-testid="pick-up-artist">
+        {view.artist}
+      </p>
       <p className="pick-up-facts">
+        {view.place ? (
+          <span className="pick-up-place" data-testid="pick-up-place">
+            {view.place}
+          </span>
+        ) : null}
         {view.part ? <span data-testid="pick-up-part">{view.part}</span> : null}
-        {view.part && view.minutes ? <span aria-hidden="true"> · </span> : null}
-        {view.minutes ? <span data-testid="pick-up-minutes">{view.minutes}</span> : null}
       </p>
       <a className="btn btn-secondary btn-play pick-up-play" href={view.href} data-testid="pick-up-play">
-        {PICK_UP_PLAY}
+        {view.action}
         <span className="sr-only"> {view.title}</span>
       </a>
     </section>

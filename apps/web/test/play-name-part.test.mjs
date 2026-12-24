@@ -1,4 +1,4 @@
-// "Name this part" (one-tap fix) in the real player screen: the control beside the chips, the
+// "Rename <section>" (one-tap fix) in the real player screen: the button in Song info, the
 // sheet, Undo, the messages, and what is sent to the account. Real module graph; only ChordOverlay
 // is stubbed (it pulls onnxruntime-web). Layout is measured in packages/web-browser-gate.
 import { mock, test } from 'node:test';
@@ -20,7 +20,6 @@ const React = (await import('react')).default;
 const { PlayerView } = await import(graph.url('components/play/Player.tsx'));
 const { PART_NAME_KEPT, PART_NAMES_FULL, PART_NAMES_NOT_SAVED, PART_NAMES_SAVED_LATER } = await import(graph.url('components/play/PlayerScreen.tsx'));
 const { NAME_UNDO_MS } = await import(graph.url('components/play/NameUndo.tsx'));
-const { SectionLoop } = await import(graph.url('components/play/SectionLoop.tsx'));
 
 const JOB = 'job-1';
 const DEVICE = `sl.play.partNames.v1:${JOB}`;
@@ -39,6 +38,16 @@ const view = (over = {}) => React.createElement(PlayerView, {
 const id = (dom, x) => dom.find(`[data-testid="${x}"]`);
 const chips = (dom) => dom.findAll('button[data-index]').map((b) => b.querySelector('.name').textContent);
 const click = (dom, x) => dom.act(async () => { id(dom, x).click(); });
+/** ⋯ → Song info. */
+const openInfo = async (dom) => {
+  await click(dom, 'player-more');
+  await dom.act(async () => { dom.findAll('#player-menu button').find((b) => b.textContent === 'Song info').click(); });
+};
+/** ⋯ → Song info → "Rename <the section being played>". */
+const openName = async (dom) => {
+  await openInfo(dom);
+  await click(dom, 'name-part');
+};
 const said = (dom) => id(dom, 'name-undo-status').textContent;
 /** Run `fn(dom, calls)` with a fetch that records part-fixes requests and answers `status()`, with `body()`. */
 const run = (fn, status = () => 200, body = () => ({})) =>
@@ -62,21 +71,23 @@ const run = (fn, status = () => 200, body = () => ({})) =>
     }
   });
 
-test('owner: one tap names the part under the playhead, drops the "?", saves to the account; Undo puts it back', async () => {
+test('owner: one tap in the sheet names the section under the playhead, drops the "?", saves to the account; Undo puts it back', async () => {
   await run(async (dom, calls) => {
     const seeks = [];
     await dom.mount(view({ partFixes: [], onSeek: (s) => seeks.push(s), onLoop: () => seeks.push('loop') }));
     assert.deepEqual(chips(dom), ['Intro', 'Chorus 1', 'Chorus 2?', 'Outro']);
-    const button = id(dom, 'name-part');
-    assert.equal(button.getAttribute('aria-label'), 'Name this part: Chorus 2?');
+    assert.equal(id(dom, 'name-part'), null, 'not on the player itself: it lives in Song info');
+    await openInfo(dom);
+    assert.equal(id(dom, 'name-part').textContent, 'Rename Chorus 2');
     await click(dom, 'name-part');
+    assert.equal(id(dom, 'info-sheet'), null, 'one sheet at a time');
     assert.match(id(dom, 'name-part-sheet').textContent, /Chorus 2\? · 1:00.*Names are saved to your account\./);
     assert.equal(dom.findAll('[data-testid="name-part-sheet"] [aria-pressed="true"]').length, 0, 'an unsure guess is not shown as chosen');
     await click(dom, 'name-part-solo');
     assert.equal(id(dom, 'name-part-sheet'), null, 'one tap is all');
     assert.deepEqual(chips(dom), ['Intro', 'Chorus', 'Solo', 'Outro']);
     assert.equal(id(dom, 'stage-names').textContent, 'Intro|Chorus|Solo|Outro', 'the chord stage says the same');
-    assert.equal(dom.document.activeElement === id(dom, 'name-part'), true, 'focus is back on the control');
+    assert.equal(dom.document.activeElement === id(dom, 'player-more'), true, 'focus is back on the button it came from');
     assert.equal(said(dom), 'Named Solo. Undo is available.');
     assert.equal(id(dom, 'name-undo').textContent, 'Named Solo.Undo');
     assert.deepEqual(calls, [['PUT', { start_ms: 60000, name: 'Solo', model_label: 'chorus', model_confidence: 0.4 }]]);
@@ -93,11 +104,11 @@ test('owner: one tap names the part under the playhead, drops the "?", saves to 
 test('tapping the name the model guessed confirms it: the "?" goes and the number stays', async () => {
   await run(async (dom, calls) => {
     await dom.mount(view({ partFixes: [] }));
-    await click(dom, 'name-part');
+    await openName(dom);
     await click(dom, 'name-part-chorus');
     assert.deepEqual(chips(dom), ['Intro', 'Chorus 1', 'Chorus 2', 'Outro']);
     assert.equal(calls[0][1].name, 'Chorus');
-    await click(dom, 'name-part');
+    await openName(dom);
     assert.equal(id(dom, 'name-part-chorus').getAttribute('aria-pressed'), 'true');
     await click(dom, 'name-part-chorus');
     assert.equal(calls.length, 1, 'the same name again sends nothing');
@@ -108,7 +119,7 @@ test('Undo restores the name the part had before', async () => {
   await run(async (dom, calls) => {
     await dom.mount(view({ partFixes: [{ start_ms: 60470, name: 'Hook', updated_at: '2026-12-23T00:00:00Z' }] }));
     assert.equal(chips(dom)[2], 'Hook', 'matched although the start moved');
-    await click(dom, 'name-part');
+    await openName(dom);
     assert.equal(id(dom, 'name-part-input').value, 'Hook');
     await click(dom, 'name-part-bridge');
     await click(dom, 'name-undo-button');
@@ -121,7 +132,7 @@ test('Undo restores the name the part had before', async () => {
 const withClock = (fn) =>
   run(async (dom) => {
     await dom.mount(view({ partFixes: [] }));
-    await click(dom, 'name-part');
+    await openName(dom);
     mock.timers.enable({ apis: ['setTimeout'] });
     try {
       await click(dom, 'name-part-verse');
@@ -169,7 +180,7 @@ test('the status region is in the page before there is anything to say, and is f
     await dom.mount(view({ partFixes: [] }));
     const region = id(dom, 'name-undo-status');
     assert.deepEqual([region.getAttribute('role'), region.textContent], ['status', '']);
-    await click(dom, 'name-part');
+    await openName(dom);
     await click(dom, 'name-part-solo');
     assert.equal(id(dom, 'name-undo-status') === region, true);
     assert.equal(region.textContent, 'Named Solo. Undo is available.');
@@ -179,24 +190,27 @@ test('the status region is in the page before there is anything to say, and is f
   });
 });
 
-test('the control says and opens the same part: the current one, the first before any, none without parts', async () => {
-  await run(async (dom) => {
-    const opened = [];
-    const strip = (names, current) => React.createElement(SectionLoop, { names, current, state: { on: false, run: null }, onTap: noop, onLongPress: noop, onName: (i) => opened.push(names[i]) });
-    const host = await dom.mount(strip(['A', 'B'], 1));
-    for (const [names, current, want] of [[['A', 'B'], 1, 'B'], [['A', 'B'], -1, 'A'], [['A', 'B'], 2, 'B']]) {
-      await dom.rerender(host, strip(names, current));
-      assert.equal(id(dom, 'name-part').getAttribute('aria-label'), `Name this part: ${want}`);
+test('the button says and opens the same section: the current one, the first before any; none without sections', async () => {
+  for (const [positionSec, says, opens] of [[25, 'Rename Chorus 1', 'Chorus 1 · 0:20'], [0, 'Rename Intro', 'Intro · 0:00'], [119, 'Rename Outro', 'Outro · 1:30']]) {
+    await run(async (dom) => {
+      await dom.mount(view({ snapshot: { ...view().props.snapshot, positionSec } }));
+      await openInfo(dom);
+      assert.equal(id(dom, 'name-part').textContent, says);
       await click(dom, 'name-part');
-      assert.equal(opened.pop(), want);
-    }
-    await dom.rerender(host, strip([], -1));
+      assert.equal(id(dom, 'name-part-sheet').querySelector('strong').textContent, opens);
+    });
+  }
+  await run(async (dom) => {
+    await dom.mount(view({ sections: [] }));
+    await openInfo(dom);
     assert.equal(id(dom, 'name-part'), null);
+    assert.equal(id(dom, 'info-rename-parts'), null);
   });
   await run(async (dom) => {
-    // The chords can run a little behind the audio: the strip, and so the control, follow the chords.
+    // The chords can run a little behind the audio: the strip, and so the button, follow the chords.
     await dom.mount(view({ chordLatencySec: 0.2, snapshot: { ...view().props.snapshot, status: 'playing', positionSec: 60.05 } }));
-    assert.equal(id(dom, 'name-part').getAttribute('aria-label'), 'Name this part: Chorus 1');
+    await openInfo(dom);
+    assert.equal(id(dom, 'name-part').textContent, 'Rename Chorus 1');
     await click(dom, 'name-part');
     assert.equal(id(dom, 'name-part-sheet').querySelector('strong').textContent, 'Chorus 1 · 0:20');
   });
@@ -205,7 +219,7 @@ test('the control says and opens the same part: the current one, the first befor
 test('a name that lost to a newer one from another device: that name is shown, Undo goes, and it says so', async () => {
   await run(async (dom) => {
     await dom.mount(view({ partFixes: [] }));
-    await click(dom, 'name-part');
+    await openName(dom);
     await click(dom, 'name-part-solo');
     assert.equal(chips(dom)[2], 'Hook');
     assert.equal(id(dom, 'name-undo'), null);
@@ -217,7 +231,7 @@ test('a save that fails after the player moved to another song says nothing ther
   let answer;
   await run(async (dom, calls) => {
     const host = await dom.mount(view({ partFixes: [] }));
-    await click(dom, 'name-part');
+    await openName(dom);
     await click(dom, 'name-part-solo');
     assert.equal(calls.length, 1);
     await dom.rerender(host, view({ jobId: 'job-2', partFixes: null }));
@@ -233,7 +247,7 @@ test('a name that lost, answered after the player moved to another song: that so
   let answer;
   await run(async (dom) => {
     const host = await dom.mount(view({ partFixes: [] }));
-    await click(dom, 'name-part');
+    await openName(dom);
     await click(dom, 'name-part-solo');
     await dom.rerender(host, view({ jobId: 'job-2', partFixes: [] }));
     const before = chips(dom);
@@ -246,7 +260,7 @@ test('a name that lost, answered after the player moved to another song: that so
 test('a full song says so instead of promising to save later', async () => {
   await run(async (dom) => {
     await dom.mount(view({ partFixes: [] }));
-    await click(dom, 'name-part');
+    await openName(dom);
     await click(dom, 'name-part-solo');
     assert.equal(said(dom), `${PART_NAMES_FULL} Undo is available.`);
   }, () => 409);
@@ -256,7 +270,7 @@ test('back online: a waiting name is sent without reopening the song; a closed p
   let status = 0;
   await run(async (dom, calls) => {
     await dom.mount(view({ partFixes: [] }));
-    await click(dom, 'name-part');
+    await openName(dom);
     await click(dom, 'name-part-solo');
     assert.equal(calls.length, 1);
     status = 200;
@@ -265,7 +279,7 @@ test('back online: a waiting name is sent without reopening the song; a closed p
     assert.equal(calls.length, 2);
     assert.equal(dom.window.localStorage.getItem(QUEUE), null);
     status = 0;
-    await click(dom, 'name-part');
+    await openName(dom);
     await click(dom, 'name-part-bridge');
     assert.equal(calls.length, 3);
     await dom.unmountAll();
@@ -277,7 +291,7 @@ test('back online: a waiting name is sent without reopening the song; a closed p
 test('the account names could not be read: a new name waits on this device and nothing is sent', async () => {
   await run(async (dom, calls) => {
     await dom.mount(view({ partFixes: 'unavailable' }));
-    await click(dom, 'name-part');
+    await openName(dom);
     await click(dom, 'name-part-solo');
     assert.equal(chips(dom)[2], 'Solo');
     assert.equal(said(dom), `${PART_NAMES_SAVED_LATER} Undo is available.`);
@@ -289,7 +303,7 @@ test('the account names could not be read: a new name waits on this device and n
 test('a typed name: trimmed, at most 24 characters, not saved while empty', async () => {
   await run(async (dom, calls) => {
     await dom.mount(view({ partFixes: [] }));
-    await click(dom, 'name-part');
+    await openName(dom);
     const input = id(dom, 'name-part-input');
     assert.equal(input.getAttribute('maxlength'), '24');
     assert.equal(input.getAttribute('placeholder'), 'Type a name');
@@ -304,13 +318,14 @@ test('a typed name: trimmed, at most 24 characters, not saved while empty', asyn
 test('the sheet names the part it was opened on, although the song plays on', async () => {
   await run(async (dom, calls) => {
     const host = await dom.mount(view({ partFixes: null }));
-    await click(dom, 'name-part');
+    await openName(dom);
     const snapshot = { ...view().props.snapshot, positionSec: 100, status: 'playing' };
     await dom.rerender(host, view({ partFixes: null, snapshot }));
     assert.match(id(dom, 'name-part-sheet').textContent, /Chorus 2\?/);
     await click(dom, 'name-part-verse');
     assert.deepEqual(chips(dom), ['Intro', 'Chorus', 'Verse', 'Outro']);
-    assert.equal(id(dom, 'name-part').getAttribute('aria-label'), 'Name this part: Outro');
+    await openInfo(dom);
+    assert.equal(id(dom, 'name-part').textContent, 'Rename Outro', 'opened again: the section playing now');
     assert.deepEqual(calls, []);
   });
 });
@@ -318,7 +333,7 @@ test('the sheet names the part it was opened on, although the song plays on', as
 test('demo, signed out, not the owner: kept on this device only, and the sheets say so', async () => {
   await run(async (dom, calls) => {
     await dom.mount(view());
-    await click(dom, 'name-part');
+    await openName(dom);
     assert.match(id(dom, 'name-part-sheet').textContent, /Saved on this device only\./);
     await click(dom, 'name-part-solo');
     assert.deepEqual(JSON.parse(dom.window.localStorage.getItem(DEVICE)), { 60000: 'Solo' });
@@ -330,7 +345,7 @@ test('a failed save keeps the name, says so, keeps Undo, and is sent when the so
   let status = 0;
   await run(async (dom, calls) => {
     await dom.mount(view({ partFixes: [] }));
-    await click(dom, 'name-part');
+    await openName(dom);
     await click(dom, 'name-part-solo');
     assert.equal(chips(dom)[2], 'Solo');
     assert.equal(said(dom), `${PART_NAMES_SAVED_LATER} Undo is available.`);
@@ -345,15 +360,14 @@ test('a failed save keeps the name, says so, keeps Undo, and is sent when the so
   }, () => status);
 });
 
-test('Rename parts works on the same names and saves only what changed', async () => {
+test('Rename all sections works on the same names and saves only what changed', async () => {
   await run(async (dom, calls) => {
     await dom.mount(view({ partFixes: [{ start_ms: 0, name: 'Intro', updated_at: '2026-12-23T00:00:00Z' }, { start_ms: 60000, name: 'Hook', updated_at: '2026-12-23T00:00:00Z' }] }));
-    await click(dom, 'name-part');
+    await openName(dom);
     await click(dom, 'name-part-solo');
     calls.length = 0;
     assert.ok(id(dom, 'name-undo'));
-    await click(dom, 'player-more');
-    await dom.act(async () => { dom.findAll('#player-menu button').find((b) => b.textContent === 'Song info').click(); });
+    await openInfo(dom);
     await click(dom, 'info-rename-parts');
     assert.match(id(dom, 'rename-parts-sheet').textContent, /Names are saved to your account\. Leave a field empty/);
     assert.deepEqual(dom.findAll('[data-testid^="rename-part-input-"]').map((i) => i.value), ['', '', 'Solo', '']);
@@ -367,12 +381,12 @@ test('Rename parts works on the same names and saves only what changed', async (
 
 test('blocked storage on a device-only song says the name was not saved', async () => {
   await run(async (dom) => {
-    await dom.mount(view());
     const proto = Object.getPrototypeOf(dom.window.localStorage);
     const real = proto.setItem;
     proto.setItem = () => { throw new Error('quota'); };
     try {
-      await click(dom, 'name-part');
+      await dom.mount(view());
+      await openName(dom);
       await click(dom, 'name-part-solo');
     } finally {
       proto.setItem = real;

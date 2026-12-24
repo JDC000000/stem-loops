@@ -108,6 +108,9 @@ export function takeClicks(jobId: string): ClickSink | null {
   return c;
 }
 
+/** Is this job about to start by itself? Asking does not use the request up. */
+export const willStart = (jobId: string): boolean => request?.jobId === jobId && request.waiting;
+
 /** True once for the job that was asked for. */
 export function takeStart(jobId: string): boolean {
   if (request?.jobId !== jobId || !request.waiting) return false;
@@ -122,8 +125,13 @@ const load: Go = (href) => globalThis.location.assign(href);
 let go: Go = load;
 
 /** The app's own navigation (components/play/InAppNext.tsx). Without it the page loads anew. */
-export function setInAppGo(fn: Go | null): void {
-  go = fn ?? load;
+export function setInAppGo(fn: Go | null): () => void {
+  const mine = fn ?? load;
+  go = mine;
+  // Two pages mount it: a page that closes late must not take away the next page's.
+  return () => {
+    if (go === mine) go = load;
+  };
 }
 
 export function openNext(jobId: string, href: string): void {

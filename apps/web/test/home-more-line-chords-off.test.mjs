@@ -1,4 +1,4 @@
-// #488 (#480 residue): the home page's "In the player's ⋯ menu" line with the DB-17 chords switch
+// #488 (#480 residue): the home page's "In the player" line with the DB-17 chords switch
 // OFF. Capo / transpose moves chord NAMES only and shows only when the song has chords
 // (components/play/TransposeMenuItem.tsx), so with CHORDS_CLAIMS=off the line must drop
 // "or set a capo" and keep the Speed half. landing-copy.test.mjs pins the ON line; this file pins
@@ -15,18 +15,18 @@ const OFF = await renderPage(HOME, { env: { CHORDS_CLAIMS: 'off' } });
 const flatten = (html) => html.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
 const moreLine = (r) => {
   const all = [...r.html.matchAll(/<p class="wyg-more"[^>]*>([\s\S]*?)<\/p>/g)];
-  assert.equal(all.length, 1, 'exactly one "In the player’s ⋯ menu" line is rendered');
+  assert.equal(all.length, 1, 'exactly one "In the player" line is rendered');
   return flatten(all[0][1]);
 };
 
-const LEAD = 'In the player’s ⋯ menu:';
+const LEAD = 'In the player:';
 const SPEED = 'slow down to 90% or 75%, same pitch (Beta)';
 
 test('sanity: the ON render offers the capo, so the OFF render below is a real flip', () => {
   assert.equal(moreLine(ON), `${LEAD} ${SPEED}, or set a capo.`);
 });
 
-test('#488: with CHORDS_CLAIMS=off the ⋯ line drops "or set a capo" and keeps the Speed half', () => {
+test('#488: with CHORDS_CLAIMS=off the line drops "or set a capo" and keeps the Speed half', () => {
   assert.equal(moreLine(OFF), `${LEAD} ${SPEED}.`);
   for (const [where, text] of [['text (spaced)', OFF.textSpaced], ['text (tight)', OFF.textTight],
     ['metadata (spaced)', OFF.metaSpaced], ['metadata (tight)', OFF.metaTight]]) {

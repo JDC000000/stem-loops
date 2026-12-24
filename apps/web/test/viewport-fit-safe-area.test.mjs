@@ -62,8 +62,10 @@ test('fixed edge elements use safe-area insets', () => {
   const fb = read('src/components/FlashBanner.tsx');
   assert.ok(fb.includes("top: 'calc(12px + env(safe-area-inset-top, 0px))'"));
   assert.ok(fb.includes('env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)'));
-  assert.match(read('src/styles/landing.css'), /\.demo-layer \{[^}]*env\(safe-area-inset-top, 0px\)[^}]*env\(safe-area-inset-bottom, 0px\)/);
-  assert.match(read('src/components/play/Player.module.css'), /\.root \{[^}]*padding: env\(safe-area-inset-top, 0px\) env\(safe-area-inset-right, 0px\) env\(safe-area-inset-bottom, 0px\) env\(safe-area-inset-left, 0px\)/);
+  // 30B package E: the demo layer's rule moved out of landing.css, which the waiting page does not load.
+  assert.match(read('src/components/landing/DemoPlayerLayer.module.css'), /\.layer \{[^}]*env\(safe-area-inset-top, 0px\)[^}]*env\(safe-area-inset-bottom, 0px\)/);
+  assert.doesNotMatch(read('src/styles/landing.css'), /\.demo-layer\s*\{/, 'a second, dead copy of the layer rule');
+  assert.match(read('src/components/play/Player.module.css'), /\.root \{[^}]*padding: var\(--player-safe-top, env\(safe-area-inset-top, 0px\)\) env\(safe-area-inset-right, 0px\) env\(safe-area-inset-bottom, 0px\) env\(safe-area-inset-left, 0px\)/);
   const sheet = read('src/components/play/Sheet.module.css');
   assert.match(sheet, /\.backdrop \{[^}]*env\(safe-area-inset-right, 0px\)[^}]*env\(safe-area-inset-left, 0px\)/);
   assert.match(sheet, /\.sheet \{[^}]*calc\(16px \+ env\(safe-area-inset-bottom, 0px\)\)/);

@@ -60,8 +60,8 @@ test('the Demo set is code-defined: "Example set", #322 order (I’m Asking You,
   for (const s of DEMO_SET) assert.ok(DEMO_SONGS.includes(s), `${s.slug} comes from the catalog`);
 });
 
-test('the copy: deleting a list never deletes songs (AC 3)', () => {
-  assert.equal(DELETE_LIST_NOTE, 'Deleting a list never deletes songs.');
+test('the copy: deleting a set never deletes songs (AC 3)', () => {
+  assert.equal(DELETE_LIST_NOTE, 'Deleting a set never deletes songs.');
 });
 
 // ── names ───────────────────────────────────────────────────────────────────
@@ -150,6 +150,7 @@ test('item state labels', () => {
   assert.equal(itemStateLabel('expired'), 'Audio expired');
   assert.equal(itemStateLabel('unavailable'), 'Unavailable');
   assert.equal(itemStateLabel('processing'), 'Processing');
+  assert.equal(itemStateLabel('failed'), 'Didn’t finish');
 });
 
 test('?set= accepts the Demo set or a uuid, nothing else', () => {

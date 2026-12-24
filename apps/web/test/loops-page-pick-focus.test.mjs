@@ -1,6 +1,6 @@
 /**
  * #709: on /loops, a USER pick brings the result section into view and moves
- * focus to its heading; first load from ?job=, Try again and invalid paste do not.
+ * focus to its heading; first load from ?job= and Try again do not.
  * Same loader as loops-page.test.mjs (real LoopsView, LoopResults stubbed).
  */
 
@@ -11,14 +11,14 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import React from 'react';
-import { withDom, setNativeValue } from './helpers/dom.mjs';
+import { withDom } from './helpers/dom.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 // The LoopResults recorder writes here. Created at module scope, OUTSIDE any
 // withDom(), so the harness's global-pollution check does not see it appear.
 globalThis.__loopResultsMounts = [];
 const real = (p) => pathToFileURL(join(WEB, p)).href;
-async function loadLoopsView() {
+async function loadLoopsModule() {
   const cache = join(WEB, 'node_modules/.cache');
   mkdirSync(cache, { recursive: true });
   const outDir = mkdtempSync(join(cache, 'loops-view-pf-'));
@@ -40,6 +40,9 @@ async function loadLoopsView() {
      }`,
   );
   const historyUrl = stub('history', `export const getStoredHistoryEntries = () => [];`);
+  // 29C loops redesign: the loop-pack picture is markup only; stubbed so the loader stays TS-only.
+  const previewUrl = stub('loop-pack-preview', `import { jsx } from 'react/jsx-runtime';
+    export default function LoopPackPreview() { return jsx('figure', { 'data-testid': 'lp-preview' }); }`);
 
   const js = ts
     .transpileModule(readFileSync(join(WEB, 'src/app/loops/LoopsView.tsx'), 'utf8'), {
@@ -47,11 +50,17 @@ async function loadLoopsView() {
     })
     .outputText.replace(/from ['"]@\/components\/LoopResults['"]/g, `from '${resultsUrl}'`)
     .replace(/from ['"]@\/lib\/history['"]/g, `from '${historyUrl}'`)
+    .replace(/from ['"]@\/components\/loops\/LoopPackPreview['"]/g, `from '${previewUrl}'`)
+    .replace(/from ['"]@\/lib\/error-copy['"]/g, `from '${real('src/lib/error-copy.ts')}'`)
+    .replace(/from ['"]@\/lib\/job-retry-info['"]/g, `from '${real('src/lib/job-retry-info.ts')}'`)
+    .replace(/from ['"]@\/lib\/play\/notation['"]/g, `from '${real('src/lib/play/notation.ts')}'`)
     .replace(/from ['"]@\/lib\/retention['"]/g, `from '${real('src/lib/retention.ts')}'`)
     // DB-17: LoopsView no longer reads the switch itself (a client component cannot read the
     // server environment); the page passes it as the `chordsShown` prop (A4). Kept as a mapping
     // so an import creeping back is still resolved to the REAL switch.
     .replace(/from ['"]@\/lib\/chords-claim['"]/g, `from '${real('src/lib/chords-claim.ts')}'`)
+    .replace(/from ['"]@\/lib\/song-title['"]/g, `from '${real('src/lib/song-title.ts')}'`)
+    .replace(/from ['"]@\/lib\/song-state['"]/g, `from '${real('src/lib/song-state.ts')}'`)
     .replace(/from ['"]@\/lib\/job-label['"]/g, `from '${real('src/lib/job-label.ts')}'`)
     .replace(/from ['"]@\/lib\/loops\/availability['"]/g, `from '${real('src/lib/loops/availability.ts')}'`);
   // Guard: an import this loader does not know about would fail to resolve and
@@ -60,7 +69,10 @@ async function loadLoopsView() {
   assert.deepEqual(unknown, [], `LoopsView imports ${unknown.join(', ')}, which this loader does not map`);
   const out = join(outDir, 'LoopsView.mjs');
   writeFileSync(out, js);
-  return (await import(pathToFileURL(out).href)).default;
+  return await import(pathToFileURL(out).href);
+}
+async function loadLoopsView() {
+  return (await loadLoopsModule()).default;
 }
 
 
@@ -144,26 +156,15 @@ test('re-picking the already selected song still reveals the section', async () 
   });
 });
 
-test('a valid paste reveals; an invalid paste shows the error and does not', async () => {
+test('round 2: there is no paste form (every song is in the list; ?job= still opens one)', async () => {
   const LoopsView = await loadLoopsView();
-  const { calls, deps } = harness();
+  const { deps } = harness();
   await withDom(async (dom) => {
     await dom.mount(React.createElement(LoopsView, { deps }));
     await settle(dom);
-    const input = dom.find('#lp-paste-input');
-    const submit = () => dom.act(() => dom.find('form.lp-paste').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true })));
-    await dom.act(() => setNativeValue(input, 'not a link'));
-    await submit();
-    await settle(dom);
-    assert.ok(dom.find('#lp-paste-error'), 'no error for an invalid paste');
-    assert.equal(calls.reveal.length, 0, 'an invalid paste moved focus');
-    assert.ok(!dom.find('[data-testid="lp-job"]'));
-
-    await dom.act(() => setNativeValue(input, `https://stem-loops.com/jobs/${A}`));
-    await submit();
-    await settle(dom);
-    assert.equal(calls.reveal.length, 1);
-    assert.equal(dom.find('[data-testid="lp-job"]').getAttribute('data-view'), 'ready');
+    assert.equal(dom.find('form'), null);
+    assert.equal(dom.find('details'), null);
+    assert.doesNotMatch(dom.find('main').textContent, /Have a song link/);
   });
 });
 
@@ -209,7 +210,7 @@ test('"Try again" re-fetch does not reveal', async () => {
   });
 });
 
-test('production default (nothing injected): focuses the heading without scrolling, then scrolls it to the start (no smooth behaviour passed)', async () => {
+test('production default (nothing injected): focuses the heading without scrolling, and does not scroll a heading already on screen (29C: no jump)', async () => {
   const LoopsView = await loadLoopsView();
   const { deps } = harness({ reveal: 'none' });
   assert.equal(deps.revealJob, undefined);
@@ -234,9 +235,9 @@ test('production default (nothing injected): focuses the heading without scrolli
       await settle(dom);
       heading = dom.find('#lp-job-h');
       const onHeading = seen.filter((s) => s[1] === 'lp-job-h');
-      assert.deepEqual(onHeading.map((s) => s[0]), ['focus', 'scroll']);
+      // 29C: the song opens in place, on screen, so the page does not move.
+      assert.deepEqual(onHeading.map((s) => s[0]), ['focus']);
       assert.deepEqual(onHeading[0][2], { preventScroll: true });
-      assert.deepEqual(onHeading[1][2], { block: 'start' });
       assert.equal(heading.ownerDocument.activeElement === heading, true, 'focus is not on the heading');
     } finally {
       for (const [k, d] of [['focus', origFocus], ['scrollIntoView', origScroll]]) {
@@ -247,56 +248,37 @@ test('production default (nothing injected): focuses the heading without scrolli
   });
 });
 
-test('an invalid paste while a song is already open does not reveal again', async () => {
-  const LoopsView = await loadLoopsView();
-  const { calls, deps } = harness();
-  await withDom(async (dom) => {
-    await dom.mount(React.createElement(LoopsView, { deps }));
-    await settle(dom);
-    await dom.act(() => dom.findAll('[data-testid="lp-song"]')[0].click());
-    await settle(dom);
-    assert.equal(calls.reveal.length, 1);
-    await dom.act(() => setNativeValue(dom.find('#lp-paste-input'), 'not a link'));
-    await dom.act(() => dom.find('form.lp-paste').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true })));
-    await settle(dom);
-    assert.ok(dom.find('#lp-paste-error'));
-    assert.equal(calls.reveal.length, 1, 'an invalid paste moved focus');
-  });
+test('revealJobHeading: a heading off screen (above or below) is scrolled to the start, no smooth behaviour passed', async () => {
+  const mod = await loadLoopsModule();
+  for (const rect of [{ top: -80, bottom: -40 }, { top: 2000, bottom: 2040 }]) {
+    const seen = [];
+    const el = {
+      focus: (o) => seen.push(['focus', o]),
+      getBoundingClientRect: () => rect,
+      scrollIntoView: (o) => seen.push(['scroll', o]),
+    };
+    globalThis.window = { innerHeight: 800 };
+    try {
+      mod.revealJobHeading(el);
+    } finally {
+      delete globalThis.window;
+    }
+    assert.deepEqual(seen, [['focus', { preventScroll: true }], ['scroll', { block: 'start' }]], JSON.stringify(rect));
+  }
 });
 
-/** Submit a pasted job link through the real paste form. */
-async function paste(dom, text) {
-  await dom.act(() => setNativeValue(dom.find('#lp-paste-input'), text));
-  await dom.act(() => dom.find('form.lp-paste').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true })));
-  await settle(dom);
-}
-
-test('the library answering after a paste pick does not reveal again (26C fable F1/F2)', async () => {
+test('the library answering after a ?job= open does not reveal (26C fable F1/F2)', async () => {
   const LoopsView = await loadLoopsView();
   const { calls, deps } = harness();
   let answer;
   deps.listLibrary = () => new Promise((r) => { answer = r; });
   await withDom(async (dom) => {
-    await dom.mount(React.createElement(LoopsView, { deps }));
+    await dom.mount(React.createElement(LoopsView, { deps, initialJobId: A }));
     await settle(dom);
-    await paste(dom, `https://stem-loops.com/jobs/${A}`);
-    assert.equal(calls.reveal.length, 1);
     assert.equal(typeof answer, 'function', 'the library request is still pending');
     await dom.act(async () => answer({ kind: 'ok', songs: [] }));
     await settle(dom);
-    assert.equal(calls.reveal.length, 1, 'the library answer moved focus again');
-  });
-});
-
-test('pasting the link of the song already open reveals it again', async () => {
-  const LoopsView = await loadLoopsView();
-  const { calls, deps } = harness();
-  await withDom(async (dom) => {
-    await dom.mount(React.createElement(LoopsView, { deps }));
-    await settle(dom);
-    await paste(dom, `https://stem-loops.com/jobs/${A}`);
-    await paste(dom, `https://stem-loops.com/jobs/${A}`);
-    assert.equal(calls.reveal.length, 2);
+    assert.equal(calls.reveal.length, 0, 'the library answer moved focus');
   });
 });
 

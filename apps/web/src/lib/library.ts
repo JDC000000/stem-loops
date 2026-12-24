@@ -14,6 +14,7 @@
 // Pure and free of `@/` imports so src/lib/library.test.mjs can load it directly.
 import { jobLabel, shortSource } from './job-label.ts';
 import { RETENTION_MS } from './retention.ts';
+import { DID_NOT_FINISH } from './song-state.ts';
 import { songThumbnailUrl } from './song-thumb.ts';
 import { demoForJobId } from './demo-catalog.ts';
 import { spellKey } from './play/notation.ts';
@@ -95,7 +96,7 @@ export function songState(status: string | null | undefined): SongState {
 
 /** The chip a row carries, or null for a playable (or unknown) one. */
 export function stateChip(state: SongState): string | null {
-  if (state === 'failed') return 'Failed';
+  if (state === 'failed') return DID_NOT_FINISH;
   if (state === 'processing') return 'Processing';
   if (state === 'expired') return AUDIO_EXPIRED;
   return null;
@@ -245,8 +246,10 @@ export function recordLastOpened(store: KV | null | undefined, id: string, nowMs
 
 /** Copy (Phase B, B1). */
 export const AUDIO_EXPIRED = 'Audio expired';
-export const REMAKE_LABEL = 'Re-make · uses 1 of your songs';
-export const REMAKE_BUSY_LABEL = 'Re-making…';
+/** The same words in the library and in a set (SetListView): the button, and what it costs beside it. */
+export const REMAKE_LABEL = 'Make it again';
+export const REMAKE_COST = 'Uses 1 of your monthly songs';
+export const REMAKE_BUSY_LABEL = 'Starting…';
 export const UPLOAD_AGAIN_LABEL = 'Upload again';
 export const UPLOAD_AGAIN_MSG = 'This song was an upload. Upload the file again to play it.';
 export const REMOVE_NOTE = 'Its link, title, BPM and key are deleted. This can’t be undone.';
@@ -257,7 +260,9 @@ export const REMOVE_NOTE = 'Its link, title, BPM and key are deleted. This can�
  * One line only: the full policy (what is kept, Pro and Studio's 30 days) is on
  * /help (components/landing/faq.tsx) and /pricing (lib/pricing-copy.ts RETENTION).
  */
-export const LIBRARY_NOTE_SIGNED_IN = 'On Free, audio is deleted after 7 days. Download what you want to keep.';
+/** The part of the Free note that is a link to Download loops, once per page (no line under every row). */
+export const LIBRARY_NOTE_LINK = 'Download what you want to keep.';
+export const LIBRARY_NOTE_SIGNED_IN = `On Free, audio is deleted after 7 days. ${LIBRARY_NOTE_LINK}`;
 export const LIBRARY_NOTE_SIGNED_OUT = 'Files are deleted after 24 hours.';
 
 /** The paid plan codes (lib/billing/types.ts PlanCode minus 'free'; plans.code, migrations 013/034). */
@@ -312,39 +317,4 @@ export function historyRetentionNote(lib: LibraryReadKind, plan: PlanRead): stri
   if (lib !== 'ok') return LIBRARY_NOTE_SIGNED_OUT;
   if (plan.kind === 'pending') return null;
   return libraryRetentionNote(true, plan.kind === 'known' ? plan.code : null);
-}
-
-// ── row extras (29B walk FINDINGS row 14) ──
-// A Free viewer read "Download what you want to keep" above a row that said only "A minor":
-// no date and no download control. An own, ready song now carries "Audio kept until <date>"
-// (Free only: the date the server deletes its audio, `expires_at`; a date, not a countdown) and
-// a "Download loops" link to /loops?job=<id> (the page the nav's "Download loops" opens; the
-// job page's link uses the same ?job= preselect, app/loops/page.tsx).
-
-export const DOWNLOAD_LOOPS_LABEL = 'Download loops';
-
-/** True when /history shows the signed-in Free note: the rows then carry the kept-until date. */
-export function freeClockShown(lib: LibraryReadKind, plan: PlanRead): boolean {
-  return historyRetentionNote(lib, plan) === LIBRARY_NOTE_SIGNED_IN;
-}
-
-/** An own song of this account whose audio is ready (not a demo, not a browser-only id). */
-function ownReady(s: ListedSong): s is ListedSong & { id: string } {
-  return s.source === 'library' && !s.isDemo && s.state === 'ready' && typeof s.id === 'string' && /^[0-9a-f-]{36}$/i.test(s.id);
-}
-
-/** "/loops?job=<id>" for an own ready song, else null (no link). */
-export function loopsHref(s: ListedSong): string | null {
-  return ownReady(s) ? `/loops?job=${encodeURIComponent(s.id)}` : null;
-}
-
-/**
- * "Audio kept until Dec 31" for an own ready song on Free, else null (paid, unknown deadline,
- * a demo, a browser-only entry, or one that is processing or failed). `timeZone` is for tests;
- * the browser's own zone otherwise.
- */
-export function keptUntilLine(s: ListedSong, free: boolean, timeZone?: string): string | null {
-  if (!free || !ownReady(s) || typeof s.expiresAtMs !== 'number' || !Number.isFinite(s.expiresAtMs)) return null;
-  const day = new Intl.DateTimeFormat('en-US', { timeZone, month: 'short', day: 'numeric' }).format(s.expiresAtMs);
-  return `Audio kept until ${day}`;
 }

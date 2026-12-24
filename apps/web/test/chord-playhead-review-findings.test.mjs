@@ -1,7 +1,7 @@
 // Chord playhead — the defects an independent review of #187 reproduced.
 //
 // #187 shipped the playhead at 89/100 against a 90 gate. These tests pin the
-// four findings that cost it those points, so none of them can come back:
+// findings that cost it those points, so none of them can come back:
 //
 //   F2 (High) THE HINT WAS NOT A PURE ACCELERATOR. `activeRunIndex` documented
 //      that "a stale, absent or hostile hint changes the cost and never the
@@ -13,11 +13,7 @@
 //   F1 (Med) THE PER-FRAME COST CLAIM WAS OVERSTATED. The chips were memoised,
 //      but a frame still re-walked the runs through `durationSec` and
 //      `timelineWidthPx` and rebuilt every ruler tick.
-//   F3 (Low) The zoom effect recorded the scrollLeft it ASKED for, not the one
-//      the element took after the browser's clamp, so a zoom near the end of
-//      the track could read as a manual scroll and suspend auto-follow.
-//   F5 (Low) The "Now ..." row was mounted only while a chord was sounding, so
-//      the layout jumped as playback crossed a gap between chords.
+//   (F3 and F5 were about the zoom chart. They went with it, and so did their tests.)
 //
 // Fixtures here are deliberately NOT the ones #187 used. That fixture quantises
 // every boundary to the worker's 0.1 s grid, and 0.1 s is exactly 6 frames at
@@ -39,16 +35,12 @@ import {
   activeRunIndex,
   durationSec,
   hasMonotoneRunsMark,
-  isManualScroll,
   markMonotoneRuns,
   observationsToRuns,
-  playheadGeometry,
-  rulerTicks,
   runFramesAreMonotone,
   runsAreMonotone,
-  timelineWidthPx,
-  PX_PER_SEC,
 } from '../src/components/ChordOverlay.helpers.ts';
+import { buildPhoneModel } from '../src/components/ChordPhone.helpers.ts';
 
 const WEB = join(import.meta.dirname, '..');
 const OVERLAY_TSX = readFileSync(join(WEB, 'src/components/ChordOverlay.tsx'), 'utf8');
@@ -103,7 +95,6 @@ test('F2 real artifact: the committed golden reaches the playhead through the re
   assert.equal(slash.chordClass, null);
   const idx = runs.indexOf(slash);
   assert.equal(activeRunIndex(runs, (slash.startSec + slash.endSec) / 2), idx);
-  assert.ok(playheadGeometry(runs, idx, PX_PER_SEC));
   // Half-open boundaries hold on the golden's real times, not just on a grid.
   assert.equal(activeRunIndex(runs, 1.6), 1, 'boundary 1.6 must resolve to the LATER chord');
   assert.equal(activeRunIndex(runs, 4.8), -1, 'the end of the last chord sounds nothing');
@@ -559,14 +550,10 @@ function callSites(name) {
 }
 
 test('F1 per-frame cost: every O(n) helper in ChordOverlay is called inside a memo, not per render', () => {
-  // #187's comment claimed "a frame costs the marker and nothing else". It was
-  // true of the chips and false of these three: durationSec and timelineWidthPx
-  // each walk every run, and rulerTicks rebuilds (and re-allocates) every tick.
-  // QA-73: the strip's width and ticks now come from layoutTapStrip (which
-  // walks every run) and stripRulerTicks, in place of timelineWidthPx and
-  // rulerTicks; its zoom-out end from stripMinPxPerSec (a bisection over
-  // layoutTapStrip). Same rule, the helpers that run now.
-  for (const name of ['durationSec', 'layoutTapStrip', 'stripRulerTicks', 'stripMinPxPerSec']) {
+  // #187's comment claimed "a frame costs the marker and nothing else" while helpers that walk every
+  // run ran on each render. The rule since: buildPhoneModel (bars, lines, sections) and durationSec
+  // run in a memo.
+  for (const name of ['durationSec', 'buildPhoneModel']) {
     const sites = callSites(name);
     assert.ok(sites.length > 0, `${name} is no longer called from ChordOverlay.tsx — update this test`);
     for (const site of sites) {
@@ -594,10 +581,8 @@ test('F1 per-frame cost: the memoised helpers are genuinely O(n), so memoising t
   durationSec(p1);
   assert.equal(s1.gets, OFF_GRID.length, 'durationSec is not O(n) any more — update this test');
   const [p2, s2] = counting(OFF_GRID);
-  timelineWidthPx(p2, PX_PER_SEC);
-  assert.equal(s2.gets, OFF_GRID.length, 'timelineWidthPx is not O(n) any more');
-  // The ruler at the default fit-to-width zoom for this track.
-  assert.ok(rulerTicks(TRACK_SEC, PX_PER_SEC).length > 10, 'the ruler is not worth memoising?');
+  buildPhoneModel(p2, null, [], TRACK_SEC);
+  assert.ok(s2.gets >= OFF_GRID.length, 'buildPhoneModel is not O(n) any more');
 });
 
 test('F1 per-frame cost: the comment no longer claims more than the code does', () => {
@@ -605,102 +590,5 @@ test('F1 per-frame cost: the comment no longer claims more than the code does', 
     OVERLAY_TSX,
     /a frame costs the marker and nothing else/,
     'the overstated per-frame claim is back',
-  );
-});
-
-// ---------------------------------------------------------------------------
-// F3 — a zoom must not read as a manual scroll
-// ---------------------------------------------------------------------------
-//
-// BRITTLENESS, stated rather than discovered later: the F3 and F5 tests below
-// match SOURCE LITERALS in ChordOverlay.tsx. That is the only lever available
-// without jsdom, and it cuts both ways — a reformat (`prettier --write`) would
-// redden them without any behaviour changing, and a behaviour-preserving
-// rewrite that keeps the literals would keep them green. They are regression
-// tripwires on the shape of the code, not tests of the component. The F1 AST
-// test above is different in kind: it walks the TSX AST and fails on ANY
-// uncached call site, so it checks a property rather than a spelling.
-
-test('F3 zoom: recording the REQUESTED scrollLeft is what made a clamped zoom look manual', () => {
-  // The mechanism, at the helper boundary. The scrollLeft setter clamps to
-  // scrollWidth - clientWidth (CSSOM View), so zooming out while parked in the
-  // last half-screen lands short of what we asked for.
-  const scrollWidth = 4000;
-  const clientWidth = 800;
-  const maxScroll = scrollWidth - clientWidth; // 3200
-  const requested = 3600; // asked for past the end
-  const actual = Math.min(requested, maxScroll); // what the element takes
-  assert.ok(
-    isManualScroll(actual, requested),
-    'recording the request would NOT have looked manual — the premise is wrong',
-  );
-  assert.ok(
-    !isManualScroll(actual, actual),
-    'recording what the element took must read as ours',
-  );
-});
-
-test('F3 zoom: the effect records el.scrollLeft after assigning it, never the requested value', () => {
-  const zoomEffect = OVERLAY_TSX.slice(
-    OVERLAY_TSX.indexOf('After a zoom change keep the same moment centred'),
-    OVERLAY_TSX.indexOf('chord playhead (Story 3)'),
-  );
-  assert.ok(zoomEffect.length > 100, 'could not locate the zoom effect — update this test');
-  assert.doesNotMatch(
-    zoomEffect,
-    /lastAutoLeftRef\.current\s*=\s*next/,
-    'the zoom effect records the requested scrollLeft again',
-  );
-  assert.match(zoomEffect, /el\.scrollLeft\s*=\s*next/);
-  assert.match(zoomEffect, /lastAutoLeftRef\.current\s*=\s*el\.scrollLeft/);
-  // Order matters: assign, then read back.
-  assert.ok(
-    zoomEffect.indexOf('el.scrollLeft = next') <
-      zoomEffect.indexOf('lastAutoLeftRef.current = el.scrollLeft'),
-    'the read-back must come AFTER the assignment',
-  );
-});
-
-test('F3 zoom: nothing in the component records a scroll position it only asked for', () => {
-  const assignments = OVERLAY_TSX.match(/lastAutoLeftRef\.current\s*=\s*[^;]+;/g) ?? [];
-  assert.ok(assignments.length >= 2, 'expected the zoom and auto-scroll effects to both record');
-  for (const a of assignments) {
-    // syncScroll records the observed el.scrollLeft when it detects a manual
-    // scroll; every other write must be a read-back of el.scrollLeft.
-    assert.match(a, /el\.scrollLeft/, `records a value that is not el.scrollLeft: ${a.trim()}`);
-  }
-});
-
-// ---------------------------------------------------------------------------
-// F5 — the "Now ..." row must not change height mid-playback
-// ---------------------------------------------------------------------------
-
-test('F5 layout: the Now row is mounted for all of playback, and only the chip toggles', () => {
-  // It used to be mounted on `playhead && activeRun`, so crossing a gap
-  // between chords unmounted a ~28px row and shoved everything below it.
-  assert.match(
-    OVERLAY_TSX,
-    // `&& !showPhone`: under the phone breakpoint the phone chord view owns
-    // the current chord (its Now card is always mounted), so this row is not
-    // rendered there at all; elsewhere it is mounted for all of playback.
-    /\{isPlaying && !showPhone \? \(\s*<div style=\{playheadBarStyle\} data-testid="playhead-bar"/,
-    'the Now row is no longer mounted for the whole of playback',
-  );
-  assert.doesNotMatch(
-    OVERLAY_TSX,
-    /\{playhead && activeRun \? \(\s*<div style=\{playheadBarStyle\}/,
-    'the Now row is conditional on a chord sounding again',
-  );
-  // The chip hides rather than unmounting, so the row keeps its height.
-  assert.match(
-    OVERLAY_TSX,
-    /visibility: playhead && activeRun \? 'visible' : 'hidden'/,
-    'the Now chip must toggle visibility, not mount state',
-  );
-  // Criterion 6 still holds: not playing renders exactly as before.
-  assert.match(
-    OVERLAY_TSX,
-    /const isPlaying =\s*\n?\s*typeof positionSec === 'number' && Number\.isFinite\(positionSec\) && positionSec >= 0;/,
-    'isPlaying must be derived from positionSec alone',
   );
 });

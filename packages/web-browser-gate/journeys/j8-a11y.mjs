@@ -79,21 +79,20 @@ export default async function run() {
     // ── upload form ──
     await page.goto('/');
     // 27C PR-4 / PR-13: the form submit is the only button named (and showing) "Play along"; the
-    // demo card's button shows "Play the demo" and its name starts with that label and carries
-    // the song ("Play the demo — Lucky Ticket"), so role+name finds exactly one of each.
+    // demo card's button shows "Play the full song" and its name starts with that label and carries
+    // the song ("Play the full song — Lucky Ticket"), so role+name finds exactly one of each.
     await page.locator('#cta').waitFor({ state: 'visible', timeout: 15_000 });
     const formBtn = page.getByRole('button', { name: 'Play along', exact: true });
     const nForm = await formBtn.count();
     const formId = nForm === 1 ? await formBtn.getAttribute('id') : null;
-    const demoBtn = page.getByRole('button', { name: /^Play the demo — \S/ });
+    const demoBtn = page.getByRole('button', { name: /^Play the full song — \S/ });
     const nDemo = await demoBtn.count();
     const demoId = nDemo === 1 ? await demoBtn.getAttribute('data-testid') : null;
-    j.check('home: exactly one button is named "Play along" (the form submit) and the demo button is named "Play the demo — <song>"',
+    j.check('home: exactly one button is named "Play along" (the form submit) and the demo button is named "Play the full song — <song>"',
       nForm === 1 && formId === 'cta' && nDemo === 1 && demoId === 'home-demo-play',
       `form=${nForm}/${formId} demo=${nDemo}/${demoId}`);
-    // Up to 24 stops, not 18 (Slice 2a): the home page's live demo (3 song chips, Play the demo,
-    // its own-page link) now sits between the nav and the tool, five stops the walk must get
-    // past. It stops at the CTA: walking on into the FAQ below left Chromium refusing the
+    // Up to 24 stops, which is more than the walk needs (the demo card stands after the form).
+    // It stops at the CTA: walking on into the FAQ below left Chromium refusing the
     // keyboard file chooser checked next (measured locally: a 24-stop walk ending on a FAQ
     // summary → no chooser; any walk ending at or before the CTA → chooser). That measurement
     // predates #286 and may have been the interception race described above, not the FAQ.

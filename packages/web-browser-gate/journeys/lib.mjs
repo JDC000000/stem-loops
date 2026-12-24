@@ -121,6 +121,17 @@ function attachLog(page, log) {
   });
 }
 
+/**
+ * "What do you play?" stands over the chord stage the first time a song opens, and what it covers is not
+ * drawn. A person answers it or closes it; this closes it, and says whether it was there and went away.
+ */
+export async function closeStartCard(page) {
+  const card = page.locator('[data-testid="start-card"]');
+  const asked = await card.waitFor({ timeout: 10_000 }).then(() => true, () => false);
+  if (asked) await page.locator('[data-testid="start-close"]').click();
+  return asked && (await card.waitFor({ state: 'detached', timeout: 5_000 }).then(() => true, () => false));
+}
+
 /** Records the GainNode targets the play engine asks for, so mute/solo/volume can be checked as audio, not just as aria state. */
 export const GAIN_PROBE = () => {
   const gains = [];

@@ -241,3 +241,104 @@ test('JobView: SIGN_UP_HREF goes to the player only when signed out', () => {
   const player = read('src/components/play/Player.tsx');
   assert.match(player, /signUpHref=\{signUpHref \?\? null\}/);
 });
+
+// 30M audit 12-24: at the end of one of our demos the next step stands where the chords were (DemoEnd.tsx).
+const DEMO_1 = '9c5ba587-2222-4222-8222-222222222222';
+const DEMO_3 = '3d43d743-2222-4222-8222-222222222222';
+const ended = snap({ status: 'ended', positionSec: 120 });
+
+test('the end of a demo: own song first, then the next demo; no strip, and no number or chord promise', () => {
+  const h = decode(ssr({ jobId: DEMO_1, signUpHref: '/signup', snapshot: ended }));
+  assert.match(h, /<section[^>]*aria-labelledby="demo-end-title"[^>]*aria-live="polite"[^>]*data-testid="player-demo-end"/);
+  assert.match(h, /<h2[^>]*id="demo-end-title"/);
+  assert.doesNotMatch(h, /<aside[^>]*data-testid="player-signup"/, 'the strip shows as well');
+  assert.match(h, /<a[^>]*href="\/signup"[^>]*data-testid="player-signup-action"[^>]*>Start free<\/a>/);
+  assert.match(h, /<a[^>]*href="\/demo\/im-asking-you"[^>]*data-testid="player-next-demo"[^>]*>Next demo: I’m Asking You<\/a>/);
+  const words = h.match(/<section[^>]*data-testid="player-demo-end"[\s\S]*?<\/section>/)[0].replace(/<[^>]*>/g, ' ');
+  assert.doesNotMatch(words, /\d|chord/i);
+  assert.ok(h.indexOf('data-testid="player-demo-end"') > h.indexOf('data-testid="player-harmony-track"'), 'not in the chord area');
+});
+
+test('the end of a demo: the last demo goes back to the first', () => {
+  assert.match(decode(ssr({ jobId: DEMO_3, signUpHref: '/signup', snapshot: ended })), /href="\/demo\/lucky-ticket"[^>]*data-testid="player-next-demo"/);
+});
+
+test('the end of a demo: signed in, a song that is not one of ours, or a pause: not this', () => {
+  assert.doesNotMatch(ssr({ jobId: DEMO_1, snapshot: ended }), /player-signup|player-demo-end/, 'signed in');
+  const other = ssr({ signUpHref: '/signup', snapshot: ended });
+  assert.match(other, /<aside[^>]*data-testid="player-signup"/);
+  assert.doesNotMatch(other, /player-demo-end|player-next-demo/);
+});
+
+test('DOM: a pause in a demo keeps the strip; the end has no close button: playing again brings the chords back', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    globalThis.sessionStorage?.removeItem(S.SIGN_UP_DISMISSED_KEY);
+    const view = (status, positionSec) => React.createElement(Player.PlayerView, viewProps({ jobId: DEMO_1, signUpHref: '/signup', snapshot: snap({ status, positionSec }) }));
+    const host = await dom.mount(view('ready', 0));
+    for (let t = 0; t <= 16; t++) await dom.rerender(host, view('playing', t));
+    await dom.rerender(host, view('ready', 16));
+    assert.equal(dom.find('[data-testid="player-signup"]').tagName, 'ASIDE');
+    const replay = dom.find('[data-testid="transport-play"]');
+    replay.focus();
+    await dom.rerender(host, view('ended', 120));
+    assert.equal(globalThis.document.activeElement, replay, 'focus outside the chords was moved');
+    assert.equal(dom.find('[data-testid="player-signup"]'), null, 'the strip makes the player\'s CSS leave room for it');
+    const card = dom.find('[data-testid="player-demo-end"]');
+    const area = dom.find('[data-testid="player-harmony-track"]');
+    assert.ok(area.contains(card) && dom.find('[data-testid="chord-overlay"]'), 'the chords stay mounted under it');
+    const during = area.className;
+    assert.equal(dom.find('[data-testid="player-signup-close"]'), null, 'a lone x over the words');
+    assert.equal(card.querySelectorAll('button').length, 0, 'on a phone the replay button stays in its row');
+    await dom.rerender(host, view('playing', 0));
+    assert.equal(dom.find('[data-testid="player-demo-end"]'), null);
+    assert.equal(globalThis.document.activeElement, replay, 'playing again drops the focus');
+    assert.notEqual(area.className, during, 'the chords stay hidden after it');
+    assert.equal(globalThis.sessionStorage?.getItem(S.SIGN_UP_DISMISSED_KEY) ?? null, null, 'and nothing is put away for the visit');
+    await dom.unmountAll();
+  });
+});
+
+test('DOM: the end of a demo with focus on a chord: focus moves to the chord area, not to the page', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    globalThis.sessionStorage?.removeItem(S.SIGN_UP_DISMISSED_KEY);
+    const view = (status, positionSec) => React.createElement(Player.PlayerView, viewProps({ jobId: DEMO_1, signUpHref: '/signup', snapshot: snap({ status, positionSec }) }));
+    const host = await dom.mount(view('ready', 0));
+    for (let t = 0; t <= 16; t++) await dom.rerender(host, view('playing', t));
+    const area = dom.find('[data-testid="player-harmony-track"]');
+    const inside = globalThis.document.createElement('button');
+    area.appendChild(inside);
+    inside.focus();
+    assert.equal(globalThis.document.activeElement, inside);
+    await dom.rerender(host, view('ended', 120));
+    assert.ok(dom.find('[data-testid="player-demo-end"]'));
+    assert.equal(globalThis.document.activeElement, area, 'focus stayed on a hidden chord');
+    inside.remove();
+    await dom.unmountAll();
+  });
+});
+
+test('DOM, computer: at the end of a demo "Play again" stands in the card, the mixer is put away, and both are back with the song', async () => {
+  await withDom(async (dom) => {
+    setMedia(true);
+    globalThis.sessionStorage?.removeItem(S.SIGN_UP_DISMISSED_KEY);
+    const view = (status, positionSec) => React.createElement(Player.PlayerView, viewProps({ jobId: DEMO_1, signUpHref: '/signup', snapshot: snap({ status, positionSec }) }));
+    const host = await dom.mount(view('ready', 0));
+    for (let t = 0; t <= 16; t++) await dom.rerender(host, view('playing', t));
+    const play = () => dom.find('[data-testid="transport-play"]');
+    play().focus();
+    await dom.rerender(host, view('ended', 120));
+    const card = dom.find('[data-testid="player-demo-end"]');
+    assert.ok(card.contains(play()), 'the replay button is in a corner, not in the card');
+    assert.equal(play().textContent, 'Play again');
+    assert.equal(globalThis.document.activeElement, play(), 'the focus went along');
+    assert.equal(dom.find('[data-testid="player-signup-close"]'), null);
+    assert.ok(dom.find('aside[aria-labelledby="mix-h"]').hasAttribute('data-away'));
+    await dom.rerender(host, view('playing', 0));
+    assert.ok(dom.find('[data-testid="transport"]').contains(play()));
+    assert.equal(globalThis.document.activeElement, play());
+    assert.ok(!dom.find('aside[aria-labelledby="mix-h"]').hasAttribute('data-away'));
+    await dom.unmountAll();
+  });
+});

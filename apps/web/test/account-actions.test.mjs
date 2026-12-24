@@ -373,6 +373,8 @@ const ACCOUNT_KEYS_801 = [
   ['sl.play.partNames.v1:job-a', '{"0":"Verse"}'],
   ['sl.play.partNames.v1:job-b', '{"12000":"Solo"}'],
   ['sl.play.partNames.v1:job-c', '{"0":"Intro"}'],
+  // Where each song was left (lib/play/resume.ts), names of sections included.
+  ['sl.play.resume.v1', '{"job-a":{"at":47,"name":"Verse","saved":1}}'],
   // #889: per-song speed/transpose, link in-flight marks and the claim token.
   ['sl.play.speed.v1.job-a', '0.75'],
   ['sl.play.speed.v1.job-b', '0.9'],
@@ -396,6 +398,7 @@ const BYSTANDERS_801 = [
   ['SL.PLAY.SPEED.V1.job-a', '1'],
   ['sl.play.transpose.v1', '1'],
   ['x.sl.play.transpose.v1.job-a', '1'],
+  ['sl.play.resume.v2', '1'],
   ['SL.LINKSTART:https://www.youtube.com/watch?v=aaaaaaaaaaa', '1'],
   ['x:sl.linkStart:u', '1'],
   ['sl.pendingLink.claim2', '1'],
@@ -506,7 +509,8 @@ test('AccountActions (#801): one blocked step does not skip the next — last-op
     if (prev === undefined) delete globalThis.window; else globalThis.window = prev;
   }
   assert.equal(store.has('sl-last-opened'), false, 'a failed part-names scan skipped the last-opened clear');
-  assert.deepEqual([...store.keys()], [...ACCOUNT_KEYS_801.slice(1), ...BYSTANDERS_801].map(([k]) => k), 'part names cannot be found without key(); bystanders stay');
+  assert.equal(store.has('sl.play.resume.v1'), false, 'and where each song was left goes too');
+  assert.deepEqual([...store.keys()], [...ACCOUNT_KEYS_801.slice(1), ...BYSTANDERS_801].map(([k]) => k).filter((k) => k !== 'sl.play.resume.v1'), 'part names cannot be found without key(); bystanders stay');
 });
 
 test('AccountActions (#889): the claim token cannot be removed - speed/transpose keys still clear and bystanders stay (step independence)', async () => {

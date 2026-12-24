@@ -17,20 +17,7 @@
 /* A long name ("C♯m7♭5/G♯") beside the capo pill on a small phone: smaller, never cut. */
 .nameSmall { font-size: 20px; }
 .tab.capo { flex: none; margin-left: auto; padding: 0 12px; font-size: 14px; white-space: nowrap; }
-.close {
-  width: 44px;
-  height: 44px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  margin-right: -8px;
-  border: 0;
-  border-radius: 22px;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
+.head .close { flex: none; margin-left: 0; }
 
 .tabs { display: flex; gap: 8px; flex-shrink: 0; }
 .tab {
@@ -72,7 +59,7 @@
   gap: 10px;
   padding: 0 8px 0 0;
   border: 0;
-  border-radius: 22px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
@@ -90,7 +77,7 @@
   place-items: center;
   padding: 0;
   border: 1px solid var(--border-control);
-  border-radius: 24px;
+  border-radius: var(--radius-md);
   background: var(--bg-elevated);
   color: var(--text-primary);
   cursor: pointer;
@@ -104,14 +91,11 @@
 
 .sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
-/* The narrowest phones, with text a little larger than asked but below the large-text layout (up to
-   115 %): the capo pill goes under a long name when both do not fit one row. Close is out of the
-   flow, so it keeps its corner and never wraps; the diagram keeps its height when they do fit. */
-@media (max-width: 340px) {
-  .head:has(.nameSmall) { position: relative; flex-wrap: wrap; padding-right: 44px; }
-  .head:has(.nameSmall) .title { flex: 0 1 auto; max-width: 100%; }
-  .head:has(.nameSmall) .close { position: absolute; top: 0; right: 0; }
-}
+/* The capo pill goes under the chord's name when both do not fit one row beside "Close". Close is out
+   of the flow, so it keeps its corner and never wraps; when they do fit, the head is one row. */
+.head:has(.capo) { position: relative; flex-wrap: wrap; padding-right: 84px; }
+.head:has(.capo) .title { flex: 0 1 auto; max-width: 100%; }
+.head:has(.capo) .close { position: absolute; top: 0; right: 0; }
 
 /* Desktop: a panel at the right edge of the chord stage: not over the mixer (440px), not over the transport
    (from 1200x720 the block at the end of this file moves it under the top transport row). */
@@ -147,9 +131,9 @@
 :global([data-large-text]) .view { flex: none; height: 170px; }
 :global([data-large-text]) .tabs { flex-wrap: wrap; }
 /* The capo pill goes under the name, which then has the row but for Close. */
-:global([data-large-text]) .head:has(.capo) { flex-wrap: wrap; }
-:global([data-large-text]) .head:has(.capo) .title { flex: 1 1 calc(100% - 52px); }
-:global([data-large-text]) .head:has(.capo) .close { order: 1; }
+:global([data-large-text]) .head:has(.capo) { padding-right: 0; }
+:global([data-large-text]) .head:has(.capo) .title { flex: 1 1 60%; }
+:global([data-large-text]) .head:has(.capo) .close { position: static; order: 1; }
 :global([data-large-text]) .tab.capo { order: 2; margin-left: 0; }
 :global([data-large-text]) .tab { padding: 0 12px; }
 :global([data-large-text]) .foot { flex-wrap: wrap; }

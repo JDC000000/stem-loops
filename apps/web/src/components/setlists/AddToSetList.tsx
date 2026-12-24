@@ -181,7 +181,7 @@ export function SetListPicker({ jobId, open, onClose, returnFocus, onMessage }: 
           Add to set list
         </h2>
         <button type="button" className={styles.secondary} onClick={onClose} data-autofocus>
-          Done
+          Close
         </button>
       </div>
       <div className={styles.sheetBody}>

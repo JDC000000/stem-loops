@@ -388,10 +388,6 @@ export interface SectionLoopProps {
  *
  * `positionSec` drives a marker that STEPS to each chord change, Chordify-style
  * — not a continuously scrolling score (Jon, 2026-11-10).
- *
- * Trap for implementers: the existing `<input type="range">` in
- * ChordOverlay.tsx is the ZOOM slider, not a seek bar. Do not wire transport
- * to it.
  */
 export interface ChordPlayheadProps {
   readonly positionSec: number | null;

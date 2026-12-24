@@ -210,25 +210,30 @@ for (const vp of [[320, 568], [375, 812], [844, 390], [1024, 500], [1024, 768], 
         const hit = (e) => { const r = e.getBoundingClientRect(); return [[r.left + 2, r.top + r.height / 2], [r.left + r.width / 2, r.top + r.height / 2], [r.right - 2, r.top + r.height / 2]].every(([x, y]) => e.contains(document.elementFromPoint(x, y))); };
         const size = (e) => { const r = e.getBoundingClientRect(); return Math.min(r.width, r.height); };
         const count = at('set-next-count');
-        const row = at('set-next-row').getBoundingClientRect();
+        // The end card holds the count and the buttons; behind an open sheet the row still does.
+        // With the card, "Next song" is the green button.
+        const next = at('set-next') ?? at('transport-play');
+        const row = (at('next-card') ?? at('set-next-row')).getBoundingClientRect();
         const c = count.getBoundingClientRect();
         return {
-          hits: ['set-next-stop', 'set-next'].map((id) => hit(at(id))),
-          sizes: ['set-next-stop', 'set-next'].map((id) => size(at(id))),
+          nextSays: next.textContent.includes('Next song'),
+          hits: [at('set-next-stop'), next].map(hit),
+          sizes: [at('set-next-stop'), next].map(size),
           cut: count.scrollWidth > count.clientWidth,
           inside: c.top >= row.top && c.bottom <= row.bottom,
           title: at('set-next-text').getBoundingClientRect().width,
           scroll: document.documentElement.scrollWidth - innerWidth,
         };
       });
+      assert.equal(m.nextSays, true, 'no way to start the next song now');
       assert.deepEqual(m.hits, [true, true], 'Stop or "Next song" is covered');
       assert.ok(m.sizes.every((n) => n >= 44), `targets ${m.sizes}`);
       assert.equal(m.cut, false, '"Starts in 5" is cut');
-      assert.equal(m.inside, true, 'the second line leaves the row');
+      assert.equal(m.inside, true, 'the count leaves its card');
       assert.ok(m.title >= 90, `only ${m.title}px for the song's name`);
       assert.ok(m.scroll <= 0, 'the page scrolls sideways');
       await page.click('[data-testid="set-next-stop"]');
-      assert.equal(await page.$('[data-testid="set-next-stop"]'), null);
+      await page.waitForSelector('[data-testid="set-next-stop"]', { state: 'detached' });
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();
@@ -445,6 +450,30 @@ for (const vp of SIZES) {
         await page.click('[data-testid="shape-close"]');
       }
       assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+}
+
+// Review R2 of PR 1135: the end of a demo hides the chord that opened the sheet, so focus goes to the chord area.
+for (const vp of [[390, 844], [1280, 800]]) {
+  test(`${vp.join('x')}: a shape left open when a demo ends, then closed by keyboard: focus is on the chord area, not on the page`, async () => {
+    const { ctx, page, show } = await open(browser, built, vp);
+    try {
+      const over = { jobId: '9c5ba587-2222-4222-8222-222222222222', signUpHref: '/signup' };
+      for (let t = AT - 16; t <= AT; t++) await show({ kind: 'ready' }, playingAt(t), over);
+      await show({ kind: 'ready' }, { ...ready(), positionSec: AT }, over);
+      await page.locator('[data-testid="now-shape"]').focus();
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('[data-testid="shape-sheet"]');
+      await show({ kind: 'ready' }, { ...ready(), status: 'ended', positionSec: 210 }, over);
+      await page.waitForSelector('[data-testid="player-demo-end"]');
+      await page.locator('[data-testid="shape-close"]').focus();
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('[data-testid="shape-sheet"]', { state: 'detached' });
+      await page.waitForTimeout(100);
+      assert.equal(await page.evaluate(() => document.activeElement?.dataset.testid ?? document.activeElement?.tagName), 'player-harmony-track');
     } finally {
       await ctx.close();
     }

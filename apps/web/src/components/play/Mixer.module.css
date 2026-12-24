@@ -28,17 +28,6 @@
   padding: var(--space-3);
 }
 
-/* The outline entry for the control surface. `aria-label` on the section names
-   the region; this is what a heading-navigating keyboard user finds, and it is
-   real text in the page rather than a label only a screen reader can reach. */
-.heading {
-  margin: 0;
-  font-size: var(--text-lg);
-  font-weight: var(--weight-semibold);
-  letter-spacing: var(--tracking-normal);
-  color: var(--text-primary);
-}
-
 /* ── the rail: a grid, six across or three ───────────────────────────────────
    WHY A GRID AND NOT SIX FLEX ITEMS. Flexed, the six channels shared whatever
    width there was and `overflow-x: auto` was the escape hatch when that got too
@@ -48,7 +37,7 @@
    viewport, which is the same six channels with room for the control.
 
    NOTHING IS DROPPED BY THE CHANGE. All six channels, both toggles, the fader,
-   the readout and the per-channel note are present at every width; the sixth
+   the readout is present at every width; the sixth
    channel is simply on a second row below 402px instead of off the side of a
    horizontal scroller. The `overflow-x` escape hatch is gone because the layout
    can no longer overflow (the numbers are below), and a scroll container there
@@ -434,8 +423,8 @@
   color: var(--text-muted);
   border: 1px solid var(--border-control, var(--border-strong));
   border-radius: var(--radius-md);
-  font-family: var(--font-mono);
-  font-size: var(--text-base);
+  font-family: var(--font-sans);
+  font-size: 13px;
   font-weight: var(--weight-semibold);
   cursor: pointer;
   transition:
@@ -468,8 +457,8 @@
 
 /* Engaged M and S: NEUTRAL pressed, like everything selected or pressed on the
    player (design v1.4, Slice 1a): --bg-selected with a 2px white edge, never a
-   hue and never lime. The two stay distinguishable by their letter and by the
-   channel's own note ("Muted" / "Solo"), so neither rides on colour. White on
+   hue and never lime. The two stay distinguishable by their word and by the
+   channel itself (a muted name is struck through), so neither rides on colour. White on
    #222 is 15.91:1. (Before Slice 1a, M took the failed red and S the stem hue.) */
 .mute[aria-pressed='true'],
 .solo[aria-pressed='true'] {
@@ -489,7 +478,6 @@
      budget does not rest on a reset two files away — `.fader` states its own
      for the same reason. */
   box-sizing: border-box;
-  min-height: 2.4em; /* reserve the line so a state change does not reflow the rail */
   width: 100%;
   padding-inline: 2px;
   /* --text-sm (11px), not --text-xs: the note is a sentence ("Not separated"),
@@ -511,13 +499,8 @@
   color: var(--text-muted);
 }
 
-.isMuted .note {
-  color: var(--status-failed);
-}
-
 /* ── a muted stem DIMS; it does not vanish ───────────────────────────────────
-   Before this, pressing M struck the name through and reddened the note and
-   left the fader column and the envelope at full strength — so a muted guitar
+   Before this, pressing M struck the name through and left the fader column and the envelope at full strength — so a muted guitar
    still showed a full-strength pink column, which reads as "sounding".
 
    The column and the envelope both drop to 26% of the stem's own hue over the
@@ -551,7 +534,7 @@
 }
 
 /* Silent because something ELSE is soloed. Deliberately NOT the muted look:
-   the channel recedes and the note says why, but nothing is struck through,
+   the channel recedes (its note is only heard), but nothing is struck through,
    because the user did not turn this off — it will come back on its own when
    the solo clears.
 
@@ -560,7 +543,7 @@
    floor — on up to five channels that are still live, still interactive, and
    whose faders and M/S buttons still work. Press Solo and most of the mixer
    became unreadable. The LEVEL recedes instead: the fader column carries the
-   "this one is quiet" signal, the border softens, the note stays italic, and
+   "this one is quiet" signal, the border softens, and
    every word on the channel stays at the contrast it had. Undimmed those are
    5.47:1 and 6.45:1. */
 .isDucked:not(.isMuted) {
@@ -579,10 +562,6 @@
    never the dim one. */
 .isDucked:not(.isMuted) .slot:focus-within {
   opacity: 1;
-}
-
-.isDucked:not(.isMuted) .note {
-  font-style: italic;
 }
 
 /* Soloed: the channel is lifted, with its hue on the edge. */
@@ -605,47 +584,6 @@
 .isDisabled .note {
   color: var(--text-muted);
 }
-
-/* ── legend ──────────────────────────────────────────────────────────────── */
-
-.legend {
-  /* `position: relative` so `.srOnly` below has a positioned ancestor. An
-     absolutely positioned visually-hidden span whose containing block is the
-     INITIAL containing block escapes its parent's clip and can contribute to
-     the root's scrolling area -- measured elsewhere in this project as an
-     unexplained ~871px of phantom document scroll that cost an agent a day and
-     a reverted fix. `html, body { overflow: hidden }` does not fix it; it
-     removes the scrollbar, not the scroll. One line, no visual change. */
-  position: relative;
-  margin: 0;
-  text-align: center;
-  font-family: var(--font-mono);
-  /* 12px, not --text-xs: a mono label (brand book v2.2 A15, mono labels and
-     tags >= 12px). The app has no 12px token yet (M22). */
-  font-size: 12px;
-  letter-spacing: var(--tracking-wide);
-  /* `--text-subtle` measured 3.15:1 on this card in Chromium, compositing the
-     full ancestor chain -- a 1.4.3 failure that shipped. It is small text, so it
-     needs 4.5:1, not 3:1. `--text-muted` measures 6.43:1 on the same box. The
-     legend is the key to M and S; it is not decoration that may fall below the
-     floor. (Ratios only, no hex: the token gate below reads this file's raw
-     source, comments included, and a colour literal in prose fails it.) */
-  color: var(--text-muted);
-}
-
-.srOnly {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-  border: 0;
-}
-
-/* ── motion and forced colours ───────────────────────────────────────────── */
 
 @media (prefers-reduced-motion: reduce) {
   .channel,
@@ -675,7 +613,7 @@
   }
 
   .isDucked:not(.isMuted) .slot {
-    opacity: 1; /* opacity is not a reliable signal here; the note carries it */
+    opacity: 1; /* opacity is not a reliable signal here; the pressed Solo carries it */
   }
 
   /* The envelope is a colour tint with no role beyond atmosphere, and in forced
@@ -728,19 +666,21 @@
   color: var(--text-primary);
 }
 .rowToggle {
-  width: 44px;
+  width: 46px;
   height: 44px;
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: var(--bg-elevated);
+  background: transparent; /* the pressed one is the filled one */
   color: var(--text-secondary);
   border: 1px solid var(--border-control);
   border-radius: 6px;
-  font-family: var(--font-mono);
+  /* "Mute" at 14px is 34px wide, so the word stands clear of the 46px button's edge. */
+  padding: 0;
+  font-family: var(--font-sans);
   font-size: 14px;
-  font-weight: var(--weight-bold);
+  font-weight: var(--weight-semibold);
   cursor: pointer;
 }
 .rowToggle:disabled {
@@ -764,6 +704,9 @@
   accent-color: var(--text-primary);
   cursor: pointer;
 }
+/* A part that is not heard, by its own Mute or by another part's Solo: its name and level step back. */
+.row[data-silent] .rowName { color: var(--text-muted); }
+.row[data-silent] .hfader { accent-color: var(--border-control); }
 .hfader:disabled { cursor: not-allowed; }
 .hfader:focus-visible {
   outline: 2px solid var(--accent);
@@ -788,3 +731,6 @@
 /* Text drawn larger than asked (lib/play/text-scale.ts sets data-large-text and --text-scale): boxes
    grow with their words instead of cutting them, and what no longer fits one screen scrolls. */
 :global([data-large-text]) .rowName { width: calc(54px * var(--text-scale)); }
+/* "Mute" and "Solo" grow with their words, and the slider takes a line of its own when it has to. */
+:global([data-large-text]) .rowToggle { width: auto; min-width: 44px; padding: 0 6px; }
+:global([data-large-text]) .hfader { flex-basis: 96px; }

@@ -1,29 +1,14 @@
-// REAL-BROWSER GATE: every section chip is on screen, or the strip says it is not
-// (review B1 + M2 on #330; v4.0 Story 1.6 / 4.5: "none off-screen for <= 12 sections").
+// REAL-BROWSER GATE: the section strip on a phone is ONE row that slides, and it always shows
+// where the song is (v4.0 Story 1.6 / 4.5). It took the place of the "+N more" cue.
 //
-// PHASE A RULE (orchestrator, PR #331): while the "my part" pills row is on the
-// play screen the strip shows ONE row plus the "+N more" cue; 2 rows (3 at
-// >= 800px tall) only when the pills are not there. So every case is measured
-// twice: as shipped (pills shown: one row, and every hidden chip counted by the
-// cue, which must not cover a pill), and with the pills row removed (the bands
-// below, which are A3's).
-//
-// WHAT IT CHECKS, in real Chromium with the real PlayerView and the real CSS:
-//   * at 390x844 and 360x800 (the phones the play screen is designed for), for
-//     5, 7, 8 and 12 sections AND for the three public demo songs (their real
-//     loop rows through deriveSections: 6, 8 and 8 parts): EVERY chip is fully
-//     inside the strip's visible box and the viewport, the strip does not need
-//     to scroll, and no "+N more" cue is shown;
-//   * at 375x667 and 320x568 (short phones): either every chip is visible, or
-//     the "+N more" cue is shown and its N is exactly the number of chips out
-//     of view;
-//   * at all four sizes: the page itself does not scroll (the S1 rule), and
-//     every chip is >= 44px tall;
-//   * the "Name this part" control, which takes a column beside the chips, is on screen, at
-//     least 44x44, and clear of every visible chip, the cue and the pills, with and without the
-//     pills. One case no longer fits beside it: 12 sections at 360x800 without the pills (a
-//     screen no phone shows, the pills are always there). There the rule is the short phones'
-//     one, the cue counts what is hidden, and "every chip visible" is measured without the control.
+// WHAT IT CHECKS, in real Chromium with the real PlayerView and the real CSS, at 390x844, 360x800,
+// 375x667 and 320x568, for 5, 7, 8 and 12 sections, for the three public demo songs (their real
+// loop rows through deriveSections: 6, 8 and 8 sections) and for long custom names:
+//   * one row, every chip >= 44px tall, and the page itself does not scroll (the S1 rule);
+//   * where chips follow to the right, the row fades out at that edge, and only there;
+//   * EVERY chip can be brought whole into view by sliding, and not one is wider than the row;
+//   * as the song goes from section to section, the one being played is whole in view and in the
+//     middle of the row, except at the two ends, and the page stays where it is.
 //
 // HOW IT IS KEPT HONEST. It FAILS (does not skip) when Chromium or the page is
 // missing, asserts it measured the number of chips it rendered, and prints the
@@ -49,12 +34,8 @@ const CHORDS = JSON.parse(readFileSync(join(WEB, 'test/fixtures/play-chords-3m33
 const DEMOS = JSON.parse(readFileSync(join(WEB, 'test/fixtures/demo-section-rows.json'), 'utf8')).songs;
 const DURATION = 213;
 const STEMS = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
-const FULL = [[390, 844], [360, 800]];
-const SHORT = [[375, 667], [320, 568]];
+const PHONES = [[390, 844], [360, 800], [375, 667], [320, 568]];
 const MIN_CHIP_PX = 44;
-/** The full-size, no-pills case whose chips do not all fit beside the "Name this part" control. */
-const TIGHT = '12 sections @ 360x800';
-
 /** n contiguous sections over the track (the shape deriveSections returns). */
 const even = (n, dur = DURATION) =>
   Array.from({ length: n }, (_, i) => ({ startSec: Math.round((i * dur * 1000) / n) / 1000, endSec: Math.round(((i + 1) * dur * 1000) / n) / 1000, label: 'x' }));
@@ -66,9 +47,7 @@ const CASES = [
 
 // Phase C C3 (rename parts): custom names are stored per job (key and shape as in
 // apps/web/src/lib/play/part-names.ts: `sl.play.partNames.v1:<jobId>` = { "<start ms>": name }).
-// Long names may NOT all fit, by design (a 24-character name is ~180px wide); what must
-// hold is that the strip still tells the truth: the "+N more" cue counts exactly the
-// chips out of view, none is under 44px, and the page does not scroll.
+// A 24-character name is ~180px wide; the same rules hold.
 const RENAME_KEY = 'sl.play.partNames.v1:strip-gate';
 const namesFor = (sections, make) => Object.fromEntries(sections.map((r, i) => [String(Math.round(r.startSec * 1000)), make(i)]));
 const RENAMED = [
@@ -87,14 +66,19 @@ async function bundle() {
         import { deriveSections } from './src/lib/play/sections.ts';
         import './src/app/globals.css';
         const noop = () => {};
-        const snap = window.__snap;
+        const root = createRoot(document.getElementById('root'));
+        window.__draw = (positionSec) => {
+        const snap = { ...window.__snap, positionSec };
         const sections = window.__rows ? deriveSections(window.__rows, { durationSec: snap.durationSec }) : window.__sections;
         window.__count = sections.length;
-        createRoot(document.getElementById('root')).render(React.createElement(PlayerView, {
+        window.__starts = sections.map((x) => x.startSec);
+        root.render(React.createElement(PlayerView, {
           jobId: 'strip-gate', phase: { kind: 'ready' }, snapshot: snap, sections,
           bpm: 102, musicalKey: 'A major', title: 'Lucky Ticket', artist: 'The Royal Sundowners',
           onPlay: noop, onPause: noop, onSeek: noop, onGain: noop, onMute: noop, onSolo: noop, onLoop: noop,
         }));
+        };
+        window.__draw(1);
       `,
       resolveDir: WEB,
       loader: 'js',
@@ -124,8 +108,8 @@ async function bundle() {
   return { js: js.text, css: nextCss(res) };
 }
 
-async function measure(browser, built, [width, height], c, { pills = true, control = true } = {}) {
-  const ctx = await browser.newContext({ viewport: { width, height }, isMobile: true, hasTouch: true });
+async function measure(browser, built, [width, height], c) {
+  const ctx = await browser.newContext({ viewport: { width, height }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
   if (c.stored) {
     await ctx.addInitScript(([k, v]) => {
       try { localStorage.setItem(k, v); } catch { /* none */ }
@@ -160,73 +144,52 @@ async function measure(browser, built, [width, height], c, { pills = true, contr
     await page.goto('http://gate.test/');
     await page.waitForSelector('[data-testid="section-strip"] button', { timeout: 30000 });
     await page.waitForSelector('[data-testid="phone-chords"]', { timeout: 30000 });
-    await page.evaluate((ids) => { for (const id of ids) document.querySelector(`[data-testid="${id}"]`)?.remove(); }, [...(pills ? [] : ['part-pills']), ...(control ? [] : ['name-part'])]);
-    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-    await page.evaluate(() => new Promise((r) => setTimeout(r, 50)));
+    const settle = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await settle();
     const m = await page.evaluate(() => {
-      const strip = document.querySelector('[data-testid="section-strip"]');
-      const list = strip.querySelector('button[data-index]').parentElement;
+      const list = document.querySelector('[data-testid="section-strip"] button[data-index]').parentElement;
+      const p = document.querySelector('[data-testid="player"]');
+      const whole = (b) => { const r = b.getBoundingClientRect(); const l = list.getBoundingClientRect(); return r.left >= Math.max(l.left, 0) - 0.5 && r.right <= Math.min(l.right, innerWidth) + 0.5 && r.top >= l.top - 0.5 && r.bottom <= Math.min(l.bottom, innerHeight) + 0.5; };
+      const chips = [...list.querySelectorAll('button[data-index]')];
+      const at0 = chips.map((b) => ({ text: b.textContent, h: b.getBoundingClientRect().height, top: b.getBoundingClientRect().top, whole: whole(b) }));
       const l = list.getBoundingClientRect();
-      const chips = [...list.querySelectorAll('button[data-index]')].map((b) => {
-        const r = b.getBoundingClientRect();
-        const inList = r.top >= l.top - 0.5 && r.bottom <= l.bottom + 0.5 && r.left >= l.left - 0.5 && r.right <= l.right + 0.5;
-        const inView = r.top >= -0.5 && r.bottom <= innerHeight + 0.5 && r.left >= -0.5 && r.right <= innerWidth + 0.5;
-        return { text: b.textContent, h: r.height, w: r.width, visible: inList && inView };
-      });
-      const cue = document.querySelector('[data-testid="section-more"]');
-      const cr = cue?.getBoundingClientRect();
-      const pl = document.querySelector('[data-testid="part-pills"]');
-      const plr = pl && getComputedStyle(pl).display !== 'none' ? pl.getBoundingClientRect() : null;
-      const covered = !!plr && !!cr && cr.width > 0 && cr.bottom > plr.top + 0.5 && cr.top < plr.bottom - 0.5;
-      // PR #331 r2 M-1: the first-run line must sit ABOVE the chips, never next to
-      // or under the pills (where "hold" solos), and must not collide with the cue.
-      const fh = document.querySelector('[data-testid="section-first-hint"]');
-      const fr = fh ? fh.getBoundingClientRect() : null;
-      const firstChip = list.querySelector('button[data-index]').getBoundingClientRect();
-      const ro = (a, b) => !!a && !!b && a.width > 0 && b.width > 0 && a.right > b.left + 0.5 && a.left < b.right - 0.5 && a.bottom > b.top + 0.5 && a.top < b.bottom - 0.5;
-      const firstHint = fr ? {
-        text: fh.textContent,
-        aboveChips: fr.bottom <= firstChip.top - 2, // and not touching them
-        abovePills: !plr || fr.bottom <= plr.top - 40,
-        overCue: ro(fr, cr),
-        clipped: fh.scrollWidth > fh.clientWidth + 0.5,
-      } : null;
-      const nb = document.querySelector('[data-testid="name-part"]')?.getBoundingClientRect() ?? null;
-      const visibleChips = [...list.querySelectorAll('button[data-index]')].map((b) => b.getBoundingClientRect()).filter((r) => r.top >= l.top - 0.5 && r.bottom <= l.bottom + 0.5);
-      const nameButton = nb ? {
-        w: nb.width, h: nb.height,
-        onScreen: nb.left >= -0.5 && nb.top >= -0.5 && nb.right <= innerWidth + 0.5 && nb.bottom <= innerHeight + 0.5,
-        clear: ![...visibleChips, cr, plr].some((r) => ro(nb, r)),
-      } : null;
-      const chipH = 44;
+      const fades = getComputedStyle(list).maskImage !== 'none';
+      const from = list.scrollLeft;
+      const reach = chips.map((b) => { list.scrollLeft += b.getBoundingClientRect().left - l.left - 20; return whole(b); });
+      list.scrollLeft = from;
       return {
-        firstHint,
-        nameButton,
-        pills: !!plr,
-        cueCoversPills: covered,
-        rows: Math.round((l.height - 8 + 8) / (chipH + 8)),
+        count: window.__count, chips: at0, reach, fades, overflow: list.scrollWidth > list.clientWidth + 1,
+        rows: new Set(at0.map((x) => Math.round(x.top))).size, listH: l.height,
         stage: Math.round(document.querySelector('[data-testid="player-harmony-track"]').getBoundingClientRect().height),
-        count: window.__count,
-        chips,
-        listScroll: [list.scrollHeight, list.clientHeight],
-        cue: cue ? cue.textContent : null,
-        cueVisible: !!cr && cr.width > 0 && cr.top >= -0.5 && cr.bottom <= innerHeight + 0.5,
-        pageScroll: document.scrollingElement.scrollHeight - innerHeight,
-        playerScroll: (() => { const p = document.querySelector('[data-testid="player"]'); return p.scrollHeight - p.clientHeight; })(),
+        scrolls: [document.scrollingElement.scrollHeight - innerHeight, document.scrollingElement.scrollWidth - innerWidth, p.scrollHeight - p.clientHeight, p.scrollWidth - p.clientWidth],
       };
     });
+    // The song goes on, one section after another.
+    m.follow = [];
+    const starts = await page.evaluate(() => window.__starts);
+    for (const t of starts) {
+      await page.evaluate((s) => window.__draw(s + 0.5), t);
+      await settle();
+      m.follow.push(await page.evaluate(() => {
+        const b = document.querySelector('[data-testid="section-strip"] button[aria-current="true"]');
+        if (!b) return null;
+        const list = b.parentElement;
+        const r = b.getBoundingClientRect();
+        const l = list.getBoundingClientRect();
+        return {
+          i: Number(b.dataset.index), whole: r.left >= l.left - 0.5 && r.right <= l.right + 0.5,
+          off: Math.abs((r.left + r.right) / 2 - (l.left + l.right) / 2),
+          atEnd: list.scrollLeft <= 1 || list.scrollLeft >= list.scrollWidth - list.clientWidth - 1,
+          page: [scrollX, scrollY], fades: getComputedStyle(list).maskImage !== 'none',
+        };
+      }));
+    }
     m.errors = errors;
     return m;
   } finally {
     await ctx.close();
   }
 }
-
-/** What is wrong with the "Name this part" control, or null. */
-const controlProblem = ({ nameButton: b }) => {
-  if (!b) return 'no "Name this part" control';
-  return !b.onScreen || !b.clear || b.w < MIN_CHIP_PX || b.h < MIN_CHIP_PX ? `the "Name this part" control is off screen, too small or over something: ${JSON.stringify(b)}` : null;
-};
 
 let browser;
 let built;
@@ -235,104 +198,41 @@ test('setup: bundle PlayerView and launch Chromium', async () => {
   browser = await chromium.launch();
 });
 
-for (const vp of [...FULL, ...SHORT]) {
-  const full = FULL.includes(vp);
-  test(`section strip @ ${vp[0]}x${vp[1]} without the pills: ${full ? 'every chip visible, no cue' : 'every chip visible, or the "+N more" cue counts the hidden ones'}; no page scroll`, async () => {
-    assert.ok(browser && built, 'setup test did not run or failed');
-    const f = [];
-    const log = [];
-    const runs = CASES.flatMap((c) => {
-      const tight = `${c.name} @ ${vp[0]}x${vp[1]}` === TIGHT;
-      return tight ? [{ c, control: true, all: false }, { c, control: false, all: true }] : [{ c, control: true, all: full }];
-    });
-    for (const { c, control, all } of runs) {
-      const m = await measure(browser, built, vp, c, { pills: false, control });
-      const ctx = `${c.name} @ ${vp[0]}x${vp[1]} (no pills${control ? '' : ', no control'})`;
-      const problem = control ? controlProblem(m) : m.nameButton && 'the control is still there';
-      if (problem) f.push(`${ctx}: ${problem}`);
-      const hidden = m.chips.filter((x) => !x.visible);
-      log.push(`${ctx}: ${m.chips.length} chips, ${hidden.length} hidden, rows ${m.rows}, list ${m.listScroll.join('/')}, cue ${JSON.stringify(m.cue)}, page scroll ${m.pageScroll}`);
-      if (m.pills) f.push(`${ctx}: the pills row is still there`);
-      if (m.errors.length) f.push(`${ctx}: page errors ${m.errors.join(' | ')}`);
-      if (m.chips.length !== m.count || m.count < 5) f.push(`${ctx}: measured ${m.chips.length} chips for ${m.count} sections`);
-      if (m.pageScroll > 0 || m.playerScroll > 0) f.push(`${ctx}: the screen scrolls (page ${m.pageScroll}px, player ${m.playerScroll}px)`);
-      for (const x of m.chips) if (x.h + 0.02 < MIN_CHIP_PX) f.push(`${ctx}: chip "${x.text}" is ${x.h.toFixed(1)}px tall`);
-      if (all) {
-        if (hidden.length) f.push(`${ctx}: ${hidden.length} chip(s) off-screen: ${hidden.map((x) => x.text).join(', ')}`);
-        if (m.listScroll[0] > m.listScroll[1]) f.push(`${ctx}: the strip needs to scroll (${m.listScroll.join(' > ')})`);
-        if (m.cue) f.push(`${ctx}: the cue "${m.cue}" shows although every chip fits`);
-      } else if (hidden.length) {
-        const want = new RegExp(`^\\+${hidden.length} more [\\u2193\\u2191]$`);
-        if (!m.cue || !want.test(m.cue) || !m.cueVisible) f.push(`${ctx}: ${hidden.length} chip(s) hidden but the cue is ${JSON.stringify(m.cue)}${m.cueVisible ? '' : ' (not visible)'}`);
-      } else if (m.cue) f.push(`${ctx}: the cue "${m.cue}" shows although every chip fits`);
-    }
-    if (LOG) for (const l of log) console.log(`# ${l}`);
-    if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}\n${log.map((l) => '  # ' + l).join('\n')}`);
-  });
-
-  // As shipped on a phone: the pills row is there, so the strip is ONE row and
-  // the cue counts exactly the chips out of view, without covering a pill.
-  test(`section strip @ ${vp[0]}x${vp[1]} with the pills: one row, the "+N more" cue counts the hidden chips exactly and covers no pill; no page scroll`, async () => {
-    assert.ok(browser && built, 'setup test did not run or failed');
-    const f = [];
-    const log = [];
-    for (const c of CASES) {
-      const m = await measure(browser, built, vp, c);
-      const ctx = `${c.name} @ ${vp[0]}x${vp[1]} (pills)`;
-      const hidden = m.chips.filter((x) => !x.visible);
-      log.push(`${ctx}: ${m.chips.length} chips, ${hidden.length} hidden, rows ${m.rows}, stage ${m.stage}px, cue ${JSON.stringify(m.cue)}`);
-      if (!m.pills) f.push(`${ctx}: no pills row, so this case does not test what it names`);
-      if (m.rows !== 1) f.push(`${ctx}: the strip is ${m.rows} rows tall with the pills shown, want 1`);
-      if (m.errors.length) f.push(`${ctx}: page errors ${m.errors.join(' | ')}`);
-      if (m.chips.length !== m.count || m.count < 5) f.push(`${ctx}: measured ${m.chips.length} chips for ${m.count} sections`);
-      if (m.pageScroll > 0 || m.playerScroll > 0) f.push(`${ctx}: the screen scrolls (page ${m.pageScroll}px, player ${m.playerScroll}px)`);
-      for (const x of m.chips) if (x.h + 0.02 < MIN_CHIP_PX) f.push(`${ctx}: chip "${x.text}" is ${x.h.toFixed(1)}px tall`);
-      if (hidden.length) {
-        const want = new RegExp(`^\\+${hidden.length} more [\\u2193\\u2191]$`);
-        if (!m.cue || !want.test(m.cue) || !m.cueVisible) f.push(`${ctx}: ${hidden.length} chip(s) hidden but the cue is ${JSON.stringify(m.cue)}${m.cueVisible ? '' : ' (not visible)'}`);
-      } else if (m.cue) f.push(`${ctx}: the cue "${m.cue}" shows although every chip fits`);
-      if (m.cueCoversPills) f.push(`${ctx}: the cue covers the pills row`);
-      if (controlProblem(m)) f.push(`${ctx}: ${controlProblem(m)}`);
-      if (!m.firstHint) f.push(`${ctx}: no first-run hint (a first visit must show it)`);
-      else {
-        if (!m.firstHint.aboveChips || !m.firstHint.abovePills) f.push(`${ctx}: the first-run hint is not above the chips and clear of the pills`);
-        if (m.firstHint.overCue) f.push(`${ctx}: the first-run hint overlaps the "+N more" cue`);
-        if (m.firstHint.clipped) f.push(`${ctx}: the first-run hint "${m.firstHint.text}" is clipped`);
-      }
-    }
-    if (LOG) for (const l of log) console.log(`# ${l}`);
-    if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}\n${log.map((l) => '  # ' + l).join('\n')}`);
-  });
-}
-
-// Renamed parts: the cue must be exactly right whether or not every chip fits.
-for (const vp of [...FULL, ...SHORT]) {
-  for (const pills of [true, false]) {
-    test(`section strip @ ${vp[0]}x${vp[1]} ${pills ? 'with' : 'without'} the pills, LONG custom names: the "+N more" cue counts the hidden chips exactly; chips >= 44px; no page scroll`, async () => {
+for (const vp of PHONES)
+  for (const [what, cases] of [['the sections', CASES], ['LONG custom names', RENAMED]])
+    test(`section strip @ ${vp[0]}x${vp[1]}, ${what}: one row that slides, every chip reachable, the section being played in view; no page scroll`, async () => {
       assert.ok(browser && built, 'setup test did not run or failed');
       const f = [];
       const log = [];
-      for (const c of RENAMED) {
-        const m = await measure(browser, built, vp, c, { pills });
-        const ctx = `${c.name} @ ${vp[0]}x${vp[1]} (${pills ? 'pills' : 'no pills'})`;
-        const hidden = m.chips.filter((x) => !x.visible);
-        log.push(`${ctx}: ${m.chips.length} chips, ${hidden.length} hidden, cue ${JSON.stringify(m.cue)}`);
+      let slid = 0;
+      for (const c of cases) {
+        const m = await measure(browser, built, vp, c);
+        const ctx = `${c.name} @ ${vp[0]}x${vp[1]}`;
+        const hidden = m.chips.filter((x) => !x.whole).length;
+        log.push(`${ctx}: ${m.chips.length} chips, ${hidden} not whole, stage ${m.stage}px, fades ${m.fades}`);
         if (m.errors.length) f.push(`${ctx}: page errors ${m.errors.join(' | ')}`);
-        if (m.chips.length !== m.count) f.push(`${ctx}: measured ${m.chips.length} chips for ${m.count} sections`);
-        if (!m.chips.some((x) => /W{10}|Verse number|Big descending/.test(x.text))) f.push(`${ctx}: the stored names were not applied`);
-        if (m.pageScroll > 0 || m.playerScroll > 0) f.push(`${ctx}: the screen scrolls (page ${m.pageScroll}px, player ${m.playerScroll}px)`);
+        if (m.chips.length !== m.count || m.count < 5) f.push(`${ctx}: measured ${m.chips.length} chips for ${m.count} sections`);
+        if (c.make && !m.chips.some((x) => /W{10}|Verse number|Big descending/.test(x.text))) f.push(`${ctx}: the stored names were not applied`);
+        if (m.scrolls.some((n) => n > 0)) f.push(`${ctx}: the screen scrolls (${m.scrolls.join('/')})`);
+        if (m.rows !== 1 || m.listH > 60) f.push(`${ctx}: ${m.rows} rows, ${m.listH}px tall`);
         for (const x of m.chips) if (x.h + 0.02 < MIN_CHIP_PX) f.push(`${ctx}: chip "${x.text}" is ${x.h.toFixed(1)}px tall`);
-        if (hidden.length) {
-          const want = new RegExp(`^\\+${hidden.length} more [\\u2193\\u2191]$`);
-          if (!m.cue || !want.test(m.cue) || !m.cueVisible) f.push(`${ctx}: ${hidden.length} chip(s) hidden but the cue is ${JSON.stringify(m.cue)}${m.cueVisible ? '' : ' (not visible)'}`);
-        } else if (m.cue) f.push(`${ctx}: the cue "${m.cue}" shows although every chip fits`);
-        if (pills && m.cueCoversPills) f.push(`${ctx}: the cue covers the pills row`);
+        if (m.overflow !== hidden > 0) f.push(`${ctx}: ${hidden} chips hidden, but the row slides: ${m.overflow}`);
+        if (m.fades !== m.overflow) f.push(`${ctx}: at the start of the song the row fades: ${m.fades}, more to the right: ${m.overflow}`);
+        if (m.follow.at(-1)?.fades) f.push(`${ctx}: the row still fades at its end`);
+        m.reach.forEach((ok, i) => { if (!ok) f.push(`${ctx}: "${m.chips[i].text}" cannot be brought whole into view`); });
+        if (m.follow.length !== m.count) f.push(`${ctx}: followed ${m.follow.length} of ${m.count} sections`);
+        m.follow.forEach((x, i) => {
+          if (!x || x.i !== i) f.push(`${ctx}: section ${i + 1} is playing, the strip marks ${x?.i}`);
+          else if (!x.whole) f.push(`${ctx}: section ${i + 1} is playing and not whole in view`);
+          else if (!x.atEnd && x.off > 1.5) f.push(`${ctx}: section ${i + 1} sits ${x.off.toFixed(1)}px off the middle`);
+          else if (x.page.some((n) => n !== 0)) f.push(`${ctx}: the page moved`);
+          if (x && !x.atEnd) slid += 1;
+        });
       }
+      if (slid === 0) f.push(`${vp.join('x')}: no section was ever in the middle, the follow check is vacuous`);
       if (LOG) for (const l of log) console.log(`# ${l}`);
       if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}\n${log.map((l) => '  # ' + l).join('\n')}`);
     });
-  }
-}
 
 test('teardown', async () => {
   if (browser) await browser.close();

@@ -45,16 +45,11 @@ export function SiteFooter({ onLanding = false }: { onLanding?: boolean }) {
           <a href="/terms">Terms</a>
           <a href="/privacy">Privacy</a>
         </nav>
-        {onLanding ? (
+        {onLanding && (
           <ToInputLink className="back-top">
             <Ic name="up" />
             Paste a song
           </ToInputLink>
-        ) : (
-          <a className="back-top" href="/">
-            <Ic name="up" />
-            Go to the home page
-          </a>
         )}
       </div>
     </footer>

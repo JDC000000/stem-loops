@@ -2,10 +2,12 @@
 // with the real PlayerView and the real CSS, at a phone, a small phone, a landscape phone and
 // a desktop size.
 //
-// WHAT IT CHECKS, in each state (asking, a remembered part, a missing part, a waiting start):
+// WHAT IT CHECKS, in each state (asking, a missing part, a waiting start):
 //   * the card is on screen, under the header, and nothing in it is cut or needs scrolling;
-//   * it covers no part pill, no transport control, nothing outside the chord stage;
-//   * it does not move when the song becomes ready and the transport appears;
+//   * it covers no transport control, nothing outside the chord stage;
+//   * it does not move when the song becomes ready, and neither do the controls under it;
+//   * whoever has said what they play never sees it: the line by Play says it instead;
+//   * a song without chords: the card says why, whole and in sight, at every size, without a scroll;
 //   * neither the page nor the player scrolls; every target is >= 44x44;
 //   * an open sheet (Song info) covers the card;
 //   * text at twice the size (320 wide): the card scrolls inside itself and still covers no control.
@@ -84,7 +86,7 @@ async function bundle() {
   return { js: js.text, css: nextCss(res) };
 }
 
-async function open(browser, built, [width, height], part = null) {
+async function open(browser, built, [width, height], part = null, chords = CHORDS) {
   const phone = width < 1000;
   const ctx = await browser.newContext({ viewport: { width, height }, isMobile: phone, hasTouch: phone });
   if (part) await ctx.addInitScript((p) => localStorage.setItem('sl.play.part.v1', p), part);
@@ -103,6 +105,7 @@ async function open(browser, built, [width, height], part = null) {
       });
     if (u.pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
     if (u.pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
+    if (u.pathname.endsWith('/play-chords') && !chords) return route.fulfill({ status: 500, body: 'no' });
     if (u.pathname.endsWith('/play-chords')) return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ signed_url: '/signed.json', expires_in_sec: 60 }) });
     if (u.pathname === '/signed.json') return route.fulfill({ contentType: 'application/json', body: JSON.stringify(CHORDS) });
     return route.fulfill({ status: 404, body: 'not found' });
@@ -113,8 +116,9 @@ async function open(browser, built, [width, height], part = null) {
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r)))));
   };
   await show(LOADING, IDLE);
-  await page.waitForSelector('[data-testid="start-card"]', { timeout: 30000 });
-  await page.waitForFunction(() => /[A-G]/.test(document.querySelector('[data-testid="player-harmony-track"]').textContent), null, { timeout: 30000 });
+  if (!part) await page.waitForSelector('[data-testid="start-card"]', { timeout: 30000 });
+  if (!chords) await page.waitForSelector('[data-testid="no-chords"]', { state: 'attached', timeout: 30000 });
+  else await page.waitForFunction(() => /[A-G]/.test(document.querySelector('[data-testid="player-harmony-track"]').textContent), null, { timeout: 30000 });
   return { ctx, page, errors, show };
 }
 
@@ -125,7 +129,7 @@ const measure = () => {
   const seen = (e) => { const s = getComputedStyle(e); const r = e.getBoundingClientRect(); return s.visibility !== 'hidden' && s.display !== 'none' && r.width >= 1 && r.height >= 1; };
   const name = (e) => e.getAttribute('data-testid') || e.getAttribute('aria-label') || e.textContent.trim().slice(0, 24);
   const hits = [];
-  for (const e of document.querySelectorAll('button, a, input, select, [role="slider"], [data-testid="part-pills"], [data-testid="transport"]')) {
+  for (const e of document.querySelectorAll('button, a, input, select, [role="slider"], [data-testid="transport"]')) {
     if (card.contains(e) || e.closest('[data-testid="player-harmony-track"]') || !seen(e)) continue;
     const r = e.getBoundingClientRect();
     if (r.left < c.right - 0.5 && c.left < r.right - 0.5 && r.top < c.bottom - 0.5 && c.top < r.bottom - 0.5) hits.push(name(e));
@@ -133,10 +137,17 @@ const measure = () => {
   const player = document.querySelector('[data-testid="player"]');
   return {
     box: [c.left, c.top, c.right, c.bottom], head: player.querySelector('header').getBoundingClientRect().bottom,
+    // No chord shows half under the card or half cut below: a row is whole, or it is not drawn.
+    half: [...document.querySelectorAll('[data-testid="player-harmony-track"] :is([data-testid^="phone-line-"], [data-testid="playhead-now"], [data-testid="phone-next"], [data-testid="phone-position"], [data-testid="phone-countdown"])')].filter((e) => {
+      if (!seen(e)) return false;
+      const r = e.getBoundingClientRect();
+      const end = document.querySelector('[data-testid="player-harmony-track"]').getBoundingClientRect().bottom;
+      return (r.left < c.right && c.left < r.right && r.top < c.bottom && c.top < r.bottom) || r.bottom > end + 1.5;
+    }).map(name),
     vw: innerWidth, vh: innerHeight, hits, inner: Math.max(...[card, ...card.querySelectorAll('div')].map((e) => e.scrollHeight - e.clientHeight)), innerX: Math.max(...[card, ...card.querySelectorAll('div')].map((e) => e.scrollWidth - e.clientWidth)),
     small: [...card.querySelectorAll('button')].filter((b) => { const r = b.getBoundingClientRect(); return r.width < 43.99 || r.height < 43.99; }).map(name),
     cut: [...card.querySelectorAll('button')].filter((b) => b.scrollWidth > b.clientWidth).map(name),
-    transport: !!document.querySelector('[data-testid="transport-play"]'),
+    play: (() => { const r = document.querySelector('[data-testid="transport-play"]')?.getBoundingClientRect(); return r ? [r.left, r.top, r.right, r.bottom] : null; })(),
     pageScroll: document.scrollingElement.scrollHeight - innerHeight, playerScroll: player.scrollHeight - player.clientHeight,
   };
 };
@@ -148,6 +159,7 @@ async function check(page, tag, want = {}) {
   const [l, t, r, b] = m.box;
   assert.ok(l >= 0 && r <= m.vw && t >= m.head - 0.5 && b <= m.vh, `${tag}: off screen or over the header ${JSON.stringify(m)}`);
   assert.deepEqual(m.hits, [], `${tag}: the card covers ${m.hits.join(', ')} (${JSON.stringify(m.box)})`);
+  assert.deepEqual(m.half, [], `${tag}: chords half under the card`);
   assert.deepEqual(m.small, [], `${tag}: targets under 44px`);
   assert.deepEqual(m.cut, [], `${tag}: cut labels`);
   assert.ok(m.innerX <= 0, `${tag}: the card scrolls sideways`);
@@ -156,7 +168,7 @@ async function check(page, tag, want = {}) {
     assert.ok(m.inner <= 0, `${tag}: ${m.inner}px of the card is out of sight`);
     assert.ok(m.pageScroll <= 0 && m.playerScroll <= 0, `${tag}: scrolls (${m.pageScroll}/${m.playerScroll})`);
   }
-  if (want.transport !== undefined) assert.equal(m.transport, want.transport, `${tag}: transport`);
+  if (!want.bigText) assert.ok(m.play && m.play[3] <= m.vh, `${tag}: Play is not on the screen`);
   return m;
 }
 
@@ -175,7 +187,7 @@ for (const vp of SIZES) {
   test(`${tag}: asking, loading then ready: clear of every control, and it does not move`, async () => {
     const { ctx, page, errors, show } = await open(browser, built, vp);
     try {
-      const a = await check(page, `${tag}-loading`, { transport: false });
+      const a = await check(page, `${tag}-loading`);
       // The sentence stands close under the title, and the box it scrolls in does not cut its top.
       const near = await page.$eval('#start-title + div > p', (p) => { const at = (e) => e.getBoundingClientRect(); return [at(p).top - at(p.parentElement.previousElementSibling).bottom, at(p).top - at(p.parentElement).top]; });
       assert.ok(Math.abs(near[0] - 2) < 0.1, `the sentence is ${near[0]}px under the title, not 2px`);
@@ -183,36 +195,76 @@ for (const vp of SIZES) {
       const bar = await page.$eval('[data-testid="start-progress"]', (e) => e.getBoundingClientRect().width);
       assert.ok(bar > 10, 'the load is not shown on the card that covers its notice');
       await show({ kind: 'ready' }, ready());
-      const b = await check(page, `${tag}-ready`, { transport: true });
-      assert.deepEqual(b.box, a.box, 'the card moved when the transport appeared');
+      const b = await check(page, `${tag}-ready`);
+      assert.deepEqual(b.box, a.box, 'the card moved when the song was ready');
+      assert.deepEqual(b.play, a.play, 'Play moved when the song was ready');
       const rows = await page.$$eval('[data-testid^="start-part-"]', (els) => Object.values(els.reduce((n, e) => { const t = e.offsetTop; n[t] = (n[t] ?? 0) + 1; return n; }, {})));
       assert.deepEqual(rows, vp[0] < 560 ? [3, 2] : [5], 'the five parts: one row, or three then two');
       // Two parts missing: the longest card there is.
       await show({ kind: 'ready' }, ready(['keys', 'vocals']));
-      await check(page, `${tag}-missing`, { transport: true });
+      await check(page, `${tag}-missing`);
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();
     }
   });
 
-  test(`${tag}: a remembered part, then a waiting start`, async () => {
-    const { ctx, page, errors, show } = await open(browser, built, vp, 'guitar');
+  test(`${tag}: a waiting start, called off; and a remembered part, which needs no card`, async () => {
+    const { ctx, page, errors, show } = await open(browser, built, vp);
     try {
-      await check(page, `${tag}-again`, { transport: false });
       await page.click('[data-testid="start-part-guitar"]');
       await page.waitForSelector('[data-testid="start-pending"]');
-      await check(page, `${tag}-waiting`, { transport: false });
+      await check(page, `${tag}-waiting`);
       assert.equal(await page.evaluate(() => document.activeElement?.id), 'start-pending');
       await page.click('[data-testid="start-cancel"]');
-      await show({ kind: 'ready' }, ready());
-      await check(page, `${tag}-again-ready`, { transport: true });
+      await page.waitForSelector('[data-testid="start-pending"]', { state: 'detached' });
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+    const again = await open(browser, built, vp, 'guitar');
+    try {
+      for (const now of ['loading', 'ready']) {
+        if (now === 'ready') await again.show({ kind: 'ready' }, ready());
+        assert.equal(await again.page.locator('[data-testid="start-card"]').count(), 0, `${now}: the card asks again`);
+        if (now === 'loading') continue; // the controls keep their place unseen until the song is there
+        assert.equal(await again.page.innerText('[data-testid="part-line-text"]'), 'Without guitar');
+        const m = await again.page.evaluate(() => { const r = document.querySelector('[data-testid="part-change"]').getBoundingClientRect(); return { bottom: r.bottom, vh: innerHeight, scroll: document.scrollingElement.scrollHeight - innerHeight }; });
+        assert.ok(m.bottom <= m.vh && m.scroll <= 0, `${now}: ${JSON.stringify(m)}`);
+      }
+      assert.deepEqual(again.errors, []);
+    } finally {
+      await again.ctx.close();
+    }
+  });
+}
+
+for (const vp of [...SIZES, [568, 320]])
+  test(`${vp.join('x')}: no chords: the reason is on the card, whole, at first open`, async () => {
+    const { ctx, page, errors, show } = await open(browser, built, vp, null, null);
+    try {
+      const reason = () => page.evaluate(() => {
+        const all = [...document.querySelectorAll('[data-testid="completed-job-message"]')];
+        const r = all[0]?.getBoundingClientRect();
+        const c = document.querySelector('[data-testid="start-card"]').getBoundingClientRect();
+        // Every line of it can be hit: nothing lies over it and nothing cuts it.
+        const seen = !!r && [2, r.height / 2, r.height - 2].every((y) => all[0].contains(document.elementFromPoint(r.left + 4, r.top + y)));
+        return { count: all.length, text: all[0]?.textContent, seen, inCard: !!r && r.top >= c.top && r.bottom <= c.bottom + 0.5 };
+      });
+      const want = { count: 1, text: 'We couldn\u2019t load the chords. Refresh the page to try again.', seen: true, inCard: true };
+      for (const [name, phase, snap] of [['loading', LOADING, IDLE], ['ready', { kind: 'ready' }, ready()], ['missing', { kind: 'ready' }, ready(['keys', 'vocals'])]]) {
+        await show(phase, snap);
+        assert.deepEqual(await reason(), want, name);
+        // The two smallest screens with parts missing as well: the choices scroll a little, the reason does not.
+        await check(page, `${vp.join('x')}-why-${name}`, { bigText: (vp[0] === 320 || vp[1] === 320) && name === 'missing' });
+      }
+      await page.click('[data-testid="start-close"]');
+      assert.equal(await page.locator('[data-testid="no-chords"] [data-testid="completed-job-message"]').isVisible(), true, 'closed: the stage says it');
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();
     }
   });
-}
 
 test('320x568 with the text twice as big: the card stays clear of the controls and every choice can be reached', async () => {
   const { ctx, page, errors, show } = await open(browser, built, [320, 568]);
@@ -289,6 +341,8 @@ for (const vp of [[375, 812], [1280, 800]])
       assert.deepEqual(before.filter((s) => s.under), []);
       await page.keyboard.press('Escape');
       assert.equal(await page.locator('[data-testid="start-card"]').count(), 0);
+      const left = await page.evaluate(() => [...document.querySelectorAll('[data-testid="player-harmony-track"] *')].filter((e) => e.style.visibility || e.style.transform).length);
+      assert.equal(left, 0, 'every row is back in its own place');
       // Focus went to Play. On a phone Play is under the chords; on a computer it leads the
       // chords column (UI audit 12-23, 29C), first on screen and first in the Tab order (WCAG 2.4.3).
       const desk = vp[0] >= 1024;

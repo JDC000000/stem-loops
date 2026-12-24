@@ -1,34 +1,52 @@
-/* /loops — the loop downloader's own page (app/loops/LoopsView.tsx).
+/* /loops — the loop downloader's own page (app/loops/LoopsView.tsx, components/LoopResults.tsx).
  *
- * Adapted from PR #208's stylesheet (closed unmerged 2026-11-12): the layout,
- * picker and paste rules are kept; its bank/card/waveform rules are gone,
- * because the loop cards are now the job page's own <LoopResults>/<LoopCard>
- * (loop-card.css), unchanged.
+ * 29C loops redesign (2026-12-24). The song opens IN PLACE (inventory IA-1, IA-2, MD-1, MD-2):
+ *   - 1024px and wider: master/detail. `.lp-master` (the header, the list, the notes) is a
+ *     ~340px column that is sticky and scrolls on its own; `.lp-job` (the song) fills the rest.
+ *   - Narrower: one column, two states. `main[data-mode="list"]` shows the list only;
+ *     `main[data-mode="song"]` shows the song only, with "All songs" at its top.
+ * House style: the approved list and player pages (UI audit PRs 1109, 1111, PageKit.module.css):
+ * small quiet back link, 28px bold title, 14px muted meta, the page's one lime action at the top.
  *
- * Built on design-tokens.css and stem-color.css (loaded by globals.css for
- * every route), so this file defines no colour of its own: it only arranges.
- * Every class is `lp-` prefixed; nothing elsewhere matches one.
+ * Built on design-tokens.css and stem-color.css (loaded by globals.css for every route), so this
+ * file defines no colour of its own except the stem hues it borrows. Lime is ONLY the single
+ * primary action and the focus ring. Every class is `lp-` prefixed.
  *
- * Sizes: no text below 13px (brand book A15 floor is 11px readable, 12px mono
- * labels). Every control is at least 44px tall (WCAG 2.5.8 / the app's bar).
+ * Sizes: no text below 13px. Every control is at least 44px tall (WCAG 2.5.8 / the app's bar).
  */
 
 .lp-wrap {
-  max-width: 960px;
+  max-width: 1200px;
   margin: 0 auto;
   /* `--sl-gutter` lives in landing.css, which this route does not load, so
      the 16px fallback is the value that applies. */
-  padding: 32px var(--sl-gutter, 16px) 96px;
+  padding: 24px var(--sl-gutter, 16px) 64px;
   font-family: var(--font-sans);
   display: flex;
   flex-direction: column;
-  gap: 32px;
+  gap: 24px;
   min-width: 0;
+}
+
+/* visually hidden, still read */
+.lp-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .lp-h1 {
   margin: 0;
-  font-size: var(--text-2xl);
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
   color: var(--text-primary);
 }
 .lp-h2 {
@@ -41,14 +59,14 @@
 .lp-head {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 .lp-lede {
   margin: 0;
-  color: var(--text-secondary);
-  font-size: var(--text-lg);
+  color: var(--text-muted);
+  font-size: 15px;
   line-height: var(--leading-snug);
-  max-width: 62ch;
+  max-width: 52ch;
 }
 .lp-note {
   margin: 0;
@@ -57,8 +75,11 @@
   line-height: var(--leading-snug);
   max-width: 68ch;
 }
-.lp-note strong {
-  color: var(--text-primary);
+/* Round 4 (B1b): with a song open, the one retention line closes the song pane, quietly. */
+.lp-job-note {
+  margin-top: 24px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
 }
 .lp-muted {
   margin: 0;
@@ -78,130 +99,176 @@
   margin: -14px 0;
 }
 
-/* ── song picker ─────────────────────────────────────────────────── */
+/* ── layout: two states on narrow screens, master/detail on wide ones ─────────── */
+.lp-master,
 .lp-songs,
 .lp-job {
   display: flex;
   flex-direction: column;
-  gap: 12px;
   min-width: 0;
 }
+.lp-master { gap: 20px; }
+.lp-songs { gap: 12px; }
+.lp-job { gap: 16px; }
+
+@media (max-width: 1023px) {
+  .lp-wrap[data-mode='song'] .lp-master { display: none; }
+  .lp-wrap[data-mode='list'] .lp-job { display: none; }
+  .lp-wrap[data-mode='song'] { padding-top: 8px; }
+}
+@media (min-width: 1024px) {
+  .lp-wrap {
+    display: grid;
+    grid-template-columns: 340px minmax(0, 1fr);
+    align-items: start;
+    gap: 0 40px;
+    padding-top: 32px;
+  }
+  .lp-wrap[data-empty='true'] { grid-template-columns: minmax(0, 560px); }
+  .lp-master {
+    position: sticky;
+    /* round 3: the column's bottom edge sits inside the viewport under the nav (about 82px), so the
+       end-of-list fade below is on screen, not 130px under the fold */
+    top: 16px;
+    max-height: calc(100vh - 96px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    /* room for the focus ring of the rows, which the scroll box would clip */
+    padding: 4px 4px 0;
+    margin: -4px;
+    scrollbar-width: thin;
+  }
+  /* round 3 (R2 minor 11 / R1 minor 12): a long list never ends mid-row with no hint. A fade sticks
+     to the bottom of the column while there is more below; at the end it sits in its own empty
+     room under the footer, so nothing is covered. */
+  .lp-master::after {
+    content: '';
+    position: sticky;
+    bottom: 0;
+    flex: 0 0 auto;
+    height: 40px;
+    margin-top: -20px;
+    background: linear-gradient(to bottom, transparent, var(--bg-page) 85%);
+    pointer-events: none;
+  }
+  .lp-job {
+    padding-left: 40px;
+    border-left: 1px solid var(--border-subtle);
+    min-height: calc(100vh - 160px);
+  }
+}
+
+/* ── song list ───────────────────────────────────────────────────────────── */
 .lp-song-list {
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  border-top: 1px solid var(--border-subtle);
 }
+.lp-song-list > li { border-bottom: 1px solid var(--border-subtle); }
 .lp-song {
-  width: 100%;
-  min-height: 48px;
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 12px;
+  grid-template-areas:
+    'title title chev'
+    'meta state chev';
   align-items: center;
-  column-gap: 12px;
-  row-gap: 2px;
-  padding: 8px 14px;
-  border: 1px solid var(--border-default);
-  border-radius: 6px;
-  background: var(--bg-card);
+  gap: 2px 12px;
+  min-height: 64px;
+  padding: 10px 8px 10px 12px;
   color: var(--text-secondary);
-  font-size: var(--text-md);
+  text-decoration: none;
+  border-radius: var(--radius-md);
   cursor: pointer;
-  text-align: left;
 }
-.lp-song:hover {
-  background: var(--bg-hover);
+/* round 3 (R2 minor 1 / m8): no artist, no second line: title and state share one line */
+.lp-song[data-lines='1'] {
+  grid-template-areas: 'title state chev';
+  min-height: 56px;
 }
-.lp-song[aria-pressed='true'] {
-  border-color: var(--border-control, #737373);
+.lp-song:hover { background: var(--bg-hover); }
+.lp-song[aria-current='true'] {
   background: var(--bg-selected);
-  color: var(--text-primary);
+  box-shadow: inset 2px 0 0 var(--text-primary);
 }
 .lp-song:focus-visible,
-.lp-input:focus-visible,
 .lp-secondary:focus-visible,
 .lp-cut:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+/* the text wrapper dissolves so the title, meta and state sit on the row's own grid */
+.lp-song-text { display: contents; }
 .lp-song-id {
+  grid-area: title;
   min-width: 0;
-  overflow-wrap: anywhere;
-  font-family: var(--font-mono);
-  font-size: var(--text-md);
   color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 .lp-song-when {
+  grid-area: meta;
+  min-width: 0;
   color: var(--text-muted);
-}
-.lp-song-clock {
-  margin-left: auto;
-  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
-.lp-song-closed {
-  color: var(--text-muted);
-}
-
-.lp-paste {
-  display: flex;
-  flex-direction: column;
+.lp-song-state {
+  grid-area: state;
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
-  margin-top: 4px;
-}
-.lp-paste-label {
+  justify-content: flex-end;
+  white-space: nowrap;
   color: var(--text-secondary);
-  font-size: var(--text-md);
+  font-size: 13px;
+  line-height: 1.3;
+  text-align: right;
 }
-.lp-paste-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+.lp-state-icon { width: 14px; height: 14px; flex: 0 0 auto; }
+.lp-song[data-state='ready'] .lp-song-state,
+.lp-song[data-state='make'] .lp-song-state { color: var(--text-muted); font-weight: 400; }
+.lp-song[data-state='splitting'] .lp-song-state,
+.lp-song[data-state='making'] .lp-song-state { color: var(--text-secondary); }
+.lp-song[data-state='failed'] .lp-song-state { justify-content: flex-start; color: var(--status-failed); font-size: 14px; font-weight: 400; text-align: left; }
+/* under the artist, as in the library and set lists */
+.lp-song[data-state='failed'] {
+  grid-template-areas:
+    'title title chev'
+    'meta meta chev'
+    'state state chev';
 }
-.lp-input {
-  flex: 1 1 240px;
-  min-width: 0;
-  min-height: 44px;
-  padding: 0 12px;
-  border: 1px solid var(--border-control, #737373);
-  border-radius: 6px;
-  background: var(--bg-elevated);
-  color: var(--text-primary);
-  font-size: var(--text-lg); /* 16px: stops iOS zooming the page on focus */
+.lp-song[data-state='failed'][data-lines='1'] {
+  grid-template-areas:
+    'title title chev'
+    'state state chev';
 }
-.lp-field-error {
-  margin: 0;
-  color: var(--text-primary);
-  font-size: var(--text-md);
+.lp-song[data-state='expired'] .lp-song-state { color: var(--text-label); }
+/* rows that cannot give loops are quieter */
+.lp-song[data-state='failed'] .lp-song-id,
+.lp-song[data-state='expired'] .lp-song-id { color: var(--text-muted); font-weight: 500; }
+.lp-chev {
+  grid-area: chev;
+  color: var(--text-label);
+  font-size: 20px;
+  line-height: 1;
+  text-align: center;
 }
+.lp-spin { animation: lp-spin 0.9s linear infinite; }
+@keyframes lp-spin { to { transform: rotate(360deg); } }
 
-/* ── the selected song ───────────────────────────────────────────── */
-.lp-job {
-  padding-top: 24px;
-  border-top: 1px solid var(--border-subtle);
-}
-.lp-job-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px 16px;
-}
-/* #711 (residue of #709/#710): a pick focuses this heading and scrolls it to the top.
-   Brand ring restated here (same as the site-wide :focus-visible rule) so it cannot drift
-   (keyboard only: :focus-visible), and a little room above it so it is not flush with the
-   edge or under the notch in landscape. Both rules must stay top-level (no @media/@supports). */
-#lp-job-h {
-  scroll-margin-top: calc(16px + env(safe-area-inset-top, 0px));
-}
-#lp-job-h:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-.lp-to-player {
-  font-size: var(--text-md);
+.lp-window {
+  margin: 4px 0 0;
+  color: var(--text-label);
+  font-size: 13px;
+  line-height: 1.45;
 }
 
 .lp-secondary {
@@ -215,63 +282,467 @@
   font-weight: var(--weight-semibold);
   cursor: pointer;
 }
+.lp-secondary:hover { background: var(--bg-hover); }
 
-.lp-closed {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 16px;
-  border: 1px dashed var(--border-strong);
-  border-radius: 6px;
+/* loading placeholders: grey bars, no shimmer */
+.lp-skeleton { display: flex; flex-direction: column; gap: 8px; }
+.lp-skeleton > span {
+  display: block;
+  height: 56px;
+  border-radius: var(--radius-md);
   background: var(--bg-card);
 }
-.lp-cut {
-  min-height: 48px;
-  padding: 0 18px;
-  border: none;
-  font-weight: var(--weight-bold);
+.lp-skeleton-chips { flex-direction: row; flex-wrap: wrap; }
+.lp-skeleton-chips > span { width: 96px; height: 44px; border-radius: var(--radius-full); }
+@media (max-width: 639px) {
+  .lp-skeleton-chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .lp-skeleton-chips > span { width: auto; }
 }
-.lp-closed-why {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: var(--text-md);
-  line-height: var(--leading-snug);
-  max-width: 68ch;
-}
+.lp-skeleton-label > span { width: 96px; height: 20px; }
+.lp-skeleton-cta > span { width: 260px; height: 48px; }
+@media (max-width: 639px) { .lp-skeleton-cta > span { width: 100%; } }
 
-.lp-error {
+/* ── the open song ───────────────────────────────────────────────────────── */
+.lp-job-head {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 12px;
-  padding: 14px 16px;
-  border-radius: 6px;
-  background: var(--status-failed-bg);
-  color: var(--text-primary);
-  font-size: var(--text-md);
+  gap: 4px;
 }
-.lp-error p {
+.lp-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  margin: 0 0 0 -2px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.lp-back:hover { color: var(--text-primary); }
+@media (min-width: 1024px) {
+  .lp-back { display: none; }
+}
+/* #711 (residue of #709/#710): a pick focuses this heading and scrolls it to the top when it is
+   off screen. Brand ring restated here (same as the site-wide :focus-visible rule) so it cannot
+   drift (keyboard only: :focus-visible), and a little room above it so it is not flush with the
+   edge or under the notch in landscape. Both rules must stay top-level (no @media/@supports). */
+#lp-job-h {
+  scroll-margin-top: calc(16px + env(safe-area-inset-top, 0px));
+}
+#lp-job-h:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.lp-song-title {
   margin: 0;
+  color: var(--text-primary);
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+.lp-song-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 16px;
+  margin: 2px 0 0;
+  color: var(--text-muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.lp-song-artist { color: var(--text-secondary); }
+/* round 2 (review minor 10): the exit link is in the meta colour, underlined, never the brightest item */
+.lp-to-player { font-size: 14px; color: var(--text-muted); }
+.lp-to-player:hover { color: var(--text-primary); }
+
+.lp-pick-line {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 16px;
+}
+.lp-job-none { gap: 20px; padding-top: 8px; }
+.lp-next { align-self: flex-start; max-width: 100%; }
+
+/* the actions block: parts + the one primary. Sticks to the top at every width. When stuck it
+   collapses (LoopResults sets data-stuck and gives the room back as margin-bottom, so nothing jumps):
+     phone/tablet: one line (song name + "Parts: Drums ▾") over the primary; the chips hide.
+     desktop: the song name replaces the "Choose parts" line; the chips and primary stay. */
+.loop-results > .lp-dock-sentinel { height: 1px; margin-bottom: -17px; }
+.lp-dock {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  background: var(--bg-page);
+}
+.lp-dock + .lp-quiet { margin-top: -4px; }
+@media (max-width: 1023px) {
+  .lp-dock {
+    margin-left: calc(-1 * var(--sl-gutter, 16px));
+    margin-right: calc(-1 * var(--sl-gutter, 16px));
+    padding: 8px var(--sl-gutter, 16px) 12px;
+  }
+  .lp-dock[data-stuck='true'] { gap: 4px; padding-top: 2px; padding-bottom: 10px; }
+  .lp-dock[data-stuck='true'] .lp-parts { display: none; }
+  .lp-dock[data-stuck='true'] .lp-primary { min-height: 44px; }
+}
+@media (min-width: 1024px) {
+  .lp-dock { padding: 8px 0 12px; }
+  .lp-dock[data-stuck='true'] { gap: 12px; }
+  .lp-dock[data-stuck='true'] .lp-parts-head { display: none; }
+  .lp-dock-summary { display: none; }
+}
+.lp-dock[data-stuck='true'] { border-bottom: 1px solid var(--border-subtle); }
+.lp-dock-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+.lp-dock-song {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 600;
+}
+.lp-dock-summary {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 0 2px 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.lp-dock-summary:hover { color: var(--text-primary); }
+.lp-parts { display: flex; flex-direction: column; gap: 8px; }
+.lp-parts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: -6px;
+}
+@media (min-width: 640px) {
+  .lp-parts-head { justify-content: flex-start; gap: 16px; }
+}
+.lp-parts-label {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 14px;
+  font-weight: 600;
+}
+/* "Clear" / "Select all": a quiet text button, never lime (review M2) */
+.lp-allnone {
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 14px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+.lp-allnone:hover { color: var(--text-primary); }
+.lp-allnone:focus-visible,
+.lp-dock-summary:focus-visible,
+.lp-again:focus-visible,
+.lp-chip:focus-visible,
+.lp-busy:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.lp-parts-note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.lp-chips {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (min-width: 640px) {
+  .lp-chips { display: flex; flex-wrap: wrap; }
+}
+.lp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 14px 0 12px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.lp-chip:hover { background: var(--bg-hover); }
+/* the mark is the chip's checkbox, in its stem hue: hollow off, filled with a tick on */
+.lp-chip-mark {
+  position: relative;
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--stem, var(--text-muted));
+  border-radius: 3px;
+}
+.lp-chip[aria-pressed='true'] {
+  border-color: var(--stem);
+  background: color-mix(in srgb, var(--stem) 14%, var(--bg-page));
+  color: var(--text-primary);
+}
+.lp-chip[aria-pressed='true'] .lp-chip-mark { background: var(--stem); }
+.lp-chip[aria-pressed='true'] .lp-chip-mark::after {
+  content: '';
+  position: absolute;
+  left: 3.5px;
+  top: 0.5px;
+  width: 4px;
+  height: 8px;
+  border-right: 2px solid var(--bg-page);
+  border-bottom: 2px solid var(--bg-page);
+  transform: rotate(45deg);
+}
+.lp-chip-name { flex: 1 1 auto; }
+.lp-chip-n {
+  color: var(--text-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.lp-chip[aria-pressed='true'] .lp-chip-n { color: var(--text-secondary); }
+/* round 2: older songs show only the parts they were made with; no disabled chips. */
+.lp-inline-link { display: inline; min-height: 0; padding: 0; margin: 0; }
+.lp-action { display: flex; flex-direction: column; gap: 8px; }
+.lp-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 0 22px;
+  border: none;
+  border-radius: var(--radius-md);
+  font-weight: 700;
+  text-decoration: none;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 639px) {
+  .lp-action .lp-primary,
+  .lp-state .lp-primary { width: 100%; }
+}
+@media (min-width: 640px) {
+  .lp-action { align-items: flex-start; }
+  .lp-primary { min-width: 260px; }
+}
+.lp-primary[aria-busy='true'] { cursor: progress; }
+.lp-primary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* The primary while it cannot be pressed (making, preparing the ZIP, no part chosen): NEUTRAL, never
+   lime (lime means "press me"), with the progress fill inside it (review M4d). */
+.lp-busy {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--border-control);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: progress;
+}
+.lp-busy:disabled { cursor: not-allowed; color: var(--text-muted); }
+.lp-busy-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: color-mix(in srgb, var(--text-primary) 16%, var(--bg-elevated));
+  transition: width 400ms ease;
+}
+.lp-busy-text { position: relative; }
+/* the finish moment (round 3, R2 Opus M1): the SAME button turns neutral, "Download again", and keeps
+   focus; a quiet "48 loops downloading" sits beside it. Lime is for the one press, not the retry. */
+.lp-again-primary {
+  border: 1px solid var(--border-control);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.lp-again-primary:hover { background: var(--bg-hover); border-color: var(--text-secondary); }
+.lp-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 15px;
+  font-weight: 500;
+}
+.lp-action:has(.lp-done) { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0 20px; }
+/* "Drag any loop into your DAW" means nothing on a touch screen (reviews m5/minor 2) */
+@media (hover: none), (pointer: coarse) {
+  .lp-drag-hint { display: none; }
 }
 
+.lp-progress {
+  position: relative;
+  width: 100%;
+  max-width: 420px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border-default);
+  overflow: hidden;
+}
+.lp-progress-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--text-secondary);
+  border-radius: 2px;
+  transition: width 400ms ease;
+}
+.lp-progress-indet .lp-progress-fill { width: 30%; animation: lp-indet 1.6s ease-in-out infinite; }
+@keyframes lp-indet { from { left: -30%; } to { left: 100%; } }
+
+.lp-quiet {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1.45;
+  max-width: 60ch;
+}
+.lp-alert {
+  margin: 0;
+  color: var(--status-failed);
+  font-size: 14px;
+}
+.lp-state { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding-top: 8px; }
+.lp-loading { display: flex; flex-direction: column; gap: 16px; }
+
+/* loops, grouped by part */
+.loop-results { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.lp-group { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.lp-group-h {
+  /* sticks under the stuck dock, so mid-list the part is always named (review M6) */
+  position: sticky;
+  top: var(--lp-dock-h, 0px);
+  z-index: 4;
+  /* round 4 (design minor): a solid band with a rule under it, so a row passing beneath is cut at a
+     clean line rather than showing a sliver of its controls under a short fade */
+  min-height: 48px;
+  background: var(--bg-page);
+  box-shadow: 0 1px 0 var(--border-subtle);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 16px;
+  font-weight: 600;
+}
+/* round 3 (R2 Opus m2): rows scrolling under the stuck heading fade out instead of showing a sliver
+   of clipped controls. 18px: at rest it covers only the gap and the first row's top padding. */
+.lp-group-h::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 1px);
+  height: 12px;
+  background: linear-gradient(to bottom, var(--bg-page), transparent);
+  pointer-events: none;
+}
+.lp-group-mark {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--stem);
+}
+.lp-group-n {
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+/* ── empty state and loop-pack preview ───────────────────────────────────── */
+.lp-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; }
+.lp-empty-line { margin: 0; color: var(--text-secondary); font-size: 16px; line-height: 1.45; max-width: 44ch; }
+
+.lp-preview {
+  margin: 0;
+  width: 100%;
+  max-width: 520px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.lp-preview-rows {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+}
+.lp-preview-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  padding: 12px 16px;
+}
+.lp-preview-row + .lp-preview-row { border-top: 1px solid var(--border-subtle); }
+.lp-preview-text { display: flex; flex-direction: column; min-width: 0; }
+.lp-preview-part { color: var(--text-secondary); font-size: 14px; font-weight: 600; }
+.lp-preview-section { color: var(--text-muted); font-size: 13px; }
+.lp-preview-wave { width: 100%; height: 24px; fill: var(--stem); opacity: 0.8; }
+/* round 2 (reviews minor 6 / M7c): a picture, not a player: no play or WAV controls, and a tag */
+.lp-preview-tag {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.lp-preview-cap { color: var(--text-muted); font-size: 13px; line-height: 1.4; }
+
+/* ── footer ──────────────────────────────────────────────────────────────── */
 .lp-foot {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding-top: 16px;
-  border-top: 1px solid var(--border-subtle);
+  padding-top: 8px;
 }
+.lp-foot .lp-muted { font-size: 13px; color: var(--text-label); }
 
-/* ── Signed-out product intro (components/loops/LoopsIntro.tsx, 2026-11-15) ──
-   The Download loops product page a signed-out visitor sees from the top nav. One lime
-   primary (sign in, with a return path here), everything else white/grey (brand book A5). */
-.lp-eyebrow {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: var(--text-md);
-  font-weight: var(--weight-semibold);
-}
+/* ── signed out (components/loops/LoopsIntro.tsx) ────────────────────────── */
+.lp-intro { max-width: 960px; display: flex; gap: 24px; }
+.lp-intro .lp-head { gap: 12px; }
+.lp-intro .lp-lede { color: var(--text-secondary); font-size: 16px; }
 .lp-cta-row {
   display: flex;
   flex-wrap: wrap;
@@ -280,98 +751,15 @@
   margin-top: 8px;
 }
 .lp-cta {
-  /* lime fill, hover and height come from the app's one primary (.jp-primary, stem-color.css);
-     this only sizes it for a page-level call to action (A5: one primary per view). */
   min-height: 48px;
-  padding: 0 20px;
-  font-weight: var(--weight-bold);
+  padding: 0 22px;
+  font-weight: 700;
   text-decoration: none;
 }
 .lp-cta:focus-visible,
-.lp-link:focus-visible,
-.lp-file-dl:focus-visible {
+.lp-link:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-}
-.lp-intro-block {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  max-width: 68ch;
-}
-.lp-body {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: var(--text-lg);
-  line-height: var(--leading-normal);
-}
-.lp-spec {
-  margin: 0;
-  display: grid;
-  gap: 0;
-  border-top: 1px solid var(--border-subtle);
-}
-.lp-spec > div {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 2px 24px;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--border-subtle);
-}
-@media (min-width: 640px) {
-  .lp-spec > div {
-    grid-template-columns: 120px minmax(0, 1fr);
-  }
-}
-.lp-spec dt {
-  color: var(--text-primary);
-  font-weight: var(--weight-semibold);
-  font-size: var(--text-md);
-}
-.lp-spec dd {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: var(--text-lg);
-  line-height: var(--leading-snug);
-}
-.lp-steps {
-  margin: 0;
-  padding-left: 1.4em;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  color: var(--text-secondary);
-  font-size: var(--text-lg);
-  line-height: var(--leading-snug);
-}
-/* inline links inside running text keep the line box (the 44px hit area is for standalone links) */
-.lp-steps .lp-link {
-  display: inline;
-  padding: 0;
-  margin: 0;
-  min-height: 0;
-}
-.lp-file {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 16px;
-  border: 1px solid var(--border-default);
-  border-radius: 8px;
-  background: var(--bg-card);
-}
-.lp-file-name {
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: var(--text-md);
-  color: var(--text-primary);
-  overflow-wrap: anywhere;
-}
-.lp-file-dl {
-  display: inline-flex;
-  align-items: center;
-  text-decoration: none;
 }
 .lp-foot-links {
   display: flex;
@@ -380,10 +768,29 @@
 }
 .lp-intro-foot {
   max-width: 960px;
-  margin: -64px auto 0;
+  margin: -32px auto 0;
   padding: 16px var(--sl-gutter, 16px) 48px;
   flex-direction: row;
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 8px 24px;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .lp-spin,
+  .lp-progress-indet .lp-progress-fill { animation: none; }
+  .lp-progress-fill { transition: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lp-busy-fill { transition: none; }
+}
+@media (forced-colors: active) {
+  .lp-busy-fill { background: Highlight; }
+  .lp-chip[aria-pressed='true'] { border-width: 3px; border-color: Highlight; }
+  .lp-song[aria-current='true'] { border-left: 4px solid Highlight; }
+}
+
+/* round 4 (design minor): the sticky part heading carries the rule above its first row now, so the
+   grid's own top rule would double it at rest */
+.lp-group .loop-grid,
+.lp-group .loop-grid > .loop-card:nth-child(-n + 2) { border-top: 0; }

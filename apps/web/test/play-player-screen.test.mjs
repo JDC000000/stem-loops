@@ -53,6 +53,8 @@ const Sheet = await import(graph.url('components/play/Sheet.tsx'));
 const JobViewMod = await import(graph.url('app/jobs/[id]/JobView.tsx'));
 
 const STEMS = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
+/** The mixer's order: the parts a player may pick first, Other last. */
+const MIX = ['guitar', 'bass', 'keys', 'drums', 'vocals', 'other'];
 const SECTIONS = [
   { startSec: 0, endSec: 9, label: 'intro' },
   { startSec: 9, endSec: 47, label: 'verse' },
@@ -124,7 +126,8 @@ test('P1.1 header: back · the song title as THE h1 · "<BPM> BPM · <key>" with
   // QA S8: the server render has not heard from the overlay yet (no chords), and no onSpeed here.
   // D6: Rename parts is in Song info now, so the 4-part fixture does not name it on ⋯.
   assert.match(h, /<button[^>]*aria-label="More: count-in, add to set list, song info, send feedback"[^>]*aria-expanded="false"/);
-  assert.match(decode(ssr({ artist: 'The Royal Sundowners' })), /102 BPM · B♭ major<\/span><span class="artist">The Royal Sundowners<\/span>/);
+  // The artist comes before the facts (a computer; a phone leaves it to Song info), with a drawn dot between.
+  assert.match(decode(ssr({ artist: 'The Royal Sundowners' })), /<span class="artist">The Royal Sundowners<\/span><span class="facts" data-testid="player-facts"><span class="sr">Detected: <\/span>102 BPM · B♭ major<\/span>/);
   // 27C PR-2 replaces Phase A's 20px white BPM · key chip (R01 I1): see the tests below.
   const css = read('src/components/play/Player.module.css');
   const chip = css.match(/\n\.facts\s*\{([^}]*)\}/)[1];
@@ -156,7 +159,7 @@ const weight = (block) => {
   return { 'var(--weight-normal)': 400, 'var(--weight-medium)': 500, 'var(--weight-semibold)': 600, 'var(--weight-bold)': 700 }[v] ?? Number(v);
 };
 
-test('27C PR-2 header: the title h1 comes FIRST, then the one meta line "<BPM> BPM · <key>" (then the artist)', () => {
+test('27C PR-2 header: the title h1 comes FIRST, then the one meta line "<artist> · <BPM> BPM · <key>"', () => {
   const h = decode(ssr({ artist: 'The Royal Sundowners' }));
   const titleAt = h.search(/<h1[^>]*data-testid="player-title"/);
   const metaAt = h.search(/data-testid="player-meta"/);
@@ -164,7 +167,10 @@ test('27C PR-2 header: the title h1 comes FIRST, then the one meta line "<BPM> B
   assert.ok(titleAt >= 0 && metaAt >= 0 && factsAt >= 0, JSON.stringify({ titleAt, metaAt, factsAt }));
   assert.ok(titleAt < metaAt && metaAt < factsAt, `title ${titleAt} must precede the meta line ${metaAt} (facts ${factsAt})`);
   // The meta line is a SIBLING after the h1, never inside it.
-  assert.match(h, /<h1[^>]*>Lucky Ticket<\/h1><span class="sub" data-testid="player-meta"><span class="facts" data-testid="player-facts"><span class="sr">Detected: <\/span>102 BPM · B♭ major<\/span><span class="artist">The Royal Sundowners<\/span><\/span>/);
+  assert.match(h, /<h1[^>]*>Lucky Ticket<\/h1><span class="sub" data-testid="player-meta"><span class="artist">The Royal Sundowners<\/span><span class="facts" data-testid="player-facts"><span class="sr">Detected: <\/span>102 BPM · B♭ major<\/span><\/span>/);
+  // A title that carries its artist ("Artist - Song (Official Video)"): the song is the h1, the artist the small line;
+  // the whole title stays one hover, or one tap on Song info, away.
+  assert.match(decode(ssr({ title: 'Loretta Lynn - Fist City (Official Video)' })), /<h1[^>]*title="Loretta Lynn - Fist City \(Official Video\)">Fist City<\/h1><span class="sub" data-testid="player-meta"><span class="artist">Loretta Lynn<\/span>/);
   // Text format unchanged: "<BPM> BPM · <key>".
   assert.match(h, />102 BPM · B♭ major<\/span>/);
 });
@@ -195,46 +201,41 @@ test('27C PR-2 R6 header CSS: no line clamp anywhere; every .title rule (base an
   for (const r of rules) assert.doesNotMatch(r, /white-space:\s*(normal|pre-wrap|pre-line|break-spaces)|line-clamp|-webkit-box/, `a .title rule wraps the title: ${r.trim()}`);
 });
 
-test('27C PR-2 header CSS: the title is larger and heavier than BPM · key (which stays 20px #fff, B3), on phone and desktop; the artist is quiet', () => {
+test('27C PR-2 header CSS: the title is larger and heavier than BPM · key (which stays 20px and white on a phone, B3)', () => {
   const css = read('src/components/play/Player.module.css');
   const title = cssBlock(css, '.title');
   const sub = cssBlock(css, '.sub');
   const facts = cssBlock(css, '.facts');
-  // Addendum v2.4 B3: BPM and key 20px, #fff (readable from a music stand at 70 cm). Never smaller.
-  assert.equal(px(facts), 20, `BPM · key ${px(facts)}px`);
-  assert.match(facts, /color:\s*var\(--text-primary\);/);
+  // Addendum v2.4 B3: BPM and key 20px, white (readable from a music stand at 70 cm). Never smaller on a phone.
+  assert.equal(px(sub), 20, `BPM · key ${px(sub)}px`);
+  assert.match(sub, /color:\s*var\(--text-primary\);/);
   assert.match(facts, /font-variant-numeric:\s*tabular-nums;/);
-  // The hierarchy comes from the TITLE: larger and heavier than BPM · key and the artist line.
-  assert.ok(px(title) > px(facts) && px(title) > px(sub), `phone title ${px(title)} vs facts ${px(facts)} / line ${px(sub)}`);
+  assert.doesNotMatch(facts, /font-size|color|font-weight/, 'BPM · key are the line, not a size of their own');
+  // The hierarchy comes from the TITLE.
+  assert.ok(px(title) > px(sub), `phone title ${px(title)} vs line ${px(sub)}`);
   assert.equal(weight(title), 700);
-  assert.ok(weight(title) > weight(facts), `title weight ${weight(title)} vs facts ${weight(facts)}`);
-  // BPM · key medium (500): below the bold title, not semibold (R1 mutant R11).
-  assert.equal(weight(facts), 500, `BPM · key weight ${weight(facts)}`);
-  // R3 (Sonnet R1 N1, mutants M26 / M29): the 20px BPM · key, the 13px artist and the badge
-  // share one text baseline (not centred boxes), and BPM · key never shrink (the artist wraps
-  // first, QA-05).
-  assert.match(sub, /align-items:\s*baseline;/, 'the meta line aligns its items on the text baseline');
-  assert.match(facts, /flex:\s*0 0 auto;/, 'BPM · key neither grow nor shrink');
-  // The title is white, never grey (R1 mutant R17), one 22px x 1.15 line: the header stays
-  // no taller than before (R1 mutant R5: 1.6 grows it at 320).
+  assert.equal(weight(sub), 500, `BPM · key weight ${weight(sub)}`);
+  // One line, never cut: BPM · key neither grow nor shrink; the artist gives way first (ellipsis).
+  assert.match(sub, /white-space:\s*nowrap;/);
+  assert.match(facts, /flex:\s*0 0 auto;/);
+  const oneLine = css.match(/\n\.artist \{([^}]*)\}/)?.[1] ?? '';
+  for (const re of [/flex:\s*0 1 auto;/, /min-width:\s*0;/, /overflow:\s*hidden;/, /text-overflow:\s*ellipsis;/]) assert.match(oneLine, re);
+  // A phone leaves the artist out (it is in Song info); a computer shows it with a drawn, silent dot.
+  assert.match(css, /@media \(max-width: 1023px\), \(max-height: 499px\) \{ \.artist \{ display: none; \} \}/);
+  const dot = css.match(/\.artist \+ \.facts::before \{([^}]*)\}/)?.[1] ?? '';
+  assert.match(dot, /content:\s*'\\00b7';/, 'the plain content fallback (Safari < 17.4, Firefox < 128 drop the alt-text form)');
+  assert.match(dot, /content:\s*'\\00b7'\s*\/\s*'';/, 'the dot has empty alt text: not read aloud');
   assert.match(title, /color:\s*var\(--text-primary\);/);
-  assert.match(title, /line-height:\s*1\.15;/);
-  // The artist takes the line's 13px: no size of its own (R1 mutant R4: 26px).
-  assert.doesNotMatch(cssBlock(css, '.artist'), /font-size/, 'the artist inherits the 13px meta line');
-  // The rest of the line (the artist) is small text in --text-label (brand rules A9), 13px.
-  assert.match(sub, /color:\s*var\(--text-label\);/);
-  assert.equal(px(sub), 13, `phone meta line ${px(sub)}px`);
+  assert.match(title, /line-height:\s*26px;/);
   for (const b of [title, sub, facts]) assert.doesNotMatch(b, /accent|chord-now|#f59e0b|text-subtle/i);
-  // No chip any more: no fill, no edge.
-  assert.doesNotMatch(facts, /background|border/);
-  // Desktop (>= 1024): the same order of size; BPM · key keep their 20px there too.
-  const desk = css.slice(css.indexOf('@media (min-width: 1024px) and (min-height: 500px) {'));
-  const dTitle = cssBlock(desk, '.title');
-  const dSub = cssBlock(desk, '.sub');
-  assert.equal(cssBlock(desk.slice(0, desk.indexOf('\n}')), '.facts'), null, 'desktop does not resize BPM · key');
-  assert.ok(px(dTitle) > px(facts) && px(dTitle) > px(dSub) && px(dTitle) >= px(title), `desktop title ${px(dTitle)} facts ${px(facts)} line ${px(dSub)}`);
+  assert.doesNotMatch(sub + facts, /background|border/, 'no chip');
+  assert.match(cssBlock(css, '.capoBadge'), /flex:\s*0 0 auto;/, 'the capo badge is never cut either');
+  // Desktop (>= 1024): the same order of size; the line is quiet there.
+  const desk = css.slice(css.indexOf('@media (min-width: 1024px) and (min-height: 500px) {\n  .head,'));
+  const dTitle = cssBlock(desk, '.title') ?? desk.match(/\n  \.title \{([^}]*)\}/)[1];
+  const dSub = desk.match(/\n  \.sub \{([^}]*)\}/)[1];
   assert.equal(px(dTitle), 24, `desktop title ${px(dTitle)}px`);
-  assert.equal(px(dSub), 14, `desktop artist line ${px(dSub)}px`);
+  assert.equal(px(dSub), 16, `desktop line ${px(dSub)}px`);
   assert.equal(weight(dTitle), 700);
   // Back and ⋯ stay 44x44.
   for (const sel of ['.back', '.more']) {
@@ -244,54 +245,15 @@ test('27C PR-2 header CSS: the title is larger and heavier than BPM · key (whic
   }
 });
 
-// R1 B1/B2: the one-line layout mechanism. The meta line's box starts 10px left of its text
-// (margin -10px), every item keeps 10px on its left, and clip-path hides that leftmost 10px of
-// .sub's own box, so the "·" before an artist that starts a line is never painted (phone AND
-// desktop, where .sub sits beside the h1). Measured in Chromium: s3-player-polish "wrapped artist".
-test('27C PR-2 header CSS: the meta line mechanism (negative margin, 10px item space, clip-path, the silent dot, the 8px badge)', () => {
-  const css = read('src/components/play/Player.module.css');
-  const sub = cssBlock(css, '.sub');
-  assert.match(sub, /margin:\s*0 0 0 -10px;/, 'the line starts 10px left of its text');
-  assert.match(sub, /clip-path:\s*inset\(0 0 0 10px\);/, 'the leftmost 10px strip (a wrapped dot) is not painted');
-  const items = cssBlock(css, '.sub > *');
-  assert.ok(items, '.sub > * rule present');
-  assert.match(items, /margin-left:\s*10px;/, 'every item keeps 10px on its left (else "102 BPM" is clipped to ".02 BPM")');
-  const fa = cssBlock(css, '.facts + .artist');
-  assert.match(fa, /margin-left:\s*0;/);
-  assert.match(fa, /padding-left:\s*10px;/);
-  assert.match(fa, /position:\s*relative;/, 'the artist is the dot\'s containing block');
-  const dot = cssBlock(css, '.facts + .artist::before');
-  assert.ok(dot, 'the separator dot rule is present');
-  assert.match(dot, /content:\s*'\\00b7';/, 'the plain content fallback (Safari < 17.4, Firefox < 128 drop the alt-text form)');
-  assert.match(dot, /content:\s*'\\00b7'\s*\/\s*'';/, 'the dot has empty alt text: not read aloud');
-  // R4 (Fable R3 X4/X5/X6/X12): the rule holds exactly these six declarations, in this order, so an
-  // added margin, font-size: 0, transform, inset or anything else that moves or hides the dot fails.
-  assert.deepEqual(
-    dot.split(';').map((d) => d.trim()).filter(Boolean),
-    ["content: '\\00b7'", "content: '\\00b7' / ''", 'position: absolute', 'left: 0', 'width: 10px', 'text-align: center'],
-    'the dot rule\'s exact declaration set',
-  );
-  assert.match(dot, /width:\s*10px;/);
-  // R2 B5: the dot sits in the artist's 10px left padding (out of flow, at its left edge), so it
-  // is drawn inline after BPM · key and falls in the clipped strip only when the artist wraps.
-  assert.match(dot, /position:\s*absolute;/);
-  assert.match(dot, /left:\s*0;/);
-  assert.doesNotMatch(dot, /opacity|visibility|display:\s*none|color:\s*transparent/, 'nothing hides the inline dot');
-  assert.match(cssBlock(css, '.capoBadge'), /padding:\s*0 8px;/, '8px badge padding: "Capo 2" shares the artist line at 320');
-  // Desktop keeps the same clip (it is in the base rule, not overridden there).
-  const desk = css.slice(css.indexOf('@media (min-width: 1024px) and (min-height: 500px) {'));
-  const dSub = cssBlock(desk.slice(0, desk.indexOf('\n}')), '.sub');
-  assert.doesNotMatch(dSub, /clip-path|margin(-left)?:/, 'desktop does not undo the margin or the clip');
-});
-
-test('27C PR-2 (R01 I7): the "Loading the stems…" notice is neutral, never amber', () => {
+test('27C PR-2 (R01 I7): the "Loading the parts…" notice is neutral, never amber', () => {
   const h = ssr({ phase: { kind: 'loading' }, snapshot: snap({ status: 'loading' }) });
-  assert.match(h, /<div class="notice" data-testid="player-notice"><p class="noticeText" role="status" data-testid="player-loading"[^>]*>Loading the stems…<\/p>/);
+  assert.match(h, /<div class="loading" data-testid="player-notice"><p class="noticeText" role="status" data-testid="player-loading"[^>]*>Loading the parts…<\/p>/);
   const css = read('src/components/play/Player.module.css');
   const notice = cssBlock(css, '.notice');
   const shared = cssBlock(css, '.notice,\n.error');
   assert.ok(notice && shared, 'the .notice blocks are where this test expects them');
-  for (const b of [notice, shared, cssBlock(css, '.noticeText')]) {
+  const loading = cssBlock(css, '.loading');
+  for (const b of [notice, shared, loading, css.match(/\n\.noticeText \{([^}]*)\}/)[1]]) {
     assert.doesNotMatch(b, /chord-now|#f59e0b|245,\s*158|accent|status-expiry/i);
   }
   assert.match(notice, /border:\s*1px solid var\(--border-default\);/);
@@ -299,9 +261,9 @@ test('27C PR-2 (R01 I7): the "Loading the stems…" notice is neutral, never amb
 
 // 27C PR-2 (Jon 12-12, via 27A on #414): while the stems load, a song whose chords are on the
 // stage says "Chords ready · loading audio…" in the same notice slot (role=status, the neutral
-// .notice class); a song with no chords keeps "Loading the stems…". Mounted, so the overlay
+// .notice class); a song with no chords keeps "Loading the parts…". Mounted, so the overlay
 // stub's onHasChords effect runs (SSR has no effects: it shows the no-chords text, above).
-test('27C PR-2: loading + chords -> "Chords ready · loading audio…" in the neutral status slot; no chords -> "Loading the stems…"; no count without numbers', async () => {
+test('27C PR-2: loading + chords -> "Chords ready · loading audio…" in the neutral status slot; no chords -> "Loading the parts…"; no count without numbers', async () => {
   const loadingNotice = async (noChords) => {
     globalThis.__noChords = noChords;
     try {
@@ -321,13 +283,13 @@ test('27C PR-2: loading + chords -> "Chords ready · loading audio…" in the ne
   const withChords = await loadingNotice(false);
   assert.equal(withChords.text, 'Chords ready · loading audio…');
   assert.equal(withChords.role, 'status');
-  assert.equal(withChords.barClass, 'notice', 'the neutral notice bar, never the error bar');
+  assert.equal(withChords.barClass, 'loading', 'the neutral loading line, never the error bar');
   assert.doesNotMatch(withChords.html, /\(\d+ of \d+\)|undefined|null|NaN/, 'no stem count until the phase carries both numbers');
   assert.doesNotMatch(withChords.html, /chord-now|#f59e0b|accent|style=/i, 'no amber, no lime, no inline colour');
   const noChords = await loadingNotice(true);
-  assert.equal(noChords.text, 'Loading the stems…', 'without chords: today\'s notice');
+  assert.equal(noChords.text, 'Loading the parts…', 'without chords: today\'s notice');
   assert.equal(noChords.role, 'status');
-  assert.equal(noChords.barClass, 'notice');
+  assert.equal(noChords.barClass, 'loading');
   // Ready (stems loaded): no notice at all, chords or not.
   globalThis.__noChords = false;
   await withDom(async (dom) => {
@@ -368,7 +330,7 @@ test('27C PR-2 R3: loading + an engine error -> the error sentence in the red al
         assert.equal(bar.getAttribute('class'), 'error', `${tag}: the error bar`);
         assert.equal(p.getAttribute('role'), 'alert', `${tag}: role=alert`);
         assert.equal(p.textContent, 'Too long.', `${tag}: the engine's own sentence`);
-        assert.doesNotMatch(bar.textContent, /Chords ready|Loading the stems/, `${tag}: no loading words`);
+        assert.doesNotMatch(bar.textContent, /Chords ready|Loading the parts/, `${tag}: no loading words`);
         assert.equal(dom.find('[data-testid="player-loading"]'), null, `${tag}: no loading notice node`);
         assert.equal(dom.find('[data-testid="player-loading-count"]'), null, `${tag}: no stem count`);
         assert.doesNotMatch(bar.textContent, /\d+ of \d+/, `${tag}: no "(3 of 6)" anywhere in the bar`);
@@ -385,7 +347,7 @@ test('27C PR-2 R3: loading + an engine error -> the error sentence in the red al
 // in a NON-live sibling role="progressbar" named "Loading audio" (valuemin 0, valuemax total,
 // valuenow loaded), driven by the real Phase {kind:'loading', loaded, total} (27A #920); the live
 // node holds only the words. No count at total 0 or with nonsense counts.
-test('27C PR-2 R6: the stem count renders OUTSIDE the role=status node, as a non-live progressbar (loaded of total); the live text is only the words', async () => {
+test('27C PR-2 R6: the stem count is only for screen readers, OUTSIDE the role=status node, as a non-live progressbar (loaded of total); the live text is only the words', async () => {
   const mountLoading = async (phase, noChords = false) => {
     globalThis.__noChords = noChords;
     try {
@@ -416,7 +378,8 @@ test('27C PR-2 R6: the stem count renders OUTSIDE the role=status node, as a non
   assert.equal(withChords.role, 'status');
   assert.equal(withChords.live, 'Chords ready · loading audio…', 'the live node holds only the words');
   assert.ok(withChords.count, 'the count is rendered');
-  assert.equal(withChords.count.text, '(3 of 6)');
+  assert.equal(withChords.count.text, '', 'no counter on screen: only the value, for screen readers');
+  assert.equal(withChords.barText, 'Chords ready · loading audio…', 'one line of words');
   assert.equal(withChords.count.hidden, null, 'not aria-hidden: assistive tech can read the progress');
   assert.equal(withChords.count.role, 'progressbar', 'a progressbar');
   assert.equal(withChords.count.label, 'Loading audio');
@@ -430,20 +393,20 @@ test('27C PR-2 R6: the stem count renders OUTSIDE the role=status node, as a non
   assert.equal(withChords.count.afterLive, true, 'right after the words');
   assert.equal(withChords.count.cls, 'noticeCount');
   assert.deepEqual(withChords.liveRoles, ['status', 'progressbar'], 'one live node (status) and the non-live progressbar in the bar');
-  assert.equal(withChords.barClass, 'notice');
+  assert.equal(withChords.barClass, 'loading');
   const noChords = await mountLoading({ kind: 'loading', loaded: 0, total: 6 }, true);
-  assert.equal(noChords.live, 'Loading the stems…');
-  assert.equal(noChords.count?.text, '(0 of 6)');
+  assert.equal(noChords.live, 'Loading the parts…');
+  assert.equal(noChords.barText, 'Loading the parts…');
   assert.deepEqual([noChords.count?.min, noChords.count?.now, noChords.count?.max], ['0', '0', '6']);
   assert.equal(noChords.count?.inLive, false);
   const five = await mountLoading({ kind: 'loading', loaded: 5, total: 6 });
-  assert.deepEqual([five.count?.text, five.count?.now, five.count?.max], ['(5 of 6)', '5', '6'], 'valuenow follows loaded');
+  assert.deepEqual([five.barText, five.count?.now, five.count?.max], ['Chords ready · loading audio…', '5', '6'], 'valuenow follows loaded');
   // R7 (Fable R6 A15): valuemax follows the real total from the manifest (27A #920), never a fixed 6.
   for (const [loaded, total] of [[0, 4], [2, 4], [4, 4], [1, 3], [7, 9]]) {
     const r = await mountLoading({ kind: 'loading', loaded, total });
     assert.ok(r.count, `${loaded}/${total}: the count is rendered`);
     assert.deepEqual([r.count.min, r.count.now, r.count.max], ['0', String(loaded), String(total)], `${loaded}/${total}: valuemin 0, valuenow loaded, valuemax total`);
-    assert.equal(r.count.text, `(${loaded} of ${total})`);
+    assert.equal(r.count.text, '');
     assert.equal(r.count.valuetext, `${loaded} of ${total}`);
   }
   // Nonsense or missing counts: no count node at all (and nothing leaks into the bar).
@@ -452,12 +415,11 @@ test('27C PR-2 R6: the stem count renders OUTSIDE the role=status node, as a non
     assert.equal(r.count, null, JSON.stringify(phase));
     assert.equal(r.barText, 'Chords ready · loading audio…', JSON.stringify(phase));
   }
-  // The count's CSS: one piece, never cut or wrapped, steady digits; neutral (inherits the bar).
+  // The count's CSS: out of sight, still in the accessibility tree; no colour of its own.
   const nc = cssBlock(read('src/components/play/Player.module.css'), '.noticeCount');
   assert.ok(nc, '.noticeCount rule present');
-  assert.match(nc, /flex:\s*0 0 auto;/);
-  assert.match(nc, /white-space:\s*nowrap;/);
-  assert.match(nc, /font-variant-numeric:\s*tabular-nums;/);
+  assert.match(nc, /clip-path:\s*inset\(50%\);/);
+  assert.doesNotMatch(nc, /display:\s*none|visibility/);
   assert.doesNotMatch(nc, /color|background|chord-now|accent/i, 'no colour of its own');
 });
 
@@ -482,7 +444,7 @@ test('P1.1: the notice bar sits at the top of the stage; error > degraded > load
   assert.ok(err.indexOf('player-notice') < err.indexOf('data-view="stage"'));
   const deg = ssr({ snapshot: snap({ degraded: { missing: ['other'] } }) });
   assert.match(deg, /role="status" data-testid="player-degraded" id="player-notice-text">Other is not available/);
-  assert.match(ssr({ phase: { kind: 'loading' }, snapshot: snap({ status: 'loading' }) }), /role="status" data-testid="player-loading" id="player-notice-text">Loading the stems/);
+  assert.match(ssr({ phase: { kind: 'loading' }, snapshot: snap({ status: 'loading' }) }), /role="status" data-testid="player-loading" id="player-notice-text">Loading the parts/);
   assert.doesNotMatch(ssr(), /player-notice/, 'nothing to say, no bar');
 });
 
@@ -491,8 +453,8 @@ test('P1.1: the notice bar sits at the top of the stage; error > degraded > load
 test('#951 noticeParts: only the missing-stem notice splits, at its first ". "', async () => {
   const { noticeParts } = await import(graph.url('components/play/PlayerScreen.tsx'));
   const deg = { tone: 'notice', testId: 'player-degraded', text: Player.degradedMessage(['other']) };
-  assert.deepEqual(noticeParts(deg), ['Other is not available for this song.', 'Every other stem still plays.']);
-  assert.deepEqual(noticeParts({ ...deg, text: Player.degradedMessage(['keys', 'other']) }), ['Keys and Other are not available for this song.', 'Every other stem still plays.']);
+  assert.deepEqual(noticeParts(deg), ['Other is not available for this song.', 'Every other part still plays.']);
+  assert.deepEqual(noticeParts({ ...deg, text: Player.degradedMessage(['keys', 'other']) }), ['Keys and Other are not available for this song.', 'Every other part still plays.']);
   // every other notice is drawn whole: the unsupported-browser text's second sentence is the instruction
   assert.equal(noticeParts({ tone: 'notice', text: Player.UNSUPPORTED_BROWSER_MESSAGE }), null);
   assert.equal(noticeParts({ tone: 'notice', testId: 'player-loading', text: 'A. B.' }), null);
@@ -506,9 +468,9 @@ test('#951 noticeParts: only the missing-stem notice splits, at its first ". "',
 
 test('#951: the degraded notice renders its second sentence in .noticeMore, same text; every other notice has no span', () => {
   const deg = ssr({ snapshot: snap({ degraded: { missing: ['other'] } }) });
-  assert.match(deg, /id="player-notice-text">Other is not available for this song\. <span class="noticeMore" data-testid="player-notice-more">Every other stem still plays\.<\/span><\/p>/);
+  assert.match(deg, /id="player-notice-text">Other is not available for this song\. <span class="noticeMore" data-testid="player-notice-more">Every other part still plays\.<\/span><\/p>/);
   const text = deg.match(/id="player-notice-text">(.*?)<\/p>/)[1].replace(/<[^>]+>/g, '');
-  assert.equal(text, Player.degradedMessage(['other']), 'the text (the status read-out, the pills\' description) is unchanged');
+  assert.equal(text, Player.degradedMessage(['other']), 'the text (the status read-out) is unchanged');
   const unsupported = decode(ssr({ phase: { kind: 'unsupported', message: Player.UNSUPPORTED_BROWSER_MESSAGE } }));
   assert.ok(unsupported.includes(`id="player-notice-text">${Player.UNSUPPORTED_BROWSER_MESSAGE}</p>`), 'the unsupported-browser notice is drawn whole');
   const err = ssr({ phase: { kind: 'load-error', message: 'Boom. Try again.', retryable: true }, onRetry: noop });
@@ -538,18 +500,20 @@ function assertNoticeMoreClip(inner, where) {
 // #961 (28C PR-23): the second sentence is also hidden on landscape phones (the short-landscape query, exact).
 const LANDSCAPE_961 = '@media (max-height: 499px) and (min-width: 560px) {\n  .noticeMore {';
 
-// The 29C UI audit's computer transport row (Transport.module.css), verbatim: the one other place a 72px .buttons row may be.
+// The computer's transport row (Transport.module.css; 29C UI audit, Speed and Loop as named buttons), verbatim: the one other place a 72px .buttons row may be.
 const AUDIT_29C_TRANSPORT = [
   '@media (min-width: 1024px) and (min-height: 500px) {',
   '  .root { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0 24px; }',
-  '  .buttons { order: -1; height: 72px; flex: 0 0 auto; gap: 16px; padding: 0; }',
+  '  .buttons { order: -1; height: 72px; flex: 0 0 auto; gap: 12px; padding: 0; }',
+  '  .tool { flex: none; width: 100px; }',
+  '  .loop { width: 116px; }',
   '  .seek { flex: 1 1; flex-basis: 0; min-width: 0; padding-left: 12px; }',
   '  .hint { flex: 0 0 100%; padding: 0 0 4px; }',
-  '  .times { font-family: inherit; font-weight: 500; color: var(--text-muted); }',
+  '  .times { margin-top: 0; font-family: inherit; font-weight: 500; color: var(--text-muted); }',
   '}',
 ].join('\n');
 
-test('#951 CSS: .noticeMore is hidden (sr-only clip, never display/visibility) ONLY inside (max-width: 559px) and (max-height: 600px) and the #961 landscape block; stage and buttons rows too, only while a notice shows', () => {
+test('#951 CSS: .noticeMore is hidden (sr-only clip, never display/visibility) ONLY inside (max-width: 559px) and (max-height: 600px) and the #961 landscape block; the stage gives room only while a notice shows; the buttons row is 72px on every short phone', () => {
   const QUERY = '@media (max-width: 559px) and (max-height: 600px) {';
   const block = (css) => mediaBlock(css, QUERY, '#951');
   const p = block(read('src/components/play/Player.module.css'));
@@ -558,22 +522,29 @@ test('#951 CSS: .noticeMore is hidden (sr-only clip, never display/visibility) O
   assert.equal(rest.length, 2, 'one #961 landscape .noticeMore rule outside the #951 block');
   assert.doesNotMatch(rest[0] + rest[1].slice(rest[1].indexOf('}')), /\.noticeMore/, '.noticeMore has no other rule outside the #951 block');
   assertNoticeMoreClip(p.inner, '#951');
-  assert.match(p.inner, /^\s*\.stage:has\(> \[data-testid='player-notice'\]\) \{ padding-top: 6px; padding-bottom: 6px; gap: 6px; \}/m);
-  assert.match(p.inner, /\.main:has\(\[data-testid='section-first-hint'\], \[data-testid='section-more'\]\) \.stage:has\(> \[data-testid='player-notice'\]\) \{\s*padding-top: 0;\s*padding-bottom: 20px;\s*\}/);
+  assert.match(p.inner, /^\s*\.stage:has\(> \[data-testid='player-notice'\]:not\(\.loading\)\) \{ padding-top: 6px; padding-bottom: 6px; gap: 6px; \}/m);
   // Without a notice the stage is v3/main's (more height there can make Now smaller, s3 R6).
   assert.doesNotMatch(p.inner, /^\s*\.stage \{/m, 'no unconditional .stage rule in the #951 block');
   const t = block(read('src/components/play/Transport.module.css'));
-  assert.match(t.inner, /^\s*:global\(\[data-testid='player'\]:has\(\[data-testid='player-notice'\]\)\) \.buttons \{ height: 72px; \}\s*$/);
+  assert.match(t.inner, /^\s*\.buttons \{ height: var\(--buttons-h, 72px\); \}\s*$/);
+  // The one place that lowers it further: 64px in the same block, only while a real notice shows.
+  const screenCss = read('src/components/play/Player.module.css');
+  assert.deepEqual(screenCss.match(/--buttons-h:[^;]+;/g), ['--buttons-h: 64px;']);
+  assert.match(p.inner, /^\s*\.root:not\(\[data-large-text\]\):has\(\.stage > \[data-testid='player-notice'\]:not\(\.loading\)\) \{ --buttons-h: 64px; \}/m);
   // 29C UI audit: the computer's one-row transport (buttons, then the timeline) is 72px tall too.
   // Exactly that one block is cut out (verbatim, once); the rest of the file is held to the
   // original rule, so a 72px row anywhere else (unconditional, phone-wide, or the audit block
   // split around one) fails here.
-  const parts = t.outside.split(AUDIT_29C_TRANSPORT);
+  // The other exact block: a tablet window 500 to 540px tall (gate: player-text-size S1, 600x500).
+  const TABLET = '@media (min-width: 560px) and (max-width: 1023px) and (min-height: 500px) and (max-height: 540px) {\n  .buttons { height: 72px; }\n}\n';
+  const short = t.outside.split(TABLET);
+  assert.equal(short.length, 2, 'the short tablet block is there once, verbatim');
+  const parts = short.join('\n').split(AUDIT_29C_TRANSPORT);
   assert.equal(parts.length, 2, 'the 29C computer transport block is in Transport.module.css once, verbatim');
-  assert.doesNotMatch(parts.join('\n'), /\.buttons \{[^}]*height: 72px/, 'the 72px row is only in the #951 block (and the 29C computer block)');
+  assert.doesNotMatch(parts.join('\n'), /\.buttons \{[^}]*height: 72px/, 'the 72px row is only in the #951 block (and the two named blocks)');
 });
 
-test('#961 CSS: on landscape phones .noticeMore is hidden (sr-only clip) and nothing else changes there; under 352px tall the pills row steps aside ONLY while a notice shows', () => {
+test('#961 CSS: on landscape phones .noticeMore is hidden (sr-only clip) and nothing else changes there', () => {
   const css = read('src/components/play/Player.module.css');
   const QUERY = '@media (max-height: 499px) and (min-width: 560px) {\n  .noticeMore {';
   const i = css.indexOf(QUERY);
@@ -581,12 +552,6 @@ test('#961 CSS: on landscape phones .noticeMore is hidden (sr-only clip) and not
   const body = css.slice(i + QUERY.length - '.noticeMore {'.length - 2, css.indexOf('\n}\n', i));
   assertNoticeMoreClip(body, '#961');
   assert.equal((body.match(/\{/g) ?? []).length, 1, 'the #961 block holds the .noticeMore rule only (no stage, chord or notice-bar change, so Now cannot move)');
-  // PartPills: one #961 rule, notice-gated, landscape only, under 352px tall.
-  const pills = read('src/components/play/PartPills.module.css');
-  const PQ = '@media (max-height: 351px) and (min-width: 560px) {';
-  const pb = mediaBlock(pills, PQ, '#961 pills');
-  assert.match(pb.inner, /^\s*:global\(\[data-testid='player'\]:has\(\[data-testid='player-notice'\]\)\) \.root \{ display: none; \}\s*$/);
-  assert.doesNotMatch(pb.outside, /max-height: 351px/, 'the 351px bound is only in the #961 block');
 });
 
 const LIGHT_SENTENCE = 'Lower audio quality here.';
@@ -668,7 +633,7 @@ test('design D14 (audit #5) + R6: Song info is the full title, then two short li
           assert.equal(!!btn, !sections, `${ctx}: rename button`);
           if (btn) assert.equal(btn.tagName, 'BUTTON');
           // Nothing else: no BPM/key, plan sentence, demo line or countdown.
-          const rest = sheet.textContent.replace('Song info', '').replace('Close', '').replace('Rename parts', '').replace('Lucky Ticket', '').replace(first, '').replace(trimmed ? TRIM : '', '');
+          const rest = sheet.textContent.replace('Song info', '').replace('Close', '').replace('Rename Section 2', '').replace('Rename all sections', '').replace('Lucky Ticket', '').replace(first, '').replace(trimmed ? TRIM : '', '');
           assert.equal(rest.trim(), '', `${ctx}: extra text in Song info: "${rest}"`);
           assert.doesNotMatch(sheet.textContent, /BPM|A# major|A♯|24 hours|deleted|demo/i, ctx);
           // The header still has the facts.
@@ -739,8 +704,10 @@ test('P1.1: one 100svh screen (scrolling only when it cannot fit, see S1) padded
   const css = read('src/components/play/Player.module.css');
   const root = css.match(/\.root\s*\{([^}]*)\}/)[1];
   assert.match(root, /position:\s*fixed;/);
-  assert.match(root, /height:\s*100svh;/);
-  assert.match(root, /env\(safe-area-inset-top, 0px\) env\(safe-area-inset-right, 0px\) env\(safe-area-inset-bottom, 0px\) env\(safe-area-inset-left, 0px\)/);
+  // Under a bar (a demo on the waiting page) it starts below it and is that much shorter; elsewhere both are 0.
+  assert.match(root, /inset:\s*var\(--player-top, 0px\) 0 0;/);
+  assert.match(root, /height:\s*calc\(100svh - var\(--player-top, 0px\)\);/);
+  assert.match(root, /padding:\s*var\(--player-safe-top, env\(safe-area-inset-top, 0px\)\) env\(safe-area-inset-right, 0px\) env\(safe-area-inset-bottom, 0px\) env\(safe-area-inset-left, 0px\)/);
   assert.match(read('src/styles/signed-in-nav.css'), /body:has\(\[data-player-fullscreen\]\) \.sin-bar\s*\{\s*display:\s*none;/);
 });
 
@@ -754,7 +721,7 @@ test('P1.2 no chords: the section name large, bar/beat, "No chords for this song
   globalThis.__noChords = true;
   try {
     const h = decode(ssr({ beatGrid: { beatSec: 0.5, anchorSec: 0, measured: true }, snapshot: snap({ positionSec: 13.1 }) }));
-    assert.match(h, /data-testid="no-chords-section">Part 2<\/span>/, 'D2: neutral section names');
+    assert.match(h, /data-testid="no-chords-section">Section 2<\/span>/, 'D2: neutral section names');
     assert.match(h, /data-testid="no-chords-bar">bar 3 \/ 19 · beat 1<\/span>/);
     assert.match(h, /No chords for this song\./);
     // Design audit #6 (Jon, 2026-11-30): phones show no presets, here or in the Mix sheet.
@@ -787,20 +754,24 @@ test('P1.2 no chords: the section name large, bar/beat, "No chords for this song
 const keyHold = (dom, el) => dom.keydown('Enter', { target: el, shiftKey: true });
 const pointerTap = (dom, el) => dom.act(() => el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })));
 
-test('the one-time strip hint and the strip\'s spoken legend say click where the pointer is a mouse', async () => {
-  await withDom(async (dom) => {
-    globalThis.matchMedia = (q) => ({ matches: /pointer: fine/.test(q), addEventListener() {}, removeEventListener() {} });
-    try { globalThis.localStorage?.removeItem('sl.play.sectionHintSeen.v1'); } catch { /* none */ }
-    await dom.mount(React.createElement(EngineEcho, { calls: [] }));
-    assert.equal(dom.find('[data-testid="section-first-hint"]').textContent, 'Click to jump \u00b7 hold to loop');
-    assert.match(dom.find('[data-testid="section-strip"] legend').textContent, /^Sections\. Click to jump, hold or Shift\+Enter to loop\./);
-  });
+test('the strip\'s spoken legend says click where the pointer is a mouse; no hint is drawn', async () => {
+  for (const [mouse, word] of [[true, 'Click'], [false, 'Tap']])
+    await withDom(async (dom) => {
+      globalThis.matchMedia = (q) => ({ matches: mouse && /pointer: fine/.test(q), addEventListener() {}, removeEventListener() {} });
+      await dom.mount(React.createElement(EngineEcho, { calls: [] }));
+      const strip = dom.find('[data-testid="section-strip"]');
+      assert.match(strip.querySelector('legend').textContent, new RegExp(`^Sections\\. ${word} to jump, hold or Shift\\+Enter to loop\\.`));
+      assert.deepEqual([...strip.querySelectorAll('button')].length, 4);
+      assert.doesNotMatch(strip.textContent.replace(strip.querySelector('legend').textContent, ''), /jump|hold/i);
+      await dom.unmountAll();
+    });
 });
+
+
 
 test('D4 through the screen: tap jumps and plays, hold loops, hold another extends, tap the loop stops it, Loop button resumes, ⟲ restarts', async () => {
   await withDom(async (dom) => {
     setMedia(false);
-    try { globalThis.localStorage?.removeItem('sl.play.sectionHintSeen.v1'); } catch { /* none */ }
     const loops = [];
     const seeks = [];
     let plays = 0;
@@ -808,49 +779,35 @@ test('D4 through the screen: tap jumps and plays, hold loops, hold another exten
     const chip = (i) => dom.findAll('[data-testid="section-strip"] button')[i];
     const loopBtn = () => dom.find('[data-testid="transport-loop"]');
     const restart = () => dom.find('[data-testid="transport-restart"]');
-    const hint = () => dom.find('[data-testid="section-hint"]')?.textContent ?? null;
-
-    const readout = () => dom.find('[data-testid="transport-loop-text"]').textContent;
-    const first = () => dom.find('[data-testid="section-first-hint"]')?.textContent ?? null;
-    // PR #331 r2 M-1: the one-time hint is drawn on the strip's top edge, inside the
-    // strip and BEFORE its chips and the pills; never in the seek readout under the pills.
-    assert.equal(first(), 'Tap to jump \u00b7 hold to loop', 'the one-time hint, on the strip, before the strip is used');
-    assert.equal(readout(), '', 'not in the seek readout (under the pills, where "hold" solos)');
-    assert.equal(hint(), null, 'not an in-flow line under the strip: it costs the chord stage no height');
-    {
-      const html = dom.find('[data-testid="player"]').innerHTML;
-      const at = (t) => html.indexOf(`data-testid="${t}"`);
-      assert.ok(at('section-strip') < at('section-first-hint') && at('section-first-hint') < at('part-pills'), 'inside the strip, before the pills row');
-      assert.equal(dom.find('[data-testid="section-first-hint"]').closest('[data-testid="part-pills"]'), null);
-    }
-    assert.equal(loopBtn().getAttribute('aria-disabled'), null, 'with sections, Loop is live: it loops where the playhead is');
-    assert.equal(chip(2).textContent, 'Part 3 \u00b7 0:47');
+    const said = () => loopBtn().textContent;
+    assert.equal(said(), 'Loop Off');
+    assert.equal(chip(2).textContent, 'Section 3 \u00b7 0:47');
 
     // TAP: jump + play, nothing looped.
     await pointerTap(dom, chip(2));
     assert.deepEqual(seeks, [47]);
     assert.equal(plays, 1);
     assert.deepEqual(loops, [], 'a tap never loops');
-    assert.equal(first(), null, 'the hint goes once the strip is used');
-    assert.equal(globalThis.localStorage?.getItem('sl.play.sectionHintSeen.v1'), '1', 'and is remembered');
 
     // HOLD (long-press): loop that section; the release click is swallowed.
     await dom.pointer('pointerdown', chip(2), { pointerType: 'touch', clientX: 5, clientY: 5 });
     await dom.advance(550);
     await dom.pointer('pointerup', chip(2), { pointerType: 'touch', clientX: 5, clientY: 5 });
     await pointerTap(dom, chip(2));
-    assert.deepEqual(loops.at(-1), { startSec: 47, endSec: 66 }, 'hold: loop Part 3');
+    assert.deepEqual(loops.at(-1), { startSec: 47, endSec: 66 }, 'hold: loop Section 3');
+    assert.equal(said(), 'Loop Section 3');
     assert.equal(chip(2).getAttribute('aria-pressed'), 'true');
     assert.equal(plays, 2, 'a hold while paused starts playback (review L3/M23 on #330)');
     assert.deepEqual(seeks, [47], 'the swallowed release click did not jump');
 
-    // HOLD another while looping: extend (P2) + the one-time run hint.
+    // HOLD another while looping: extend (P2).
     await keyHold(dom, chip(1));
-    assert.deepEqual(loops.at(-1), { startSec: 9, endSec: 66 }, 'Shift+Enter on Part 2 extends the run');
-    assert.match(hint(), /Looping these · hold one to loop it alone/);
-    assert.match(dom.find('[data-testid="transport-loop-text"]').textContent, /Looping Part 2 → Part 3 · 0:09–1:06/);
+    assert.deepEqual(loops.at(-1), { startSec: 9, endSec: 66 }, 'Shift+Enter on Section 2 extends the run');
+    assert.equal(said(), 'Loop Section 2 \u2192 Section 3');
+    const band = dom.find('[data-testid="transport-loop-band"]').style;
+    assert.deepEqual([band.left, band.width].map((v) => Math.round(Number.parseFloat(v) * 10) / 10), [7.5, 47.5], 'the band on the bar is that run (0:09 to 1:06 of 2:00)');
     assert.equal(dom.findAll('[data-testid="section-strip"] button[aria-pressed="true"]').length, 2);
-    assert.match(dom.find('[data-testid="section-strip"] legend').textContent, /Tap to jump, hold or Shift\+Enter to loop\. Looping Part 2 to Part 3\./);
+    assert.match(dom.find('[data-testid="section-strip"] legend').textContent, /Tap to jump, hold or Shift\+Enter to loop\. Looping Section 2 to Section 3\./);
 
     // ⟲ in a loop: back to the loop's start, play state kept.
     await dom.act(() => restart().click());
@@ -861,7 +818,8 @@ test('D4 through the screen: tap jumps and plays, hold loops, hold another exten
     await pointerTap(dom, chip(2));
     assert.equal(loops.at(-1), null, 'tap the looping chip: stop');
     assert.equal(seeks.length, nSeeks, 'no jump');
-    assert.equal(dom.find('[data-testid="transport-loop-text"]').textContent, 'Loop off');
+    assert.equal(said(), 'Loop Off');
+    assert.equal(loopBtn().getAttribute('aria-pressed'), 'false');
 
     // The Loop button: the playhead (0:20) is inside the remembered run -> it comes back.
     await dom.act(() => loopBtn().click());
@@ -876,7 +834,7 @@ test('D4 through the screen: tap jumps and plays, hold loops, hold another exten
     assert.equal(loops.at(-1), null);
     assert.deepEqual(seeks.at(-1), 66);
 
-    // ⟲ with no loop: the start of the section under the playhead (0:20 -> Part 2 at 0:09).
+    // ⟲ with no loop: the start of the section under the playhead (0:20 -> Section 2 at 0:09).
     await dom.act(() => restart().click());
     assert.deepEqual(seeks.at(-1), 9);
     assert.equal(restart().getAttribute('aria-label'), 'Back to the start of this section');
@@ -889,17 +847,17 @@ test('⟲ through the screen (review L2/M17): inside a multi-section loop it goe
     setMedia(false);
     const loops = [];
     const seeks = [];
-    // The playhead at 0:50 is in Part 3 (0:47-1:06), 3 s past its start.
+    // The playhead at 0:50 is in Section 3 (0:47-1:06), 3 s past its start.
     await dom.mount(React.createElement(EngineEcho, { calls: loops, positionSec: 50, onSeek: (t) => seeks.push(t) }));
     const chip = (i) => dom.findAll('[data-testid="section-strip"] button')[i];
     const restart = () => dom.find('[data-testid="transport-restart"]');
     await dom.act(() => restart().click());
-    assert.deepEqual(seeks, [47], 'no loop: the start of Part 3');
+    assert.deepEqual(seeks, [47], 'no loop: the start of Section 3');
     await keyHold(dom, chip(1));
     await keyHold(dom, chip(2));
-    assert.deepEqual(loops.at(-1), { startSec: 9, endSec: 66 }, 'looping Part 2 -> Part 3');
+    assert.deepEqual(loops.at(-1), { startSec: 9, endSec: 66 }, 'looping Section 2 -> Section 3');
     await dom.act(() => restart().click());
-    assert.deepEqual(seeks.at(-1), 9, 'looping: the start of the loop (Part 2), not of Part 3');
+    assert.deepEqual(seeks.at(-1), 9, 'looping: the start of the loop (Section 2), not of Section 3');
     await dom.unmountAll();
   });
 });
@@ -923,23 +881,24 @@ test('D4 through the screen: the Loop button with nothing remembered loops the s
     const loops = [];
     await dom.mount(React.createElement(EngineEcho, { calls: loops }));
     const loopBtn = () => dom.find('[data-testid="transport-loop"]');
-    assert.equal(loopBtn().getAttribute('aria-label'), 'Loop this section');
+    assert.equal(loopBtn().getAttribute('title'), 'Loop this section');
+    assert.equal(loopBtn().textContent, 'Loop Off');
     await dom.act(() => loopBtn().click());
-    assert.deepEqual(loops.at(-1), { startSec: 9, endSec: 47 }, 'the playhead is at 0:20, in Part 2');
+    assert.deepEqual(loops.at(-1), { startSec: 9, endSec: 47 }, 'the playhead is at 0:20, in Section 2');
+    assert.equal(loopBtn().textContent, 'Loop Section 2');
     assert.equal(loopBtn().getAttribute('aria-pressed'), 'true');
     await dom.unmountAll();
   });
 });
 
-test('D4: with no sections, Loop is disabled and ⟲ goes to the top of the song', async () => {
+test('D4: with no sections there is no Loop button and ⟲ goes to the top of the song', async () => {
   await withDom(async (dom) => {
     setMedia(false);
     const loops = [];
     const seeks = [];
     await dom.mount(React.createElement(EngineEcho, { calls: loops, sections: [], onSeek: (t) => seeks.push(t) }));
     assert.equal(dom.find('[data-testid="section-strip"]'), null);
-    assert.equal(dom.find('[data-testid="transport-loop"]').getAttribute('aria-disabled'), 'true');
-    await dom.act(() => dom.find('[data-testid="transport-loop"]').click());
+    assert.equal(dom.find('[data-testid="transport-loop"]'), null, 'nothing to loop, no button that does nothing');
     assert.deepEqual(loops, []);
     await dom.act(() => dom.find('[data-testid="transport-restart"]').click());
     assert.deepEqual(seeks, [0]);
@@ -1039,7 +998,7 @@ test('long-press: leaving the chip BEFORE the threshold still cancels it', async
       const [held] = clock.timers;
       assert.equal(held.cleared, false);
       await dom.act(() => held.fn());
-      assert.deepEqual(loops, [{ startSec: 47, endSec: 66 }], 'held to the threshold without leaving: loop Part 3');
+      assert.deepEqual(loops, [{ startSec: 47, endSec: 66 }], 'held to the threshold without leaving: loop Section 3');
     } finally {
       clock.restore();
     }
@@ -1055,7 +1014,7 @@ test('review S3 (DOM): an engine that REFUSES the loop never leaves the UI sayin
     await keyHold(dom, dom.findAll('[data-testid="section-strip"] button')[1]);
     assert.deepEqual(calls, [{ startSec: 9, endSec: 47 }], 'the run was asked for');
     assert.equal(dom.findAll('[data-testid="section-strip"] button[aria-pressed="true"]').length, 0, 'no chip pressed');
-    assert.doesNotMatch(dom.find('[data-testid="transport-loop-text"]').textContent, /Looping/);
+    assert.equal(dom.find('[data-testid="transport-loop"]').textContent, 'Loop Off');
     assert.equal(dom.find('[data-testid="transport-loop"]').getAttribute('aria-pressed'), 'false');
     assert.equal(dom.find('[data-testid="transport-loop-band"]'), null, 'no band for a loop that is not there');
     await dom.unmountAll();
@@ -1085,7 +1044,8 @@ test('review S3 (DOM): after "Try again" builds a NEW engine, the run is handed 
 test('P2.1: a loop handed in by the engine shows as the matching run', () => {
   const h = ssr({ snapshot: snap({ loop: { startSec: 9, endSec: 66 } }) });
   assert.equal((h.match(/aria-pressed="true"/g) || []).length >= 2, true);
-  assert.match(decode(h), /Looping Part 2 → Part 3 · 0:09–1:06/);
+  assert.match(h, /data-testid="transport-loop"[^>]*>(?:(?!<\/button>).)*Section 2 \u2192 Section 3/);
+  assert.match(h, /aria-label="Loop Section 2 to Section 3"[^>]*data-testid="transport-loop"/);
 });
 
 // ═══ P1.3 — the Mix sheet ═══════════════════════════════════════════════════
@@ -1100,17 +1060,17 @@ test('P1.3 + D5: the Mix sheet is a NON-MODAL dialog (no aria-modal, no scrim, h
   assert.match(h, /<h2 id="mix-title" class="title">Mix<\/h2>/);
   // The stem rows are real range inputs in the sheet, six of them, in the mixer order.
   const sheet = h.slice(h.indexOf('data-testid="mix-sheet"'));
-  assert.deepEqual([...sheet.matchAll(/data-stem="(\w+)" role="group"/g)].map((m) => m[1]), STEMS);
+  assert.deepEqual([...sheet.matchAll(/data-stem="(\w+)" role="group"/g)].map((m) => m[1]), MIX);
   assert.equal((sheet.match(/<input id="mixer-fader-\w+" class="hfader" type="range"/g) || []).length, 6);
   const css = read('src/components/play/MixSheet.module.css');
   assert.match(css, /\.list\s*\{[^}]*overflow-y:\s*auto/, 'the stem list scrolls');
   assert.match(css, /\.head\s*\{[^}]*flex-shrink:\s*0/, 'the header is pinned');
-  assert.match(css, /\.tools\s*\{[^}]*flex-shrink:\s*0/, 'Reset is pinned under the header (design audit #6)');
-  // Design audit #6: in the sheet, Reset comes after the header and before the rows; no presets.
+  assert.match(css, /\.reset\s*\{[^}]*flex-shrink:\s*0/, 'Reset is pinned in the header');
+  assert.ok(sheet.indexOf('data-testid="mix-reset"') < sheet.indexOf('</div>', sheet.indexOf('id="mix-title"')), 'on the title line, so the rows get its room');
+  // Design audit #6: in the sheet, Reset comes after the title and before the rows; no presets.
   assert.ok(sheet.indexOf('id="mix-title"') < sheet.indexOf('data-testid="mix-reset"'));
   assert.ok(sheet.indexOf('data-testid="mix-reset"') < sheet.indexOf('class="list"'));
   assert.doesNotMatch(sheet, /data-preset=|mix-presets|Practice presets/);
-  assert.doesNotMatch(read('src/components/play/MixSheet.tsx'), /from '\.\/Presets'/, 'the sheet no longer imports the presets');
 });
 
 test('P1.3 (DOM): Mix opens the sheet, focus moves in, Escape closes it and focus returns to Mix; the header shows Now/Next and play/pause', async () => {
@@ -1152,49 +1112,7 @@ test('focus trap: Tab past the last control wraps to the first, Shift+Tab before
   assert.equal(trapTarget([], 'a', false), null);
 });
 
-test('DB-13 (a) (DOM, desktop column; phones have no presets since design audit #6): the first "Mute my part" asks "Which part do you play?" (Guitar pre-selected), remembers it, then is one tap', async () => {
-  await withDom(async (dom) => {
-    setMedia(true);
-    const mutes = [];
-    const onMute = (stem, m) => mutes.push([stem, m]);
-    await dom.mount(React.createElement(Player.PlayerView, viewProps({ onMute })));
-    const mine = () => dom.find('[data-testid="desk-presets"] button[data-preset="mine"]');
-    await dom.act(() => mine().click());
-    assert.deepEqual(mutes, [], 'nothing muted before the answer');
-    const sheet = dom.find('aside[aria-labelledby="mix-h"]');
-    assert.match(sheet.textContent, /Which part do you play\?/);
-    const parts = [...sheet.querySelectorAll('[aria-labelledby="desk-presets-ask"] button[aria-pressed]')];
-    assert.deepEqual(parts.map((b) => b.textContent), ['Guitar', 'Bass', 'Keys', 'Drums', 'Vocals']);
-    assert.equal(parts[0].getAttribute('aria-pressed'), 'true', 'Guitar pre-selected');
-    await dom.act(() => parts[1].click());
-    await dom.act(() => [...sheet.querySelectorAll('button')].find((b) => b.textContent === 'Mute bass').click());
-    assert.deepEqual(mutes, [['bass', true]]);
-    assert.equal(dom.window.localStorage.getItem('sl.play.part.v1'), 'bass');
-    await dom.unmountAll();
-    // A later visit: the part is read back; one tap mutes it.
-    mutes.length = 0;
-    await dom.mount(React.createElement(Player.PlayerView, viewProps({ onMute })));
-    await dom.act(() => mine().click());
-    assert.deepEqual(mutes, [['bass', true]]);
-    assert.match(dom.find('aside[aria-labelledby="mix-h"]').textContent, /Your part: Bass\./);
-    await dom.unmountAll();
-  });
-});
-
-test('P1.3 + D5: the Mix button names the mix state ("Guitar 30%", "Guitar solo", "Custom")', () => {
-  const at = (over) => {
-    const s = snap();
-    s.stems = s.stems.map((x) => ({ ...x, gain: 1, ...(over[x.name] ?? {}) }));
-    return ssr({ snapshot: s });
-  };
-  assert.match(at({}), /<span class="mixState">Full song<\/span>/);
-  assert.match(at({ guitar: { gain: 0.3 } }), /<span class="mixState">Guitar 30%<\/span>/);
-  assert.match(at({ vocals: { muted: true } }), /<span class="mixState">Vocals muted<\/span>/);
-  assert.match(at({ guitar: { soloed: true } }), /<span class="mixState">Guitar solo<\/span>/);
-  assert.match(at({ guitar: { gain: 0.3 }, bass: { muted: true } }), /<span class="mixState">Custom<\/span>/);
-});
-
-// ═══ Phase A D5 — "my part" pills on the play screen ════════════════════════
+// ═══ The mix through the screen ═════════════════════════════════════════════
 
 /**
  * An engine stand-in for the mix: onGain/onMute/onSolo are applied to the
@@ -1220,233 +1138,6 @@ function MixEcho({ calls, unavailable = [], ...over }) {
   }));
 }
 
-test('D5: the pills sit below the section strip, just above the transport (the strip cue owns the stage edge), Guitar first, one per stem', () => {
-  const h = ssr();
-  const at = (re) => h.search(re);
-  assert.ok(at(/data-view="stage"/) < at(/data-testid="section-strip"/), 'stage, then strip');
-  assert.ok(at(/data-testid="section-strip"/) < at(/data-testid="part-pills"/), 'below the section strip');
-  assert.ok(at(/data-testid="part-pills"/) < at(/data-testid="transport"/), 'above the transport');
-  const pills = h.slice(at(/data-testid="part-pills"/), at(/data-testid="transport"/));
-  assert.deepEqual([...pills.matchAll(/data-stem="(\w+)"/g)].map((m) => m[1]), ['guitar', 'bass', 'keys', 'drums', 'vocals', 'other']);
-  assert.match(pills, /<legend class="sr">Parts\. Tap a part to step it 100%, 30%, muted\. Hold it, or press S, to solo it\. While a part is soloed, a tap ends the solo\.<\/legend>/);
-});
-
-test('D5: no pills on desktop (the mixer column is always there)', async () => {
-  await withDom(async (dom) => {
-    setMedia(true);
-    await dom.mount(React.createElement(Player.PlayerView, viewProps()));
-    assert.equal(dom.find('[data-testid="part-pills"]'), null);
-    await dom.unmountAll();
-  });
-});
-
-test('D5 (DOM): a tap cycles Guitar 100% -> 30% -> muted -> 100%; the pill, its aria and the Mix label follow; nothing seeks or restarts', async () => {
-  await withDom(async (dom) => {
-    setMedia(false);
-    const calls = [];
-    await dom.mount(React.createElement(MixEcho, { calls }));
-    const gtr = () => dom.find('[data-testid="part-pills"] button[data-stem="guitar"]');
-    const label = () => dom.find('[data-testid="transport-mix"] .mixState').textContent;
-    assert.equal(gtr().getAttribute('aria-label'), 'Guitar, 100%');
-    assert.equal(gtr().getAttribute('aria-pressed'), 'false');
-    assert.equal(label(), 'Full song');
-
-    await dom.act(() => gtr().click());
-    assert.deepEqual(calls, [['gain', 'guitar', 0.3]]);
-    assert.equal(gtr().textContent, 'Gtr 30%');
-    assert.equal(gtr().getAttribute('aria-label'), 'Guitar, 30%');
-    assert.equal(gtr().getAttribute('aria-pressed'), 'true');
-    assert.equal(label(), 'Guitar 30%');
-
-    calls.length = 0;
-    await dom.act(() => gtr().click());
-    assert.deepEqual(calls, [['mute', 'guitar', true]]);
-    assert.equal(gtr().textContent, 'Gtr muted');
-    assert.equal(gtr().getAttribute('aria-label'), 'Guitar, muted');
-    assert.equal(label(), 'Guitar muted');
-
-    calls.length = 0;
-    await dom.act(() => gtr().click());
-    assert.deepEqual(calls, [['gain', 'guitar', 1], ['mute', 'guitar', false]], 'level first, then unmute: never back through 30%');
-    assert.equal(gtr().textContent, 'Gtr 100%');
-    assert.equal(gtr().getAttribute('aria-pressed'), 'false');
-    assert.equal(label(), 'Full song');
-
-    // A second stem changed: the label says Custom.
-    await dom.act(() => gtr().click());
-    await dom.act(() => dom.find('[data-testid="part-pills"] button[data-stem="vocals"]').click());
-    assert.equal(label(), 'Custom');
-    await dom.unmountAll();
-  });
-});
-
-test('D5 (DOM): long-press (500 ms) solos Guitar, its release click is swallowed, and a second long-press un-solos it', async () => {
-  await withDom(async (dom) => {
-    setMedia(false);
-    const calls = [];
-    await dom.mount(React.createElement(MixEcho, { calls }));
-    const pill = (stem) => dom.find(`[data-testid="part-pills"] button[data-stem="${stem}"]`);
-    const label = () => dom.find('[data-testid="transport-mix"] .mixState').textContent;
-    const hold = async () => {
-      await dom.pointer('pointerdown', pill('guitar'), { pointerType: 'touch', clientX: 5, clientY: 5 });
-      await dom.advance(550);
-      await dom.pointer('pointerup', pill('guitar'), { pointerType: 'touch', clientX: 5, clientY: 5 });
-      await dom.act(() => pill('guitar').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })));
-    };
-    await hold();
-    assert.deepEqual(calls, [['solo', 'guitar', true]], 'the release click did not also step the level');
-    assert.equal(pill('guitar').textContent, 'Gtr solo');
-    assert.equal(pill('guitar').getAttribute('aria-label'), 'Guitar, solo. Tap to end the solo');
-    assert.equal(pill('bass').textContent, 'Bass silent');
-    assert.equal(pill('bass').getAttribute('aria-label'), 'Bass, silent while another part is soloed, back at 100% when the solo ends. Tap to end the solo');
-    assert.equal(label(), 'Guitar solo');
-    calls.length = 0;
-    await dom.advance(800);
-    await hold();
-    assert.deepEqual(calls, [['solo', 'guitar', false]]);
-    assert.equal(label(), 'Full song');
-    await dom.unmountAll();
-  });
-});
-
-test('D5 (DOM): a long-press is cancelled when the finger moves (a scroll is not a hold)', async () => {
-  await withDom(async (dom) => {
-    setMedia(false);
-    const calls = [];
-    await dom.mount(React.createElement(MixEcho, { calls }));
-    const gtr = dom.find('[data-testid="part-pills"] button[data-stem="guitar"]');
-    await dom.pointer('pointerdown', gtr, { pointerType: 'touch', clientX: 5, clientY: 5 });
-    await dom.pointer('pointermove', gtr, { pointerType: 'touch', clientX: 5, clientY: 30 });
-    await dom.advance(600);
-    assert.deepEqual(calls, []);
-    await dom.unmountAll();
-  });
-});
-
-test('D5 (DOM): keyboard — Enter/Space are a tap (button), S toggles solo; a soloed muted part is unmuted', async () => {
-  await withDom(async (dom) => {
-    setMedia(false);
-    const calls = [];
-    await dom.mount(React.createElement(MixEcho, { calls }));
-    const gtr = () => dom.find('[data-testid="part-pills"] button[data-stem="guitar"]');
-    assert.equal(gtr().getAttribute('aria-keyshortcuts'), 'S');
-    assert.equal(gtr().tagName, 'BUTTON', 'native button: Enter and Space activate it');
-    // keyboard activation dispatches click with detail 0: never swallowed
-    await dom.act(() => gtr().dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 })));
-    await dom.act(() => gtr().dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 })));
-    assert.equal(gtr().textContent, 'Gtr muted');
-    calls.length = 0;
-    // Ctrl/Cmd/Alt+S belong to the browser (save page): never a solo.
-    for (const mod of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
-      const ev = await dom.keydown('s', { target: gtr(), ...mod });
-      assert.equal(ev.defaultPrevented, false, 'a modified S is left to the browser (not preventDefault-ed)');
-    }
-    assert.deepEqual(calls, [], 'a modified S is not a solo');
-    // Only S is the solo key: another letter does nothing and is not preventDefault-ed.
-    const other = await dom.keydown('x', { target: gtr() });
-    assert.deepEqual(calls, [], 'a non-S key is not a solo');
-    assert.equal(other.defaultPrevented, false);
-    // The shortcut follows the letter typed (e.key), not the physical key (e.code): on a
-    // layout where S sits elsewhere, the physical QWERTY-S key typing another letter is inert.
-    const physical = await dom.keydown('o', { target: gtr(), code: 'KeyS' });
-    assert.deepEqual(calls, [], 'the physical S key typing another letter is not a solo');
-    assert.equal(physical.defaultPrevented, false);
-    await dom.keydown('s', { target: gtr() });
-    // Solo = "listen just to this part": unmuted and at 100%, in one op (solo, gain, mute).
-    assert.deepEqual(calls, [['solo', 'guitar', true], ['gain', 'guitar', 1], ['mute', 'guitar', false]]);
-    assert.equal(gtr().textContent, 'Gtr solo');
-    calls.length = 0;
-    await dom.keydown('S', { target: gtr() });
-    assert.deepEqual(calls, [['solo', 'guitar', false]]);
-    calls.length = 0;
-    // ...and the letter s typed from a different physical key is the solo key.
-    const typed = await dom.keydown('s', { target: gtr(), code: 'KeyO' });
-    assert.equal(typed.defaultPrevented, true);
-    assert.deepEqual(calls, [['solo', 'guitar', true]], 's typed from another physical key solos');
-    await dom.unmountAll();
-  });
-});
-
-test('D5 (DOM): a held S (key auto-repeat) solos once; repeats are swallowed but not acted on (#763)', async () => {
-  await withDom(async (dom) => {
-    setMedia(false);
-    const calls = [];
-    await dom.mount(React.createElement(MixEcho, { calls }));
-    const gtr = () => dom.find('[data-testid="part-pills"] button[data-stem="guitar"]');
-    // A repeat-only S on a never-pressed pill does nothing (but is still preventDefault-ed).
-    const lone = await dom.keydown('s', { target: gtr(), repeat: true });
-    assert.deepEqual(calls, [], 'repeat-only S does nothing');
-    assert.equal(lone.defaultPrevented, true);
-    assert.notEqual(gtr().textContent, 'Gtr solo');
-    const first = await dom.keydown('s', { target: gtr() });
-    assert.equal(first.defaultPrevented, true);
-    assert.deepEqual(calls, [['solo', 'guitar', true]], 'first press solos once (part was not muted)');
-    calls.length = 0;
-    for (const key of ['s', 's', 'S', 'S']) {
-      const ev = await dom.keydown(key, { target: gtr(), repeat: true });
-      assert.equal(ev.defaultPrevented, true, 'a repeat is still preventDefault-ed');
-    }
-    assert.deepEqual(calls, [], 'no call from auto-repeat, either case');
-    assert.equal(gtr().textContent, 'Gtr solo');
-    await dom.keydown('s', { target: gtr() });
-    assert.deepEqual(calls, [['solo', 'guitar', false]], 'a fresh press un-solos once');
-    calls.length = 0;
-    // A real capital S comes with Shift held (the cases above are Caps Lock): Shift+S is
-    // still the solo key, and a held Shift+S still solos once.
-    const shifted = await dom.keydown('S', { target: gtr(), shiftKey: true });
-    assert.equal(shifted.defaultPrevented, true);
-    assert.deepEqual(calls, [['solo', 'guitar', true]], 'Shift+S solos');
-    calls.length = 0;
-    for (let i = 0; i < 3; i += 1) {
-      const ev = await dom.keydown('S', { target: gtr(), shiftKey: true, repeat: true });
-      assert.equal(ev.defaultPrevented, true, 'a Shift+S repeat is still preventDefault-ed');
-    }
-    assert.deepEqual(calls, [], 'no call from a held Shift+S');
-    assert.equal(gtr().textContent, 'Gtr solo');
-    await dom.unmountAll();
-  });
-});
-
-test('D5 (DOM): any keydown on a pill ends a pending long-press swallow, so the next pointer click is a tap (#763)', async () => {
-  await withDom(async (dom) => {
-    setMedia(false);
-    const calls = [];
-    await dom.mount(React.createElement(MixEcho, { calls }));
-    const gtr = () => dom.find('[data-testid="part-pills"] button[data-stem="guitar"]');
-    await dom.pointer('pointerdown', gtr(), { pointerType: 'touch', clientX: 5, clientY: 5 });
-    await dom.advance(550);
-    await dom.pointer('pointerup', gtr(), { pointerType: 'touch', clientX: 5, clientY: 5 });
-    assert.deepEqual(calls, [['solo', 'guitar', true]], 'the long-press soloed');
-    calls.length = 0;
-    await dom.keydown('x', { target: gtr() });
-    await dom.act(() => gtr().dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })));
-    assert.notDeepEqual(calls, [], 'the keydown cleared the swallow: this click is a tap, not a swallowed release');
-    await dom.unmountAll();
-  });
-});
-
-test('D5 (DOM): a missing stem is a disabled pill with a reason; tapping it does nothing', async () => {
-  await withDom(async (dom) => {
-    setMedia(false);
-    const calls = [];
-    await dom.mount(React.createElement(MixEcho, { calls, unavailable: ['keys'] }));
-    const keys = dom.find('[data-testid="part-pills"] button[data-stem="keys"]');
-    assert.equal(keys.getAttribute('aria-disabled'), 'true');
-    assert.equal(keys.getAttribute('aria-label'), 'Keys, not available');
-    assert.equal(keys.textContent, 'Keys n/a');
-    // The reason is the player's notice bar (review M1): no second note under the row.
-    assert.equal(keys.getAttribute('aria-describedby'), 'player-notice-text');
-    assert.match(dom.find('#player-notice-text').textContent, /^Keys is not available for this song\./);
-    assert.equal(dom.find('[data-testid="part-pills-note"]'), null);
-    await dom.act(() => keys.click());
-    await dom.pointer('pointerdown', keys, { pointerType: 'touch', clientX: 5, clientY: 5 });
-    await dom.advance(600);
-    await dom.keydown('s', { target: keys });
-    assert.deepEqual(calls, []);
-    await dom.unmountAll();
-  });
-});
-
 test('design audit #6 (DOM, phone): the Mix sheet is six rows of name, M, S, slider and one Reset; no presets, no helper text, no % readouts', async () => {
   await withDom(async (dom) => {
     setMedia(false);
@@ -1460,11 +1151,11 @@ test('design audit #6 (DOM, phone): the Mix sheet is six rows of name, M, S, sli
     assert.doesNotMatch(sheet.textContent, /Practice presets|Custom|Mute my part|Solo my part|Full song|Your part|Which part do you play/);
     // Six rows, in mixer order; each is exactly: name, M, S, one slider. No "%" text.
     const rows = [...sheet.querySelectorAll('[data-layout="rows"][data-stem]')];
-    assert.deepEqual(rows.map((r) => r.dataset.stem), STEMS);
+    assert.deepEqual(rows.map((r) => r.dataset.stem), MIX);
     for (const r of rows) {
-      assert.deepEqual([...r.querySelectorAll('button')].map((b) => b.textContent), ['M', 'S'], r.dataset.stem);
+      assert.deepEqual([...r.querySelectorAll('button')].map((b) => b.textContent), ['Mute', 'Solo'], r.dataset.stem);
       assert.equal(r.querySelectorAll('input[type="range"]').length, 1, r.dataset.stem);
-      assert.equal(r.textContent, `${r.getAttribute('aria-label')}MS`, `${r.dataset.stem}: name, M, S and nothing else visible`);
+      assert.equal(r.textContent, `${r.getAttribute('aria-label')}MuteSolo`, `${r.dataset.stem}: name, Mute, Solo and nothing else visible`);
     }
     assert.doesNotMatch(sheet.textContent.replace(/Each fader sets[^.]*\./, ''), /%/, 'no percent readouts');
     assert.equal(sheet.querySelector('input[aria-label="Guitar level"]').getAttribute('aria-valuetext'), '100 percent', 'the level is still spoken');
@@ -1487,13 +1178,13 @@ test('design audit #6 (DOM, phone): the Mix sheet is six rows of name, M, S, sli
     await dom.act(() => sheet.querySelector('button[aria-label="Mute Drums"]').click());
     await dom.act(() => sheet.querySelector('button[aria-label="Solo Vocals"]').click());
     assert.equal(reset.getAttribute('aria-disabled'), null, 'something to reset');
-    assert.equal(dom.find('[data-testid="transport-mix"] .mixState').textContent, 'Vocals solo');
+    assert.equal(dom.find('[data-testid="part-line-text"]').textContent, 'Only vocals', 'the line by Play says it');
     calls.length = 0;
     reset.focus();
     await dom.act(() => reset.click());
     // Reset = the old "Full song": solos off, levels to 100%, mutes off; stem by stem in mixer order.
     assert.deepEqual(calls, [['mute', 'drums', false], ['gain', 'bass', 1], ['solo', 'vocals', false]]);
-    assert.equal(dom.find('[data-testid="transport-mix"] .mixState').textContent, 'Full song');
+    assert.equal(dom.find('[data-testid="part-line-text"]').textContent, 'Whole song');
     assert.equal(reset.getAttribute('aria-disabled'), 'true');
     assert.equal(dom.document.activeElement, reset, 'focus stays on Reset');
     await dom.unmountAll();
@@ -1529,12 +1220,12 @@ test('design audit #6 (DOM, phone): a mute alone, or a solo alone (every level s
     assert.deepEqual(calls, [['solo', 'guitar', false]]);
     assert.equal(btn('Solo Guitar').getAttribute('aria-pressed'), 'false');
     assert.equal(reset.getAttribute('aria-disabled'), 'true');
-    assert.equal(dom.find('[data-testid="transport-mix"] .mixState').textContent, 'Full song');
+    assert.equal(dom.find('[data-testid="part-line-text"]').textContent, 'Whole song');
     await dom.unmountAll();
   });
 });
 
-test('design audit #6 (DOM, phone): a lowered level alone (slider, or one pill tap; no mute, no solo) makes Reset available, and Reset brings it back to 100% (26C fable B1)', async () => {
+test('design audit #6 (DOM, phone): a lowered level alone (no mute, no solo) makes Reset available, and Reset brings it back to 100% (26C fable B1)', async () => {
   await withDom(async (dom) => {
     setMedia(false);
     const calls = [];
@@ -1563,15 +1254,8 @@ test('design audit #6 (DOM, phone): a lowered level alone (slider, or one pill t
       fader.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     });
     await dom.nextFrame();
-    assert.equal(sheet.querySelector('[data-layout="rows"][data-stem="bass"]').textContent, 'BassMS', 'no % readout below 100 either');
+    assert.equal(sheet.querySelector('[data-layout="rows"][data-stem="bass"]').textContent, 'BassMuteSolo', 'no % readout below 100 either');
     await dom.act(() => reset.click());
-    assert.equal(reset.getAttribute('aria-disabled'), 'true');
-    // 2. One pill tap (that part to 30%), nothing else touched.
-    await dom.act(() => dom.find('[data-testid="part-pills"] button[data-stem="guitar"]').click());
-    assert.equal(reset.getAttribute('aria-disabled'), null, 'a pill-lowered level alone is something to reset');
-    calls.length = 0;
-    await dom.act(() => reset.click());
-    assert.deepEqual(calls, [['gain', 'guitar', 1]]);
     assert.equal(reset.getAttribute('aria-disabled'), 'true');
     await dom.unmountAll();
   });
@@ -1580,12 +1264,16 @@ test('design audit #6 (DOM, phone): a lowered level alone (slider, or one pill t
 test('design audit #6 (DOM, phone): Reset covers the last stem (Other) alone, and ignores a part remembered from before (26B fable N12, N7)', async () => {
   await withDom(async (dom) => {
     setMedia(false);
-    dom.window.localStorage.setItem('sl.play.part.v1', 'bass'); // phones may still hold one from the old presets
+    dom.window.localStorage.setItem('sl.play.part.v1', 'bass');
     const calls = [];
     await dom.mount(React.createElement(MixEcho, { calls }));
+    assert.deepEqual(calls, [['mute', 'bass', true]], 'the remembered part is out from the start');
     await dom.act(() => dom.find('[data-testid="transport-mix"]').click());
     const sheet = dom.find('[data-testid="mix-sheet"]');
     const reset = dom.find('[data-testid="mix-reset"]');
+    assert.equal(reset.getAttribute('aria-disabled'), null, 'and Reset can put it back');
+    await dom.act(() => reset.click());
+    assert.deepEqual(calls.at(-1), ['mute', 'bass', false]);
     assert.equal(reset.getAttribute('aria-disabled'), 'true');
     await dom.act(() => sheet.querySelector('button[aria-label="Mute Other"]').click());
     assert.equal(reset.getAttribute('aria-disabled'), null, 'a change on Other alone is something to reset');
@@ -1606,8 +1294,8 @@ test('design audit #6 (DOM, phone): an unavailable stem\'s row is its name, M, S
     const sheet = dom.find('[data-testid="mix-sheet"]');
     const row = sheet.querySelector('[data-layout="rows"][data-stem="keys"]');
     const note = row.querySelector('p');
-    assert.match(note.textContent, /^Unavailable — /);
-    assert.equal(row.textContent, `KeysMS${note.textContent}`, 'name, M, S, the note; nothing else');
+    assert.match(note.textContent, /^Unavailable: this song has no such part\.$/);
+    assert.equal(row.textContent, `KeysMuteSolo${note.textContent}`, 'name, M, S, the note; nothing else');
     for (const b of row.querySelectorAll('button')) assert.equal(b.disabled, true, b.getAttribute('aria-label'));
     const slider = row.querySelector('input[type="range"]');
     assert.equal(slider.disabled, true);
@@ -1615,53 +1303,7 @@ test('design audit #6 (DOM, phone): an unavailable stem\'s row is its name, M, S
     assert.equal(slider.getAttribute('aria-describedby'), note.id);
     // A ready row next to it is unchanged: name, M, S only.
     const gtr = sheet.querySelector('[data-layout="rows"][data-stem="guitar"]');
-    assert.equal(gtr.textContent, 'GuitarMS');
-    await dom.unmountAll();
-  });
-});
-
-test('design audit #6 (DOM, phone): Reset also undoes what the pills did (a lowered level, a mute)', async () => {
-  await withDom(async (dom) => {
-    setMedia(false);
-    const calls = [];
-    await dom.mount(React.createElement(MixEcho, { calls }));
-    const pill = (stem) => dom.find(`[data-testid="part-pills"] button[data-stem="${stem}"]`);
-    await dom.act(() => pill('guitar').click()); // guitar 30%
-    await dom.act(() => pill('keys').click()); // keys 30%
-    await dom.act(() => pill('keys').click()); // keys muted
-    await dom.act(() => dom.find('[data-testid="transport-mix"]').click());
-    calls.length = 0;
-    await dom.act(() => dom.find('[data-testid="mix-reset"]').click());
-    assert.deepEqual(calls, [['gain', 'guitar', 1], ['gain', 'keys', 1], ['mute', 'keys', false]]);
-    for (const st of ['guitar', 'keys']) assert.equal(pill(st).getAttribute('aria-pressed'), 'false', `${st} pill back to full`);
-    assert.equal(dom.find('[data-testid="transport-mix"] .mixState').textContent, 'Full song');
-    await dom.unmountAll();
-  });
-});
-
-test('D5 (DOM, desktop column; kept there by design audit #6): presets — "Solo my part" asks once (Guitar pre-selected) then solos; "Mute my part"; "Full song"', async () => {
-  await withDom(async (dom) => {
-    setMedia(true);
-    const calls = [];
-    await dom.mount(React.createElement(MixEcho, { calls }));
-    const aside = dom.find('aside[aria-labelledby="mix-h"]');
-    const preset = (id) => dom.find(`[data-testid="desk-presets"] button[data-preset="${id}"]`);
-    assert.deepEqual(dom.findAll('[data-testid="desk-presets"] button[data-preset]').map((b) => b.textContent), ['Mute my part', 'Solo my part', 'Full song']);
-    assert.equal(dom.find('[data-testid="mix-reset"]'), null, 'desktop has its presets, not the phone Reset');
-    await dom.act(() => preset('solo').click());
-    assert.match(aside.textContent, /Which part do you play\?/);
-    await dom.act(() => [...aside.querySelectorAll('button')].find((b) => b.textContent === 'Solo guitar').click());
-    assert.deepEqual(calls, [['solo', 'guitar', true]]);
-    assert.equal(preset('solo').getAttribute('aria-pressed'), 'true');
-    // "Mute my part" sets mutes and clears the solo (P1.3).
-    calls.length = 0;
-    await dom.act(() => preset('mine').click());
-    assert.deepEqual(calls, [['solo', 'guitar', false], ['mute', 'guitar', true]]);
-    assert.equal(preset('mine').getAttribute('aria-pressed'), 'true');
-    calls.length = 0;
-    await dom.act(() => preset('full').click());
-    assert.deepEqual(calls, [['mute', 'guitar', false]]);
-    assert.equal(preset('full').getAttribute('aria-pressed'), 'true');
+    assert.equal(gtr.textContent, 'GuitarMuteSolo');
     await dom.unmountAll();
   });
 });
@@ -1687,11 +1329,11 @@ test('D5 + M3 (DOM): the non-modal Mix sheet makes what it covers inert (no Tab 
     await dom.pointer('pointerdown', backdrop, {});
     await dom.act(() => backdrop.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true })));
     assert.equal(backdrop.hidden, false);
-    // M3: the player body (stage, pills, chips, transport) is inert while the sheet is open;
+    // M3: the player body (stage, chips, transport) is inert while the sheet is open;
     // the header (back, ⋯) and the sheet are not.
     const body = dom.find('[data-testid="player-body"]');
     assert.equal(body.getAttribute('inert'), '', 'covered regions are inert');
-    for (const sel of ['[data-testid="part-pills"]', '[data-testid="section-strip"]', '[data-testid="transport"]', '[data-testid="player-harmony-track"]'])
+    for (const sel of ['[data-testid="part-change"]', '[data-testid="section-strip"]', '[data-testid="transport"]', '[data-testid="player-harmony-track"]'])
       assert.ok(dom.find(sel).closest('[inert]'), `${sel} is inside the inert region`);
     assert.equal(dom.find('[data-testid="mix-sheet"]').closest('[inert]'), null, 'the sheet itself is live');
     assert.equal(dom.find('[data-testid="player-more"]').closest('[inert]'), null, 'the header is live');
@@ -1737,120 +1379,6 @@ test('L2 (DOM): with the ⋯ menu open over the Mix sheet and focus on the ⋯ b
   });
 });
 
-test('H1/M2 (DOM): while a part is soloed a tap ENDS the solo and never mutes; a "silent" pill keeps its level and shows it once the solo ends', async () => {
-  await withDom(async (dom) => {
-    setMedia(false);
-    const calls = [];
-    await dom.mount(React.createElement(MixEcho, { calls }));
-    const pill = (stem) => dom.find(`[data-testid="part-pills"] button[data-stem="${stem}"]`);
-    const label = () => dom.find('[data-testid="transport-mix"] .mixState').textContent;
-    await dom.act(() => pill('guitar').click()); // 30%
-    await dom.act(() => pill('drums').click()); // 30%
-    await dom.keydown('s', { target: pill('guitar') }); // solo (to 100%)
-    calls.length = 0;
-    // H1: a tap on the soloed pill un-solos it; it never mutes it.
-    await dom.act(() => pill('guitar').click());
-    assert.deepEqual(calls, [['solo', 'guitar', false]]);
-    assert.equal(pill('guitar').textContent, 'Gtr 100%');
-    // M2: a tap on a pill silenced by another's solo ends that solo and changes nothing else.
-    await dom.keydown('s', { target: pill('bass') });
-    assert.equal(pill('drums').textContent, 'Drums silent');
-    assert.match(pill('drums').getAttribute('aria-label'), /back at 30% when the solo ends\. Tap to end the solo$/);
-    calls.length = 0;
-    await dom.act(() => pill('drums').click());
-    assert.deepEqual(calls, [['solo', 'bass', false]], 'no level or mute change on a part you cannot hear');
-    assert.equal(pill('drums').textContent, 'Drums 30%', 'its own level is back on the pill');
-    assert.equal(label(), 'Drums 30%', 'the solo brought guitar to 100%, so drums is the one change');
-    await dom.unmountAll();
-  });
-});
-
-test('H1 (DOM): a tap never leaves the song silent — muting the last audible part brings it back to 100%', async () => {
-  await withDom(async (dom) => {
-    setMedia(false);
-    const calls = [];
-    await dom.mount(React.createElement(MixEcho, { calls }));
-    const pill = (stem) => dom.find(`[data-testid="part-pills"] button[data-stem="${stem}"]`);
-    for (const stem of ['bass', 'keys', 'drums', 'vocals', 'other']) {
-      await dom.act(() => pill(stem).click());
-      await dom.act(() => pill(stem).click());
-    }
-    await dom.act(() => pill('guitar').click());
-    assert.equal(pill('guitar').textContent, 'Gtr 30%');
-    calls.length = 0;
-    await dom.act(() => pill('guitar').click());
-    assert.deepEqual(calls, [['gain', 'guitar', 1]], 'the last audible part is not muted: it comes back to 100%');
-    assert.equal(pill('guitar').textContent, 'Gtr 100%');
-    await dom.unmountAll();
-  });
-});
-
-test('D5 (DOM): a hold shorter than 500 ms is a tap, not a solo (the threshold is 500 ms)', async () => {
-  // Deterministic: no wall clock. The pill's timers are captured, so the test reads the
-  // delay the long-press asked for and decides itself whether that timer ever fires.
-  await withDom(async (dom) => {
-    setMedia(false);
-    const calls = [];
-    await dom.mount(React.createElement(MixEcho, { calls }));
-    const realSet = globalThis.setTimeout;
-    const realClear = globalThis.clearTimeout;
-    // 26C fable F3: only a 500 ms request is captured; every other delay goes to the real
-    // timer, so a scheduler timer in this window still runs (and shows up in `asked`
-    // as an extra delay, failing loudly instead of hanging).
-    const timers = new Map();
-    const asked = [];
-    let nextId = 1;
-    globalThis.setTimeout = (fn, ms, ...args) => {
-      asked.push(ms);
-      if (ms !== 500) return realSet(fn, ms, ...args);
-      const id = `pill-${nextId++}`;
-      timers.set(id, { fn: () => fn(...args), ms, cleared: false });
-      return id;
-    };
-    globalThis.clearTimeout = (id) => {
-      const t = timers.get(id);
-      if (t) t.cleared = true;
-      else realClear(id);
-    };
-    try {
-      const gtr = () => dom.find('[data-testid="part-pills"] button[data-stem="guitar"]');
-      // 1. A press asks for exactly one 500 ms timer; released before it fires, it is cancelled and the release is a tap.
-      await dom.pointer('pointerdown', gtr(), { pointerType: 'touch', clientX: 5, clientY: 5 });
-      assert.deepEqual(asked, [500], 'the long-press threshold is 500 ms');
-      const press = [...timers.entries()];
-      assert.deepEqual(calls, [], 'no solo while the press timer is pending');
-      await dom.pointer('pointerup', gtr(), { pointerType: 'touch', clientX: 5, clientY: 5 });
-      assert.equal(press[0][1].cleared, true, 'release before 500 ms cancels the long-press');
-      await dom.act(() => gtr().dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })));
-      assert.deepEqual(calls, [['gain', 'guitar', 0.3]], 'released before the threshold: a tap');
-
-      // 2. The same press whose 500 ms timer DOES fire is a solo (so step 1 is about the threshold, not a dead timer).
-      calls.length = 0;
-      timers.clear();
-      asked.length = 0;
-      await dom.pointer('pointerdown', gtr(), { pointerType: 'touch', clientX: 5, clientY: 5 });
-      const [[, held]] = [...timers.entries()];
-      assert.equal(held.ms, 500);
-      await dom.act(() => held.fn());
-      assert.deepEqual(calls, [['solo', 'guitar', true], ['gain', 'guitar', 1]], 'held to the threshold: a solo (at 100%, from the 30% the tap left)');
-    } finally {
-      globalThis.setTimeout = realSet;
-      globalThis.clearTimeout = realClear;
-      await dom.unmountAll();
-    }
-  });
-});
-
-test('L1 (DOM): the Other pill shows only when the song has an Other stem', async () => {
-  await withDom(async (dom) => {
-    setMedia(false);
-    await dom.mount(React.createElement(MixEcho, { calls: [], unavailable: ['other'] }));
-    assert.equal(dom.find('[data-testid="part-pills"] button[data-stem="other"]'), null, 'never produced: no pill');
-    assert.equal(dom.findAll('[data-testid="part-pills"] button').length, 5);
-    await dom.unmountAll();
-  });
-});
-
 test('Phase A: the ⋯ menu and Song info do not link to the loops product, even when a loops URL is passed', async () => {
   await withDom(async (dom) => {
     setMedia(false);
@@ -1876,7 +1404,9 @@ test('P1.4 desktop (DOM): two columns, the mixer always visible with vertical fa
     const aside = dom.find('aside[aria-labelledby="mix-h"]');
     assert.ok(aside, 'no mixer column');
     assert.equal(aside.querySelectorAll('input.fader[orient="vertical"]').length, 6, 'vertical faders');
-    assert.ok(aside.querySelector('[data-testid="desk-presets"]'));
+    assert.deepEqual([...aside.querySelectorAll('[role="group"][data-stem]')].map((r) => r.dataset.stem), MIX);
+    assert.equal(aside.querySelector('fieldset, [data-preset]'), null, 'no presets: the line by Play has them');
+    assert.equal(dom.find('[data-testid="transport"] [data-testid="part-change"]').textContent, 'Your own mix\u00b7Pick your part');
     assert.equal(dom.find('[data-testid="transport-mix"]'), null);
     assert.equal(dom.find('[data-testid="mix-sheet"]'), null);
     assert.ok([...aside.querySelectorAll('button')].some((b) => b.textContent === 'See all chords'));
@@ -1891,16 +1421,16 @@ test('44px targets on every new control (CSS)', () => {
   const px = (body, prop) => Number((body.match(new RegExp(`(?:^|[;\\s])${prop}:\\s*(\\d+)px`)) || [])[1] ?? NaN);
   const rule = (src, sel) => src.match(new RegExp(`${sel.replace(/[.[\]'=]/g, (c) => `\\${c}`)}\\s*\\{([^}]*)\\}`))[1];
   const t = css('Transport.module.css');
-  for (const sel of ['.restart', '.loop', '.mix']) assert.ok(px(rule(t, sel), 'height') >= 44, sel);
+  for (const sel of ['.restart', '.tool']) assert.ok(px(rule(t, sel), 'height') >= 44, sel);
   assert.ok(px(rule(t, '.play'), 'height') >= 44);
   const p = css('Player.module.css');
   for (const sel of ['.back', '.more']) assert.ok(px(rule(p, sel), 'height') >= 44, sel);
-  for (const [f, sel] of [['Player.module.css', '.menuItem'], ['Player.module.css', '.retry'], ['Presets.module.css', '.change'], ['SectionLoop.module.css', '.chip'], ['PartPills.module.css', '.pill']])
+  for (const [f, sel] of [['Player.module.css', '.menuItem'], ['Player.module.css', '.retry'], ['Player.module.css', '.mixButton'], ['Player.module.css', '.fromStart'], ['SectionLoop.module.css', '.chip']])
     assert.match(rule(css(f), sel), /(min-)?height:\s*var\(--touch-min, 44px\)/, `${f} ${sel}`);
   const m = css('MixSheet.module.css');
   assert.ok(px(rule(m, '.round,\n.close'), 'height') >= 44);
-  // Story 2.3 (v4.0): the Mix button's state line is text >= 13px.
-  assert.ok(px(rule(t, '.mixState'), 'font-size') >= 13, '.mixState font-size >= 13px');
+  // Story 2.3 (v4.0): what the Loop and Speed buttons say is text >= 13px.
+  assert.ok(px(rule(t, '.toolState'), 'font-size') >= 13, '.toolState font-size >= 13px');
 });
 
 test('module-graph refuses a stub that replaces nothing (a typo would silently load the real module)', () => {
@@ -1941,15 +1471,25 @@ test('S1: the screen scrolls only when its content cannot fit (CSS contract; mea
 test('stage growth: the ladder and the bars grow only into spare height, never past their caps', async () => {
   const H = await import('../src/components/ChordPhone.helpers.ts');
   assert.equal(H.TALL_NOW_PX, 96);
-  assert.equal(H.GROWN_BAR_PX, 104);
+  assert.equal(H.GROWN_BAR_PX, 150);
   const line = { h: 62, rows: 1 };
   assert.equal(H.growScale(0, line, line), 1);
   assert.equal(H.growScale(-50, line, line), 1, 'never shrinks');
-  assert.equal(H.growScale(1000, line, line), 104 / 62, 'capped');
+  assert.equal(H.growScale(1000, line, line), 150 / 62, 'capped');
   assert.ok(Math.abs(H.growScale(31, line, line) - (124 + 31) / 124) < 1e-9);
-  assert.equal(H.growScale(100, line, null), 104 / 62 > (62 + 100) / 62 ? (62 + 100) / 62 : 104 / 62);
+  assert.equal(H.growScale(100, line, null), Math.min((62 + 100) / 62, 150 / 62));
   assert.equal(H.growScale(100, null, null), 1);
   assert.ok(H.stageChromePx(96) > H.stageChromePx(28));
+  // Up to four lines, and a third or fourth only where every line still gets 80px and the gaps between.
+  const four = [line, line, line, line, line];
+  assert.equal(H.linesThatFit(four, 0, 8), 2, 'two is the floor: the caller has fitted them');
+  assert.equal(H.linesThatFit(four, 3 * 80 + 2 * 8 - 1, 8), 2);
+  assert.equal(H.linesThatFit(four, 3 * 80 + 2 * 8, 8), 3);
+  assert.equal(H.linesThatFit(four, 4 * 80 + 3 * 8 - 1, 8), 3);
+  assert.equal(H.linesThatFit(four, 4 * 80 + 3 * 8, 8), 4);
+  assert.equal(H.linesThatFit(four, 9999, 8), 4, 'never a fifth');
+  assert.equal(H.linesThatFit([line], 9999, 8), 1, 'the last line of a song');
+  assert.equal(H.linesThatFit([], 9999, 8), 0);
   // A name grows with its bar only as far as its slot is wide.
   assert.equal(H.grownFontPx('G', 20, 80, false, 1), 20);
   assert.ok(H.grownFontPx('G', 20, 80, false, 1.6) <= Math.floor(20 * H.GROWN_NAME_MAX));
@@ -2066,10 +1606,11 @@ test('#496: a song with no chords has no "See all chords" and no Capo in the ⋯
       assert.equal(dom.find('[data-testid="chord-mode-detailed"]'), null);
       assert.equal(dom.find('#player-chord-mode'), null);
       assert.ok(items.includes('Song info'), 'the rest of the menu is still there');
-      assert.ok(dom.find('[data-testid="speed-group"]'));
+      assert.equal(dom.find('#player-menu [data-testid="speed-group"]'), null, 'Speed is by Play');
+      assert.equal(dom.find('[data-testid="transport-speed"]').textContent, 'Speed 100%');
       assert.ok(dom.find('[data-testid="count-in-toggle"]'));
       // QA S8: the ⋯ name does not promise chords that are not there.
-      assert.equal(dom.find('[data-testid="player-more"]').getAttribute('aria-label'), 'More: speed, count-in, add to set list, song info, send feedback');
+      assert.equal(dom.find('[data-testid="player-more"]').getAttribute('aria-label'), 'More: count-in, add to set list, song info, send feedback');
       await dom.unmountAll();
     });
   } finally {
@@ -2084,7 +1625,7 @@ test('#496: a song with no chords has no "See all chords" and no Capo in the ⋯
     assert.ok(items.includes('See all chords'), items.join(' | '));
     assert.equal(dom.find('[data-testid="chord-mode-simple"]'), null, 'D6: the chord view is in the All chords sheet, not the menu');
     assert.ok(dom.find('[data-testid="transpose-group"]'));
-    assert.equal(dom.find('[data-testid="player-more"]').getAttribute('aria-label'), 'More: all chords, speed, capo, count-in, add to set list, song info, send feedback');
+    assert.equal(dom.find('[data-testid="player-more"]').getAttribute('aria-label'), 'More: all chords, capo, count-in, add to set list, song info, send feedback');
     await dom.unmountAll();
   });
 });
@@ -2098,7 +1639,7 @@ test('#498: the desktop aside "See all chords" shows only when the song has chor
       await dom.mount(React.createElement(Player.PlayerView, viewProps()));
       assert.equal(dom.find('[data-testid="player"]').dataset.layout, 'desktop');
       assert.ok(!asideButtons(dom).includes('See all chords'), asideButtons(dom).join(' | '));
-      assert.ok(dom.find('aside[aria-labelledby="mix-h"] [data-testid="desk-presets"]'), 'the rest of the aside is still there');
+      assert.equal(dom.findAll('aside[aria-labelledby="mix-h"] [role="group"][data-stem]').length, 6, 'the rest of the aside is still there');
       await dom.unmountAll();
     });
   } finally {
@@ -2120,7 +1661,7 @@ test('#498 + D6: with no sections Song info has no Rename parts; the ⋯ name ne
   await withDom(async (dom) => {
     setMedia(false);
     await dom.mount(React.createElement(Player.PlayerView, viewProps({ sections: [], onSpeed: noop })));
-    assert.equal(dom.find('[data-testid="player-more"]').getAttribute('aria-label'), 'More: all chords, speed, capo, count-in, add to set list, song info, send feedback');
+    assert.equal(dom.find('[data-testid="player-more"]').getAttribute('aria-label'), 'More: all chords, capo, count-in, add to set list, song info, send feedback');
     await dom.act(() => dom.find('[data-testid="player-more"]').click());
     assert.ok(!dom.find('#player-menu').textContent.includes('Rename parts'));
     await dom.act(() => [...dom.findAll('#player-menu button')].find((b) => b.textContent === 'Song info').click());
@@ -2142,7 +1683,7 @@ test('D6: Rename parts is a button in Song info (not the ⋯ menu); it closes So
     const btn = dom.find('[data-testid="info-sheet"] [data-testid="info-rename-parts"]');
     assert.ok(btn, 'Song info offers Rename parts');
     assert.equal(btn.tagName, 'BUTTON');
-    assert.equal(btn.textContent, 'Rename parts');
+    assert.equal(btn.textContent, 'Rename all sections');
     await dom.act(() => btn.click());
     assert.equal(dom.find('[data-testid="info-sheet"]'), null, 'Song info closed');
     assert.ok(dom.find('[data-testid="rename-parts-sheet"]'), 'the Rename parts sheet opened');
@@ -2154,10 +1695,9 @@ test('D6: Rename parts is a button in Song info (not the ⋯ menu); it closes So
   });
 });
 
-test('D6 (audit #2): the ⋯ menu is exactly All chords, Speed, Capo, Count-in, Add to set list, Song info, Send feedback, in that order', async () => {
+test('D6 (audit #2): the ⋯ menu is exactly All chords, Capo, Count-in, Add to set list, Song info, Send feedback, in that order', async () => {
   const entry = (el) => {
     const id = el.getAttribute('data-testid');
-    if (id === 'speed-group') return 'Speed';
     if (id === 'transpose-group') return 'Capo';
     if (id === 'count-in-item') return 'Count-in';
     if (id === 'player-add-to-set') return 'Add to set list';
@@ -2176,15 +1716,14 @@ test('D6 (audit #2): the ⋯ menu is exactly All chords, Speed, Capo, Count-in, 
       await dom.act(() => dom.find('[data-testid="player-more"]').click());
       await dom.act();
       const menu = dom.find('#player-menu');
-      assert.deepEqual([...menu.children].map(entry), ['All chords', 'Speed', 'Capo', 'Count-in', 'Add to set list', 'Song info', 'Send feedback']);
+      assert.deepEqual([...menu.children].map(entry), ['All chords', 'Capo', 'Count-in', 'Add to set list', 'Song info', 'Send feedback']);
       assert.equal(dom.find('[data-testid="player-add-to-set"]').textContent, 'Add to set list…');
-      assert.match(dom.find('#player-speed').textContent, /Beta/, 'Speed keeps its Beta tag');
       for (const gone of ['Simple', 'Detailed', 'Rename parts', 'Add to JAMS', 'One bar of clicks']) {
         assert.ok(!menu.textContent.includes(gone), `"${gone}" is not in the ⋯ menu`);
       }
       assert.equal(menu.querySelector('[data-testid="player-add-last"]'), null);
       assert.equal(f.calls.length, 0, 'opening ⋯ reads no set lists (the picker does)');
-      assert.equal(dom.find('[data-testid="player-more"]').getAttribute('aria-label'), 'More: all chords, speed, capo, count-in, add to set list, song info, send feedback');
+      assert.equal(dom.find('[data-testid="player-more"]').getAttribute('aria-label'), 'More: all chords, capo, count-in, add to set list, song info, send feedback');
     } finally {
       f.restore();
       await dom.unmountAll();
@@ -2194,10 +1733,8 @@ test('D6 (audit #2): the ⋯ menu is exactly All chords, Speed, Capo, Count-in, 
 
 test('QA S8: moreMenuLabel lists what the ⋯ menu holds, in menu order', async () => {
   const { moreMenuLabel: L } = await import(graph.url('components/play/PlayerScreen.tsx'));
-  assert.equal(L({ hasChords: false, speed: false }), 'More: count-in, add to set list, song info, send feedback');
-  assert.equal(L({ hasChords: true, speed: true }), 'More: all chords, speed, capo, count-in, add to set list, song info, send feedback');
-  assert.equal(L({ hasChords: true, speed: false }), 'More: all chords, capo, count-in, add to set list, song info, send feedback');
-  assert.equal(L({ hasChords: false, speed: true }), 'More: speed, count-in, add to set list, song info, send feedback');
+  assert.equal(L({ hasChords: false }), 'More: count-in, add to set list, song info, send feedback');
+  assert.equal(L({ hasChords: true }), 'More: all chords, capo, count-in, add to set list, song info, send feedback');
 });
 
 test('#487: ⋯ → Send feedback is the beta feedback mailto (same as /account), last in the menu, and the ⋯ name says so', async () => {
@@ -2205,7 +1742,7 @@ test('#487: ⋯ → Send feedback is the beta feedback mailto (same as /account)
   await withDom(async (dom) => {
     setMedia(false);
     await dom.mount(React.createElement(Player.PlayerView, viewProps({ onSpeed: noop })));
-    assert.equal(dom.find('[data-testid="player-more"]').getAttribute('aria-label'), 'More: all chords, speed, capo, count-in, add to set list, song info, send feedback');
+    assert.equal(dom.find('[data-testid="player-more"]').getAttribute('aria-label'), 'More: all chords, capo, count-in, add to set list, song info, send feedback');
     await dom.act(() => dom.find('[data-testid="player-more"]').click());
     const link = dom.find('#player-menu [data-testid="menu-send-feedback"]');
     assert.ok(link, 'the menu offers Send feedback');
@@ -2502,219 +2039,13 @@ test('B2: at the last playable song there is no Next (it never runs past the end
   );
 });
 
-test('B2: "Next song ›" is a >= 44px pill, neutral (the Play button stays the one lime fill)', () => {
+test('B2: "Next song ›" is a >= 44px button, neutral (the Play button stays the one lime fill)', () => {
   const css = read('src/components/setlists/SetLists.module.css');
   const btn = css.match(/\n\.nextBtn\s*\{([^}]*)\}/)[1];
   assert.match(btn, /min-height:\s*var\(--touch-min\);/);
-  assert.match(btn, /border-radius:\s*22px;/);
+  assert.match(btn, /border-radius:\s*var\(--radius-md\);/);
   assert.match(css.match(/\n\.nextText\s*\{([^}]*)\}/)[1], /margin:\s*0;/, 'two lines of text still fit the 44px row');
   assert.doesNotMatch(css, /--accent|#a3e635|chord-now/i);
   const row = css.match(/\n\.nextRow\s*\{([^}]*)\}/)[1];
   assert.match(row, /flex-shrink:\s*0;/, 'the header row never squeezes the stage into a scroll');
-});
-
-// ── 27C PR-3 (review I3): the pills say what a tap does, once a session ─────
-const PILL_HINT_KEY = 'sl.play.pillHintSeen.v1';
-const clearPillHint = () => { try { globalThis.sessionStorage?.removeItem(PILL_HINT_KEY); } catch { /* none */ } };
-
-test('PR-3 (DOM): "Tap a part: quieter, then mute · hold to solo" shows under the pills until the first tap, then stays gone for the session', async () => {
-  await withDom(async (dom) => {
-    setMedia(false);
-    clearPillHint();
-    const calls = [];
-    await dom.mount(React.createElement(MixEcho, { calls }));
-    const hint = () => dom.find('[data-testid="part-pills-hint"]');
-    assert.equal(dom.find('[data-testid="transport-loop-text"]').textContent, '', 'the readout line under the pills is free');
-    assert.ok(hint(), 'first visit: the hint shows');
-    assert.equal(hint().textContent, 'Tap a part: quieter, then mute \u00b7 hold to solo');
-    assert.equal(hint().getAttribute('aria-hidden'), 'true', 'the legend already says it to assistive tech');
-    assert.ok(hint().closest('[data-testid="part-pills"]'), 'it belongs to the pills row');
-    const html = dom.find('[data-testid="part-pills"]').innerHTML;
-    assert.ok(html.indexOf('data-stem="other"') < html.indexOf('data-testid="part-pills-hint"'), 'after the pills, not between them');
-    assert.equal(globalThis.sessionStorage.getItem(PILL_HINT_KEY), null, 'nothing written before a tap');
-
-    // A real finger or mouse tap (click detail 1), not el.click() (detail 0, the keyboard path).
-    await pointerTap(dom, dom.find('[data-testid="part-pills"] button[data-stem="guitar"]'));
-    assert.deepEqual(calls, [['gain', 'guitar', 0.3]], 'the tap still does its job');
-    assert.equal(hint(), null, 'gone after the first tap');
-    assert.equal(globalThis.sessionStorage.getItem(PILL_HINT_KEY), '1', 'remembered for the session');
-
-    // A fresh screen in the same session: no hint, not even for a frame.
-    await dom.unmountAll();
-    await dom.mount(React.createElement(MixEcho, { calls: [] }));
-    assert.equal(hint(), null, 'remembered across screens in this session');
-    await dom.unmountAll();
-
-    // Enter / Space on a pill (click detail 0) is a first tap too.
-    clearPillHint();
-    const kcalls = [];
-    await dom.mount(React.createElement(MixEcho, { calls: kcalls }));
-    assert.ok(hint(), 'a new session: the hint is back');
-    await dom.act(() => dom.find('[data-testid="part-pills"] button[data-stem="bass"]').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 })));
-    assert.deepEqual(kcalls.at(-1), ['gain', 'bass', 0.3], 'the tap does its job (the mix memory may replay Guitar 30% on mount first)');
-    assert.equal(hint(), null, 'a keyboard activation clears it');
-    assert.equal(globalThis.sessionStorage.getItem(PILL_HINT_KEY), '1');
-    await dom.unmountAll();
-  });
-});
-
-test('PR-3 (DOM): a hold-to-solo is not the first tap: its swallowed release click leaves the hint up and writes nothing', async () => {
-  await withDom(async (dom) => {
-    setMedia(false);
-    clearPillHint();
-    const calls = [];
-    await dom.mount(React.createElement(MixEcho, { calls }));
-    const gtr = () => dom.find('[data-testid="part-pills"] button[data-stem="guitar"]');
-    const hint = () => dom.find('[data-testid="part-pills-hint"]');
-    assert.ok(hint());
-    calls.length = 0; // only what the gestures below do
-    await dom.pointer('pointerdown', gtr(), { pointerType: 'touch', clientX: 5, clientY: 5 });
-    await dom.advance(550); // PILL_LONG_PRESS_MS is 500
-    await dom.pointer('pointerup', gtr(), { pointerType: 'touch', clientX: 5, clientY: 5 });
-    await pointerTap(dom, gtr());
-    assert.deepEqual(calls, [['solo', 'guitar', true]], 'the hold soloed; its release click was swallowed');
-    // The hint teaches the TAP (quieter, then mute); a hold has not shown that yet.
-    assert.ok(hint(), 'the hint still shows after a hold');
-    assert.equal(globalThis.sessionStorage.getItem(PILL_HINT_KEY), null, 'nothing remembered for a hold');
-    // The next real tap (it ends the solo) is the first tap.
-    await dom.advance(800);
-    await pointerTap(dom, gtr());
-    assert.deepEqual(calls.at(-1), ['solo', 'guitar', false]);
-    assert.equal(hint(), null);
-    assert.equal(globalThis.sessionStorage.getItem(PILL_HINT_KEY), '1');
-    await dom.unmountAll();
-  });
-});
-
-test('PR-3 (DOM): no hint when no part can be tapped (every stem missing)', async () => {
-  await withDom(async (dom) => {
-    setMedia(false);
-    clearPillHint();
-    await dom.mount(React.createElement(MixEcho, { calls: [], unavailable: [...STEMS] }));
-    const pills = dom.find('[data-testid="part-pills"]');
-    assert.ok(pills, 'the pills row is there (all "n/a")');
-    assert.equal(pills.querySelectorAll('button[aria-disabled="true"]').length, pills.querySelectorAll('button').length);
-    assert.ok(pills.querySelectorAll('button').length >= 5);
-    assert.equal(dom.find('[data-testid="part-pills-hint"]'), null, 'a hint about tapping parts that cannot be tapped would be untrue');
-    await dom.unmountAll();
-  });
-});
-
-test('PR-3 (DOM): a tap on a missing stem ("n/a", disabled) does nothing and does not count as the first tap', async () => {
-  await withDom(async (dom) => {
-    setMedia(false);
-    clearPillHint();
-    const calls = [];
-    await dom.mount(React.createElement(MixEcho, { calls, unavailable: ['keys'] }));
-    const keys = dom.find('[data-testid="part-pills"] button[data-stem="keys"]');
-    assert.equal(keys.textContent, 'Keys n/a', 'the existing missing-stem wording, never "0%" or "muted"');
-    assert.doesNotMatch(keys.textContent, /0%|muted/);
-    assert.equal(keys.getAttribute('aria-disabled'), 'true');
-    assert.equal(keys.getAttribute('aria-pressed'), 'false');
-    assert.equal(keys.getAttribute('aria-label'), 'Keys, not available');
-    await dom.act(() => keys.click());
-    await dom.keydown('Enter', { target: keys });
-    await dom.keydown('s', { target: keys });
-    assert.deepEqual(calls, [], 'no gain, mute or solo for a stem that is not in the song');
-    assert.equal(keys.textContent, 'Keys n/a');
-    assert.ok(dom.find('[data-testid="part-pills-hint"]'), 'the hint is still there: nothing was learned');
-    assert.equal(globalThis.sessionStorage.getItem(PILL_HINT_KEY), null);
-    await dom.unmountAll();
-  });
-});
-
-test('PR-3 (DOM): the hint steps aside while the readout line under the pills has text (a loop), and never shows on a revisit', async () => {
-  await withDom(async (dom) => {
-    setMedia(false);
-    clearPillHint();
-    await dom.mount(React.createElement(EngineEcho, { calls: [] }));
-    const hint = () => dom.find('[data-testid="part-pills-hint"]');
-    const readout = () => dom.find('[data-testid="transport-loop-text"]').textContent;
-    assert.ok(hint());
-    // The section hint stays on the strip's top edge (addendum B5), never inside the pills.
-    assert.equal(dom.find('[data-testid="section-first-hint"]').closest('[data-testid="part-pills"]'), null);
-    // The Loop button loops the section under the playhead: the line now reads "Looping …".
-    await dom.act(() => dom.find('[data-testid="transport-loop"]').click());
-    assert.match(readout(), /^Looping /);
-    assert.equal(dom.find('[data-testid="transport-loop"]').getAttribute('aria-pressed'), 'true');
-    assert.equal(hint(), null, 'never drawn over "Looping …"');
-    await dom.act(() => dom.find('[data-testid="transport-loop"]').click());
-    assert.equal(dom.find('[data-testid="transport-loop"]').getAttribute('aria-pressed'), 'false');
-    assert.equal(readout(), 'Loop off');
-    assert.equal(hint(), null, 'nor over "Loop off"');
-    await dom.unmountAll();
-  });
-  await withDom(async (dom) => {
-    setMedia(false);
-    globalThis.sessionStorage.setItem(PILL_HINT_KEY, '1');
-    await dom.mount(React.createElement(MixEcho, { calls: [] }));
-    assert.equal(dom.find('[data-testid="part-pills-hint"]'), null, 'already tapped this session');
-    await dom.unmountAll();
-    clearPillHint();
-  });
-});
-
-// 27C N3 (Jon 2026-12-13): a tap while the hint is NOT drawn still counts as the
-// first tap. In landscape the CSS hides it (real Chromium: web-browser-gate
-// part-pills-hint-landscape.test.mjs); here the same path is driven with the
-// hint stepped aside for the loop readout (hintRoom false), so nothing is drawn.
-test('N3 (DOM): a pill tap while the hint is not drawn marks it seen; the next screen shows no hint', async () => {
-  await withDom(async (dom) => {
-    setMedia(false);
-    clearPillHint();
-    const ops = [];
-    // EngineEcho's stems sit at 80% (a fader level), so the tap is the "lowered -> muted" step.
-    await dom.mount(React.createElement(EngineEcho, { calls: [], onGain: (s, g) => ops.push(['gain', s, g]), onMute: (s, m) => ops.push(['mute', s, m]) }));
-    const hint = () => dom.find('[data-testid="part-pills-hint"]');
-    assert.ok(hint(), 'a fresh session: the hint is drawn');
-    await dom.act(() => dom.find('[data-testid="transport-loop"]').click());
-    assert.match(dom.find('[data-testid="transport-loop-text"]').textContent, /^Looping /);
-    assert.equal(hint(), null, 'not drawn while the readout has text');
-    assert.equal(globalThis.sessionStorage.getItem(PILL_HINT_KEY), null, 'a Loop tap is not a pill tap');
-    await pointerTap(dom, dom.find('[data-testid="part-pills"] button[data-stem="guitar"]'));
-    assert.deepEqual(ops, [['mute', 'guitar', true]], 'the tap still does its usual job (the 100% -> 30% first step is pinned in the real-Chromium gate)');
-    assert.equal(globalThis.sessionStorage.getItem(PILL_HINT_KEY), '1', 'the tap is remembered although the hint was not drawn');
-    await dom.unmountAll();
-    // The next screen in this session (a rotation that remounts, a revisit): no hint.
-    await dom.mount(React.createElement(MixEcho, { calls: [] }));
-    assert.equal(dom.find('[data-testid="transport-loop-text"]').textContent, '', 'the readout line is free again');
-    assert.equal(hint(), null, 'the hint does not come back');
-    await dom.unmountAll();
-    clearPillHint();
-  });
-});
-
-test('N3 (DOM): a sessionStorage that throws never crashes a pill tap; the hint goes for this screen', async () => {
-  // blocked: the sessionStorage getter throws; full: setItem throws (quota);
-  // readThrows: the getter works but getItem throws (R1 B1: pins
-  // readPillHintSeen's own try/catch, which sessionStore() does not cover).
-  for (const mode of ['blocked', 'full', 'readThrows']) {
-    await withDom(async (dom) => {
-      setMedia(false);
-      clearPillHint();
-      const real = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
-      const boom = () => { throw new Error(`storage ${mode}`); };
-      const full = { getItem: () => null, setItem: boom, removeItem: boom, clear: boom, key: () => null, length: 0 };
-      const readThrows = { getItem: boom, setItem: () => {}, removeItem: boom, clear: boom, key: () => null, length: 0 };
-      const store = { full, readThrows };
-      Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, enumerable: true, get: () => (mode === 'blocked' ? boom() : store[mode]) });
-      try {
-        const calls = [];
-        await dom.mount(React.createElement(MixEcho, { calls }));
-        const hint = () => dom.find('[data-testid="part-pills-hint"]');
-        assert.ok(hint(), `${mode}: unreadable storage counts as not seen (the hint shows)`);
-        calls.length = 0;
-        await pointerTap(dom, dom.find('[data-testid="part-pills"] button[data-stem="guitar"]'));
-        assert.deepEqual(calls, [['gain', 'guitar', 0.3]], `${mode}: the tap still does its job`);
-        assert.equal(hint(), null, `${mode}: gone for this screen`);
-        await dom.unmountAll();
-      } finally {
-        Object.defineProperty(globalThis, 'sessionStorage', real);
-      }
-    });
-  }
-});
-
-test('PR-3: the hint is not in the server-rendered first paint (no flash before sessionStorage is read)', () => {
-  assert.doesNotMatch(ssr(), /part-pills-hint/);
 });

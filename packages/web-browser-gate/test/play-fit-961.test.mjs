@@ -1,27 +1,18 @@
-// REAL-BROWSER GATE for #961 (28C PR-23): on landscape phones WITH A NOTICE the part-pill
-// row was drawn over the section strip: at 568x320 the pills (y ~123-167) sat on the chips
-// (140-184), the strip's first-run hint and its "+N more" cue (118-140); at 640x360 and
-// 740x360 on the hint and the cue (158-180). The notice (two lines, 53px) at the top of
-// the right column left the pills and the strip too little height.
-// The fix, CSS only, landscape phones only, only while a notice shows:
-//   - Player.module.css (max-height: 499px) and (min-width: 560px): the notice keeps to one
-//     line: its second sentence ("Every other stem still plays.", PlayerScreen noticeParts)
-//     is sr-only clipped (#951's pattern), still in the text and the accessibility tree.
-//   - PartPills.module.css (max-height: 351px) and (min-width: 560px): under 352px tall
-//     (568x320) the pills row steps aside, as in portrait under 600px tall (review M1);
-//     Mix reaches every part.
-// The chord area (the left column) does not change, so Now does not either.
+// REAL-BROWSER GATE for #961 (28C PR-23): on landscape phones WITH A NOTICE two rows of the right
+// column were drawn over each other: the notice (two lines, 53px) left them too little height.
+// The fix, CSS only, landscape phones only, only while a notice shows: the notice keeps to one line:
+// its second sentence ("Every other part still plays.", PlayerScreen noticeParts) is sr-only
+// clipped (#951's pattern), still in the text and the accessibility tree. The rows today are the
+// notice, the section strip, the line that says who is playing with Mix, the timeline and the buttons.
 //
 // Real Chromium, the real PlayerView and the real CSS, bundled the way play-fit-951 does.
-//   overlap    568x320, 640x360, 667x375, 740x360, 844x390 and the 351/352px bound (600x351,
-//              600x352), each with and without a notice, with the strip's first-run hint and
-//              with it seen: no two of the pills, the strip's chips, its first-run hint, its
-//              "+N more" cue, the transport's buttons and seek bar, and the notice overlap;
-//              each is on screen and >= 44x44 (hint / cue / notice aside); no scroll. The
-//              pills row shows except with a notice under 352px tall. With a notice: one
-//              line, its first sentence drawn, the second sr-only clipped but read.
+//   overlap    568x320, 640x360, 667x375, 740x360, 844x390 and 600x351, 600x352, each with and
+//              without a notice: no two of the strip's chips, the part line, Mix, the transport's
+//              buttons and seek bar, and the notice overlap; each is on screen and >= 44x44
+//              (the notice aside); no scroll. With a notice: one line, its first sentence
+//              drawn, the second sr-only clipped but read.
 //   Now        320x568, 375x667, 390x844, 412x915, 568x320, 640x360, 844x390, with and
-//              without a notice, six chord names: Now >= v3/main's (eff1e24) size.
+//              without a notice, six chord names: Now >= its size on v3/main (eff1e24), but for the two cells the table names.
 //
 // It FAILS (does not skip) when Chromium or the page is missing, and asserts that what it
 // measured exists.
@@ -45,10 +36,8 @@ const CHORDS = JSON.parse(readFileSync(join(WEB, 'test/fixtures/play-chords-3m33
 const LUCKY = JSON.parse(readFileSync(join(WEB, 'test/fixtures/demo-section-rows.json'), 'utf8')).songs['lucky-ticket'];
 const STEMS = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
 const ARTIST = 'The Royal Sundowners';
-// Keys missing: its pill stays (disabled, "n/a"), so the row is all six pills (a missing
-// Other drops its pill, PILL_STEMS), the widest row there is.
 const FIRST = 'Keys is not available for this song.';
-const SECOND = 'Every other stem still plays.';
+const SECOND = 'Every other part still plays.';
 const SEG = 10;
 const POS = (CHORDS.segments[SEG].start_sec + CHORDS.segments[SEG].end_sec) / 2;
 const NAME_LABEL = { 'C': 'C:maj', 'Am': 'A:min', 'F♯m7': 'F#:min7', 'B♭maj7': 'Bb:maj7', 'C♯m7♭5': 'C#:hdim7', 'C♯m7♭5/G♯': 'C#:hdim7/5' };
@@ -99,10 +88,9 @@ async function bundle() {
   return { js: js.text, css: nextCss(res) };
 }
 
-async function open(browser, built, [width, height], { name = 'C', notice = false, hintSeen = false } = {}) {
+async function open(browser, built, [width, height], { name = 'C', notice = false } = {}) {
   const touch = width < 1024;
   const ctx = await browser.newContext({ viewport: { width, height }, isMobile: touch, hasTouch: touch });
-  await ctx.addInitScript((seen) => { if (seen) localStorage.setItem('sl.play.sectionHintSeen.v1', '1'); }, hintSeen);
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -145,10 +133,7 @@ const MEASURE = () => {
     const r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0 ? { name, l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height } : null;
   };
-  const pills = q('[data-testid="part-pills"]');
-  const pillsShown = !!pills && getComputedStyle(pills).display !== 'none';
-  const pillBoxes = pillsShown ? [...pills.querySelectorAll('button')].map((el) => box(el, `pill ${el.dataset.stem}`)) : [];
-  // A chip counts where the strip's scroll box shows it (one row, then "+N more").
+  // A chip counts where the strip's scroll box shows it (one row that slides).
   const chips = [...document.querySelectorAll('[data-testid="section-strip"] button')].map((el) => {
     const b = box(el, `chip "${el.textContent}"`);
     if (!b) return null;
@@ -157,9 +142,7 @@ const MEASURE = () => {
     return b.b - b.t > 0.5 && b.r - b.l > 0.5 ? b : null;
   }).filter(Boolean);
   const named = (id) => box(q(`[data-testid="${id}"]`), id);
-  const hint = named('section-first-hint');
-  const more = named('section-more');
-  const transport = ['transport-restart', 'transport-play', 'transport-loop', 'transport-mix', 'transport-seek'].map(named);
+  const transport = ['part-change', 'transport-mix', 'transport-restart', 'transport-play', 'transport-loop', 'transport-seek'].map(named);
   const notice = named('player-notice');
   const text = q('#player-notice-text');
   const moreEl = q('[data-testid="player-notice-more"]');
@@ -178,7 +161,7 @@ const MEASURE = () => {
     playerScroll: player.scrollHeight - player.clientHeight,
     docScroll: document.documentElement.scrollHeight - innerHeight,
     hscroll: document.documentElement.scrollWidth - innerWidth,
-    pillsInDom: !!pills, pillsShown, pills: pillBoxes, chips, hint, more, transport, notice, first,
+    chips, transport, notice, first,
     nowText: now?.textContent ?? null, nowPx: now ? parseFloat(cs(now).fontSize) : 0,
     noticeText: text?.textContent ?? null,
     noticeLines: text ? Math.round(text.getBoundingClientRect().height / parseFloat(cs(text).lineHeight)) : 0,
@@ -206,35 +189,26 @@ test('setup: bundle PlayerView and launch Chromium', async () => {
   browser = await chromium.launch();
 });
 
-// [w, h]: the brief's landscape phones and the pills row's 351/352px bound.
 const OVERLAP_VPS = [[568, 320], [640, 360], [667, 375], [740, 360], [844, 390], [600, 351], [600, 352]];
 for (const [w, h] of OVERLAP_VPS) for (const notice of [false, true]) {
-  const pillsExpected = !(notice && h < 352);
-  test(`#961 @ ${w}x${h}, notice ${notice ? 'on' : 'off'}: pills ${pillsExpected ? 'shown' : 'stepped aside'}; nothing overlaps (pills x strip chips, first-run hint, "+N more", transport, notice), all on screen, >= 44px, no scroll${notice ? '; the notice one line, its second sentence hidden but read' : ''}`, async () => {
+  test(`#961 @ ${w}x${h}, notice ${notice ? 'on' : 'off'}: nothing overlaps (sections, part line, Mix, transport, notice), all on screen, >= 44px, no scroll${notice ? '; the notice one line, its second sentence hidden but read' : ''}`, async () => {
     assert.ok(browser && built, 'setup test did not run or failed');
     const f = [];
-    for (const hintSeen of [false, true]) {
-      const { ctx, page, errors } = await open(browser, built, [w, h], { notice, hintSeen });
-      const tag = `${w}x${h} notice ${notice ? 'on' : 'off'}, hint ${hintSeen ? 'seen' : 'first-run'}`;
+    {
+      const { ctx, page, errors } = await open(browser, built, [w, h], { notice });
+      const tag = `${w}x${h} notice ${notice ? 'on' : 'off'}`;
       try {
         const m = await page.evaluate(MEASURE);
         // The case must contain what it names.
-        if (!m.pillsInDom) f.push(`${tag}: no part-pills element at all`);
         if (m.chips.length < 1) f.push(`${tag}: no section chip measured`);
-        if (!m.more) f.push(`${tag}: no "+N more" cue, so the case does not test it`);
-        if (!hintSeen && !m.hint) f.push(`${tag}: no first-run hint, so the case does not test it`);
-        if (hintSeen && m.hint) f.push(`${tag}: the first-run hint shows after it was seen`);
         if (m.transport.some((b) => !b)) f.push(`${tag}: a transport control is missing`);
         if (notice !== !!m.notice) f.push(`${tag}: notice bar ${m.notice ? 'shown' : 'missing'}`);
-        if (m.pillsShown !== pillsExpected) f.push(`${tag}: the pills row is ${m.pillsShown ? 'shown' : 'hidden'}, want ${pillsExpected ? 'shown' : 'hidden'}`);
-        if (pillsExpected && m.pills.length !== 6) f.push(`${tag}: ${m.pills.length} pills, want six`);
-        const all = [...m.pills, ...m.chips, m.hint, m.more, ...m.transport, m.notice].filter(Boolean);
+        const all = [...m.chips, ...m.transport, m.notice].filter(Boolean);
         for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
-          if (/^pill /.test(all[i].name) && /^pill /.test(all[j].name) && !hit(all[i], all[j])) continue;
           if (hit(all[i], all[j])) f.push(`${tag}: ${span(all[i])} overlaps ${span(all[j])}`);
         }
         for (const b of all) if (b.l < -0.5 || b.t < -0.5 || b.r > m.vw + 0.5 || b.b > m.vh + 0.5) f.push(`${tag}: ${span(b)} is off the ${m.vw}x${m.vh} screen`);
-        for (const b of [...m.pills, ...m.chips, ...m.transport.filter(Boolean)]) if (b.w < 44 - 0.01 || b.h < 44 - 0.01) f.push(`${tag}: ${b.name} is ${r1(b.w)}x${r1(b.h)}, under 44x44`);
+        for (const b of [...m.chips, ...m.transport.filter(Boolean)]) if (b.w < 44 - 0.01 || b.h < 44 - 0.01) f.push(`${tag}: ${b.name} is ${r1(b.w)}x${r1(b.h)}, under 44x44`);
         if (m.playerScroll > 0 || m.docScroll > 0 || m.hscroll > 0) f.push(`${tag}: scrolls (player ${m.playerScroll}, page ${m.docScroll}, sideways ${m.hscroll})`);
         if (notice) {
           if (m.noticeText !== `${FIRST} ${SECOND}`) f.push(`${tag}: the notice text is ${JSON.stringify(m.noticeText)}`);
@@ -250,7 +224,7 @@ for (const [w, h] of OVERLAP_VPS) for (const notice of [false, true]) {
           const ax = await axNodes(page);
           if (!ax.some((n) => n.role === 'StaticText' && n.name.includes(SECOND))) f.push(`${tag}: no AX text node reads the second sentence`);
         }
-        if (LOG) console.log(`# #961 ${tag}: pills ${m.pillsShown ? `${r1(m.pills[0].t)}-${r1(m.pills[0].b)}` : 'aside'}; hint ${m.hint ? `${r1(m.hint.t)}-${r1(m.hint.b)}` : '-'}; chips ${m.chips[0] ? `${r1(m.chips[0].t)}-${r1(m.chips[0].b)}` : '-'}; notice ${m.notice ? `${r1(m.notice.t)}-${r1(m.notice.b)}, ${m.noticeLines} line(s)` : '-'}; Now ${m.nowPx}`);
+        if (LOG) console.log(`# #961 ${tag}: chips ${m.chips[0] ? `${r1(m.chips[0].t)}-${r1(m.chips[0].b)}` : '-'}; notice ${m.notice ? `${r1(m.notice.t)}-${r1(m.notice.b)}, ${m.noticeLines} line(s)` : '-'}; Now ${m.nowPx}`);
         if (errors.length) f.push(`${tag}: page errors ${errors.join(' | ')}`);
       } finally {
         await ctx.close();
@@ -263,7 +237,8 @@ for (const [w, h] of OVERLAP_VPS) for (const notice of [false, true]) {
 // Now on v3/main (eff1e24), this harness, the CI runner's fonts (FONTCONFIG as in CI).
 // [w, h] -> { name: [no notice, notice] }
 const NOW_FLOOR = {
-  '320x568': { 'C': [96, 72], 'Am': [96, 72], 'F♯m7': [56, 64], 'B♭maj7': [44, 44], 'C♯m7♭5': [44, 44], 'C♯m7♭5/G♯': [28, 40] },
+  // C and Am: 96 until the player redesign, whose taller stage shows the next line of chords as well.
+  '320x568': { 'C': [72, 72], 'Am': [72, 72], 'F♯m7': [56, 64], 'B♭maj7': [44, 44], 'C♯m7♭5': [44, 44], 'C♯m7♭5/G♯': [28, 40] },
   '375x667': { 'C': [120, 72], 'Am': [120, 72], 'F♯m7': [72, 72], 'B♭maj7': [72, 72], 'C♯m7♭5': [56, 56], 'C♯m7♭5/G♯': [40, 36] },
   '390x844': { 'C': [120, 120], 'Am': [120, 120], 'F♯m7': [96, 96], 'B♭maj7': [72, 72], 'C♯m7♭5': [72, 72], 'C♯m7♭5/G♯': [72, 72] },
   '412x915': { 'C': [120, 120], 'Am': [120, 120], 'F♯m7': [120, 120], 'B♭maj7': [72, 72], 'C♯m7♭5': [72, 72], 'C♯m7♭5/G♯': [72, 72] },
@@ -272,19 +247,19 @@ const NOW_FLOOR = {
   '844x390': { 'C': [120, 120], 'Am': [120, 120], 'F♯m7': [120, 120], 'B♭maj7': [72, 72], 'C♯m7♭5': [72, 72], 'C♯m7♭5/G♯': [72, 72] },
 };
 for (const [vp, names] of Object.entries(NOW_FLOOR)) for (const notice of [false, true]) {
-  test(`#961 Now @ ${vp}, notice ${notice ? 'on' : 'off'}: never smaller than v3/main for six chord names`, async () => {
+  test(`#961 Now @ ${vp}, notice ${notice ? 'on' : 'off'}: never smaller than its floor for six chord names`, async () => {
     assert.ok(browser && built, 'setup test did not run or failed');
     const [w, h] = vp.split('x').map(Number);
     const f = [];
     const seen = [];
     for (const [name, floors] of Object.entries(names)) {
-      const { ctx, page, errors } = await open(browser, built, [w, h], { name, notice, hintSeen: true });
+      const { ctx, page, errors } = await open(browser, built, [w, h], { name, notice });
       try {
         const m = await page.evaluate(MEASURE);
         const floor = floors[notice ? 1 : 0];
         seen.push(`${name} ${m.nowPx}`);
         if (m.nowText !== name) f.push(`Now reads ${JSON.stringify(m.nowText)}, not ${name}`);
-        else if (!(m.nowPx >= floor)) f.push(`${name}: Now ${m.nowPx}px, v3/main ${floor}px`);
+        else if (!(m.nowPx >= floor)) f.push(`${name}: Now ${m.nowPx}px, floor ${floor}px`);
         if (notice !== (m.noticeText !== null)) f.push(`${name}: notice ${m.noticeText === null ? 'missing' : 'shown'}`);
         if (errors.length) f.push(`${name}: page errors ${errors.join(' | ')}`);
       } finally {

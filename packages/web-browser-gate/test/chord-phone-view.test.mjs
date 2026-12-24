@@ -8,7 +8,7 @@
 //  SWEEP (every bar of the 4:12 fixture is the current bar once, so every bar
 //  is drawn in a current or next line at least once), at each position:
 //   * Now: the chord heard, lead-sheet spelling, >= 24px / 600, on screen, unclipped.
-//   * the position line "Part 5 · bar 3/16" and the lit beat dot;
+//   * the position line "Section 5 · bar 3/16" and the lit beat dot;
 //   * Next: the next different chord and "in N beats";
 //   * exactly ONE current bar (aria-current) and ONE current chord
 //     (aria-current), in the current line, the chord heard;
@@ -115,14 +115,20 @@ for (const vp of [[390, 844], [360, 800]]) {
         checkedSlots += m.slots.length;
         multi = Math.max(multi, m.cellsMulti);
       }
-      // #212: the full chart ("See all chords", the ⋯ menu's sheet since Slice 1a)
-      // keeps one primary chip per segment.
+      // #212: "See all chords" loses no chord. Its names in reading order, a chord held over a bar
+      // line counted once, are the song's detected chords in order (compared by their root).
       await page.click('[data-testid="player-more"]');
       await page.click('#player-menu button:has-text("See all chords")');
-      await page.waitForSelector('[data-testid="chart-sheet"] [data-testid^="chord-chip-"]', { timeout: 30000 });
+      await page.waitForSelector('[data-testid="chart-sheet"] [data-testid^="sheet-bar-"]', { timeout: 30000 });
       await settle(page);
-      const prim = await page.evaluate(() => [...document.querySelectorAll('[data-testid="chart-sheet"] [data-testid^="chord-chip-"]')].filter((c) => /^chord-chip-\d+$/.test(c.dataset.testid)).length);
-      if (prim !== FIX.segments.length) f.push(`${prim} primary chips in All chords for ${FIX.segments.length} segments`);
+      const once = (xs) => xs.filter((x, i) => x !== xs[i - 1]);
+      const sheetNames = await page.evaluate(() => [...document.querySelectorAll('[data-testid="chart-sheet"] [data-testid^="sheet-bar-"] > span')].map((c) => c.textContent));
+      const inSheet = once(sheetNames).map((n) => /^[A-G][♯♭]?|^N\.C\./.exec(n)?.[0]);
+      const heard = FIX.segments.map((s) => s.label);
+      while (heard[0] === 'N') heard.shift(); // the silence around the song is not a bar
+      while (heard.at(-1) === 'N') heard.pop();
+      const inSong = once(heard).map((l) => (l === 'N' ? 'N.C.' : l.replace(/^([A-G])#/, '$1♯').replace(/^([A-G])b/, '$1♭').match(/^[A-G][♯♭]?/)?.[0]));
+      if (inSheet.join(' ') !== inSong.join(' ')) f.push(`All chords shows ${inSheet.length} chords, the song has ${inSong.length}: ${inSheet.join(' ')} / ${inSong.join(' ')}`);
       if (checkedSlots < F.bars * 6) f.push(`only ${checkedSlots} slots checked across the sweep`);
       if (multi === 0) f.push('no split bar was ever on screen');
       assert.deepEqual(errors, [], 'the page threw');
@@ -369,6 +375,8 @@ for (const vp of [[390, 844], [360, 800]]) {
           if (!box) continue;
           const tag = await el.evaluate((e) => `${e.tagName}/${e.getAttribute('role')}`);
           if (tag !== 'BUTTON/null') f.push(`${id} is ${tag}, want a BUTTON that opens the shape @ ${vp.join('x')} t=${t.toFixed(2)}`);
+          // Read before the tap: the sheet takes the room of the third and fourth lines while it is open.
+          const cell = (await el.textContent()).trim();
           await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
           await settle(page);
           if (await page.locator('[data-testid="chord-popover"]').count()) {
@@ -378,7 +386,6 @@ for (const vp of [[390, 844], [360, 800]]) {
             f.push(`tap on ${id} showed no shape @ ${vp.join('x')} t=${t.toFixed(2)}`);
           } else {
             const shown = await page.locator('[data-testid="shape-name"]').textContent();
-            const cell = (await el.textContent()).trim();
             if (!shown || cell !== shown) f.push(`tap on ${id} (${cell}) showed ${shown} @ ${vp.join('x')} t=${t.toFixed(2)}`);
             await page.locator('[data-testid="shape-close"]').click();
             tapped++;

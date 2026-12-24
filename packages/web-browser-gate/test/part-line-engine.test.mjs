@@ -1,19 +1,16 @@
-// REAL-BROWSER GATE: the "my part" pills (Phase A D5; PR #331 review H1, L4, L5)
-// driven by REAL touch input against the REAL WebAudioPlayEngine (a real
-// AudioContext and real GainNodes), in real Chromium.
+// REAL-BROWSER GATE: the line by Play that says who is playing, and its "Who are you playing
+// for?" sheet, driven by REAL touch input against the REAL WebAudioPlayEngine (a real
+// AudioContext and real GainNodes), in real Chromium. It took over from the part pills' gate.
 //
 // WHAT IT CHECKS
-//   1. A tap on Gtr: the guitar GainNode goes to 0.3, then 0 (muted), then 1;
-//      the pill and the Mix label say so ("Guitar 30%", "Guitar muted", "Full song").
-//   2. A long-press (a real CDP touch held 650 ms): Guitar is soloed — every
-//      other GainNode goes to 0 — and the label says "Guitar solo". A tap on the
-//      soloed pill ends the solo; it never mutes it (H1).
-//   3. NEVER TOTAL SILENCE (H1): 80 seeded random taps and long-presses across
-//      the pills, and after every one at least one GainNode is audibly above 0.
-//   4. No restart and no reseek through all of it: no new buffer source is
-//      started and the playhead never moves backwards (Stories 2.5 / 2.6).
-//   5. L5: every pill's name and state fit inside the pill at 360 and 390 px,
-//      with clearance from the edge ("Drums" is the widest name).
+//   1. A part picked in the sheet: that GainNode goes to 0, the others stay at 1, the sheet closes
+//      and the line says "Without guitar". Another part brings the first one back.
+//   2. "Hear only guitar": every other GainNode goes to 0. "Whole song": all back to 1.
+//   3. NEVER TOTAL SILENCE: after each of 40 seeded random picks a GainNode is above 0, and the
+//      line says what the gains are.
+//   4. No restart and no reseek through all of it: no new buffer source is started and the
+//      playhead never moves backwards (Stories 2.5 / 2.6).
+//   5. The line's words are whole beside Mix at 320, 360 and 390 px, for the longest line too.
 //
 // HOW IT IS KEPT HONEST. It FAILS (does not skip) when Chromium or the page is
 // missing, and it asserts the engine actually reached `playing` and that the
@@ -78,7 +75,7 @@ function App() {
     return un;
   }, []);
   return React.createElement(PlayerView, {
-    jobId: 'pills-gate', phase, snapshot: snap, sections: SECTIONS, title: 'Pills gate',
+    jobId: 'part-line-gate', phase, snapshot: snap, sections: SECTIONS, title: 'Part line gate',
     onPlay: () => engine.play(), onPause: () => engine.pause(), onSeek: (s) => engine.seek(s),
     onGain: (s, g) => engine.setGain(s, g), onMute: (s, m) => engine.setMute(s, m),
     onSolo: (s, m) => engine.setSolo(s, m), onLoop: (r) => engine.setLoop(r),
@@ -92,7 +89,7 @@ let built = null;
 
 test('setup: bundle the real PlayerView + WebAudioPlayEngine and launch Chromium', async () => {
   const res = await esbuild.build({
-    stdin: { contents: ENTRY, resolveDir: WEB, loader: 'js', sourcefile: 'pills-gate-entry.js' },
+    stdin: { contents: ENTRY, resolveDir: WEB, loader: 'js', sourcefile: 'part-line-gate-entry.js' },
     bundle: true, write: false, outdir: 'out', format: 'iife', jsx: 'automatic',
     tsconfig: join(WEB, 'tsconfig.json'),
     define: { 'process.env.NODE_ENV': '"production"' },
@@ -119,7 +116,7 @@ async function openPage(width, height) {
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  await page.route('http://pills.test/**', (route) => {
+  await page.route('http://part.test/**', (route) => {
     const u = new URL(route.request().url());
     if (u.pathname === '/')
       return route.fulfill({ contentType: 'text/html', body: '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/out.css"></head><body><div id="root"></div><script src="/out.js"></script></body></html>' });
@@ -127,151 +124,128 @@ async function openPage(width, height) {
     if (u.pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
     return route.fulfill({ status: 404, body: '' });
   });
-  await page.goto('http://pills.test/');
+  await page.goto('http://part.test/');
   await page.waitForFunction(() => window.__snap && window.__snap.status === 'ready', null, { timeout: 30_000 });
-  await page.waitForSelector('[data-testid="part-pills"] button[data-stem="guitar"]', { timeout: 30_000 });
+  // The first visit asks. Closing the card says nothing, so the line asks instead.
+  await page.waitForSelector('[data-testid="start-card"]', { timeout: 30_000 });
+  await page.tap('[data-testid="start-close"]');
+  await page.waitForSelector('[data-testid="part-change"]', { timeout: 30_000 });
   return { ctx, page, errors };
 }
 
-const pill = (stem) => `[data-testid="part-pills"] button[data-stem="${stem}"]`;
 const settle = (page) => page.waitForTimeout(SETTLE_MS);
 const gains = (page) => page.evaluate(() => window.__gains());
-const label = (page) => page.locator('[data-testid="transport-mix"] span:last-child').innerText();
+const line = (page) => page.locator('[data-testid="part-line-text"]').innerText();
+const pick = async (page, id) => {
+  await page.tap('[data-testid="part-change"]');
+  await page.waitForSelector('[data-testid="part-sheet"]');
+  await page.tap(`[data-testid="part-pick-${id}"]`);
+  await page.waitForSelector('[data-testid="part-sheet"]', { state: 'detached' });
+  await settle(page);
+};
+const ALL = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
+const PARTS = ['guitar', 'bass', 'keys', 'drums', 'vocals'];
+/** Exactly `silent` are at 0, every other part at full. */
+const mix = (g, silent, tag) => {
+  for (const s of ALL) assert.ok(silent.includes(s) ? g[s] < 0.02 : g[s] > 0.95, `${tag}: ${s} is at ${g[s]}`);
+};
 
-async function longPress(page, stem) {
-  const b = await page.locator(pill(stem)).boundingBox();
-  const cdp = await page.context().newCDPSession(page);
-  const pt = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [pt] });
-  await page.waitForTimeout(650);
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await cdp.detach();
-}
-
-test('pills drive the real engine: tap 30% / muted / 100%, long-press solo, a tap ends a solo; no restart, no reseek', async () => {
+test('the part sheet drives the real engine: a part out, another part, only mine, the whole song; no restart, no reseek', async () => {
   assert.ok(browser && built, 'setup did not run');
   const { ctx, page, errors } = await openPage(390, 844);
   try {
+    // Nobody has said who they are: the line says what plays and asks.
+    assert.equal(await line(page), 'Whole song');
     await page.evaluate(() => window.__engine.play());
     await page.waitForFunction(() => window.__snap.status === 'playing', null, { timeout: 10_000 });
     await settle(page);
     const starts0 = await page.evaluate(() => window.__starts);
     assert.ok(starts0 >= 6, `the engine started ${starts0} sources`);
     const g0 = await gains(page);
-    assert.deepEqual(Object.keys(g0).sort(), ['bass', 'drums', 'guitar', 'keys', 'other', 'vocals'], 'the gain nodes exist');
-    assert.equal(await label(page), 'Full song');
+    assert.deepEqual(Object.keys(g0).sort(), [...ALL].sort(), 'the gain nodes exist');
+    mix(g0, [], 'at the start');
 
     let lastPos = await page.evaluate(() => window.__snap.positionSec);
-    const posForward = async (tag) => {
+    for (const [id, silent, words] of [
+      ['guitar', ['guitar'], 'Without guitar'],
+      ['vocals', ['vocals'], 'Without vocals'],
+      ['only', ALL.filter((s) => s !== 'vocals'), 'Only vocals'],
+      ['whole', [], 'Whole song'],
+      ['drums', ['drums'], 'Without drums'],
+      ['whole', [], 'Whole song'],
+    ]) {
+      await pick(page, id);
+      mix(await gains(page), silent, id);
+      assert.equal(await line(page), words);
       const p = await page.evaluate(() => window.__snap.positionSec);
-      assert.ok(p >= lastPos, `${tag}: the playhead went back (${lastPos} -> ${p})`);
+      assert.ok(p >= lastPos, `${id}: the playhead went back (${lastPos} -> ${p})`);
       lastPos = p;
-    };
-
-    await page.tap(pill('guitar'));
-    await settle(page);
-    let g = await gains(page);
-    assert.ok(Math.abs(g.guitar - 0.3) < 0.03, `tap 1: guitar gain ${g.guitar}, want 0.3`);
-    assert.ok(g.bass > 0.95, 'the other stems are untouched');
-    assert.equal(await page.locator(pill('guitar')).innerText().then((t) => t.replace(/\s+/g, ' ')), 'Gtr 30%');
-    assert.equal(await label(page), 'Guitar 30%');
-    await posForward('tap 1');
-
-    await page.tap(pill('guitar'));
-    await settle(page);
-    g = await gains(page);
-    assert.ok(g.guitar < 0.02, `tap 2: guitar gain ${g.guitar}, want 0 (muted)`);
-    assert.equal(await label(page), 'Guitar muted');
-
-    await page.tap(pill('guitar'));
-    await settle(page);
-    g = await gains(page);
-    assert.ok(g.guitar > 0.95, `tap 3: guitar gain ${g.guitar}, want 1`);
-    assert.equal(await label(page), 'Full song');
-    await posForward('tap 3');
-
-    await longPress(page, 'guitar');
-    await settle(page);
-    g = await gains(page);
-    assert.ok(g.guitar > 0.95, `solo: guitar ${g.guitar}`);
-    for (const s of ['drums', 'bass', 'keys', 'vocals', 'other']) assert.ok(g[s] < 0.02, `solo: ${s} still sounds (${g[s]})`);
-    assert.equal(await label(page), 'Guitar solo', 'the release did not also step the level');
-    assert.match(await page.locator(pill('guitar')).getAttribute('aria-label'), /^Guitar, solo/);
-
-    // H1: a tap on the soloed pill ends the solo; it never mutes it.
-    await page.tap(pill('guitar'));
-    await settle(page);
-    g = await gains(page);
-    assert.ok(Object.values(g).every((v) => v > 0.95), `after un-solo every stem sounds: ${JSON.stringify(g)}`);
-    assert.equal(await label(page), 'Full song');
-    await posForward('un-solo');
-
-    const starts1 = await page.evaluate(() => window.__starts);
-    assert.equal(starts1, starts0, 'a mix change started new sources (a restart or reseek)');
+      assert.equal(await page.evaluate(() => window.__snap.status), 'playing', `${id}: the song stopped`);
+    }
+    assert.equal(await page.evaluate(() => window.__starts), starts0, 'a mix change started new sources (a restart or reseek)');
     assert.deepEqual(errors, []);
   } finally {
     await ctx.close();
   }
 });
 
-test('H1: never total silence — 80 seeded random taps and long-presses on the real engine always leave a stem sounding', async () => {
+test('never total silence: 40 seeded random picks on the real engine always leave a part sounding, and the line says which', async () => {
   assert.ok(browser && built, 'setup did not run');
   const { ctx, page, errors } = await openPage(390, 844);
   try {
     await page.evaluate(() => window.__engine.play());
     await page.waitForFunction(() => window.__snap.status === 'playing', null, { timeout: 10_000 });
     const starts0 = await page.evaluate(() => window.__starts);
-    const stems = ['guitar', 'bass', 'keys', 'drums', 'vocals', 'other'];
     let seed = 331;
     const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 2 ** 32);
-    let holds = 0;
-    for (let step = 0; step < 80; step++) {
-      const stem = stems[Math.floor(rnd() * stems.length)];
-      const hold = rnd() < 0.3;
-      if (hold) {
-        holds++;
-        await longPress(page, stem);
-      } else {
-        await page.tap(pill(stem));
-      }
-      await settle(page);
+    const seen = new Set();
+    let mine = null;
+    for (let step = 0; step < 40; step++) {
+      const from = mine ? [...PARTS, 'whole', 'only', 'only'] : PARTS;
+      const id = from[Math.floor(rnd() * from.length)];
+      await pick(page, id);
+      seen.add(id);
+      if (PARTS.includes(id)) mine = id;
       const g = await gains(page);
-      const loudest = Math.max(...Object.values(g));
-      assert.ok(loudest > AUDIBLE, `step ${step} (${hold ? 'hold' : 'tap'} ${stem}): total silence ${JSON.stringify(g)}`);
+      const tag = `step ${step} (${id})`;
+      assert.ok(Math.max(...Object.values(g)) > AUDIBLE, `${tag}: total silence ${JSON.stringify(g)}`);
+      const on = ALL.filter((s) => g[s] > AUDIBLE);
+      const want = on.length === ALL.length ? 'Whole song' : on.length === 1 ? `Only ${on[0]}` : `Without ${ALL.find((s) => !on.includes(s))}`;
+      assert.equal(await line(page), want, tag);
     }
-    assert.ok(holds >= 15, `only ${holds} long-presses in the sequence`);
-    assert.equal(await page.evaluate(() => window.__starts), starts0, 'no restart through 80 mix changes');
+    assert.equal(seen.size, PARTS.length + 2, `only ${[...seen]} were picked`);
+    assert.equal(await page.evaluate(() => window.__starts), starts0, 'no restart through 40 mix changes');
     assert.deepEqual(errors, []);
   } finally {
     await ctx.close();
   }
 });
 
-test('L5: every pill name and state fit inside the pill with clearance, at 360 and 390 ("Drums" is the widest)', async () => {
+test('the line is whole beside Mix at 320, 360 and 390, in every state', async () => {
   assert.ok(browser && built, 'setup did not run');
-  for (const [w, h] of [[360, 800], [390, 844]]) {
+  for (const [w, h] of [[320, 568], [360, 800], [390, 844]]) {
     const { ctx, page } = await openPage(w, h);
     try {
-      const rows = await page.evaluate(() => [...document.querySelectorAll('[data-testid="part-pills"] button')].map((b) => {
-        const r = b.getBoundingClientRect();
-        const cs = getComputedStyle(b);
-        const inner = { l: r.left + parseFloat(cs.borderLeftWidth), r: r.right - parseFloat(cs.borderRightWidth) };
-        return {
-          stem: b.dataset.stem,
-          spans: [...b.querySelectorAll('span')].filter((s) => s.textContent.trim()).map((s) => {
-            const range = document.createRange();
-            range.selectNodeContents(s);
-            const t = range.getBoundingClientRect();
-            return { text: s.textContent, left: t.left - inner.l, right: inner.r - t.right, clipped: s.scrollWidth > s.clientWidth + 0.5 };
-          }),
-        };
-      }));
-      assert.ok(rows.length >= 5, `${w}: ${rows.length} pills`);
-      for (const row of rows)
-        for (const s of row.spans) {
-          assert.ok(!s.clipped, `${w}: "${s.text}" on ${row.stem} is clipped`);
-          assert.ok(s.left >= 3 && s.right >= 3, `${w}: "${s.text}" on ${row.stem} sits ${s.left.toFixed(1)}/${s.right.toFixed(1)}px from the edge (< 3px)`);
-        }
+      const fits = async (tag) => {
+        const m = await page.evaluate(() => {
+          const b = document.querySelector('[data-testid="part-change"]');
+          const r = b.getBoundingClientRect();
+          const mixButton = document.querySelector('[data-testid="transport-mix"]').getBoundingClientRect();
+          return { text: b.innerText.replace(/\s+/g, ' '), h: r.height, right: r.right, mixLeft: mixButton.left, left: r.left, cut: [...b.querySelectorAll('span')].filter((s) => s.scrollWidth > s.clientWidth + 0.5 && getComputedStyle(s).overflow !== 'visible').map((s) => s.textContent) };
+        });
+        assert.deepEqual(m.cut, [], `${w} ${tag}: cut in "${m.text}"`);
+        assert.ok(m.left >= 0 && m.right <= m.mixLeft, `${w} ${tag}: "${m.text}" runs under Mix (${m.right} > ${m.mixLeft})`);
+        assert.ok(m.h >= 43.99, `${w} ${tag}: ${m.h}px tall`);
+      };
+      await fits('not asked yet'); // the longest action: "Pick your part"
+      for (const p of PARTS) {
+        await pick(page, p);
+        await fits(p);
+      }
+      await page.evaluate(() => { window.__engine.setMute('vocals', true); window.__engine.setMute('drums', true); });
+      await settle(page);
+      assert.equal(await line(page), 'Your own mix');
+      await fits('own mix');
     } finally {
       await ctx.close();
     }

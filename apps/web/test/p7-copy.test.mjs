@@ -26,15 +26,15 @@ const wyg = () => HOME.html.match(/<ul class="wyg"[^>]*>([\s\S]*?)<\/ul>/)?.[1] 
 const homeFaq = () => HOME.html.match(/<section[^>]*id="faq"[\s\S]*?<\/section>/)?.[0] ?? '';
 const more = () => HOME.html.match(/<p class="wyg-more"[^>]*>([\s\S]*?)<\/p>/)?.[1] ?? '';
 
-test('"What you get" is three true-today proof points, in order, short, with the ⋯ menu line (A4 home page diet; QW-4)', () => {
+test('"What you get" is three true-today proof points, in order, short, with the "In the player" line (A4 home page diet; QW-4)', () => {
   const lines = [...wyg().matchAll(/<li data-line="([^"]+)">([\s\S]*?)<\/li>/g)].map((m) => [m[1], flatten(m[2])]);
   assert.deepEqual(lines, [
     ['chords', 'Chords in time with the song, with the next one shown. Auto-detected, so trust your ear.'],
-    ['stems', '6 stems — drums, bass, guitar, keys, vocals, other. Turn your part down, mute it or solo it.'],
-    ['loop', 'Loop any section — or several in a row.'],
+    ['stems', 'Every part on its own fader: drums, bass, guitar, keys, vocals, other. Turn yours down, mute or solo it.'],
+    ['loop', 'Loop any section, or several in a row.'],
   ]);
   const n = words(flatten(wyg())) + words(flatten(more()));
-  assert.ok(n >= 25 && n <= 60, `"What you get" + the ⋯ menu line is ${n} words; three one-liners`);
+  assert.ok(n >= 25 && n <= 60, `"What you get" + the "In the player" line is ${n} words; three one-liners`);
   // The old 8-row scope sheet is gone, and so is the desktop-first device line.
   assert.doesNotMatch(HOME.html, /class="spec"|<dt>Where it runs<\/dt>|<dt>Track length<\/dt>|Best in Chrome on a computer/);
 });
@@ -67,7 +67,8 @@ test('DB-17: the chord claims hang on ONE runtime switch, read from CHORDS_CLAIM
     const t = readFileSync(join(WEB, f), 'utf8');
     assert.match(t, /import \{[^}]*\bchordsLineShown\b[^}]*\} from '(?:@\/lib\/chords-claim|\.\.\/chords-claim\.ts)'/, `${f} does not read the switch`);
   }
-  assert.match(readFileSync(join(WEB, 'src/app/(landing)/page.tsx'), 'utf8'), /<HomeDemo chordsShown=\{chords\} \/>/);
+  // The demo card makes no chord claim any more (its chord boxes are gone), so it takes no switch: ON and OFF draw the same card.
+  assert.match(readFileSync(join(WEB, 'src/app/(landing)/page.tsx'), 'utf8'), /<HomeDemo \/>/);
   assert.match(readFileSync(join(WEB, 'src/app/loops/page.tsx'), 'utf8'), /chordsShown=\{chordsLineShown\(\)\}/);
   // PR #332 round 2: the claim pages stay STATIC and CDN-cached. The switch is read when they are
   // BUILT, and the Redeploy a Vercel env change needs rebuilds them (lib/chords-claim.ts). So no
@@ -116,12 +117,15 @@ test('SF-3: CHORDS_CLAIMS=off removes EVERY chord claim from the rendered home p
 
 test('SF-3: with the switch off, the rest of the page is intact', () => {
   assert.match(OFF.textSpaced, /Every part on its own fader, on your phone or your computer\./);
-  assert.match(OFF.textSpaced, /The real player: mute any part, loop a section\./);
-  assert.match(OFF.textSpaced, /On your phone or your computer\. Phones load lighter audio so all six stems fit\./);
+  assert.match(OFF.textSpaced, /Lucky Ticket[\s\S]*Vocals on[\s\S]*Play the full song/);
+  const demoCard = (html) => html.match(/<section[^>]*aria-label="Demo song"[\s\S]*?<\/section>/)[0];
+  assert.equal(demoCard(HOME.html), demoCard(OFF.html));
+  assert.doesNotMatch(demoCard(HOME.html), /chord/i);
+  assert.match(OFF.textSpaced, /On your phone or your computer\. Phones load lighter audio so every part fits\./);
   const qs = [...OFF.html.match(/<section[^>]*id="faq"[\s\S]*?<\/section>/)[0].matchAll(/<summary>([^<]+)<\/summary>/g)].map((m) => m[1]);
   assert.deepEqual(qs.length, 4);
   // And with it on, the default render is unchanged: the chords lines are all there.
-  for (const re of [/The chords in time and every part on its own fader/, /The real player: chords in time/,
+  for (const re of [/The chords in time and every part on its own fader/, /the chorus, on repeat/,
     /Chords in time with the song, with the next one shown/, /How good are the chords\?/]) {
     assert.match(HOME.textSpaced, re);
   }
@@ -140,7 +144,7 @@ test('/help carries every question, the home five included, each exactly once', 
   for (const q of [...homeFaq().matchAll(/<summary>([^<]+)<\/summary>/g)].map((m) => m[1])) {
     assert.ok(help.includes(q), `/help is missing the home question "${q}"`);
   }
-  for (const q of ['Which browsers work?', 'How clean is the split?', 'Can I use the stems in my own music?', 'What do I actually get?']) {
+  for (const q of ['Which browsers work?', 'How clean are the parts?', 'Can I use the stems in my own music?', 'What do I actually get?']) {
     assert.ok(help.includes(q), `/help is missing "${q}"`);
   }
   assert.match(HELP.html, /<h1>Help<\/h1>/);

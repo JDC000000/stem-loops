@@ -1,7 +1,8 @@
 'use client';
 
-// The home page's "hear it with one switch" card (29C, Jon approved the mockup 2026-12-22:
-// /mnt/project-files/29C/what-do-you-play-2026-12-22/, frames B0 and B1).
+// The "hear it with one switch" half of the home page's demo card (29C, Jon approved the mockup
+// 2026-12-22: /mnt/project-files/29C/what-do-you-play-2026-12-22/, frames B0 and B1). HomeDemo.tsx
+// is the card around it and has the button for the full song.
 //
 // An eight-bar chorus of Lucky Ticket (the band's own public demo song) loops, and one switch takes
 // the vocals out and puts it back. There is no player to open: the point is to hear what
@@ -17,82 +18,41 @@
 // by itself (the "Play always answers" rule from the 12-22 player plan).
 //
 // Lime stays with the page's one primary action (the paste form's button, brand v2.3 A3), so this
-// Play is the secondary style, as the demo card's Play is. Amber marks only the chord that is
-// sounding, so no chord is amber before Play. Every chord claim reads the DB-17 switch
-// (lib/chords-claim.ts), passed down by the server page.
+// Play is the secondary style, as the demo card's Play is.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { chordAscii, toGlyphs } from '@/lib/play/notation';
 import {
-  SWITCH_CHORDS,
   SWITCH_CLIPS,
-  SWITCH_ERROR,
-  SWITCH_FACTS,
   SWITCH_KICKER,
+  SWITCH_KICKER_SIGNED_IN,
   SWITCH_LOOP_SEC,
   SWITCH_PAD_SEC,
   DEMO_OPEN_EVENT,
-  chordIndexAt,
   switchLine,
   type Vocals,
   type SwitchPhase,
 } from '@/lib/home-switch';
 import { setPlaybackAudioSession } from '@/lib/play/background-audio';
-import { openDemo } from './DemoLink';
 import { Ic } from './Icons';
-
-/** The four chords the strip shows from index `i`, wrapping round the loop. */
-export function stripFrom(i: number): string[] {
-  return [0, 1, 2, 3].map((k) => {
-    const harte = SWITCH_CHORDS[(i + k) % SWITCH_CHORDS.length][1];
-    return toGlyphs(chordAscii(harte) ?? harte);
-  });
-}
 
 interface Engine {
   ctx: AudioContext;
   gains: Record<'full' | 'band', GainNode>;
   sources: AudioBufferSourceNode[];
-  startedAt: number;
 }
 
 const FADE_SEC = 0.025;
 
-export function HomeSwitch({ chordsShown = true }: { chordsShown?: boolean } = {}) {
+export function HomeSwitch() {
   const [phase, setPhase] = useState<SwitchPhase>('idle');
   const [vocals, setVocals] = useState<Vocals>('on');
-  const [chord, setChord] = useState(0);
   const engine = useRef<Engine | null>(null);
   // The context of a load still in flight. Held here from the tap on, so unmounting, an error or
   // a newer tap can close it even before `engine` exists.
   const pending = useRef<AudioContext | null>(null);
   const disposed = useRef(false);
-  // The full demo player is open on this page (the "Open the full song" link leads to it).
+  // The full demo player is open on this page (HomeDemo.tsx, DEMO_OPEN_EVENT).
   const demoOpen = useRef(false);
   const vocalsRef = useRef<Vocals>('on');
-  const card = useRef<HTMLElement | null>(null);
-  // The card is hidden by CSS (signed in, under 1040px: landing.css .signed-in-hint): an iPad
-  // turned upright, a window made narrow. Nobody can see its Pause button then.
-  const cardHidden = () => card.current !== null && getComputedStyle(card.current).display === 'none';
-  const raf = useRef<number | null>(null);
-
-  const stopClock = () => {
-    if (raf.current !== null) cancelAnimationFrame(raf.current);
-    raf.current = null;
-  };
-
-  const tick = useCallback(() => {
-    const e = engine.current;
-    if (!e) return;
-    // Clamped at 0: the clips start 50 ms after the tap, and a negative time would wrap to the
-    // loop's last chord and flash it amber.
-    setChord(chordIndexAt(Math.max(0, e.ctx.currentTime - e.startedAt)));
-    raf.current = requestAnimationFrame(tick);
-  }, []);
-
-  const startClock = useCallback(() => {
-    stopClock();
-    tick();
-  }, [tick]);
 
   const applyGain = (g: Vocals, now = false) => {
     const e = engine.current;
@@ -117,7 +77,6 @@ export function HomeSwitch({ chordsShown = true }: { chordsShown?: boolean } = {
   };
 
   const pause = useCallback(async () => {
-    stopClock();
     const e = engine.current;
     if (!e) return;
     await e.ctx.suspend().catch(() => undefined);
@@ -133,8 +92,9 @@ export function HomeSwitch({ chordsShown = true }: { chordsShown?: boolean } = {
       // Paused (the context is suspended): resume on the same clock, so the loop stays in sync.
       await e.ctx.resume().catch(() => undefined);
       if (disposed.current) return;
+      // The full player opened while the sound was coming back: stay paused.
+      if (demoOpen.current) return pause();
       setPhase('playing');
-      startClock();
       return;
     }
     if (pending.current) return; // a load is already running: this tap is the same request
@@ -178,27 +138,20 @@ export function HomeSwitch({ chordsShown = true }: { chordsShown?: boolean } = {
         s.start(startAt, SWITCH_PAD_SEC);
         return s;
       });
-      engine.current = { ctx: c, gains, sources, startedAt: startAt };
+      engine.current = { ctx: c, gains, sources };
       applyGain(vocalsRef.current, true);
       // The tab went to the background (or the full player opened) while loading: come up paused.
-      if (document.visibilityState === 'hidden' || demoOpen.current || cardHidden()) {
+      if (document.visibilityState === 'hidden' || demoOpen.current) {
         await pause();
         return;
       }
       setPhase('playing');
-      startClock();
     } catch {
       pending.current = null;
       if (ctx) void ctx.close().catch(() => undefined);
       engine.current = null;
       if (!disposed.current) setPhase('error');
     }
-  }, [startClock, pause]);
-
-  /** "Open the full song": pause now, and if the clips are still loading, come up paused. */
-  const leaveForDemo = useCallback(() => {
-    demoOpen.current = true;
-    void pause();
   }, [pause]);
 
   /** Play tapped: this is the visitor's choice again, even if the full player opened earlier. */
@@ -219,21 +172,12 @@ export function HomeSwitch({ chordsShown = true }: { chordsShown?: boolean } = {
       demoOpen.current = true;
       void pause();
     };
-    // The width that hides the card for a signed-in visitor (landing.css): pause when it is crossed
-    // and the card is gone, so the chorus never plays on with no Pause on screen.
-    const narrow = typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 1039px)') : null;
-    const onWidth = () => {
-      if (cardHidden()) void pause();
-    };
     document.addEventListener('visibilitychange', onHide);
     window.addEventListener(DEMO_OPEN_EVENT, onDemo);
-    narrow?.addEventListener('change', onWidth);
     return () => {
-      narrow?.removeEventListener('change', onWidth);
       disposed.current = true;
       document.removeEventListener('visibilitychange', onHide);
       window.removeEventListener(DEMO_OPEN_EVENT, onDemo);
-      stopClock();
       pending.current?.close().catch(() => undefined);
       pending.current = null;
       engine.current?.ctx.close().catch(() => undefined);
@@ -243,24 +187,19 @@ export function HomeSwitch({ chordsShown = true }: { chordsShown?: boolean } = {
 
   const playing = phase === 'playing';
   const loading = phase === 'loading';
-  const strip = stripFrom(chord);
 
   return (
-    <section ref={card} className="home-switch" aria-labelledby="switch-h" data-testid="home-switch">
-      <p className="switch-kicker mono">{SWITCH_KICKER}</p>
-      <h2 id="switch-h" className="switch-title">
+    <div className="home-switch" data-testid="home-switch">
+      <p className="switch-kicker mono">
+        <span className="signed-out-only">{SWITCH_KICKER}</span>
+        <span className="signed-in-only">{SWITCH_KICKER_SIGNED_IN}</span>
+      </p>
+      <h2 className="switch-title">
         Lucky Ticket
       </h2>
-      <p className="switch-facts">{SWITCH_FACTS}</p>
-      {chordsShown ? (
-        <ol className="switch-chords mono" aria-label="Chords" data-testid="home-switch-chords">
-          {strip.map((c, k) => (
-            <li key={k} aria-current={k === 0 && playing ? 'true' : undefined}>
-              {c}
-            </li>
-          ))}
-        </ol>
-      ) : null}
+      <p className="switch-facts" data-testid="home-switch-line" aria-live="polite">
+        {switchLine(phase, vocals)}
+      </p>
       <div className="switch-controls">
         <button
           type="button"
@@ -292,20 +231,6 @@ export function HomeSwitch({ chordsShown = true }: { chordsShown?: boolean } = {
           ))}
         </div>
       </div>
-      <p className="switch-line" data-testid="home-switch-line">
-        <span aria-live="polite">
-          {loading ? 'Getting the band ready…' : phase === 'error' ? SWITCH_ERROR : switchLine(phase, vocals)}
-        </span>{' '}
-        <a
-          href="#demo"
-          onClick={(e) => {
-            leaveForDemo();
-            openDemo(e);
-          }}
-        >
-          Open the full song
-        </a>
-      </p>
-    </section>
+    </div>
   );
 }

@@ -188,7 +188,8 @@ export interface LoopResultsDeps {
   refresh: (jobId: string) => Promise<LoopRow[] | null | void>;
   /** The ZIP. Injectable so a test need not drive a real Blob/anchor. */
   zip: typeof downloadLoopPack;
-  /** GET /api/jobs/:id/loops `request.status` (the latest request), or null. Optional: absent never resumes. */
+  /** GET /api/jobs/:id/loops `request.status` (the latest request), or null. Read once on open (resume) and
+   *  while a cut brings no new loop (to stop when it is over). Optional: absent does neither. */
   readRequest?: (jobId: string) => Promise<string | null>;
   /** The remembered choice of parts. Optional: absent remembers nothing. */
   loadParts?: () => RememberedParts | null;
@@ -273,6 +274,10 @@ export function LoopResults({
   // schedules the next poll (the effect would otherwise not re-run).
   const [pollTick, setPollTick] = useState(0);
   const cutStarted = useRef<number | null>(null);
+  // The server said this request is over (done or failed) while loops are still uncut. One more read
+  // of the rows follows, because the last loops may have landed between the two reads; if they are
+  // still uncut after it, nothing more is coming.
+  const requestOver = useRef(false);
   const [zipping, setZipping] = useState(false);
   const [zipError, setZipError] = useState<string | null>(null);
   const [making, setMaking] = useState(false);
@@ -366,6 +371,7 @@ export function LoopResults({
       (s) => {
         if (!live || (s !== 'queued' && s !== 'running')) return;
         cutStarted.current = Date.now();
+        requestOver.current = false;
         setMaking(true);
       },
       () => {},
@@ -376,6 +382,27 @@ export function LoopResults({
     // Once per song: a later poll must not re-ask.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job.id]);
+
+  // The request is over and some loops were never made: stop, hand over the pressed loops that do
+  // exist, and say so. Pressing again asks for the missing ones.
+  const endUnfinished = (rows: LoopRow[]) => {
+    const want = wantZip.current;
+    const early = zippedEarly.current;
+    wantZip.current = null;
+    zippedEarly.current = false;
+    requestOver.current = false;
+    setMaking(false);
+    // The pressed loops were all made and are downloading already: nothing the visitor asked for is missing.
+    if (early) return;
+    const asked = want ? rows.filter((l) => want.stems.includes(l.stem)) : rows;
+    const ready = asked.filter(isCut);
+    if (want && ready.length > 0) void doZip(ready, plural(ready.length, 'loop', 'loops'), want.key);
+    setCutError(
+      ready.length === 0
+        ? 'We could not make these loops. Try again.'
+        : `We could not make ${asked.length - ready.length} of the ${asked.length} loops. Try again to get the rest.`,
+    );
+  };
 
   // Once a cut is running, nothing pushes the finished rows here — poll until
   // the refresh brings them in. `pending` reaching 0 ends it via the re-render.
@@ -389,11 +416,26 @@ export function LoopResults({
     }
     let live = true;
     timer.current = setTimeout(async () => {
+      let rows: LoopRow[] | null = null;
       try {
-        const rows = await deps.refresh(job.id);
+        rows = (await deps.refresh(job.id)) || null;
         if (live && rows) setFresh(rows);
       } catch {
         /* a failed read is retried on the next tick */
+      }
+      // A request can end with loops still uncut (a missing song file, a loop that is too short, a
+      // failed cut). Asked only when this read brought no new loop, so a healthy cut costs no extra
+      // requests.
+      const left = rows ? rows.filter((l) => !isCut(l)).length : 0;
+      if (live && rows && left > 0 && left === pending && deps.readRequest) {
+        if (requestOver.current) {
+          endUnfinished(rows);
+          return;
+        }
+        const status = await deps.readRequest(job.id).catch(() => null);
+        requestOver.current = status === 'done' || status === 'failed';
+      } else if (rows) {
+        requestOver.current = false;
       }
       if (live) setPollTick((n) => n + 1);
     }, CUT_POLL_MS);
@@ -401,6 +443,8 @@ export function LoopResults({
       live = false;
       if (timer.current) clearTimeout(timer.current);
     };
+    // endUnfinished reads refs and the current zip only; the poll must not restart when it changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [making, pending, deps, job.id, pollTick]);
 
   const doZip = useCallback(
@@ -472,6 +516,7 @@ export function LoopResults({
     setMaking(true);
     wantZip.current = { stems: [...chosenStems], key: chosenKey };
     zippedEarly.current = false;
+    requestOver.current = false;
     cutStarted.current = Date.now();
     try {
       await deps.requestCut(job.id);

@@ -51,7 +51,7 @@ export default async function SharedSongPage(props: { params: Promise<{ token: s
       </nav>
       {/* The set page's bar (S1), at the bottom of the screen: the chords come first, and the one
           action (get the whole set, or open the one they have) is in sight without a scroll. */}
-      <JoinSet token={token} setName={set.name} chords={anyChords(set.songs)} oneOffer {...await sharedViewer(token, set)} />
+      <JoinSet token={token} chords={anyChords(set.songs)} oneOffer {...await sharedViewer(token, set)} />
     </main>
   );
 }

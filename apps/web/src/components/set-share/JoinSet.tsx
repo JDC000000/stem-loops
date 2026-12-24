@@ -60,7 +60,6 @@ type Phase =
 
 export interface JoinSetProps {
   readonly token: string;
-  readonly setName: string;
   readonly signedIn: boolean;
   /** false: not one song of this set shows chords (its page says so per song), so none are promised. */
   readonly chords?: boolean;
@@ -81,7 +80,7 @@ export interface JoinSetProps {
 
 const navigate = (href: string) => window.location.assign(href);
 
-export function JoinSet({ token, setName, signedIn, chords = true, oneOffer = false, mine = null, missing = [], full = false, autoJoin = false, go = navigate }: JoinSetProps) {
+export function JoinSet({ token, signedIn, chords = true, oneOffer = false, mine = null, missing = [], full = false, autoJoin = false, go = navigate }: JoinSetProps) {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const busy = useRef(false);
   const live = useRef(true);

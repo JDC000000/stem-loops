@@ -130,7 +130,7 @@ export function ShareSet({ open, onClose, onReopen, returnFocus, listId, name, h
       setConfirming(false);
       setMessage('Link turned off. It no longer opens this set.');
     } else if (!openNow.current) {
-      setMessage('We could not turn off your link, so it is still on. Please try again.');
+      setMessage('We could not turn off your link. It may still be on. Please try again.');
       focusNext.current = 'said'; // words written while the sheet was hidden are not read out
       onReopen();
     }
@@ -142,7 +142,7 @@ export function ShareSet({ open, onClose, onReopen, returnFocus, listId, name, h
     setConfirming(false);
   };
   // Opened again, the sheet starts from its first step, not from what was said last time;
-  // only what a turn-off answered while it was closed is there to read.
+  // only what was answered while it was closed is there to read.
   useEffect(() => {
     changedAt.current = Date.now();
     if (open) return;

@@ -379,6 +379,8 @@
 @media (min-width: 1024px) and (min-height: 500px) {
   .narrowSheet > div { width: 480px; }
 }
+/* The request is on its way: both answers wait for it. */
+.shareActions > [aria-disabled='true'] { opacity: 0.5; cursor: default; }
 .shareActions,
 .shareNav {
   display: flex;

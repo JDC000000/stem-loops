@@ -60,7 +60,7 @@
 // A row whose song cannot play says why: "Did not finish" (opens the song's page), "Audio expired" (a link: paste it again and the row
 // plays the new one), "Unavailable" (an upload or a demo song that is gone), "Processing".
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { PointerEvent as ReactPointerEvent } from 'react';
+import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import { Sheet } from '@/components/play/Sheet';
 import { buttonBase, fieldStyle, primaryButton } from '@/lib/ui/form-styles';
 import {
@@ -765,9 +765,35 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     );
   }
 
+  // One Share sheet for every view of the set (a bandmate's copy, its songs, Edit): what it is still
+  // waiting for when the view changes is told in the next one.
+  const withShare = (view: ReactNode) => (
+    <>
+      {view}
+      {editable ? (
+        <ShareSet
+          open={sharing}
+          onClose={() => setSharing(false)}
+          onReopen={() => {
+            // Over the page, not under another sheet.
+            setConfirm(false);
+            setRename(false);
+            setSharing(true);
+          }}
+          returnFocus={() => shareButton.current ?? editButton.current ?? globalThis.document?.querySelector<HTMLElement>('main h1')}
+          listId={list.id}
+          name={list.name}
+          hasSongs={itemCount > 0}
+          copyNote={list.from_share === true ? shareCopyNote(list.items, SHARE_COPY_NOTE) : undefined}
+          onLink={setLinkOn}
+        />
+      ) : null}
+    </>
+  );
+
   // A set joined from a bandmate's share link (29C S5): its own view, refreshed by the same load.
   if (list.from_share === true && !editCopy)
-    return (
+    return withShare(
       <BandmateSet
         list={list}
         part={readPart()}
@@ -778,11 +804,14 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
           setEditCopy(true);
           setEditing(true); // straight into edit mode; Done returns to the bandmate view
         }}
-      />
+        onShare={() => setSharing(true)}
+        shareRef={shareButton}
+        linkOn={linkOn === true}
+      />,
     );
 
   const firstPlayable = list.items.find((it) => it.state === 'ready' && !!it.job_id) ?? null;
-  return (
+  return withShare(
     <main className={styles.page} data-testid="set-view" data-state="ok" data-demo={list.is_demo ? 'true' : 'false'}>
       {/* UI audit 12-23 (Jon: "Play at the top"): the shared header pattern (components/ui/PageKit):
           back, title, meta, then ONE action row: Play the set, Share, Edit. In Edit mode it is
@@ -1030,24 +1059,6 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
           Delete set
         </button>
       ) : null}
-      {editable ? (
-        <ShareSet
-          open={sharing}
-          onClose={() => setSharing(false)}
-          onReopen={() => {
-            // Over the page, not under another sheet.
-            setConfirm(false);
-            setRename(false);
-            setSharing(true);
-          }}
-          returnFocus={() => shareButton.current ?? editButton.current}
-          listId={list.id}
-          name={list.name}
-          hasSongs={itemCount > 0}
-          copyNote={list.from_share === true ? shareCopyNote(list.items, SHARE_COPY_NOTE) : undefined}
-          onLink={setLinkOn}
-        />
-      ) : null}
 
       <Sheet open={confirm} onClose={() => setConfirm(false)} labelledBy="delete-set-title" returnFocus={() => deleteButton.current} testId="set-delete-sheet">
         <div className={styles.sheetBody}>
@@ -1095,7 +1106,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
           </button>
         </form>
       </Sheet>
-    </main>
+    </main>,
   );
 }
 

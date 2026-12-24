@@ -333,6 +333,8 @@ test('#7 @ 320x568: the header buttons stay on screen at 200 % page zoom; a long
     await page.focus('[data-testid="set-edit"]');
     await page.keyboard.press('Enter');
     await page.waitForSelector('[data-testid="set-drag"]', { state: 'detached', timeout: 5000 });
+    const starts = await page.evaluate(() => [...document.querySelectorAll('[data-testid="set-item"] [class*="rowTitle"]')].map((t) => t.getBoundingClientRect().x));
+    if (starts.length < 2 || new Set(starts).size !== 1) f.push(`names, long and short, start at ${starts}`);
     await page.evaluate(() => { document.documentElement.style.zoom = '2'; });
     await settle();
     const word = await page.evaluate(() => {
@@ -364,6 +366,17 @@ test('#7 @ 320x568: the header buttons stay on screen at 200 % page zoom; a long
     const hd = await header();
     if (hd.play !== 'Play the set') f.push(`the header Play reads ${JSON.stringify(hd.play)}`);
     checkHeader(hd, 'read mode', ['Share', 'Edit']);
+    await page.focus('[data-testid="set-edit"]');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-remove]', { timeout: 5000 });
+    const under = await page.evaluate(() => [...document.querySelectorAll('[data-testid="set-item"]')].flatMap((row) => {
+      const range = document.createRange();
+      range.selectNodeContents(row.querySelector('[class*="rowText"]'));
+      const right = range.getBoundingClientRect().right;
+      const x = row.querySelector('[data-remove]').getBoundingClientRect().x;
+      return right > x + 0.5 ? [`${row.textContent}: ${right} > ${x}`] : [];
+    }));
+    if (under.length) f.push(`in Edit at 200 % zoom words run under ×: ${under}`);
     if (errors.length) f.push(`page errors: ${errors.join(' | ')}`);
   } finally {
     await ctx.close();

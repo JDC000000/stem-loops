@@ -46,6 +46,7 @@ import {
   RUN_HINT,
   type RunState,
   STRIP_HINT,
+  STRIP_HINT_MOUSE,
   holdChip,
   loopHere,
   nameRegions,
@@ -665,11 +666,12 @@ export function PlayerScreen(props: ScreenProps) {
     if (countInReady && playingNow) counted(() => onSeek(to), onPlay);
     else onSeek(to);
   };
+  const mouse = useMedia('(pointer: fine)');
   // The first-use hint is drawn on the strip's top edge (SectionLoop firstHint),
   // above the chips, so it costs the chord stage no height and never sits next
   // to the "my part" pills (where "hold" solos: PR #331 r2 M-1). The run hint
   // stays under the strip.
-  const firstHint = !stripHintSeen && sections.length > 0 ? STRIP_HINT : '';
+  const firstHint = !stripHintSeen && sections.length > 0 ? (mouse ? STRIP_HINT_MOUSE : STRIP_HINT) : '';
   // The transport's loop readout ("Looping …", "Loop off" or ""). The pills'
   // first-use hint is drawn over that line, so it shows only while it is empty.
   const loopReadout = runReadout(names, sections, shown);
@@ -731,7 +733,6 @@ export function PlayerScreen(props: ScreenProps) {
     if (!id || (document.activeElement && document.activeElement !== document.body)) return;
     document.querySelector<HTMLElement>(`[data-testid="transport"] [data-testid="${id}"], [data-testid="${id}"]`)?.focus();
   }, [desktop]);
-  const mouse = useMedia('(pointer: fine)');
   const [mixOpen, setMixOpen] = useState(false);
   const mixButton = useRef<HTMLButtonElement | null>(null);
   const [nowNext, setNowNext] = useState<NowNext | null>(null);
@@ -1532,7 +1533,7 @@ export function PlayerScreen(props: ScreenProps) {
                 onEasiestCapo={setCapoAdvice}
                 playing={playing}
                 onShape={onShape}
-                shapeHint={!shapeHintSeen && !startShown}
+                shapeHint={shapeHintSeen || startShown ? null : mouse ? 'click' : 'tap'}
                 textScale={textScale}
               />
             </div>
@@ -1586,7 +1587,7 @@ export function PlayerScreen(props: ScreenProps) {
                   setChartOpen(true);
                 }}
               >
-                Show all chords
+                See all chords
               </button>
             ) : null}
           </aside>

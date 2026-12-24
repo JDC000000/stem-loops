@@ -752,7 +752,7 @@
 }
 /* Laptop windows with the sign-up bar (review R2 of #1109): the bar spans the chords column
    only, and the mixer column rises beside it (102px: the bar's 70 and its 16px margins), so
-   the bar costs the mixer no height and Mute and Solo stay clear of "Show all chords".
+   the bar costs the mixer no height and Mute and Solo stay clear of "See all chords".
    Up to 799px tall: a 1366x768 or 1280x720 window in a set list needs it too; 1280x800 and
    taller keep the bar across the window. Not with large text: the bar's height is not 70. */
 @media (min-width: 1024px) and (min-height: 500px) and (max-height: 799px) {

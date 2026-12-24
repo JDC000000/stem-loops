@@ -438,6 +438,7 @@ test('computer: the end cards are centred on the window, with a 40 px title and 
   const player = css('Player.module.css');
   assert.match(player, /\.body:has\(\[data-over\]\) \{ position: relative; \}/);
   assert.match(player, /\.chords\[data-over\] \{ position: static; \}/);
+  assert.match(player, /\.main:has\(\[data-over\]\) > \[data-testid='transport'\] \{ border-color: transparent; \}/, 'no hairline is left behind the end card');
   for (const f of ['EndCard.module.css', 'DemoEnd.module.css']) {
     const wide = css(f).split('@media (min-width: 1024px) and (min-height: 500px) {')[1];
     assert.match(wide, /\.title \{ font-size: 40px; \}/, f);

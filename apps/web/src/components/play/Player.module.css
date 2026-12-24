@@ -383,6 +383,8 @@
   .root:not([data-large-text]) .stage:has(> [data-over]),
   .root:not([data-large-text]) .chords[data-over] { position: static; }
   .root:not([data-large-text]) .main:has([data-over]) > [data-testid='transport'] > :not([data-testid='transport-hint']) { visibility: hidden; }
+  /* and its hairline with it, or a line stays behind across the chords column */
+  .root:not([data-large-text]) .main:has([data-over]) > [data-testid='transport'] { border-color: transparent; }
   .root[data-large-text] .main:has([data-over]) + .aside { display: none; }
 }
 /* Behind the start card: there, but not something to read round its edges. */

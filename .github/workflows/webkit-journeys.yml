@@ -1,0 +1,187 @@
+# The iPhone journeys (packages/web-browser-gate, jw*) on WebKit, Safari's engine, with the iPhone 15 profile.
+# It is the closest thing CI has to an iPhone and is not one: no iOS audio session, no lock screen.
+#
+# REPORTS ONLY. Every step has continue-on-error and its own timeout, the timeouts add up to less than the
+# job's, and the job has neither continue-on-error nor a service container: so a failed check shows in the
+# summary and in Sentry, and the run itself still ends "success". (With continue-on-error on the JOB the
+# check-run stays red, and a red check on v3/main holds every merge.) Pinned by scripts/test_scheduled_checks.py.
+# While a run is in progress on v3/main's newest commit, session-merge.sh waits for it.
+# Not covered: a run stopped by hand, or one that fails before its first step (GitHub cannot fetch an action),
+# leaves a red check. Start the workflow again and let it finish.
+
+name: WebKit journeys
+
+on:
+  workflow_dispatch:
+    inputs:
+      force_fail:
+        description: 'Fail one step on purpose, to prove the run still ends "success" and the alert arrives'
+        type: boolean
+        default: false
+  # OFF until after go-live. To turn it on: one run with force_fail must show conclusion "success" in
+  # commits/<sha>/check-runs and its event in Sentry; then remove the # from the next two lines.
+  # schedule:
+  #   - cron: '23 10 * * *'  # 10:23 UTC daily, 2:23 or 3:23 at night Pacific: no merges are waiting
+
+permissions:
+  contents: read
+
+concurrency:
+  group: webkit-journeys
+  cancel-in-progress: false
+
+jobs:
+  webkit:
+    name: iPhone journeys (WebKit, reports only)
+    if: github.repository == 'JDC000000/stem-loops'
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    steps:
+      - name: Check out
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Node
+        id: node
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: pnpm
+        id: pnpm
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - name: Python
+        id: python
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.11'
+      - name: Dependencies (pnpm, worker, mocks)
+        id: deps
+        continue-on-error: true
+        timeout-minutes: 15
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: |
+          pnpm install --frozen-lockfile
+          pip install -r apps/worker/requirements.txt -r apps/worker/requirements-dev.txt -c apps/worker/constraints-prod.txt moto[server] boto3
+      - name: ffmpeg, psql, unzip
+        id: apt
+        continue-on-error: true
+        timeout-minutes: 9
+        run: |
+          for attempt in 1 2; do
+            if sudo timeout -k 20s 210s sh -c 'apt-get update -qq && apt-get install -y -qq ffmpeg postgresql-client unzip'; then exit 0; fi
+            sudo pkill -x apt-get || true
+            sudo pkill -x dpkg || true
+            sudo dpkg --configure -a || true
+          done
+          exit 1
+      - name: WebKit and its system libraries
+        id: browser
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          for attempt in 1 2; do
+            if timeout -k 20s 400s pnpm --filter @stem-loops/web-browser-gate exec playwright install --with-deps webkit; then exit 0; fi
+            sudo pkill -x apt-get || true
+            sudo pkill -x dpkg || true
+            sudo dpkg --configure -a || true
+          done
+          exit 1
+      - name: Postgres
+        # Started here and not as a service container: a service that does not come up fails the job itself.
+        id: postgres
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          docker run -d --name journeys-pg -p 127.0.0.1:55432:5432 \
+            -e POSTGRES_USER=stemloops -e POSTGRES_PASSWORD=stemloops -e POSTGRES_DB=stemloops \
+            ghcr.io/jdc000000/ci-postgres:17-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
+          for _ in $(seq 1 60); do
+            if psql postgresql://stemloops:stemloops@127.0.0.1:55432/stemloops -Atc 'select 1' >/dev/null 2>&1; then exit 0; fi
+            sleep 2
+          done
+          docker logs journeys-pg
+          exit 1
+      - name: Local stack (migrations, mocks, worker, web build and start)
+        id: stack
+        continue-on-error: true
+        timeout-minutes: 15
+        run: packages/web-browser-gate/stack/up.sh
+      - name: Journeys on WebKit
+        # JOURNEY_ENFORCE_CSP: Playwright cannot bypass a page's Content-Security-Policy on WebKit (#789).
+        id: journeys
+        if: steps.stack.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 25
+        env:
+          JOURNEY_BROWSER: webkit
+          JOURNEY_ENFORCE_CSP: '1'
+        run: |
+          code=0
+          packages/web-browser-gate/stack/journeys.sh || code=$?
+          cat packages/web-browser-gate/.evidence/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+          exit "$code"
+      - name: Forced failure
+        id: forced
+        if: inputs.force_fail
+        continue-on-error: true
+        timeout-minutes: 1
+        run: exit 1
+      - name: Evidence (screenshots, traces)
+        id: evidence
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: webkit-journeys-evidence-${{ github.run_attempt }}
+          path: packages/web-browser-gate/.evidence/
+          include-hidden-files: true
+          if-no-files-found: ignore
+      - name: Report
+        # Reads what every step above did, writes the summary, and sends ONE Sentry event when something failed.
+        # Needs nothing from the checkout, so it also works when that failed.
+        id: report
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          CHECK: WebKit journeys
+          MAIN: journeys
+          STEPS: ${{ toJSON(steps) }}
+          DSN: ${{ secrets.CI_SENTRY_DSN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -uo pipefail
+          bad=$(jq -rn --argjson steps "$STEPS" --arg main "$MAIN" '$steps | [to_entries[] | select((.value.outcome | IN("failure", "cancelled")) or (.key == $main and .value.outcome != "success")) | "\(.key): \(.value.outcome)"]
+            + (if has($main) then [] else [$main + ": did not run"] end) | join(", ")') || bad="the step results could not be read"
+          {
+            if [ -n "$bad" ]; then echo "## $CHECK: FAILED ($bad)"; else echo "## $CHECK: passed"; fi
+            echo "| step | outcome |"
+            echo "|---|---|"
+            jq -r 'to_entries[] | "| \(.key) | \(.value.outcome) |"' <<<"$STEPS" || true
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          [ -n "$bad" ] || exit 0
+          if ! [[ "$DSN" =~ ^https://([0-9A-Za-z]+)@([0-9A-Za-z.-]+)/([0-9]+)$ ]]; then
+            echo "No Sentry event was sent: the CI_SENTRY_DSN secret is not set, or is not a DSN." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          key=${BASH_REMATCH[1]} host=${BASH_REMATCH[2]} project=${BASH_REMATCH[3]}
+          id=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+          event=$(jq -cn --arg id "$id" --arg check "$CHECK" --arg bad "$bad" --arg url "$RUN_URL" --arg sha "$GITHUB_SHA" \
+            '{event_id: $id, timestamp: now, platform: "other", level: "error", environment: "ci", message: "\($check) failed: \($bad)",
+              fingerprint: ["scheduled-check", $check], tags: {check: $check}, extra: {run: $url, commit: $sha}}')
+          printf '%s\n' "{\"event_id\":\"$id\"}" '{"type":"event"}' "$event" |
+            curl -sS --fail -o /dev/null --max-time 20 --retry 2 -X POST --data-binary @- \
+              -H 'Content-Type: application/x-sentry-envelope' \
+              -H "X-Sentry-Auth: Sentry sentry_version=7, sentry_client=stem-loops-ci/1, sentry_key=$key" \
+              "https://$host/api/$project/envelope/" && echo "Sentry event $id sent."

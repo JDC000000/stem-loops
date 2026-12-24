@@ -629,6 +629,13 @@ jobs:
           [ "$n" = "$total" ] || { echo "the shards ran $n tests but one unittest discover collects $total"; exit 1; }
           [ "${n:-0}" -ge 653 ] || { echo "only ${n:-0} tests ran (floor 653)"; exit 1; }
           echo "all $SHARDS shards OK: $n tests, each exactly once"
+      - name: Script unit tests (scripts/*.test.mjs, node --test)
+        # #571: these were run by hand only. No network and no install: each runs against local stand-ins.
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          ls scripts/smoke_prod_web.test.mjs scripts/smoke_staging_checkout.test.mjs scripts/queue_test_staging.test.mjs
+          node --test scripts/*.test.mjs
       - name: compileall packages/types
         # packages/types has python codegen; compileall its py files.
         run: |

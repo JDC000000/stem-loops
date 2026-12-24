@@ -9,15 +9,21 @@
 //      *.r2.cloudflarestorage.com, not http://127.0.0.1:*, so against loopback mocks the
 //      browser's direct PUT to the bucket and the Supabase client call are blocked. The
 //      bypass exists ONLY for that loopback-host problem; CSP itself is not under test.
-//   2. Session by cookie injection. Signup and the login form cannot be driven: hCaptcha
-//      fails closed with no key. The cookie is minted by an external command
-//      (JOURNEY_MINT_CMD, e.g. P0's mint_session.py) against a fake GoTrue.
+//      JOURNEY_ENFORCE_CSP=1 leaves the policy in force instead: the local stack's web server
+//      names the loopback mocks in it (stack/loopback-hosts.cjs). WebKit needs this, because
+//      Playwright's bypass has no effect there (#789).
+//   2. Session by cookie injection, except in j15 and j17, which sign up and sign in through the
+//      real forms (bot-check.mjs stands in for the hCaptcha widget). The cookie is minted by an
+//      external command (JOURNEY_MINT_CMD, e.g. P0's mint_session.py) against a fake GoTrue.
 //
 // Environment:
 //   JOURNEY_BASE_URL     web origin, must be http://127.0.0.1:<port>      (default http://127.0.0.1:3104)
 //   JOURNEY_DB_URL       loopback Postgres URL for state reads/writes     (required by journeys that use it)
 //   JOURNEY_MINT_CMD     command that takes `<email>` and prints JSON {cookie,user_id}
 //   JOURNEY_STACK_CMD    command taking `worker [K=V..]` | `stopworker` | `ctl <json>` (fault injection)
+//                        | `shop` | `stopshop` | `pay [json]` (the server with checkout on, the Stripe stand-in)
+//   JOURNEY_MAIL_URL     the sign-in mock's outbox, e.g. http://127.0.0.1:54321/__mail  (j15, j17)
+//   JOURNEY_ENFORCE_CSP  1 = do not bypass the page's Content-Security-Policy
 //   JOURNEY_EVIDENCE_DIR where screenshots and result JSON go
 //   JOURNEY_AUDIO        path to a ~40 s audio file to upload
 //   JOURNEY_BROWSER      chromium (default) | webkit — see engine.mjs (webkit = iPhone 15 profile)
@@ -41,6 +47,13 @@ function assertLoopback(url, what) {
 }
 assertLoopback(BASE, 'JOURNEY_BASE_URL');
 
+/**
+ * The same server by the name `localhost`. Next writes its own origin that way on a loopback stack
+ * (redirects after a form post, the address inside an email), so a journey that follows those must
+ * start there too: cookies belong to one host name.
+ */
+export const LOCALHOST_BASE = BASE.replace('//127.0.0.1', '//localhost');
+
 let xffSeq = Math.floor(Math.random() * 200);
 /** A distinct client IP per context, so the per-IP rate limits (5 jobs/min) don't couple journeys. */
 export function nextClientIp() {
@@ -62,12 +75,12 @@ export function stack(...args) {
 }
 
 /** Mint a signed-in user. Returns { cookies, user_id, email }. */
-export function mintUser(tag) {
+export function mintUser(tag, base = BASE) {
   const cmd = process.env.JOURNEY_MINT_CMD;
   if (!cmd) throw new Error('JOURNEY_MINT_CMD is not set');
   const email = `w4-${tag}-${Date.now().toString(36)}@example.test`;
   const out = JSON.parse(execFileSync(cmd, [email], { encoding: 'utf8' }));
-  const host = new URL(BASE).hostname;
+  const host = new URL(base).hostname;
   const cookies = out.cookie.split(/;\s*/).filter(Boolean).map((kv) => {
     const i = kv.indexOf('=');
     return { name: kv.slice(0, i), value: kv.slice(i + 1), domain: host, path: '/', httpOnly: false, sameSite: 'Lax' };
@@ -78,6 +91,17 @@ export function mintUser(tag) {
 /** The engine this run uses (JOURNEY_BROWSER; default chromium). Throws on an unknown value. */
 export const ENGINE = resolveEngine(process.env);
 const BROWSER_TYPES = { chromium, webkit };
+
+/** True when the page's own Content-Security-Policy stays in force (see the header). */
+export const CSP_ENFORCED = process.env.JOURNEY_ENFORCE_CSP === '1';
+
+/** What the sign-in mock "emailed" to an address, oldest first: [{ to, kind, link }]. */
+export async function mailTo(email) {
+  const url = process.env.JOURNEY_MAIL_URL;
+  if (!url) throw new Error('JOURNEY_MAIL_URL is not set');
+  assertLoopback(url, 'JOURNEY_MAIL_URL');
+  return (await fetch(`${url}?email=${encodeURIComponent(email)}`)).json();
+}
 
 let browser = null;
 export async function getBrowser() {
@@ -96,11 +120,12 @@ export async function closeBrowser() {
  * `iphone: true` uses the iPhone 15 profile (UA, viewport, DPR, touch) instead of the
  * viewport options. Records every console error and failed/5xx response for the result file.
  */
-export async function newContext({ user = null, iphone = false, viewport, deviceScaleFactor, isMobile, hasTouch } = {}) {
+export async function newContext({ user = null, iphone = false, viewport, deviceScaleFactor, isMobile, hasTouch, baseURL = BASE } = {}) {
+  assertLoopback(baseURL, 'baseURL');
   const b = await getBrowser();
   const ctx = await b.newContext({
-    baseURL: BASE,
-    bypassCSP: true, // see header: loopback mock hosts only
+    baseURL,
+    bypassCSP: !CSP_ENFORCED, // see header: loopback mock hosts only
     ...emulationOptions({ iphone, devices, viewport, deviceScaleFactor, isMobile, hasTouch }),
     acceptDownloads: true,
     extraHTTPHeaders: { 'x-forwarded-for': nextClientIp() },
@@ -163,6 +188,7 @@ export class Journey {
     this.dir = join(EVIDENCE, id);
     mkdirSync(this.dir, { recursive: true });
     this.started = new Date().toISOString();
+    this.session = 'cookie injection (fake GoTrue)';
   }
   /** status: 'pass' | 'fail' | 'not-reached' | 'info' */
   step(name, status, detail = '') {
@@ -197,8 +223,8 @@ export class Journey {
       started: this.started,
       finished: new Date().toISOString(),
       verdict: failed ? 'FAIL' : passed ? (nr ? 'PASS (partial: not-reached steps)' : 'PASS') : 'NOT RUN',
-      csp_bypassed: true,
-      session: 'cookie injection (fake GoTrue); login form and signup not exercised (hCaptcha fails closed)',
+      csp_bypassed: !CSP_ENFORCED,
+      session: this.session,
       steps: this.steps,
       notes: this.notes,
       console_errors: log?.console ?? [],

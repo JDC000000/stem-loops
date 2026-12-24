@@ -2,12 +2,12 @@
 # Bring up the LOOPBACK stack the browser journeys run against. Idempotent. Everything binds 127.0.0.1.
 #   1. Postgres DB $STACK_DB: Supabase-like prelude, then the real migration runner (as migrator)
 #   2. generated assets: 40 s stems for the Replicate mock, a throwaway CA + cert for the Klangio mock
-#   3. fake GoTrue, moto S3 (+ bucket with CORS), Replicate and Klangio mocks
+#   3. fake GoTrue, moto S3 (+ bucket with CORS), Replicate and Klangio mocks, the Stripe/hCaptcha stand-in
 #   4. the REAL worker (apps/worker) against those mocks
 #   5. apps/web: next build (skipped when STACK_SKIP_BUILD=1) and next start on $STACK_WEB_PORT
 # Needs: psql, ffmpeg, openssl, curl, moto_server, $STACK_PYTHON with apps/worker's requirements + boto3,
 # pnpm deps installed, and a reachable loopback Postgres superuser at $STACK_PG_ADMIN_URL (see config.sh).
-# Nothing here talks to a real Supabase, R2, Replicate or Klangio; up.sh aborts if a URL is not loopback.
+# Nothing here talks to a real Supabase, R2, Replicate, Klangio, Stripe or hCaptcha; up.sh aborts if a URL is not loopback.
 set -euo pipefail
 source "$(dirname "$0")/config.sh"
 S=$STACK_STATE
@@ -74,18 +74,7 @@ if [ -f "$S/pids/worker.pid" ] && kill -0 "$(cat "$S/pids/worker.pid")" 2>/dev/n
 else "$STACK_DIR/stack.sh" worker; fi
 
 # ---- 5. web -------------------------------------------------------------------------------------
-WEB_ENV=(PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 NO_PROXY="$NO_PROXY" no_proxy="$no_proxy"
-  NEXT_TELEMETRY_DISABLED=1
-  NEXT_PUBLIC_SUPABASE_URL="http://127.0.0.1:$STACK_GOTRUE_PORT"
-  NEXT_PUBLIC_SUPABASE_ANON_KEY=local-dummy-anon-key SUPABASE_SERVICE_ROLE_KEY=local-dummy-service-key
-  DATABASE_URL="$STACK_DB_URL"
-  MINIO_ENDPOINT="http://127.0.0.1:$STACK_S3_PORT"
-  R2_ACCESS_KEY_ID=test R2_SECRET_ACCESS_KEY=test R2_BUCKET_NAME="$STACK_BUCKET" R2_ACCOUNT_ID=local
-  IP_HASH_KEY=local-ip-hash-key-0123456789abcdef HISTORY_COOKIE_KEY=local-history-cookie-key-0123456789
-  # The link box, as in production (j10 drives the link sign-in-first flow; /api/jobs link POSTs
-  # are intercepted there, so the server-side ALLOW_YOUTUBE_INPUT stays off in the stack).
-  NEXT_PUBLIC_ALLOW_YOUTUBE_INPUT=true
-  NEXT_PUBLIC_DEMO_ASSET_BASE=)   # only the web's loopback configuration; nothing from the calling shell
+stack_web_env
 W=$STACK_WEB_DIR
 if [ -z "${STACK_SKIP_BUILD:-}" ]; then
   log "next build in $W"
@@ -99,7 +88,7 @@ if stack_listening "$STACK_WEB_PORT"; then
   [ -f "$S/pids/web.pid" ] && kill -0 "$(cat "$S/pids/web.pid")" 2>/dev/null || { echo "ABORT: port $STACK_WEB_PORT busy by another process" >&2; exit 1; }
   log "web already running on $STACK_WEB_PORT"
 else
-  (cd "$W" && stack_start_bg web env -i "${WEB_ENV[@]}" ./node_modules/.bin/next start -H 127.0.0.1 -p "$STACK_WEB_PORT")
+  (cd "$W" && stack_start_web web "$STACK_WEB_PORT")
   stack_wait_port "$STACK_WEB_PORT" 90
 fi
 "$STACK_PYTHON" "$STACK_DIR/listeners.py"

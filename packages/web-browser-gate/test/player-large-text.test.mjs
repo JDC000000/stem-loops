@@ -10,7 +10,9 @@
 //   * every control can be scrolled to and tapped; Play is on the first screen;
 //   * nothing sticks out sideways.
 // And with the "What do you play?" card up, at 320x568, 360x800 and 390x844: the card covers no part
-// button and no transport control, and every one of its own buttons can be reached.
+// button and no transport control, and every one of its own buttons can be reached. On a computer
+// (1024x768 at 200 %; 1024x600 and 1024x625 at 100 %, short, in a set, parts missing) no choice
+// the card showed on f88253b is out of view (29C).
 // The transport while slowed, looping and with a changed mix: every word whole and in its own box.
 // A phone on its side (844x390) keeps the normal layout: at 130 % every section chip can be tapped.
 // At 100 % the large-text layout is off. It FAILS (does not skip) when Chromium is missing.
@@ -315,6 +317,50 @@ for (const vp of [[320, 568], [360, 800], [390, 844]])
       await ctx.close();
     }
   });
+
+/** The choices of the start card (the parts, the X, "Play the whole song", "Change instrument") not whole in view. */
+const choicesOutOfView = () => {
+  const card = document.querySelector('[data-testid="start-card"]').getBoundingClientRect();
+  return [...document.querySelectorAll('[data-testid^="start-part-"], [data-testid="start-close"], [data-testid="start-whole"], [data-testid="start-change"]')].filter((e) => {
+    const r = e.getBoundingClientRect();
+    const own = (y) => e.contains(document.elementFromPoint(r.left + r.width / 2, y));
+    return r.bottom > Math.min(card.bottom, innerHeight) || !own(r.top + 2) || !own(r.bottom - 2) || e.scrollWidth > e.clientWidth;
+  }).map((e) => e.dataset.testid);
+};
+
+// A computer with the start card up (29C, review R1 of #1131): the card lies over the big chord and
+// keeps the current bar line clear only when all of it fits; it never hides a choice that it showed
+// before (f88253b). 200 %: all five parts and the X (asking), all three choices (a remembered part).
+// 100 %: two parts missing at 1024x600, and a set list at 1024x625 (with and without): every choice.
+const ASK = [...STEMS.slice(0, 5).map((p) => `start-part-${p}`), 'start-close'];
+for (const [vp, percent, stored, inSet, missing, want] of [
+  [[1024, 768], 200, {}, false, [], ASK],
+  [[1024, 768], 200, {}, true, [], ASK],
+  [[1024, 768], 200, { 'sl.play.part.v1': 'guitar' }, false, [], ['start-part-guitar', 'start-close', 'start-whole', 'start-change']],
+  [[1024, 768], 200, { 'sl.play.part.v1': 'guitar' }, true, [], ['start-part-guitar', 'start-close', 'start-whole', 'start-change']],
+  [[1024, 600], 100, {}, false, ['keys', 'vocals'], [...ASK, 'start-whole']],
+  [[1024, 625], 100, {}, true, [], [...ASK, 'start-whole']],
+  [[1024, 625], 100, {}, true, ['keys', 'vocals'], [...ASK, 'start-whole']],
+]) {
+  const what = `${vp.join('x')}, text at ${percent} %, ${stored['sl.play.part.v1'] ? 'a remembered part' : 'asking'}${inSet ? ', in a set' : ''}${missing.length ? ', two parts missing' : ''}`;
+  test(`${what}, the start card up on a computer: every choice it showed before is in view`, async () => {
+    const snap = {
+      ...SNAP, status: 'ready', positionSec: 0, degraded: missing.length ? { missing } : null,
+      stems: SNAP.stems.map((st) => ({ ...st, muted: false, availability: missing.includes(st.name) ? 'unavailable' : 'ready' })),
+    };
+    const { ctx, page, errors } = await open(vp, percent, snap, stored, inSet);
+    try {
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/large-desk-${what.replace(/[^a-z0-9]+/gi, '-')}.png` });
+      assert.equal(await page.locator('[data-layout="desktop"]').count(), 1);
+      assert.equal(await page.locator('[data-testid="phone-hero"][data-covered]').count(), 1, 'the card does not lie over the big chord');
+      const out = await page.evaluate(choicesOutOfView);
+      assert.deepEqual(want.filter((id) => out.includes(id)), [], `out of view: ${out.join(', ')}`);
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+}
 
 /** The transport's words that leave their own box, lie over other words, or are cut. */
 const transportFaults = () => {

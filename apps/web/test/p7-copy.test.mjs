@@ -67,7 +67,8 @@ test('DB-17: the chord claims hang on ONE runtime switch, read from CHORDS_CLAIM
     const t = readFileSync(join(WEB, f), 'utf8');
     assert.match(t, /import \{[^}]*\bchordsLineShown\b[^}]*\} from '(?:@\/lib\/chords-claim|\.\.\/chords-claim\.ts)'/, `${f} does not read the switch`);
   }
-  assert.match(readFileSync(join(WEB, 'src/app/(landing)/page.tsx'), 'utf8'), /<HomeDemo chordsShown=\{chords\} \/>/);
+  // The demo card makes no chord claim any more (its chord boxes are gone), so it takes no switch: ON and OFF draw the same card.
+  assert.match(readFileSync(join(WEB, 'src/app/(landing)/page.tsx'), 'utf8'), /<HomeDemo \/>/);
   assert.match(readFileSync(join(WEB, 'src/app/loops/page.tsx'), 'utf8'), /chordsShown=\{chordsLineShown\(\)\}/);
   // PR #332 round 2: the claim pages stay STATIC and CDN-cached. The switch is read when they are
   // BUILT, and the Redeploy a Vercel env change needs rebuilds them (lib/chords-claim.ts). So no
@@ -117,11 +118,14 @@ test('SF-3: CHORDS_CLAIMS=off removes EVERY chord claim from the rendered home p
 test('SF-3: with the switch off, the rest of the page is intact', () => {
   assert.match(OFF.textSpaced, /Every part on its own fader, on your phone or your computer\./);
   assert.match(OFF.textSpaced, /Lucky Ticket[\s\S]*Vocals on[\s\S]*Play the full song/);
+  const demoCard = (html) => html.match(/<section[^>]*aria-label="Demo song"[\s\S]*?<\/section>/)[0];
+  assert.equal(demoCard(HOME.html), demoCard(OFF.html));
+  assert.doesNotMatch(demoCard(HOME.html), /chord/i);
   assert.match(OFF.textSpaced, /On your phone or your computer\. Phones load lighter audio so every part fits\./);
   const qs = [...OFF.html.match(/<section[^>]*id="faq"[\s\S]*?<\/section>/)[0].matchAll(/<summary>([^<]+)<\/summary>/g)].map((m) => m[1]);
   assert.deepEqual(qs.length, 4);
   // And with it on, the default render is unchanged: the chords lines are all there.
-  for (const re of [/The chords in time and every part on its own fader/, /the chorus, on repeat Chords A Em7 A Em7/,
+  for (const re of [/The chords in time and every part on its own fader/, /the chorus, on repeat/,
     /Chords in time with the song, with the next one shown/, /How good are the chords\?/]) {
     assert.match(HOME.textSpaced, re);
   }

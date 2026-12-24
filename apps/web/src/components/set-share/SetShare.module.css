@@ -188,7 +188,7 @@
 .deadLink { display: flex; flex-direction: column; margin-top: 24px; }
 
 /* The one line above the join button: what they get, before any tap. */
-.lead { margin: 0; font-size: 14px; line-height: 1.4; color: var(--text-primary); text-align: center; }
+.lead { margin: 0; font-size: 14px; line-height: 1.4; color: var(--text-primary); text-align: center; text-wrap: balance; }
 /* Two lines of names at most, so long ones can't fill the screen from a bar that stays put (the list above has them whole). */
 .missing > p { margin: 0; }
 .missingNames { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; color: var(--text-secondary); }

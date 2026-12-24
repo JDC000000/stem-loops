@@ -506,6 +506,7 @@ def test_a_song_that_is_sung_or_cannot_be_matched_is_only_counted(
         (["--weak-solos", "--user", "u", "--limit", "7"], ("weak", "u", 7, False)),
         (["--weak-solos", "--user", "u", "--write"], ("weak", "u", 3, True)),
         (["--weak-solos"], None),
+        (["--user", "u", "--write"], None),
         (["--weak-solos", "--user", "u", "--skip", "2"], None),
     ],
 )
@@ -537,3 +538,24 @@ def test_the_first_naming_gives_the_model_the_songs_own_bars(songs, monkeypatch)
     monkeypatch.setattr(names, "name_song", lambda job_id, bpm, loops: got.update({job_id: loops}))
     names.run(1000, write=False)
     assert got[ids["plain"]] == [{"start_bar": 0, "start_sec": 1.5}]
+
+
+def test_the_old_scores_are_logged_before_the_save(weak, monkeypatch):
+    ids, events, _, owner = weak
+    seen = []
+    log = names.log_structured
+
+    def logged(level, event, **fields):
+        if event == "saved_song_renaming":
+            seen.append(_details(ids)[events["named"]]["song_parts"])
+        log(level, event, **fields)
+
+    monkeypatch.setattr(names, "log_structured", logged)
+    assert names.rename_weak_solos(owner, 1000, write=True)["saved"] == 1
+    assert seen == [NAMED], "a run that dies in the save must not lose the old scores"
+
+
+def test_a_renamed_part_keeps_everything_but_its_name_and_score():
+    saved = [{**NAMED[0]}, {**NAMED[1], "kept": 1}, *NAMED[2:]]
+    found = [AGAIN[0], {**AGAIN[1], "new": 2}, *AGAIN[2:]]
+    assert names.without_weak_solos(saved, found)[1] == {**RENAMED[1], "kept": 1}

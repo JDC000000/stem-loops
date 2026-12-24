@@ -33,7 +33,8 @@ lose its place) and when its parts now start or end elsewhere. Songs that need n
 again on the next run, so give a --limit above the number of songs; there is no --skip here.
 
 Undo for a renamed song, with one WHEN line for each [start, old score] in the solos of its
-saved_song_renaming log line (keep the log: it is the only copy):
+saved_song_renaming log line. Add `2>&1 | tee -a weak-solos.log` to the command: the log is the
+only copy. Not for a song whose line is followed by saved_song_not_renamed; nothing was saved.
     UPDATE job_events SET detail = jsonb_set(detail, '{song_parts}', (
       SELECT jsonb_agg(CASE (p->>'start_sec')::numeric
         WHEN <start> THEN p || '{"label": "solo", "confidence": <old score>}'
@@ -286,6 +287,8 @@ def main() -> None:
     args = ap.parse_args()
     if args.weak_solos and (not args.user or args.skip):
         ap.error("--weak-solos needs --user and takes no --skip")
+    if args.user and not args.weak_solos:
+        ap.error("--user goes with --weak-solos")
     _step_aside()
     if args.weak_solos:
         print(rename_weak_solos(args.user, args.limit, args.write))

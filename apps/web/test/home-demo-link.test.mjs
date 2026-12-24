@@ -25,6 +25,13 @@ test('nothing stands between the form and the demo card on a phone, and no link 
   assert.equal(html.slice(formEnd + '</form>'.length, html.lastIndexOf('<section', demo)), '</div>', 'only the end of the form\'s cell');
 });
 
+test('the demo card\'s words are plain: the product is "stem-loops", no "Try it free", no "click here"', () => {
+  for (const f of ['HomeDemo.tsx', 'HomeSwitch.tsx']) {
+    const src = readFileSync(join(WEB, 'src/components/landing', f), 'utf8').replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '');
+    assert.doesNotMatch(src, /Stem-Loops|Stem Loops|StemLoops|[Tt]ry it free|[Cc]lick here/, f);
+  }
+});
+
 test('the page\'s standalone links ("See plans", "More questions and answers"): 44px tall, white, never lime', () => {
   const rules = [...CSS.matchAll(/([^{}]*\.more-link\b[^{}]*)\{([^}]*)\}/g)];
   for (const [, sel, body] of rules) {

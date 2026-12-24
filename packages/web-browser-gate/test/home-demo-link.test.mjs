@@ -173,7 +173,7 @@ for (const [w, h] of [[320, 568], [390, 844], [1040, 800], [1280, 800]]) {
 }
 
 /** The real home page at a real origin, so GET /api/demos answers (the player layer is stubbed). */
-async function openServed(built, w, h, { failSlow = false, motion = 'reduce' } = {}) {
+async function openServed(built, w, h, { failSlow = false, slowMs = 0, motion = 'reduce', hash = '' } = {}) {
   const phone = w < 760;
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, isMobile: phone, hasTouch: phone, reducedMotion: motion });
   const page = await ctx.newPage();
@@ -183,7 +183,7 @@ async function openServed(built, w, h, { failSlow = false, motion = 'reduce' } =
     if (route.request().url().endsWith('/api/demos')) {
       // A slow network that then drops: Play stays disabled for a few frames.
       if (failSlow) return new Promise((r) => setTimeout(r, 600)).then(() => route.abort());
-      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ demos: [{ id: 'demo-1', slug: 'lucky-ticket' }] }) });
+      return new Promise((r) => setTimeout(r, slowMs)).then(() => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ demos: [{ id: 'demo-1', slug: 'lucky-ticket' }] }) }));
     }
     return route.fulfill({
       contentType: 'text/html',
@@ -191,7 +191,7 @@ async function openServed(built, w, h, { failSlow = false, motion = 'reduce' } =
         `<style>${built.css}</style></head><body><div id="root"></div><script>${built.js}</script></body></html>`,
     });
   });
-  await page.goto('http://gate.test/');
+  await page.goto(`http://gate.test/${hash}`);
   await page.waitForSelector('#cta', { timeout: 30000 });
   return { ctx, page, errors };
 }
@@ -222,6 +222,46 @@ for (const [w, h] of [[320, 568], [390, 844], [1180, 820]]) {
       }
     });
   }
+}
+
+test('an old /#demo link: the card is there to jump to; the player opens, Back closes it, focus is back on the button and the page has not moved', async () => {
+  assert.ok(shipped, 'home page bundle (first test) failed');
+  const { ctx, page, errors } = await openServed(shipped, 390, 844, { hash: '#demo' });
+  try {
+    await page.evaluate(() => document.querySelector(location.hash).scrollIntoView());
+    await page.click('[data-testid="home-demo-play"]');
+    await page.waitForSelector('#demo[data-demo-state="open"]');
+    const before = await page.evaluate(() => scrollY);
+    assert.equal(new URL(page.url()).hash, '');
+    await page.goBack();
+    await page.waitForSelector('#demo[data-demo-state="poster"]');
+    await page.waitForTimeout(100);
+    assert.equal(await focused(page), 'home-demo-play');
+    assert.equal(await page.evaluate(() => scrollY), before);
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});
+
+for (const when of ['opening', 'open']) {
+  test(`the held space closes while the demo is ${when}: the line is gone, and Back puts focus on the card's full-song button`, async () => {
+    assert.ok(shipped, 'home page bundle (first test) failed');
+    const { ctx, page } = await openServed(shipped, 390, 844, { slowMs: 600 });
+    try {
+      await hint(page, 'signed-in-hint', 'pick-up-expected');
+      await page.click('[data-testid="home-demo-line"]');
+      await page.waitForSelector(`#demo[data-demo-state="${when}"]`);
+      await page.evaluate(() => document.documentElement.classList.remove('pick-up-expected'));
+      await page.waitForSelector('#demo[data-demo-state="open"]');
+      await page.goBack();
+      await page.waitForSelector('#demo[data-demo-state="poster"]');
+      await page.waitForTimeout(100);
+      assert.equal(await focused(page), 'home-demo-play');
+    } finally {
+      await ctx.close();
+    }
+  });
 }
 
 for (const [w, h] of [[320, 568], [390, 844]]) {

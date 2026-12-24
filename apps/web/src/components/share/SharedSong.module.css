@@ -1,0 +1,43 @@
+/* The chords of one shared song (SharedChart) and its page: /s/<token>/<item>, and a song of a
+   bandmate's own copy (BandmateSet). Tokens only. */
+
+/* On a computer as wide as eight bars, everything on one left edge. Doubled: it has to win over the
+   page's own width whichever style sheet loads last. */
+@media (min-width: 1024px) {
+  .songPage.songPage { max-width: 1112px; }
+}
+/* "Next song" belongs to the page here, not to a bar under a header. */
+.songPage > [data-testid='set-next-row'] { padding: 0; border: 0; margin-bottom: var(--space-2); }
+
+.sheet { margin-top: var(--space-3); }
+
+/* Capo and Simple / Detailed, folded into one line that says what is on. */
+.options { border-block: 1px solid var(--border-subtle); }
+.options > summary {
+  min-height: var(--touch-min);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  cursor: pointer;
+  list-style: none;
+  color: var(--text-primary);
+  font-size: var(--text-md);
+}
+.options > summary::-webkit-details-marker { display: none; }
+.options > summary::after {
+  content: '';
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin: 0 6px 4px 4px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.options[open] > summary::after { margin: 4px 6px 0 4px; transform: rotate(225deg); }
+.options > summary:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 2px; }
+.optionsName { font-weight: var(--weight-semibold); }
+.optionsNow { margin-left: auto; color: var(--text-secondary); }
+.optionsBody { max-width: 480px; padding-bottom: var(--space-2); }
+/* The player's menu rows carry lines of their own (Player.module.css); here the block's two are enough. */
+.options > .optionsBody > * { border: 0; margin-block: 0; }

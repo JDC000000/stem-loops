@@ -22,27 +22,30 @@ const SRC_DIR = join(WEB, 'src/components');
 
 let loaded;
 
-/** The real ChordOverlay component, loaded once per process. */
+const transpile = (name) =>
+  ts.transpileModule(readFileSync(join(SRC_DIR, name), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+
+/** Point every relative import at the real src/ module, except the two that need converting themselves. */
+const link = (js, dir) =>
+  js.replace(/(\sfrom\s*)(['"])(\.\.?\/[^'"]+)\2/g, (_m, kw, q, spec) => {
+    const name = spec.slice(2);
+    const file = name === 'ChordSheet.tsx' || name === 'ChordSheet.module.css' ? join(dir, `${name}.mjs`) : resolve(SRC_DIR, spec);
+    return `${kw}${q}${pathToFileURL(file).href}${q}`;
+  });
+
+/** The real ChordOverlay component (with ChordSheet, which it draws), loaded once per process. */
 export async function loadChordOverlay() {
   if (loaded) return loaded;
-  const src = readFileSync(join(SRC_DIR, 'ChordOverlay.tsx'), 'utf8');
-  const js = ts
-    .transpileModule(src, {
-      compilerOptions: {
-        module: ts.ModuleKind.ESNext,
-        target: ts.ScriptTarget.ES2022,
-        jsx: ts.JsxEmit.ReactJSX,
-      },
-    })
-    .outputText // point every relative import back at the real src/ module
-    .replace(/(\sfrom\s*)(['"])(\.\.?\/[^'"]+)\2/g, (_m, kw, q, spec) =>
-      `${kw}${q}${pathToFileURL(resolve(SRC_DIR, spec)).href}${q}`);
-
   const cache = join(WEB, 'node_modules/.cache');
   mkdirSync(cache, { recursive: true });
   const dir = mkdtempSync(join(cache, 'chord-overlay-'));
+  // A CSS module's class names, as themselves.
+  writeFileSync(join(dir, 'ChordSheet.module.css.mjs'), 'export default new Proxy({}, { get: (_t, k) => String(k) });');
+  writeFileSync(join(dir, 'ChordSheet.tsx.mjs'), link(transpile('ChordSheet.tsx'), dir));
   const file = join(dir, 'ChordOverlay.mjs');
-  writeFileSync(file, js);
-  loaded = await import(pathToFileURL(file).href);
+  writeFileSync(file, link(transpile('ChordOverlay.tsx'), dir));
+  loaded = { ...(await import(pathToFileURL(file).href)), ...(await import(pathToFileURL(join(dir, 'ChordSheet.tsx.mjs')).href)) };
   return loaded;
 }

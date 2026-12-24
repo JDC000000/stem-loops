@@ -1,6 +1,6 @@
 // J7 — mobile viewports 390×844 and 360×800 (deviceScaleFactor 1, touch) on the landing,
 // the job page while processing, and the player: no horizontal scroll, interactive controls
-// at least 44 px in both dimensions, chord chips readable (font ≥ 11 px, label not clipped).
+// at least 44 px in both dimensions, the chord sheet's names readable (font ≥ 11 px, not clipped).
 //
 // TWO CARVE-OUTS FROM THE 44 px RULE, both stated here so neither is silent:
 //
@@ -19,19 +19,18 @@
 //     button-shaped link (inline-block or flex) that happens to sit inside a
 //     paragraph — which is a standalone control and must meet 44 px.
 //
-//  2. CHORD CELLS — the chord timeline's chips ([data-testid^="chord-chip-"]) and the
-//     phone chord grid's slots ([data-testid^="phone-slot-"]). Their WIDTH is a drawing
-//     of musical time (chip width = duration × zoom; a slot is its share of a bar), not
-//     a size the layout chooses: four bars of two chords across a 360 px phone is eight
+//  2. CHORD CELLS — the phone chord grid's slots ([data-testid^="phone-slot-"]). Their
+//     WIDTH is a drawing of musical time (a slot is its share of a bar), not a size the layout chooses: four bars of two chords across a 360 px phone is eight
 //     cells of ~40 px, and 44 px each cannot fit. Forcing 44 px would misdraw the music.
 //     So width is NOT asserted here; HEIGHT is, because height is the layout's own
 //     choice, and the narrowest cell is reported with it. What the width costs is
-//     covered elsewhere, not dropped: packages/web-browser-gate/test/chord-chip-fit.test.mjs
-//     and chord-phone-view.test.mjs assert in real Chromium that every chord name
+//     covered elsewhere, not dropped: packages/web-browser-gate/test/chord-phone-view.test.mjs
+//     asserts in real Chromium that every chord name
 //     renders, is legible and is not clipped at these same widths. The open question —
 //     whether a ~36 px-wide chord cell is an acceptable tap target on a phone — is a
 //     design decision (docs/design/screens-2026-11-15/chords-mobile/DECISION.md), and
 //     this journey records the measurement rather than passing a verdict on it.
+//     The bars of "All chords" are NOT carved out: they are buttons, and meet 44x44.
 import { Journey, mintUser, newContext, sleep, uploadViaLanding } from './lib.mjs';
 
 export const id = 'j7-mobile';
@@ -69,7 +68,7 @@ const MEASURE = () => {
     const r = target.getBoundingClientRect();
     // Carve-out 2: a chord cell's width is musical time. Height is still the layout's
     // choice, so it is checked — by its own check below, not by this one.
-    if (el.matches('[data-testid^="chord-chip-"],[data-testid^="phone-slot-"]')) {
+    if (el.matches('[data-testid^="phone-slot-"]')) {
       chordCells.push({ name: (el.getAttribute('aria-label') || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 24), w: Math.round(r.width), h: Math.round(r.height) });
       continue;
     }
@@ -79,12 +78,13 @@ const MEASURE = () => {
       small.push(`${name} ${Math.round(r.width)}×${Math.round(r.height)}`);
     }
   }
-  const wide = [...document.querySelectorAll('main *')].filter((el) => vis(el) && el.getBoundingClientRect().right > window.innerWidth + 1 && !el.closest('[data-testid="chord-scroll"],[style*="overflow"]')).slice(0, 5).map((el) => `${el.tagName.toLowerCase()}.${String(el.className).slice(0, 30)} right=${Math.round(el.getBoundingClientRect().right)}`);
-  const chips = [...document.querySelectorAll('[data-testid^="chord-chip-"]')].filter(vis).map((el) => {
-    const cs = getComputedStyle(el);
-    return { font: parseFloat(cs.fontSize), clipped: el.scrollWidth > el.clientWidth + 1, w: Math.round(el.getBoundingClientRect().width), label: el.textContent.trim() };
+  const wide = [...document.querySelectorAll('main *')].filter((el) => vis(el) && el.getBoundingClientRect().right > window.innerWidth + 1 && !el.closest('[style*="overflow"]')).slice(0, 5).map((el) => `${el.tagName.toLowerCase()}.${String(el.className).slice(0, 30)} right=${Math.round(el.getBoundingClientRect().right)}`);
+  const names = [...document.querySelectorAll('[data-testid^="sheet-bar-"] > span')].filter(vis).map((el) => {
+    const bar = el.parentElement.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    return { font: parseFloat(getComputedStyle(el).fontSize), clipped: r.left < bar.left - 1 || r.right > bar.right + 1 || r.top < bar.top - 1 || r.bottom > bar.bottom + 1, w: Math.round(bar.width), label: el.textContent.trim() };
   });
-  return { hscroll, small, wide, chips, chordCells, inlineExempt, examined };
+  return { hscroll, small, wide, names, chordCells, inlineExempt, examined };
 };
 
 // Phones (Slice 1a): the stems live in the Mix sheet. Open it and measure its
@@ -102,11 +102,11 @@ async function closeSheet(page) {
 async function openChart(page) {
   await page.locator('[data-testid="player-more"]').click().catch(() => {});
   await page.getByRole('button', { name: 'See all chords' }).click().catch(() => {});
-  await page.locator('[data-testid="chart-sheet"] [data-testid^="chord-chip-"]').first().waitFor({ timeout: 30_000 }).catch(() => {});
+  await page.locator('[data-testid="chart-sheet"] [data-testid^="sheet-bar-"]').first().waitFor({ timeout: 30_000 }).catch(() => {});
   await sleep(300);
 }
 
-async function checkView(j, page, tag, { chips = false } = {}) {
+async function checkView(j, page, tag, { sheet = false } = {}) {
   const m = await page.evaluate(MEASURE);
   await j.shot(page, tag);
   j.check(`${tag}: no horizontal scroll`, m.hscroll <= 0, `overflow=${m.hscroll}px ${m.wide.join('; ')}`);
@@ -134,9 +134,9 @@ async function checkView(j, page, tag, { chips = false } = {}) {
         (short.length ? `; UNDER 44 TALL: ${short.slice(0, 6).map((c) => `${c.name} ${c.w}×${c.h}`).join(' | ')}` : ''),
     );
   }
-  if (chips) {
-    const bad = m.chips.filter((c) => c.font < 11 || (c.clipped && c.label.length > 0));
-    j.check(`${tag}: chord chips readable (≥ 11 px, label not clipped)`, m.chips.length > 0 && bad.length === 0, `${m.chips.length} chips; fonts ${[...new Set(m.chips.map((c) => c.font))].join(',')}px; problems: ${bad.slice(0, 5).map((c) => `${c.label}@${c.w}px font ${c.font} clipped=${c.clipped}`).join(' | ') || 'none'}`);
+  if (sheet) {
+    const bad = m.names.filter((c) => c.font < 11 || c.clipped || !c.label);
+    j.check(`${tag}: the chord sheet's names are readable (≥ 11 px, inside their bar)`, m.names.length > 0 && bad.length === 0, `${m.names.length} names; fonts ${[...new Set(m.names.map((c) => c.font))].join(',')}px; problems: ${bad.slice(0, 5).map((c) => `${c.label}@${c.w}px font ${c.font} clipped=${c.clipped}`).join(' | ') || 'none'}`);
   }
 }
 
@@ -165,9 +165,9 @@ export default async function run() {
     j.check('390: the Mix sheet has no presets and one Reset (design audit #6)', presets390 === 0 && reset390 === 1, `${presets390} preset buttons, ${reset390} visible Reset`);
     await checkView(j, page, '390-player-mix');
     await closeSheet(page);
-    // Slice 1a: the full chord chart is a sheet (⋯ → "See all chords").
+    // Slice 1a: the whole song as a chord sheet (⋯ → "See all chords").
     await openChart(page);
-    await checkView(j, page, '390-player-chart', { chips: true });
+    await checkView(j, page, '390-player-chart', { sheet: true });
 
     await page.setViewportSize({ width: 360, height: 800 });
     await page.reload();
@@ -180,9 +180,9 @@ export default async function run() {
     j.check('360: the Mix sheet opens with a Mute button per stem', mix360 === 6, `${mix360} Mute buttons`);
     await checkView(j, page, '360-player-mix');
     await closeSheet(page);
-    // Slice 1a: the full chord chart is a sheet (⋯ → "See all chords").
+    // Slice 1a: the whole song as a chord sheet (⋯ → "See all chords").
     await openChart(page);
-    await checkView(j, page, '360-player-chart', { chips: true });
+    await checkView(j, page, '360-player-chart', { sheet: true });
     await page.goto('/');
     await checkView(j, page, '360-landing');
     await page.goto(`/jobs/${jid}`);

@@ -656,6 +656,15 @@ export function PlayerScreen(props: ScreenProps) {
     if (countLoop && region) counted(() => onSeek(region.startSec), onPlay);
     else if (!playingNow) onPlay();
   };
+  // A tap on a bar of "All chords" goes there, playing or paused, and the sheet stays to read on from.
+  // A loop that does not hold that bar goes off, or it would pull the song straight back.
+  const jumpRef = useRef<(sec: number) => void>(() => {});
+  jumpRef.current = (sec) => {
+    const loop = snapshot.loop;
+    if (loop && (sec < loop.startSec - 0.05 || sec >= loop.endSec)) applyRun({ ...shown, on: false });
+    onSeek(sec);
+  };
+  const onSheetJump = useCallback((sec: number) => jumpRef.current(sec), []);
   // The Loop button: loop the section under the playhead (or resume the run).
   const currentSection = sectionAt(sections, snapshot.positionSec);
   const onToggleLoop = () => {
@@ -1671,6 +1680,7 @@ export function PlayerScreen(props: ScreenProps) {
         labelledBy="chart-title"
         returnFocus={() => (chartOpener.current?.isConnected ? chartOpener.current : menuButton.current)}
         testId="chart-sheet"
+        className={styles.wideSheet}
       >
         <div className={styles.sheetHead}>
           <h2 id="chart-title" className={styles.sheetTitle}>
@@ -1683,7 +1693,7 @@ export function PlayerScreen(props: ScreenProps) {
         {/* D6 (audit #2): the chord view lives here, not in the ⋯ menu. Simple is
             the default; the same stored choice drives the stage and this chart. */}
         <div className={styles.chartMode} role="group" aria-labelledby="player-chord-mode">
-          <span id="player-chord-mode" className={styles.menuLabel}>
+          <span id="player-chord-mode" className={styles.sr}>
             Chords
           </span>
           <div className={styles.segmented}>
@@ -1712,7 +1722,7 @@ export function PlayerScreen(props: ScreenProps) {
             simplify={simplify}
             transpose={transpose}
             musicalKey={musicalKey}
-            playing={playing}
+            onJump={onSheetJump}
           />
         </div>
       </Sheet>

@@ -2,18 +2,16 @@
 //
 // The playhead is the clause of the product sentence that did not exist: "the
 // chords go by as you play along". The chords already rendered; they did not
-// move. These tests pin the three things that can silently ruin that:
+// move. These tests pin the two things that can silently ruin that:
 //
 //   1. WHICH chord is sounding. Wrong by one and the user plays the wrong
 //      chord, which is worse than no playhead at all. Every segment, every
 //      boundary, every gap and every hostile position is covered, and the
 //      worst-case error is MEASURED, not asserted by adjective (Gate 4 /
 //      TSD §12.3 — see the "sync tolerance" block).
-//   2. That the marker STEPS chord to chord (Chordify) rather than sliding
-//      smoothly through a chord — Jon chose that explicitly on 2026-11-10.
-//   3. That auto-scroll follows playback but STOPS FIGHTING a user who has
-//      scrolled by hand. "A view that yanks itself back is worse than one
-//      that does not follow."
+//   2. That following it costs a constant amount of work per frame.
+//
+// How the current bar is marked and kept in view: chord-sheet.test.mjs.
 //
 // Fixtures are built to the shape of a real production artifact, verified
 // against a real job the same day: 159 segments, 10 distinct labels, real
@@ -28,17 +26,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
-  PLAYHEAD_LEAD_FRACTION,
-  PLAYHEAD_MARGIN_PX,
-  PX_PER_SEC,
-  SCROLL_MATCH_TOLERANCE_PX,
   activeRunIndex,
-  chipBox,
   displayText,
-  isManualScroll,
   observationsToRuns,
-  playheadGeometry,
-  resolveAutoScroll,
 } from '../src/components/ChordOverlay.helpers.ts';
 
 import { codeOnly } from './helpers/code-only.mjs';
@@ -358,253 +348,6 @@ test('complexity: measured cost per lookup over a full-track 60 fps sweep', () =
 });
 
 // ---------------------------------------------------------------------------
-// 2. The marker STEPS (Chordify), it does not slide
-// ---------------------------------------------------------------------------
-
-test('step behaviour: the marker is motionless inside a chord and jumps only at a chord change', () => {
-  // This is the Chordify-vs-smooth-score decision, made executable. If the
-  // marker ever interpolates with positionSec, this test fails.
-  for (const i of [0, 1, 55, 158]) {
-    const r = RUNS[i];
-    const positions = Array.from({ length: 120 }, (_, k) => r.startSec + ((r.endSec - r.startSec) * k) / 120);
-    const lefts = new Set(
-      positions.map((p) => playheadGeometry(RUNS, activeRunIndex(RUNS, p), PX_PER_SEC).leftPx),
-    );
-    assert.equal(lefts.size, 1, `marker moved within chord ${i} (${lefts.size} distinct positions)`);
-    assert.equal([...lefts][0], r.startSec * PX_PER_SEC, `chord ${i} marker not at its leading edge`);
-  }
-});
-
-test('step behaviour: the marker advances strictly left to right, chord by chord', () => {
-  let prev = -Infinity;
-  for (let i = 0; i < RUNS.length; i++) {
-    const g = playheadGeometry(RUNS, i, PX_PER_SEC);
-    assert.ok(g.leftPx > prev, `marker did not advance at chord ${i}`);
-    prev = g.leftPx;
-  }
-});
-
-test('step behaviour: marker geometry is the chip geometry — the ring cannot drift off its chord', () => {
-  for (const pps of [3.7, 10, PX_PER_SEC]) {
-    for (const i of [0, 7, 99, 158]) {
-      const g = playheadGeometry(RUNS, i, pps);
-      const box = chipBox(RUNS[i], pps);
-      assert.deepEqual({ leftPx: g.leftPx, widthPx: g.widthPx }, box, `chord ${i} at ${pps}px/s`);
-      assert.equal(g.runIndex, i);
-    }
-  }
-});
-
-test('step behaviour: nothing sounding means NO marker (criterion 6: positionSec null renders as today)', () => {
-  assert.equal(playheadGeometry(RUNS, activeRunIndex(RUNS, null), PX_PER_SEC), null);
-  assert.equal(playheadGeometry(RUNS, -1, PX_PER_SEC), null);
-  assert.equal(playheadGeometry(RUNS, RUNS.length, PX_PER_SEC), null);
-  assert.equal(playheadGeometry(RUNS, 2.5, PX_PER_SEC), null);
-  assert.equal(playheadGeometry(RUNS, NaN, PX_PER_SEC), null);
-  assert.equal(playheadGeometry([], 0, PX_PER_SEC), null);
-});
-
-// ---------------------------------------------------------------------------
-// 3. Auto-scroll, and not fighting the user
-// ---------------------------------------------------------------------------
-
-const VIEW = { clientWidth: 800, totalWidth: 12000 };
-const at = (overrides) => ({
-  activeLeftPx: 0,
-  activeWidthPx: 80,
-  scrollLeft: 0,
-  ...VIEW,
-  suspended: false,
-  ...overrides,
-});
-
-test('auto-scroll: a chord comfortably inside the view scrolls nothing', () => {
-  const d = resolveAutoScroll(at({ activeLeftPx: 300, scrollLeft: 200 }));
-  assert.deepEqual(d, { scrollLeftTarget: null, suspended: false });
-});
-
-test('auto-scroll: a chord running off the right edge is brought back with lead room', () => {
-  // Chord at 980..1060 with the view showing 200..1000: its tail is past the
-  // comfortable band, so we scroll and land it 35% in, so the chords the user
-  // is about to play are the ones on screen.
-  const d = resolveAutoScroll(at({ activeLeftPx: 980, scrollLeft: 200 }));
-  assert.equal(d.suspended, false);
-  assert.equal(d.scrollLeftTarget, 980 - 800 * PLAYHEAD_LEAD_FRACTION);
-  // And the sounding chord is genuinely visible afterwards, with margin.
-  const after = d.scrollLeftTarget;
-  assert.ok(980 >= after + PLAYHEAD_MARGIN_PX && 1060 <= after + 800 - PLAYHEAD_MARGIN_PX);
-});
-
-test('auto-scroll: after a seek backwards the chord is brought to the left margin', () => {
-  const d = resolveAutoScroll(at({ activeLeftPx: 400, scrollLeft: 900 }));
-  assert.equal(d.scrollLeftTarget, 400 - PLAYHEAD_MARGIN_PX);
-  assert.equal(d.suspended, false);
-});
-
-test('auto-scroll: targets are clamped to the scrollable range at both ends', () => {
-  // Start of the track: cannot scroll negative.
-  assert.equal(resolveAutoScroll(at({ activeLeftPx: 10, scrollLeft: 500 })).scrollLeftTarget, 0);
-  // End of the track: cannot scroll past totalWidth - clientWidth.
-  const d = resolveAutoScroll(at({ activeLeftPx: 11_950, activeWidthPx: 50, scrollLeft: 0 }));
-  assert.equal(d.scrollLeftTarget, 12000 - 800);
-  // Track shorter than the viewport: the whole thing is already on screen, so
-  // the clamped target is where we are and the answer is "do not scroll".
-  assert.equal(
-    resolveAutoScroll(at({ activeLeftPx: 700, totalWidth: 600, scrollLeft: 0 })).scrollLeftTarget,
-    null,
-  );
-});
-
-test('auto-scroll: a target already where we are is reported as no scroll at all', () => {
-  const target = 980 - 800 * PLAYHEAD_LEAD_FRACTION;
-  const d = resolveAutoScroll(at({ activeLeftPx: 980, scrollLeft: target }));
-  assert.equal(d.scrollLeftTarget, null, 'must not re-assign scrollLeft every chord');
-  // Within the rounding tolerance counts as unchanged, too.
-  const near = resolveAutoScroll(
-    at({ activeLeftPx: 980, scrollLeft: target + SCROLL_MATCH_TOLERANCE_PX }),
-  );
-  assert.equal(near.scrollLeftTarget, null);
-});
-
-test('auto-scroll: a degenerate viewport is left alone (pre-measurement render)', () => {
-  assert.deepEqual(
-    resolveAutoScroll(at({ clientWidth: 0 })),
-    { scrollLeftTarget: null, suspended: false },
-  );
-  assert.deepEqual(
-    resolveAutoScroll(at({ totalWidth: 0, suspended: true })),
-    { scrollLeftTarget: null, suspended: true },
-  );
-});
-
-// --- suspension: the "stop fighting the user" half of criterion 4 ----------
-
-test('suspension: while suspended, a chord still even partly visible is NOT chased', () => {
-  // The user scrolled to look at something. As long as any part of the
-  // sounding chord is on screen, we do not move a pixel.
-  // 121 overlaps the view by a single pixel (chord 121..201, view 200..1000);
-  // 120 would end exactly ON the edge, which counts as outside — see the
-  // edge-exactness test below.
-  for (const left of [200, 500, 950, 999.5, 121]) {
-    const d = resolveAutoScroll(at({ activeLeftPx: left, scrollLeft: 200, suspended: true }));
-    assert.deepEqual(d, { scrollLeftTarget: null, suspended: true }, `chord at ${left}`);
-  }
-});
-
-test('suspension: once playback leaves the visible range, following re-engages by itself', () => {
-  // Ahead of the view.
-  const ahead = resolveAutoScroll(at({ activeLeftPx: 4000, scrollLeft: 200, suspended: true }));
-  assert.equal(ahead.suspended, false, 'suspension must lift itself');
-  assert.equal(ahead.scrollLeftTarget, 4000 - 800 * PLAYHEAD_LEAD_FRACTION);
-  // Behind the view (the user scrolled forward, playback is back at the start).
-  const behind = resolveAutoScroll(at({ activeLeftPx: 100, scrollLeft: 3000, suspended: true }));
-  assert.equal(behind.suspended, false);
-  assert.equal(behind.scrollLeftTarget, 0);
-});
-
-test('suspension: the visible-range edges are exact — touching is outside, overlapping is not', () => {
-  // chordEnd exactly at the left edge of the view: wholly outside -> re-engage.
-  const touchLeft = resolveAutoScroll(
-    at({ activeLeftPx: 920, activeWidthPx: 80, scrollLeft: 1000, suspended: true }),
-  );
-  assert.equal(touchLeft.suspended, false);
-  // One pixel of overlap: still visible -> do not move.
-  const overlap = resolveAutoScroll(
-    at({ activeLeftPx: 921, activeWidthPx: 80, scrollLeft: 1000, suspended: true }),
-  );
-  assert.deepEqual(overlap, { scrollLeftTarget: null, suspended: true });
-  // chordStart exactly at the right edge: wholly outside -> re-engage.
-  const touchRight = resolveAutoScroll(
-    at({ activeLeftPx: 1800, scrollLeft: 1000, suspended: true }),
-  );
-  assert.equal(touchRight.suspended, false);
-});
-
-test('suspension: re-engaging never reports a scroll it does not need', () => {
-  // Wholly outside, but the computed target is where we already are.
-  const target = 4000 - 800 * PLAYHEAD_LEAD_FRACTION;
-  const d = resolveAutoScroll(
-    at({ activeLeftPx: 4000, activeWidthPx: 10, scrollLeft: target, suspended: true }),
-  );
-  // chord at 4000 vs view 3720..4520 overlaps, so it is left alone.
-  assert.deepEqual(d, { scrollLeftTarget: null, suspended: true });
-});
-
-test('manual-scroll detection: our own scrolls are not mistaken for the user, and vice versa', () => {
-  // Exactly where we put it, and fractional rounding a browser may report.
-  assert.equal(isManualScroll(1200, 1200), false);
-  assert.equal(isManualScroll(1200.5, 1200), false);
-  assert.equal(isManualScroll(1198, 1200), false);
-  // A real drag / wheel / trackpad scroll.
-  assert.equal(isManualScroll(1400, 1200), true);
-  assert.equal(isManualScroll(0, 1200), true);
-  assert.equal(isManualScroll(1203, 1200), true);
-  // Garbage never suspends following.
-  assert.equal(isManualScroll(NaN, 1200), false);
-  assert.equal(isManualScroll(1200, NaN), false);
-  assert.equal(isManualScroll(Infinity, 1200), false);
-});
-
-test('suspension round trip: play, user scrolls away, we back off, playback passes, we resume', () => {
-  // The whole criterion-4 story in one pass, driven through the same two pure
-  // functions the component calls.
-  let scrollLeft = 0;
-  let lastAuto = 0;
-  let suspended = false;
-  const step = (positionSec) => {
-    const idx = activeRunIndex(RUNS, positionSec);
-    const g = playheadGeometry(RUNS, idx, PX_PER_SEC);
-    if (!g) return;
-    const d = resolveAutoScroll({
-      activeLeftPx: g.leftPx,
-      activeWidthPx: g.widthPx,
-      scrollLeft,
-      clientWidth: 800,
-      totalWidth: Math.ceil(TRACK_SEC * PX_PER_SEC),
-      suspended,
-    });
-    suspended = d.suspended;
-    if (d.scrollLeftTarget !== null) {
-      lastAuto = d.scrollLeftTarget;
-      scrollLeft = d.scrollLeftTarget;
-    }
-  };
-
-  // 1. Playing from the top: following keeps the chord on screen.
-  for (let t = 0; t < 30; t += 0.25) step(t);
-  assert.equal(suspended, false);
-  const followedTo = scrollLeft;
-  assert.ok(followedTo > 0, 'auto-scroll followed playback');
-  const soundingAt30 = playheadGeometry(RUNS, activeRunIndex(RUNS, 30), PX_PER_SEC);
-  assert.ok(
-    soundingAt30.leftPx >= scrollLeft && soundingAt30.leftPx <= scrollLeft + 800,
-    'the sounding chord is visible',
-  );
-
-  // 2. The user drags the view somewhere else.
-  scrollLeft = followedTo + 400;
-  assert.equal(isManualScroll(scrollLeft, lastAuto), true, 'detected as the user');
-  suspended = true;
-  const parked = scrollLeft;
-
-  // 3. Playback continues nearby: we must not move. (Chords around 30-35 s
-  //    still overlap the parked view.)
-  for (let t = 30; t < 35; t += 0.25) step(t);
-  assert.equal(scrollLeft, parked, 'auto-scroll fought the user');
-  assert.equal(suspended, true, 'suspension lifted too early');
-
-  // 4. Playback runs well past the parked view: following resumes.
-  for (let t = 35; t < 90; t += 0.25) step(t);
-  assert.equal(suspended, false, 'suspension never lifted');
-  assert.notEqual(scrollLeft, parked);
-  const soundingAt90 = playheadGeometry(RUNS, activeRunIndex(RUNS, 89.75), PX_PER_SEC);
-  assert.ok(
-    soundingAt90.leftPx >= scrollLeft && soundingAt90.leftPx <= scrollLeft + 800,
-    'the sounding chord is visible again',
-  );
-});
-
-// ---------------------------------------------------------------------------
 // The live page must keep working unchanged
 // ---------------------------------------------------------------------------
 
@@ -680,16 +423,11 @@ test('the live mount now carries positionSec, and positionSec is still optional'
   );
 });
 
-test('the zoom slider is still the zoom slider: the playhead adds no second range input', () => {
-  // The named trap. ChordOverlay has exactly ONE <input type="range">, it is
-  // the zoom control, and the playhead must not have turned it (or added
-  // anything else) into a seek bar. Track 3B owns the real transport.
+test('the chord sheet is no seek bar: no range input; a bar jumps through the player\u2019s own handler', () => {
+  // ChordOverlay never grows a transport of its own (Track 3B owns it): it has no slider, and a tap on
+  // a bar only calls onJump, which PlayerScreen turns into its own seek.
   const src = readFileSync(join(import.meta.dirname, '..', 'src/components/ChordOverlay.tsx'), 'utf8');
-  const ranges = src.match(/type="range"/g) ?? [];
-  assert.equal(ranges.length, 1, 'there must be exactly one range input');
-  assert.match(src, /aria-label="Timeline zoom"/);
-  assert.match(src, /data-testid="zoom-slider"/);
-  assert.doesNotMatch(src, /onSeek/, 'the playhead must not expose a seek callback');
-  // The marker is an indicator, not a control.
-  assert.match(src, /playheadLineStyle[\s\S]*?pointerEvents: 'none'/);
+  assert.doesNotMatch(src, /type="range"/);
+  assert.doesNotMatch(src, /onSeek/, 'the overlay must not expose a seek callback');
+  assert.match(src, /onJump/);
 });

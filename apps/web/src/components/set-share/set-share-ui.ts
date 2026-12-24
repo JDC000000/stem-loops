@@ -37,8 +37,8 @@ export const JOIN_TEXT = 'A free account. The same songs in the same order, with
 export const JOIN_TEXT_NO_CHORDS = 'A free account. The same songs in the same order. There are no chords for them right now.';
 export const JOIN_SIGNUP = 'Create a free account';
 export const JOIN_SIGNIN = 'I have an account';
-/** Under the buttons: Option A, audio made only when they choose Play along on a song. */
-export const JOIN_AUDIO_NOTE = 'A song’s audio is made when you choose Play along on it, in a few minutes. A song you don’t already have uses one of your songs.';
+/** Under the buttons: Option A, audio made only when they ask for it on a song. */
+export const JOIN_AUDIO_NOTE = 'A song’s audio is made when you ask for it, in a few minutes. A song you don’t already have uses one of your songs.';
 export const JOINING = 'Adding this set to your account…';
 
 /** Where a signed-out visitor comes back to: the same shared page, which then joins by itself
@@ -93,10 +93,15 @@ export function primaryAction(songs: readonly SetSong[]): { song: SetSong; label
   return { song: first, label: `${ready ? 'Play' : 'Open'} ${first.title}` };
 }
 export const OPENING = 'Getting this song ready…';
+/** Only on a song that opens the player with sound now. */
 export const CHART_PLAY = 'Play along';
+/** Its audio is not made yet: the tap makes it. */
+export const GET_AUDIO = 'Get the audio';
+/** Its audio is being made: the tap goes to the page that shows how far it is. */
+export const SEE_PROGRESS = 'See how far it is';
 export const CHART_BACK = '‹ Back to the set';
-/** Under "Play along" on a chords-only song: what the tap does, before it is done. */
-export const CHART_PLAY_NOTE = 'This makes the song’s audio in your account, in a few minutes. It uses one of your songs, unless you already have this one.';
+/** Beside "Get the audio": how long it takes and what it costs, before the tap. */
+export const GET_AUDIO_NOTE = 'Takes a few minutes. Uses 1 of your songs, unless you already have this one.';
 /** A song with no chart to show yet (kind "none"). */
 export const NO_CHART_YET = 'Its chords come with its audio.';
 /** An uploaded song with nothing to show. It says no cause: we cannot tell which one it was. */

@@ -68,15 +68,13 @@ export interface JoinSetProps {
   readonly full?: boolean;
   /** The page was opened with ?join=1 (back from sign-up or sign-in). Joins only with this browser's mark. */
   readonly autoJoin?: boolean;
-  /** false on the song page: the bar stays in the page instead of over the chart. */
-  readonly sticky?: boolean;
   /** Navigation, injectable for tests. */
   readonly go?: (href: string) => void;
 }
 
 const navigate = (href: string) => window.location.assign(href);
 
-export function JoinSet({ token, setName, songCount: count, signedIn, chords = true, mine = null, missing = [], full = false, autoJoin = false, sticky = true, go = navigate }: JoinSetProps) {
+export function JoinSet({ token, setName, songCount: count, signedIn, chords = true, mine = null, missing = [], full = false, autoJoin = false, go = navigate }: JoinSetProps) {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const busy = useRef(false);
   const live = useRef(true);
@@ -207,10 +205,9 @@ export function JoinSet({ token, setName, songCount: count, signedIn, chords = t
     );
   }
 
-  const bar = sticky ? styles.bar : `${styles.bar} ${styles.flat}`;
   if (mine) {
     return (
-      <div className={bar} data-testid="have-copy">
+      <div className={styles.bar} data-testid="have-copy">
         <p className={styles.lead}>{HAVE_COPY}</p>
         {missing.length > 0 ? (
           <div className={`${styles.lead} ${styles.missing}`} data-testid="copy-missing">
@@ -226,7 +223,7 @@ export function JoinSet({ token, setName, songCount: count, signedIn, chords = t
   }
   if (full) {
     return (
-      <div className={bar} data-testid="set-full">
+      <div className={styles.bar} data-testid="set-full">
         <p className={styles.lead}>{SET_FULL}</p>
         {signedIn ? null : (
           <a className={setStyles.secondary} href={signinWithJoin(token)} onClick={() => markJoin(token)} data-testid="full-signin">
@@ -238,7 +235,7 @@ export function JoinSet({ token, setName, songCount: count, signedIn, chords = t
   }
 
   return (
-    <div className={bar} data-testid="join-bar">
+    <div className={styles.bar} data-testid="join-bar">
       <p className={styles.lead} data-testid="join-lead">
         {signedIn ? (chords ? JOIN_LEAD_SIGNED_IN : JOIN_LEAD_SIGNED_IN_NO_CHORDS) : chords ? JOIN_LEAD : JOIN_LEAD_NO_CHORDS}
       </p>

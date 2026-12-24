@@ -2,12 +2,14 @@
 // Decision record: claude/phase-2-y1-chord-model-decision.md v1.3 §1.6a.
 //
 // Pipeline: tab-capture → cqt-frontend → chordnet-session → smoothChordLogits
-//           → collapseRuns → timeline render.
+//           → collapseRuns → the chord view.
+// What the app mounts is the other two views of the same component: a finished
+// song's chords on the player's stage, and as a chord sheet (`view` below).
 //
 // NOT WIRED (parked 2026-11-05). This component exposes `onChordEdit` and
 // `onChordLabelEdit`, but NOTHING consumes them. So the "Change chord" editor
 // is HIDDEN unless one of them is passed (Phase A, 2026-11-21: a picker that
-// drops the pick is a broken button): with no handler, chord cells and chips
+// drops the pick is a broken button): with no handler, chord cells
 // are plain, non-interactive text. History: jobs/[id]/page.tsx mounts
 // <ChordOverlay jobId={...} /> with no handler, so every correction a user
 // makes is dropped on the floor. The write path behind them is also
@@ -52,6 +54,7 @@ import {
   startTabCapture,
 } from '../chord/tab-capture.ts';
 import type { ChordPlayheadProps, LoopRegion } from '../lib/play/types.ts';
+import { ChordSheet, type ChordSheetProps, ChordSheetStatus } from './ChordSheet.tsx';
 import { SHAPE_TAP_ATTR, type ShapeChord } from '../lib/play/chord-shapes.ts';
 import { type CapoAdvice, easiestCapo } from '../lib/play/easiest-capo.ts';
 import {
@@ -98,73 +101,29 @@ import {
   type NowFit,
 } from './now-fit.ts';
 import {
+  NO_CHORDS_FOUND,
   type ChordAlternative,
   type ChordEdit,
   type ChordLabelEdit,
   type OverlayRun,
-  MAX_PX_PER_SEC,
-  NARROW_BREAKPOINT_PX,
-  WRAP_DEFAULT_ROW_SEC,
-  WRAP_MAX_ROW_SEC,
   activeRunIndex,
   alternativeSpoken,
   alternativeText,
   buildChordEdit,
   buildChordLabelEdit,
-  CHIP_FULL_PAD_PX,
-  CHIP_TIGHT_FONT_PX,
-  CURRENT_CHORD_FONT_PX,
-  chipContentPx,
-  chipDensity,
-  segmentDensityCounts,
-  displayRuns,
-  zoomCeilingPxPerSec,
-  MAX_TIMELINE_PX,
-  estimateLabelPx,
-  makeCanvasMeasurer,
-  readablePxPerSec,
-  CHIP_FONT_PX,
-  type LabelMeasure,
   chordAlternatives,
   classIndexOrNull,
   classifyLabel,
-  clampPxPerSec,
-  completedJobStatus,
+  completedJobMessage,
+  displayRuns,
   displayText,
   durationSec,
-  formatTime,
-  isManualScroll,
-  layoutRows,
-  layoutTapRows,
-  layoutTapStrip,
-  stripCentreSec,
-  stripMinPxPerSec,
-  stripRulerTicks,
-  stripScrollLeftForCentre,
-  stripVisibleSec,
-  type StripLayout,
-  wrapPaintBudgetPx,
   markMonotoneRuns,
   observationsToRuns,
-  playheadGeometry,
-  ppsToSlider,
-  resolveAutoScroll,
-  rootHue,
-  runAriaLabel,
   spokenText,
-  sliderToPps,
 } from './ChordOverlay.helpers.ts';
 
 export type { ChordEdit, ChordLabelEdit };
-
-// Visual constants for the timeline.
-const RULER_H = 20;
-// The strip of a phone, where it is not drawn: nothing to lay out.
-const EMPTY_STRIP: StripLayout = { boxes: [], row: { startSec: 0, segments: [] }, widthPx: 0, knotSec: [0, 0], knotPx: [0, 0] };
-const GUTTER_PX = 44; // row-time labels in the wrapped (narrow) layout
-const CHIP_H_STRIP = 36;
-const CHIP_H_WRAP = 44; // touch target
-const WRAP_ROW_GAP_PX = 6; // gap between wrapped rows; the playhead ring needs it
 
 /**
  * `Partial<ChordPlayheadProps>` is how Story 3's one new prop arrives, and the
@@ -189,7 +148,7 @@ export interface ChordOverlayProps extends Partial<ChordPlayheadProps> {
   modelUrl?: string;
   /**
    * Completed-job mode. When set, the overlay skips the live tab-capture path
-   * entirely and renders the chord timeline produced by the worker (Klangio /
+   * entirely and renders the chords produced by the worker (Klangio /
    * future internal model), loaded from R2 via `usePlayChords`. Omit (or pass
    * null) to get the default live-capture mode.
    */
@@ -211,15 +170,16 @@ export interface ChordOverlayProps extends Partial<ChordPlayheadProps> {
   /** The section loop being played, if any (the phone view's Next follows it). */
   loop?: LoopRegion | null;
   /**
-   * What to render (design v1.4, P1.1 / P1.2):
-   *   'both'  (default) the phone chord view on narrow widths with the full
-   *           chord chart below it, as before;
-   *   'stage' the player's CHORD STAGE only: Now / Next, the beat row and two
-   *           bar lines, at every width, filling its container. No chart, no
-   *           zoom. When the song has no chords, `emptyStage` is rendered;
-   *   'chart' the full chord chart only ("See all chords").
+   * What to render:
+   *   'live'  (default) live tab capture (parked, see the header): Start / Stop and the
+   *           chord view, as chords are heard. No page mounts it;
+   *   'stage' the player's CHORD STAGE (design v1.4, P1.2): Now / Next, the beat row and
+   *           two bar lines, at every width, filling its container. When the song has no
+   *           chords, `emptyStage` is rendered;
+   *   'chart' the whole song as a chord sheet ("All chords", a shared song): a heading
+   *           per section, four bars to a line (ChordSheet).
    */
-  view?: 'both' | 'stage' | 'chart';
+  view?: 'live' | 'stage' | 'chart';
   /**
    * Stage view only: what to show when this song has no chords (P1.2
    * no-chords state). A function is given WHY when chords are unavailable
@@ -264,6 +224,8 @@ export interface ChordOverlayProps extends Partial<ChordPlayheadProps> {
    * "No chord" and "?" are not tappable. Omitted: the chords are plain text.
    */
   onShape?: (chord: ShapeChord, from: HTMLElement, byPointer: boolean) => void;
+  /** Chart view: a tap on a bar goes to this second. Omitted: the bars are plain text. */
+  onJump?: (sec: number) => void;
   /** Stage view: show the "tap a chord" line, where it fits beside the position. */
   shapeHint?: 'tap' | 'click' | null;
   /** Stage view: how much larger than asked the browser draws text (lib/play/text-scale.ts). */
@@ -308,12 +270,12 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
   jobId,
   chords = null,
   // Story 3. `null`/absent = not playing: no marker, no auto-scroll, and the
-  // timeline renders exactly as it did before this prop existed.
+  // chords render exactly as they did before this prop existed.
   positionSec = null,
   beatGrid = null,
   sections,
   loop = null,
-  view = 'both',
+  view = 'live',
   emptyStage = null,
   onNowNext,
   simplify = false,
@@ -323,6 +285,7 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
   onEasiestCapo,
   playing = false,
   onShape,
+  onJump,
   shapeHint = null,
   textScale = 1,
 }) => {
@@ -332,27 +295,17 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
   const cellsOpen = editable && !playing;
   const [state, setState] = useState<State>(INITIAL_STATE);
   const [popoverFor, setPopoverFor] = useState<{ run: OverlayRun; idx: number } | null>(null);
-  // Zoom: null = fit-to-width (the default); otherwise explicit px/sec.
-  const [userPps, setUserPps] = useState<number | null>(null);
   const [wrapEl, setWrapEl] = useState<HTMLDivElement | null>(null);
   const [widthPx, setWidthPx] = useState(0);
   // The stage view also reads its height, to let Now and the bars grow into spare room.
   const [heightPx, setHeightPx] = useState(0);
-  const [scrollInfo, setScrollInfo] = useState({ left: 0, client: 0, total: 0 });
-  // Story 3 criterion 4: set once the user scrolls by hand, so auto-scroll
-  // stops fighting them. It lifts itself again in the auto-scroll effect.
-  const [followSuspended, setFollowSuspended] = useState(false);
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const centerSecRef = useRef<number | null>(null);
-  // The scrollLeft WE last set. Anything else is the user (see isManualScroll).
-  const lastAutoLeftRef = useRef(0);
   // Last sounding chord, as an O(1) lookup hint. A cache only: activeRunIndex
   // returns the same answer with a stale hint, an absent one or a hostile one.
   const activeHintRef = useRef(-1);
   const sessionRef = useRef<ChordnetSession | null>(null);
   const captureRef = useRef<TabCapture | null>(null);
 
-  // Completed-job mode: load the worker-written chord timeline from R2 instead
+  // Completed-job mode: load the worker-written chords from R2 instead
   // of running tab capture. A truthy jobId makes the component ignore the
   // feature-detect path below and swap the start/stop controls out of the UI.
   const loadedChords = usePlayChords(chords ? null : (jobId ?? null));
@@ -367,11 +320,11 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
     return checkTabCaptureSupport();
   }, [isCompletedJobMode]);
 
-  const completedStatus = completedJobStatus(completedJobChords);
+  const completedMessage = completedJobMessage(completedJobChords);
 
   // Push the loaded observations into the shared `state.runs` so the render
   // path below is identical to the live-capture one. Only `ready` carries
-  // observations; loading / unavailable are rendered from `completedStatus`.
+  // observations; loading / unavailable are rendered from `completedMessage`.
   useEffect(() => {
     if (!isCompletedJobMode) return;
     if (completedJobChords.status !== 'ready') return;
@@ -496,7 +449,7 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
     [onChordEdit, onChordLabelEdit],
   );
 
-  // ---- timeline geometry ---------------------------------------------------
+  // ---- the room the chord view has ------------------------------------------
   useEffect(() => {
     if (!wrapEl) return;
     const measure = () => {
@@ -537,312 +490,20 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
   // must not re-walk 159 runs to re-derive a duration that cannot have moved.
   const dur = useMemo(() => durationSec(runs), [runs]);
   const measured = widthPx > 0;
-  const narrow = measured && widthPx < NARROW_BREAKPOINT_PX;
-  const rowWidthPx = Math.max(120, widthPx - GUTTER_PX);
-  // Strip: the minimum zoom is "whole track fits" WITH every chip at least
-  // MIN_TAP_PX, when the song can fit that way; otherwise the zoom at which its
-  // long chords are still drawn clearly longer than a short one (QA-73,
-  // stripMinPxPerSec). O(n log n), so memoised: never per frame. Wrapped: rows
-  // of at most 16s.
-  const stripFloorPps = useMemo(
-    () => (narrow ? 0 : stripMinPxPerSec(runs, widthPx)),
-    [narrow, runs, widthPx],
-  );
-  const minPps = narrow
-    ? Math.min(MAX_PX_PER_SEC, rowWidthPx / WRAP_MAX_ROW_SEC)
-    : stripFloorPps;
-  // Real text metrics for the chips: FAMILY and WEIGHT are read off the element
-  // the chips inherit them from; the SIZE is not read, it is declared (every
-  // chip carries an inline px font size, see renderChip). Built once per
-  // container element and memoised per (label, size); nothing
-  // here runs per frame. Falls back to the calibrated table when there is no
-  // canvas (SSR, happy-dom, a hardened browser that returns a null context).
-  // The measuring itself lives in makeCanvasMeasurer (a pure, exported factory
-  // over a narrow 2D-context interface) so that the path which runs in every
-  // real browser is reachable from a test. This hook only sources the context
-  // and the font off the element the chips inherit from. happy-dom's
-  // getContext('2d') returns null, so without that split the production
-  // measurer would be executed by no test at all.
-  const measureLabel = useMemo<LabelMeasure>(() => {
-    if (typeof document === 'undefined' || typeof window === 'undefined' || !wrapEl) {
-      return estimateLabelPx;
-    }
-    let ctx: CanvasRenderingContext2D | null = null;
-    try {
-      ctx = document.createElement('canvas').getContext('2d');
-    } catch {
-      ctx = null;
-    }
-    const cs = window.getComputedStyle(wrapEl);
-    return makeCanvasMeasurer(ctx, {
-      fontFamily: cs.fontFamily,
-      fontWeight: cs.fontWeight,
-    });
-  }, [wrapEl]);
-
-  // THE DEFAULT ZOOM. The strip used to default to fit-the-whole-track, which
-  // for a 3:33 track in a 904px container is 4.2px/sec -- every chip a 7px
-  // sliver, every chord name invisible. It now defaults to the zoom this job's
-  // own chord data needs to print its names (see readablePxPerSec), floored at
-  // fit-to-width so a short track still fills the strip. The wrapped (narrow)
-  // layout already derived its default from seconds-per-row and already read
-  // correctly; it is unchanged.
-  //
-  // NOTE THE MISSING THIRD ARGUMENT, because it is deliberate and it is the one
-  // place MAX_PX_PER_SEC still decides a default. `readablePxPerSec` caps its
-  // own answer at MAX_PX_PER_SEC, so the DEFAULT never goes above 80px/sec even
-  // where the derivation asks for more, while the CEILING below does. The two
-  // caps answer different questions: the ceiling is "how far may the user
-  // reach", which must be derived from the text or chords become unreadable
-  // forever; the default is "how much of the song does the first view show",
-  // which is a product choice and not a claim about any text.
-  //
-  // What that costs, measured: on a song at one chord per beat at 160bpm (533
-  // runs of 0.375s) the derivation wants 214.9px/sec and the default stays at
-  // 80, where 246 of 533 chords are nameless. They are all REACHABLE now and
-  // the hint line says so, which is the difference this PR is about -- but the
-  // default on such a song is still worse than the rule would make it. Left
-  // deliberately: lifting it would default a dense song to a ~4s window, which
-  // is a separate decision about the first view and wants its own measurement.
-  const readablePps = useMemo(
-    () => readablePxPerSec(runs, measureLabel),
-    [runs, measureLabel],
-  );
-
-  // THE MAXIMUM ZOOM. Was the bare MAX_PX_PER_SEC constant, which bounded
-  // nothing: a chord whose run is under ~0.52s (one per beat at 115bpm) could
-  // not be read at ANY zoom the slider reached, so on a song with real dynamic
-  // range between its sections nearly half the chords had no name and no way
-  // to get one. It is now derived from the job's chord data -- the zoom at
-  // which even the SHORTEST run carries the LONGEST name at full size -- and
-  // floored at MAX_PX_PER_SEC so a job can only gain range, never lose it.
-  //
-  // The wrapped layout folds the same painted length into rows instead of
-  // scrolling it, and a row is DOM, so it gets the tighter of the two budgets.
-  // Never below the strip's tap floor (QA-73), or clamping would put the zoom
-  // under the floor that minPps sets.
-  const maxPps = useMemo(
-    () =>
-      Math.max(
-        zoomCeilingPxPerSec(runs, measureLabel, {
-          durSec: dur,
-          maxPaintedPx: narrow
-            ? wrapPaintBudgetPx(runs.length, rowWidthPx)
-            : MAX_TIMELINE_PX,
-        }),
-        minPps,
-      ),
-    [runs, measureLabel, dur, narrow, rowWidthPx, minPps],
-  );
-
-  const defaultPps = narrow
-    ? clampPxPerSec(rowWidthPx / WRAP_DEFAULT_ROW_SEC, minPps, maxPps)
-    : clampPxPerSec(readablePps, minPps, maxPps);
-  const pps = userPps === null ? defaultPps : clampPxPerSec(userPps, minPps, maxPps);
-
-  const canZoomFurther = pps < maxPps * 0.999;
-  const chipH = narrow ? CHIP_H_WRAP : CHIP_H_STRIP;
-
-  // QA-73: the strip's chips, each at least MIN_TAP_PX wide (layoutTapStrip),
-  // and the time -> px map that the ruler, the playhead, the hint and zoom
-  // centring share with them. Zoom/resize only, never per frame.
-  // Not drawn on phones (the wrapped rows are), so not built there.
-  const strip: StripLayout = useMemo(
-    () => (narrow ? EMPTY_STRIP : layoutTapStrip(runs, pps)),
-    [narrow, runs, pps],
-  );
-
-  const setZoom = useCallback(
-    (next: number | null) => {
-      const el = scrollRef.current;
-      if (el && !narrow && pps > 0) centerSecRef.current = stripCentreSec(strip, el.scrollLeft, el.clientWidth);
-      setUserPps(next);
-    },
-    [narrow, pps, strip],
-  );
-
-  const syncScroll = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    // A scroll we did not cause is the user taking over: back off (Story 3
-    // criterion 4). Every programmatic scroll records its target in
-    // lastAutoLeftRef first, so our own scrolls do not trip this.
-    if (isManualScroll(el.scrollLeft, lastAutoLeftRef.current)) {
-      lastAutoLeftRef.current = el.scrollLeft;
-      setFollowSuspended(true);
-    }
-    setScrollInfo((p) =>
-      p.left === el.scrollLeft && p.client === el.clientWidth && p.total === el.scrollWidth
-        ? p
-        : { left: el.scrollLeft, client: el.clientWidth, total: el.scrollWidth },
-    );
-  }, []);
-
-  // After a zoom change keep the same moment centred, then refresh scroll state.
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (el && centerSecRef.current !== null) {
-      const next = stripScrollLeftForCentre(strip, centerSecRef.current, el.clientWidth);
-      // Ours, not the user's — so syncScroll below must not read this as a
-      // manual scroll. Record what the element ACTUALLY took, not what we
-      // asked for: the scrollLeft setter clamps to scrollWidth - clientWidth
-      // (CSSOM View), so zooming out while parked in the last half-screen
-      // lands short of `next`, and recording `next` would read that gap as the
-      // user taking over and silently suspend auto-follow.
-      el.scrollLeft = next;
-      lastAutoLeftRef.current = el.scrollLeft;
-      centerSecRef.current = null;
-    }
-    syncScroll();
-  }, [pps, widthPx, runs, strip, syncScroll]);
 
   // ---- chord playhead (Story 3) -------------------------------------------
   // `positionSec` changes at animation frequency, so this block is written so
-  // that a new position costs an O(1) lookup and moves two absolutely
-  // positioned <div>s. It must NOT cost 159 chip re-renders, which is why the
-  // chips below are memoised on geometry only and know nothing about position.
+  // that a new position costs an O(1) lookup. The chord sheet is memoised on the
+  // bar and the chord, so a frame inside a bar re-renders none of its bars.
   const activeIdx = activeRunIndex(runs, positionSec, activeHintRef.current);
   // Only fires when the sounding chord CHANGES, not every frame.
   useEffect(() => {
     if (activeIdx >= 0) activeHintRef.current = activeIdx;
   }, [activeIdx]);
-  // Stepped: a function of the run and the zoom, never of positionSec. Stable
-  // by reference between chord changes, so effects keyed on it stay quiet.
-  // The strip's marker comes from the chip's own (fitted) box, so the line and
-  // the ring stay on the chip of the chord being heard (QA-73).
-  const playhead = useMemo(() => {
-    const g = playheadGeometry(runs, activeIdx, pps);
-    if (!g || narrow) return g;
-    const box = strip.boxes[g.runIndex];
-    return box ? { runIndex: g.runIndex, leftPx: box.leftPx, widthPx: box.widthPx } : g;
-  }, [runs, activeIdx, pps, narrow, strip]);
-  const activeRun = activeIdx >= 0 ? runs[activeIdx] : null;
 
-  // ---- phone view (Stories 3 / 4.8 on phones) ------------------------------
-  // The stage view draws the phone model at every width (it IS the player's
-  // chord stage); the default view keeps it to narrow widths, as before.
-  const stage = view === 'stage';
-  const wantPhone = (narrow || stage) && view !== 'chart';
-  const phoneModel = useMemo(
-    () => (wantPhone ? buildPhoneModel(runs, beatGrid, sections, dur) : null),
-    [wantPhone, runs, beatGrid, sections, dur],
-  );
-  const showPhone = wantPhone && measured && !!phoneModel && phoneModel.cells.length > 0;
-  // "Playing" for LAYOUT purposes: a usable position arrived. Deliberately
-  // distinct from "a chord is sounding" — positionSec can legitimately sit in
-  // a gap Klangio left, and the Now-row must not vanish when it does.
-  const isPlaying =
-    typeof positionSec === 'number' && Number.isFinite(positionSec) && positionSec >= 0;
-
-  // Chips, memoised WITHOUT the playhead. Reusing the same element references
-  // lets React bail out of the whole chip subtree when only the position has
-  // changed. Together with the ruler and width memos below, that is what makes
-  // "a frame costs the marker" true: the per-frame render then allocates only
-  // the handful of control elements and the two marker <div>s, and touches
-  // nothing that is O(number of runs).
-  const stripChips = useMemo(
-    () =>
-      narrow ? null : runs.map((run, idx) => {
-        const box = strip.boxes[idx];
-        return renderChip(run, idx, box.leftPx, box.widthPx, chipH, null, editable ? setPopoverFor : null, measureLabel);
-      }),
-    [narrow, runs, strip, chipH, measureLabel, editable],
-  );
-
-  // The ruler and the timeline width are the other two things a frame used to
-  // rebuild. Both are O(n) or O(ticks) and neither can be moved by
-  // `positionSec`, so both are memoised on the geometry that CAN move them.
-  // Without this the per-frame claim above was false: every frame re-walked
-  // the runs twice (durationSec, timelineWidthPx) and rebuilt every ruler tick.
-  const timelineTotalPx = strip.widthPx;
-  const rulerTickEls = useMemo(
-    () =>
-      stripRulerTicks(strip, dur, pps).map((t) => (
-        <span key={t.sec} style={{ ...tickStyle, left: `${t.leftPx}px` }} data-testid={`tick-${t.sec}`}>
-          {t.label}
-        </span>
-      )),
-    [strip, dur, pps],
-  );
-
-  // Wrapped (narrow) layout. `byRun` turns "which segments belong to run i"
-  // into an array index instead of a per-frame scan over every segment.
-  // QA-68: layoutTapRows, not bare layoutRows, so every chip is a >= 24px tap
-  // target (short chords widen, over-full rows split; see fitRowsToTap).
-  // `split` is whether any row was split, which makes the hint's "Ns per row"
-  // an upper bound.
-  const wrapped = useMemo(() => {
-    const rows = layoutTapRows(runs, rowWidthPx / pps, pps, rowWidthPx);
-    const split = rows.length > layoutRows(runs, rowWidthPx / pps, pps).length;
-    const byRun: { rowIndex: number; leftPx: number; widthPx: number }[][] = runs.map(() => []);
-    rows.forEach((row, ri) => {
-      for (const seg of row.segments) {
-        byRun[seg.runIndex]?.push({ rowIndex: ri, leftPx: seg.leftPx, widthPx: seg.widthPx });
-      }
-    });
-    return { rows, byRun, split };
-  }, [runs, rowWidthPx, pps]);
-
-  // CHIPS the user cannot read at this zoom -- not RUNS. The wrapped layout
-  // splits a run that crosses a row boundary and each piece is narrower than
-  // the run, so the run-based count is wrong there: measured in Chromium at
-  // 390px on a 400-chord song it said 354 where 379 chips rendered nameless.
-  // This number is shown to the user, so it has to be the one on screen.
-  const nameless = useMemo(
-    () =>
-      narrow
-        ? segmentDensityCounts(runs, wrapped.rows, measureLabel).tick
-        : segmentDensityCounts(runs, [strip.row], measureLabel).tick,
-    [narrow, runs, wrapped.rows, strip, measureLabel],
-  );
-
-  const wrappedRows = useMemo(
-    () =>
-      wrapped.rows.map((row, ri) => (
-        <div key={ri} style={{ display: 'flex', alignItems: 'center', gap: 0 }}>
-          <span style={rowLabelStyle}>{formatTime(row.startSec)}</span>
-          <div style={{ position: 'relative', height: chipH, width: rowWidthPx, flex: 'none' }}>
-            {row.segments.map((seg) =>
-              renderChip(
-                runs[seg.runIndex],
-                seg.runIndex,
-                seg.leftPx,
-                seg.widthPx,
-                chipH,
-                seg.continued ? ri : null,
-                editable ? setPopoverFor : null,
-                measureLabel,
-              ),
-            )}
-          </div>
-        </div>
-      )),
-    [wrapped.rows, runs, rowWidthPx, chipH, measureLabel, editable],
-  );
-
-  // Keep the sounding chord visible — on chord change only. `playhead` is
-  // reference-stable within a chord, so this does not run per frame.
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el || narrow || !playhead) return;
-    const decision = resolveAutoScroll({
-      activeLeftPx: playhead.leftPx,
-      activeWidthPx: playhead.widthPx,
-      scrollLeft: el.scrollLeft,
-      clientWidth: el.clientWidth,
-      totalWidth: el.scrollWidth,
-      suspended: followSuspended,
-    });
-    if (decision.suspended !== followSuspended) setFollowSuspended(decision.suspended);
-    if (decision.scrollLeftTarget !== null) {
-      // Same rule as the zoom effect: record what the element took. The target
-      // is already clamped against el.scrollWidth/clientWidth here, so this is
-      // belt-and-braces rather than a fix — one rule, no second convention.
-      el.scrollLeft = decision.scrollLeftTarget;
-      lastAutoLeftRef.current = el.scrollLeft;
-      syncScroll();
-    }
-  }, [playhead, narrow, followSuspended, syncScroll]);
+  // ---- the song in bars: one model for the stage, the live view and the chord sheet ----
+  const phoneModel = useMemo(() => buildPhoneModel(runs, beatGrid, sections, dur), [runs, beatGrid, sections, dur]);
+  const showPhone = measured && phoneModel.cells.length > 0;
 
   const popover = (
     <>
@@ -896,8 +557,16 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
     </>
   );
 
+  // ---- the whole song as a chord sheet (view="chart") ----------------------
+  if (view === 'chart') {
+    // Chords that last no time leave no bar to draw: the same as no chords, never an empty sheet.
+    const why = completedMessage ?? (phoneModel.cells.length === 0 ? NO_CHORDS_FOUND : null);
+    if (why) return <ChordSheetStatus text={why} />;
+    return <ChordSheet model={phoneModel} runs={runs} current={cellIndexAt(phoneModel, positionSec)} activeIdx={activeIdx} mark={sheetMark} onJump={onJump} />;
+  }
+
   // ---- the player's chord stage (view="stage", design v1.4 P1.2) ----------
-  if (stage) {
+  if (view === 'stage') {
     const noChords =
       isCompletedJobMode &&
       (completedJobChords.status === 'unavailable' ||
@@ -906,12 +575,12 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
       <div ref={setWrapEl} data-testid="chord-overlay" data-view="stage" style={stageRootStyle}>
         {noChords ? (
           typeof emptyStage === 'function'
-            ? emptyStage(completedJobChords.status === 'unavailable' ? completedStatus.message : null)
+            ? emptyStage(completedJobChords.status === 'unavailable' ? completedMessage : null)
             : emptyStage
         ) : showPhone ? (
           <PhoneChords
             runs={runs}
-            model={phoneModel!}
+            model={phoneModel}
             positionSec={isPlayingPos(positionSec) ? positionSec : null}
             activeIdx={activeIdx}
             widthPx={widthPx}
@@ -926,7 +595,7 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
           />
         ) : (
           <p role="status" style={stageWaitStyle} data-testid="completed-job-message" data-state={completedJobChords.status}>
-            {completedStatus.message ?? ''}
+            {completedMessage ?? ''}
           </p>
         )}
         {/* Phase A (A2): the edit popover OVERLAYS the stage instead of taking
@@ -952,21 +621,7 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
       ) : null}
 
       <div style={controlsStyle}>
-        {isCompletedJobMode ? (
-          // Completed-job mode owns no start/stop — the timeline is prebaked.
-          // Render a status pill while the fetch is in flight so the empty
-          // chip row doesn't look like a no-op. No pill once the chords are
-          // ready (design audit #13): the chart itself says so.
-          completedStatus.pill === 'Ready' ? null : (
-          <span
-            style={providerPillStyle}
-            data-testid="completed-job-pill"
-            aria-label={`Chord data status: ${completedStatus.pill.toLowerCase()}`}
-          >
-            {completedStatus.pill}
-          </span>
-          )
-        ) : state.phase !== 'capturing' ? (
+        {state.phase !== 'capturing' ? (
           <button
             type="button"
             onClick={handleStart}
@@ -1005,22 +660,13 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
         </div>
       ) : null}
 
-      {isCompletedJobMode && completedStatus.message ? (
-        <div
-          role="status"
-          style={emptyStyle}
-          data-testid="completed-job-message"
-          data-state={completedJobChords.status}
-        >
-          {completedStatus.message}
-        </div>
-      ) : null}
+      {state.phase === 'capturing' && runs.length === 0 ? <div style={emptyStyle}>Listening…</div> : null}
 
-      {showPhone && (!isCompletedJobMode || completedStatus.showTimeline) ? (
-        <>
+      <div ref={setWrapEl}>
+        {showPhone ? (
           <PhoneChords
             runs={runs}
-            model={phoneModel!}
+            model={phoneModel}
             positionSec={isPlayingPos(positionSec) ? positionSec : null}
             activeIdx={activeIdx}
             widthPx={widthPx}
@@ -1028,232 +674,8 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
             onOpen={cellsOpen ? setPopoverFor : null}
             beatGrid={beatGrid}
           />
-          <h3 style={allChordsHeadingStyle} data-testid="all-chords-heading">All chords</h3>
-        </>
-      ) : null}
-
-      {(!isCompletedJobMode || completedStatus.showTimeline) && runs.length > 0 ? (
-        <div style={zoomBarStyle} data-testid="zoom-bar">
-          <button
-            type="button"
-            style={!measured || pps <= minPps * 1.001 ? { ...zoomBtnStyle, ...zoomBtnUnavailableStyle } : zoomBtnStyle}
-            aria-label="Zoom out"
-            data-testid="zoom-out"
-            // aria-disabled, not `disabled` (#737, same class as #723): a focused
-            // button that turns disabled drops focus to <body>, and the modal sheet's
-            // Escape / Tab trap only hear keys on the sheet. The button stays focusable.
-            aria-disabled={!measured || pps <= minPps * 1.001 ? true : undefined}
-            onClick={() => {
-              if (!measured || pps <= minPps * 1.001) return;
-              setZoom(clampPxPerSec(pps / 1.5, minPps, maxPps));
-            }}
-          >
-            {'−'}
-          </button>
-          <input
-            type="range"
-            min={0}
-            max={1000}
-            value={Math.round(ppsToSlider(pps, minPps, maxPps) * 1000)}
-            disabled={!measured || minPps >= maxPps}
-            aria-label="Timeline zoom"
-            data-testid="zoom-slider"
-            // height: the 44px touch bar (--touch-min). An unsized range input is
-            // about 16px tall, which j7 measured at 146x16 (390) and 116x16 (360);
-            // Chromium keeps the track centred, so only the hit area grows.
-            // marginBlock: 0 is load-bearing, not tidying. Chromium's UA sheet gives
-            // this control `margin: 2px`, so height alone makes the flex line 48px and
-            // pushes everything below the chord timeline down 4px at every width,
-            // desktop included (measured; `margin-block: 0` puts the bar back at 44).
-            style={{ flex: 1, minWidth: 80, height: 'var(--touch-min, 44px)', marginBlock: 0, accentColor: '#60a5fa' }}
-            onChange={(e) => setZoom(sliderToPps(Number(e.target.value) / 1000, minPps, maxPps))}
-          />
-          <button
-            type="button"
-            style={!measured || !canZoomFurther ? { ...zoomBtnStyle, ...zoomBtnUnavailableStyle } : zoomBtnStyle}
-            aria-label="Zoom in"
-            data-testid="zoom-in"
-            aria-disabled={!measured || !canZoomFurther ? true : undefined}
-            onClick={() => {
-              if (!measured || !canZoomFurther) return;
-              setZoom(clampPxPerSec(pps * 1.5, minPps, maxPps));
-            }}
-          >
-            +
-          </button>
-          <button
-            type="button"
-            style={{ ...zoomBtnStyle, width: 'auto', padding: '0 0.75rem', ...(userPps === null ? zoomBtnUnavailableStyle : null) }}
-            data-testid="zoom-reset"
-            aria-disabled={userPps === null ? true : undefined}
-            onClick={() => {
-              if (userPps === null) return;
-              setZoom(null);
-            }}
-          >
-            {/* Not 'Fit': the default is no longer whole-track, it is the zoom
-                this job's chord names need. Whole-track is still one drag of the
-                slider (or the - button) away, and the hint line below says which
-                of the two the user is looking at. */}
-            Reset
-          </button>
-        </div>
-      ) : null}
-
-      {!isCompletedJobMode || completedStatus.showTimeline ? (
-        <div
-          ref={setWrapEl}
-          style={{ position: 'relative', visibility: measured ? 'visible' : 'hidden' }}
-          data-testid="chord-timeline"
-          data-layout={narrow ? 'wrapped' : 'strip'}
-          data-px-per-sec={pps.toFixed(3)}
-        >
-          <style>{SCROLLBAR_CSS}</style>
-          {runs.length === 0 && state.phase === 'capturing' ? (
-            <div style={emptyStyle}>Listening…</div>
-          ) : null}
-          {narrow ? (
-            <div
-              style={{ position: 'relative', display: 'flex', flexDirection: 'column', gap: WRAP_ROW_GAP_PX }}
-              data-testid="chord-rows"
-            >
-              {wrappedRows}
-              {/* Playhead ring, drawn OUTSIDE the memoised rows so a chord
-                  change never re-renders a chip. A run split across rows gets
-                  a ring on each of its pieces. */}
-              {playhead
-                ? wrapped.byRun[playhead.runIndex]?.map((seg, i) => (
-                    <div
-                      key={`ph-${seg.rowIndex}-${i}`}
-                      data-testid="chord-playhead-ring"
-                      data-run-index={playhead.runIndex}
-                      aria-hidden="true"
-                      style={{
-                        ...playheadRingStyle,
-                        top: `${seg.rowIndex * (chipH + WRAP_ROW_GAP_PX)}px`,
-                        left: `${GUTTER_PX + seg.leftPx}px`,
-                        width: `${Math.max(2, seg.widthPx - 1)}px`,
-                        height: `${chipH}px`,
-                      }}
-                    />
-                  ))
-                : null}
-            </div>
-          ) : (
-            <>
-              <div
-                ref={scrollRef}
-                className="co-scroll"
-                style={timelineStyle}
-                onScroll={syncScroll}
-                data-testid="chord-scroll"
-                tabIndex={0}
-                role="region"
-                aria-label="Chord timeline, scrolls horizontally"
-              >
-                <div style={{ position: 'relative', width: `${timelineTotalPx}px`, height: RULER_H + chipH }}>
-                  <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: RULER_H, overflow: 'hidden' }} data-testid="time-ruler" aria-hidden="true">
-                    {rulerTickEls}
-                  </div>
-                  <div style={{ position: 'absolute', top: RULER_H, left: 0, right: 0, height: chipH }}>
-                    {stripChips}
-                  </div>
-                  {/* The marker. Two nodes, outside the memoised chips: a line
-                      that STEPS to each chord change (Chordify, not a smooth
-                      score) and a ring round the chord being heard. Both are
-                      pointer-events:none, so nothing here is a control — the
-                      only control on this timeline is still the zoom slider. */}
-                  {playhead ? (
-                    <>
-                      <div
-                        data-testid="chord-playhead"
-                        data-run-index={playhead.runIndex}
-                        data-left-px={playhead.leftPx.toFixed(2)}
-                        aria-hidden="true"
-                        style={{ ...playheadLineStyle, left: `${playhead.leftPx}px`, height: RULER_H + chipH }}
-                      />
-                      <div
-                        data-testid="chord-playhead-ring"
-                        data-run-index={playhead.runIndex}
-                        aria-hidden="true"
-                        style={{
-                          ...playheadRingStyle,
-                          top: `${RULER_H}px`,
-                          left: `${playhead.leftPx}px`,
-                          width: `${Math.max(2, playhead.widthPx - 1)}px`,
-                          height: `${chipH}px`,
-                        }}
-                      />
-                    </>
-                  ) : null}
-                </div>
-              </div>
-              {scrollInfo.left > 1 ? <div style={{ ...fadeStyle, left: 0, background: 'linear-gradient(90deg, rgba(0,0,0,0.7), transparent)' }} aria-hidden="true" /> : null}
-              {scrollInfo.total - scrollInfo.client - scrollInfo.left > 1 ? (
-                <div style={{ ...fadeStyle, right: 0, background: 'linear-gradient(270deg, rgba(0,0,0,0.7), transparent)' }} aria-hidden="true" />
-              ) : null}
-            </>
-          )}
-          {/* Now-playing readout and the re-engage affordance. Deliberately
-              BELOW the timeline, nowhere near the zoom bar: the zoom slider
-              must not read as transport (Story 3 criterion 5). No aria-live —
-              a chord a second would make a screen reader unusable. */}
-          {isPlaying && !showPhone ? (
-            <div style={playheadBarStyle} data-testid="playhead-bar" data-sounding={playhead && activeRun ? 'true' : 'false'}>
-              {/* Mounted for the whole of playback, not just while a chord is
-                  sounding, so the ~28px row cannot appear and disappear as
-                  playback crosses a gap between chords and shove the hint line
-                  (and everything under the timeline) up and down. The CHIP is
-                  what toggles; the row keeps its height. Still absent entirely
-                  when not playing, which is Story 3 criterion 6. */}
-              <span
-                style={{ ...nowChordStyle, visibility: playhead && activeRun ? 'visible' : 'hidden' }}
-                data-testid="playhead-now"
-                data-run-index={activeIdx}
-                aria-hidden={playhead && activeRun ? undefined : true}
-              >
-                {/* Story 3.7 / A11: the CURRENT chord is the largest text in
-                    the chord track. "Now" is a small label; the name is
-                    CURRENT_CHORD_FONT_PX. textContent stays "Now <name>". */}
-                <span style={nowLabelStyle}>Now</span>{' '}
-                <span style={nowNameStyle} data-testid="playhead-now-name">
-                  {activeRun ? displayText(activeRun) : '\u2014'}
-                </span>
-              </span>
-              {!narrow && followSuspended ? (
-                <button
-                  type="button"
-                  style={followBtnStyle}
-                  data-testid="playhead-follow"
-                  onClick={() => setFollowSuspended(false)}
-                >
-                  Follow playback
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-
-          {runs.length > 0 ? (
-            <div style={hintStyle} data-testid="timeline-hint">
-              {narrow
-                ? `${formatTime(dur)} total · ${wrapped.split ? 'up to ' : ''}${Math.round(rowWidthPx / pps)}s per row · zoom for more or less per row`
-                : scrollInfo.total - scrollInfo.client > 1
-                  ? `Showing ${stripVisibleSec(strip, scrollInfo.left, scrollInfo.client).map(formatTime).join('–')} of ${formatTime(dur)} · scroll sideways or zoom out`
-                  : `Whole song (${formatTime(dur)}) shown · zoom in for detail`}
-              {/* The chords that are too short to name AT THIS ZOOM, and
-                  whether zooming in reaches them. Without this the raised
-                  ceiling is a capability nothing tells the user about: the
-                  chips in a fast bridge are colour blocks, and a colour block
-                  does not advertise that it has a name one drag away. */}
-              {nameless > 0 ? (
-                <span data-testid="timeline-nameless">
-                  {` · ${nameless} too short to name here${canZoomFurther ? ' · zoom in to read them' : ''}`}
-                </span>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+        ) : null}
+      </div>
 
       {popover}
     </div>
@@ -1277,114 +699,6 @@ function altTitle(a: ChordAlternative): string {
     case 'unknown': return 'Mark as unknown';
   }
 }
-
-/** One chip, shared by the strip and the wrapped layout. */
-function renderChip(
-  run: OverlayRun,
-  idx: number,
-  leftPx: number,
-  widthPx: number,
-  heightPx: number,
-  continuedRow: number | null,
-  open: ((v: { run: OverlayRun; idx: number }) => void) | null,
-  measureLabel: LabelMeasure,
-) {
-  // CHIP_GAP_PX, not a bare 1: fullChipPx reserves this same gap when deciding
-  // a label fits, so the number that decides and the number that renders are
-  // one value. It was the last untied literal of the family #207 closed for
-  // padding and font-size.
-  const w = chipContentPx(widthPx);
-  const text = displayText(run);
-  const density = chipDensity(w, measureLabel(text, CHIP_FONT_PX));
-  const hue = run.kind === 'chord' ? rootHue(run.label) : null;
-  // With no chord editor (the file header) a chip is a picture of the chord,
-  // not a button: role="img" carries its spoken name.
-  const Tag = open ? 'button' : 'span';
-  return (
-    <Tag
-      type={open ? 'button' : undefined}
-      role={open ? undefined : 'img'}
-      key={continuedRow === null ? `${run.startFrame}-${run.endFrame}-${idx}` : `${run.startFrame}-${run.endFrame}-${idx}-r${continuedRow}`}
-      onClick={open ? () => open({ run, idx }) : undefined}
-      style={{
-        ...chipStyle,
-        ...(hue !== null ? { background: `hsl(${hue} 50% 30%)` } : null),
-        ...(run.kind === 'none' ? restChipStyle : null),
-        ...(run.kind === 'unknown' ? unknownChipStyle : null),
-        position: 'absolute',
-        top: 0,
-        left: `${leftPx}px`,
-        width: `${w}px`,
-        height: `${heightPx}px`,
-        overflow: 'hidden',
-        textOverflow: 'ellipsis',
-        boxSizing: 'border-box',
-        // Narrow chips drop their padding, then their label (they become
-        // colour ticks); zooming in restores both.
-        //
-        // THESE COME FROM THE CONSTANTS chipDensity DECIDES WITH, and must keep
-        // doing so. They were `'0 0.5rem'` and `'0.625rem'` -- numerically equal
-        // to CHIP_FULL_PAD_PX and CHIP_TIGHT_FONT_PX at a 16px root, but tied to
-        // them by nothing. The number that decides a label fits and the number
-        // that renders were four independent values in two files, and no test
-        // referenced the rendered pair. Measured: widening the padding literal
-        // alone to `0 1rem` clipped 20 desktop and 25 mobile chord names with
-        // all 1210 tests passing -- this PR's own defect, reintroduced, with a
-        // green suite. Written as one number each, that edit cannot be made.
-        // (The comment below this chip's styles announces a later polish PR;
-        // padding and font-size are the first things such a pass touches.)
-        padding: density === 'full' ? `0 ${CHIP_FULL_PAD_PX / 2}px` : '0',
-        // EVERY chip declares its font size, in px, from the constants the
-        // measurer and chipDensity use. Only `tight` used to, and `full`
-        // INHERITED (1rem) while the measurer assumed CHIP_FONT_PX: a browser
-        // whose default font size is 20px rendered every full chip 25% wider
-        // than the width that decided it fit, with no code change anywhere
-        // (measured: 21 chips clipped 13.2px at the ceiling, 29 clipped 15.2px
-        // at the default). A px size the browser cannot re-base makes the size
-        // that is measured and the size that renders one number. The cost is
-        // that chord names no longer follow the user's default font size; the
-        // sizing pass should do that on purpose (scale CHIP_FONT_PX, measure at
-        // the scaled size) rather than by inheritance.
-        // A tick has no text node, so its size is moot; it gets the full one.
-        fontSize: `${density === 'tight' ? CHIP_TIGHT_FONT_PX : CHIP_FONT_PX}px`,
-        borderRadius: density === 'tick' ? '2px' : '6px',
-        // A span gets what a <button> does by default: its label centred. Flex
-        // centring, so no text property (glyph advances) is added to a chip.
-        ...(open ? null : { cursor: 'default', display: 'flex', alignItems: 'center', justifyContent: 'center' }),
-        ...(continuedRow !== null ? { opacity: 0.85, borderTopLeftRadius: 0, borderBottomLeftRadius: 0 } : null),
-      }}
-      data-testid={continuedRow === null ? `chord-chip-${idx}` : `chord-chip-${idx}-r${continuedRow}`}
-      data-kind={run.kind}
-      data-start-sec={run.startSec.toFixed(3)}
-      data-end-sec={run.endSec.toFixed(3)}
-      data-density={density}
-      // The chord's DISPLAYED name (guitarist notation), never the Harte data
-      // label: the tooltip shows what the chip shows, and the real-Chromium
-      // chip-fit gate reads a tick's name off `title` to prove the tick was
-      // justified -- it must measure the string that would have been painted.
-      title={run.kind === 'chord' ? text : runAriaLabel(run)}
-      aria-label={runAriaLabel(run)}
-    >
-      {/* A tick is too narrow for any legible size, so it renders as a colour
-          block with NO text node. It used to render the label at
-          `color: transparent`: in the DOM, satisfying every text-content
-          assertion, and invisible on screen. The chord is still on
-          `aria-label` and `title`, which is where an unreadable-but-present
-          label belongs. */}
-      {density === 'tick' ? null : text}
-    </Tag>
-  );
-}
-
-// WebKit has no inline way to style scrollbars; Firefox/Chrome also get
-// scrollbar-color/-width inline on the scroller. An always-visible track is
-// the point: overlay scrollbars on macOS/iOS hide until touched.
-const SCROLLBAR_CSS = `
-.co-scroll{scrollbar-width:auto;scrollbar-color:rgba(255,255,255,.55) rgba(255,255,255,.12)}
-.co-scroll::-webkit-scrollbar{height:12px}
-.co-scroll::-webkit-scrollbar-track{background:rgba(255,255,255,.12);border-radius:6px}
-.co-scroll::-webkit-scrollbar-thumb{background:rgba(255,255,255,.55);border-radius:6px;border:2px solid transparent;background-clip:padding-box}
-`;
 
 // ---------------- inline styles ----------------
 // Visual polish happens in a later PR — these are plain, dark-mode-safe
@@ -1436,162 +750,10 @@ const providerPillStyle: CSSProperties = {
   fontSize: '0.75rem',
   letterSpacing: '0.05em',
 };
-const timelineStyle: CSSProperties = {
-  overflowX: 'scroll', // 'scroll' (not 'auto') so the track is always drawn
-  overflowY: 'hidden',
-  padding: '0.25rem 0 0.5rem',
-  minHeight: '36px',
-};
-const allChordsHeadingStyle: CSSProperties = {
-  margin: '8px 0 0',
-  fontSize: '14px',
-  fontWeight: 600,
-  color: 'rgba(255,255,255,0.85)',
-};
-const zoomBarStyle: CSSProperties = { display: 'flex', alignItems: 'center', gap: '0.5rem' };
-const zoomBtnStyle: CSSProperties = {
-  background: '#374151',
-  color: '#fff',
-  border: 'none',
-  borderRadius: '6px',
-  minWidth: 44,
-  width: 44,
-  height: 44,
-  fontSize: '1.125rem',
-  cursor: 'pointer',
-};
-// Unavailable zoom button: aria-disabled keeps focus, so the look is ours to draw.
-const zoomBtnUnavailableStyle: CSSProperties = { opacity: 0.4, cursor: 'not-allowed' };
-const tickStyle: CSSProperties = {
-  position: 'absolute',
-  top: 0,
-  height: RULER_H,
-  paddingLeft: 4,
-  borderLeft: '1px solid rgba(255,255,255,0.35)',
-  fontSize: '0.6875rem',
-  lineHeight: `${RULER_H}px`,
-  color: 'rgba(255,255,255,0.7)',
-  fontVariantNumeric: 'tabular-nums',
-  whiteSpace: 'nowrap',
-  pointerEvents: 'none',
-};
-const fadeStyle: CSSProperties = {
-  position: 'absolute',
-  top: 0,
-  bottom: 28,
-  width: 28,
-  pointerEvents: 'none',
-};
-const hintStyle: CSSProperties = {
-  color: 'rgba(255,255,255,0.65)',
-  fontSize: '0.75rem',
-  paddingTop: 4,
-};
-// Playhead. Amber/pink, pointer-events:none, no border-radius on the line:
-// unmistakably an indicator and never a handle, so it cannot be confused with
-// the zoom slider (which stays blue, interactive, and in its own bar above).
-const PLAYHEAD_COLOR = '#f472b6';
-const playheadLineStyle: CSSProperties = {
-  position: 'absolute',
-  top: 0,
-  width: 2,
-  background: PLAYHEAD_COLOR,
-  pointerEvents: 'none',
-  zIndex: 2,
-};
-const playheadRingStyle: CSSProperties = {
-  position: 'absolute',
-  boxSizing: 'border-box',
-  border: `2px solid ${PLAYHEAD_COLOR}`,
-  borderRadius: 6,
-  background: 'rgba(244,114,182,0.16)',
-  pointerEvents: 'none',
-  zIndex: 1,
-};
-const playheadBarStyle: CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: '0.5rem',
-  paddingTop: 4,
-};
-// The "Now" readout: the current chord at reading size (Story 3.7, brand book
-// v2.2 A11: >= 20px, weight 600). Sizes are px on purpose, like the chips: the
-// real-Chromium gate measures what renders, and a px size is what it measures.
-// Colours unchanged (a token/colour pass is a separate PR).
-const nowChordStyle: CSSProperties = {
-  display: 'inline-flex',
-  alignItems: 'baseline',
-  gap: 8,
-  background: 'rgba(244,114,182,0.18)',
-  border: `1px solid ${PLAYHEAD_COLOR}`,
-  color: '#fbcfe8',
-  padding: '2px 12px',
-  borderRadius: '6px',
-  whiteSpace: 'nowrap',
-};
-const nowLabelStyle: CSSProperties = {
-  fontSize: '14px',
-  fontWeight: 500,
-};
-const nowNameStyle: CSSProperties = {
-  fontSize: `${CURRENT_CHORD_FONT_PX}px`,
-  fontWeight: 600,
-  lineHeight: 1.25,
-  color: '#fff',
-};
-const followBtnStyle: CSSProperties = {
-  background: 'transparent',
-  color: '#fbcfe8',
-  border: `1px solid ${PLAYHEAD_COLOR}`,
-  borderRadius: '6px',
-  padding: '0.125rem 0.5rem',
-  fontSize: '0.75rem',
-  cursor: 'pointer',
-};
-const rowLabelStyle: CSSProperties = {
-  width: GUTTER_PX,
-  flex: 'none',
-  fontSize: '0.6875rem',
-  color: 'rgba(255,255,255,0.65)',
-  fontVariantNumeric: 'tabular-nums',
-};
 const emptyStyle: CSSProperties = {
   color: 'rgba(255,255,255,0.6)',
   fontStyle: 'italic',
   padding: '0.25rem',
-};
-const chipStyle: CSSProperties = {
-  background: '#1e40af',
-  color: '#fff',
-  border: 'none',
-  padding: '0.25rem 0.5rem',
-  borderRadius: '6px',
-  cursor: 'pointer',
-  whiteSpace: 'nowrap',
-  // Deliberately NO font property here, and none on any element above a chip
-  // (the container's fontFamily is the one the measurer reads). Canvas 2D has
-  // no font-variant-numeric, no font-feature-settings, no letter-spacing, and
-  // it is told one size and one weight: the zoom ceiling and chipDensity size
-  // chips with that canvas measurer. A chip that renders tabular digits is
-  // wider than the width that decided it fits (measured in Chromium: C:11 by
-  // 7.4px, up to 15.2px across the alphabet), so it clips; so does a heavier
-  // weight, a larger size or any tracking. Proportional digits make the canvas
-  // width and the rendered width agree to within 0.01px at 16px.
-  // test/chord-default-zoom.test.mjs ALLOWLISTS what a chip and each of its
-  // ancestors may declare, so a font property here fails the suite whatever it
-  // is spelled. The ruler and the time readouts keep tabular digits; they are
-  // not sized by the measurer.
-};
-// N (no chord): muted, dashed outline. X (unknown): amber, dotted outline.
-const restChipStyle: CSSProperties = {
-  background: 'transparent',
-  border: '1px dashed rgba(255,255,255,0.5)',
-  color: 'rgba(255,255,255,0.7)',
-};
-const unknownChipStyle: CSSProperties = {
-  background: '#78350f',
-  border: '1px dotted #fbbf24',
-  color: '#fde68a',
 };
 const popoverStyle: CSSProperties = {
   background: '#111827',
@@ -1621,8 +783,7 @@ const altButtonStyle: CSSProperties = {
 };
 
 // ===========================================================================
-// Phone chord view (Stories 3 and 4.8 on phone widths, under
-// NARROW_BREAKPOINT_PX). Jon on a phone, 2026-11-15: "You just see a whole
+// The live chord view (Stories 3 and 4.8), at every width. Jon on a phone, 2026-11-15: "You just see a whole
 // large list of different chords. You don't know where you're at ... especially
 // chords when you have two chords in one bar."
 //
@@ -1636,7 +797,7 @@ const altButtonStyle: CSSProperties = {
 // Nothing slides or scrolls by itself (lines page when playback crosses one),
 // so there is no motion to reduce. No aria-live: a chord a second would make a
 // screen reader unusable; the current bar and chord carry aria-current. The
-// full song stays below ("All chords"), every chord reachable and editable (#212).
+// full song is one tap away ("All chords", ChordSheet).
 // ===========================================================================
 interface PhoneChordsProps {
   runs: readonly OverlayRun[];
@@ -1665,6 +826,16 @@ interface PhoneChordsProps {
 // neutral: bars on --bg-card, the current bar on --bg-selected, past bars'
 // chords in --text-muted, coming ones in --text-secondary.
 const CHORD_NOW = 'var(--chord-now, #f59e0b)';
+/** The current bar of the chord sheet and its sounding chord, marked as the stage marks them. */
+const sheetMark: ChordSheetProps['mark'] = {
+  bar: (isCur) => ({
+    outline: isCur ? `2px solid ${CHORD_NOW}` : undefined,
+  }),
+  chord: (isCurSlot) => ({
+    color: isCurSlot ? CHORD_NOW : undefined,
+    fontWeight: isCurSlot ? 700 : undefined,
+  }),
+};
 // 27C PR-2 (R01 I7): with NO current chord (the stems still loading, a paused engine
 // before the first chord, no playable position) the Now slot shows the "—" placeholder.
 // That dash is not a chord, so it is not amber: it drew an amber bar on the stage

@@ -158,3 +158,14 @@ test('29B row 1: not offered in sign-up or reset mode, or when an error opened t
     });
   }
 });
+
+test('29B row 1: not offered in sign-up or reset mode after the email options are folded again', async () => {
+  for (const props of [{ initialMode: 'signup' }, { initialMode: 'reset' }]) {
+    await withDom(async (dom) => {
+      await mountForm(dom, props);
+      await press(dom, dom.find('[data-testid="login-email-toggle"]'), 'Hide email options');
+      assert.equal(dom.find('#login-email').hidden, true, 'harness: the email options are folded');
+      assert.equal(buttonByText(dom, FIRST_SIGNUP), undefined, JSON.stringify(props));
+    });
+  }
+});

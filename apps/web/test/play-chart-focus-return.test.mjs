@@ -101,7 +101,7 @@ function focusIs(dom, want, msg = '') {
   assert.ok(got === want, `focus is on ${describe(got)}, want ${describe(want)} ${msg}`);
 }
 const more = (dom) => dom.find('[data-testid="player-more"]');
-const asideBtn = (dom) => [...dom.find('aside[aria-labelledby="mix-h"]').querySelectorAll('button')].find((b) => b.textContent === 'Show all chords');
+const asideBtn = (dom) => [...dom.find('aside[aria-labelledby="mix-h"]').querySelectorAll('button')].find((b) => b.textContent === 'See all chords');
 const menuItem = (dom, label) => [...dom.findAll('#player-menu button')].find((b) => b.textContent === label);
 const chartOpen = (dom) => dom.find('[data-testid="chart-sheet-backdrop"]')?.hidden === false || !!dom.find('[data-testid="chart-sheet"]');
 
@@ -170,7 +170,7 @@ test('desktop: "All chords" opened by keyboard with the ⋯ menu still open: Esc
     });
 });
 
-test('#742 desktop: opened from the aside "Show all chords" -> focus returns to that button (unchanged)', async () => {
+test('#742 desktop: opened from the aside "See all chords" -> focus returns to that button (unchanged)', async () => {
   await withDom(async (dom) => {
     installMedia(true);
     await dom.mount(React.createElement(Player.PlayerView, viewProps()));

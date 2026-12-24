@@ -13,7 +13,7 @@ const React = (await import('react')).default;
 const { PlayerView } = await import(graph.url('components/play/Player.tsx'));
 const Sheet = await import(graph.url('components/play/ChordShapeSheet.tsx'));
 const { SHAPE_HINT_SEEN_KEY } = await import(graph.url('components/play/PlayerScreen.tsx'));
-const { SHAPE_HINT, ChordOverlay } = await import(graph.url('components/ChordOverlay.tsx'));
+const { SHAPE_HINT, SHAPE_HINT_MOUSE, ChordOverlay } = await import(graph.url('components/ChordOverlay.tsx'));
 
 const SONG = ['E:min7', 'A:maj', 'N', 'B:7', 'C/3', 'G:maj'].map((label, i) => ({ start_sec: i * 4, end_sec: (i + 1) * 4, label, confidence: 1 }));
 const STEMS = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'].map((name) => ({ name, availability: 'ready', gain: 1, muted: false, soloed: false, effectivelySilent: false }));
@@ -172,6 +172,13 @@ test('the hint shows until the first tap, on this device', async () => {
     assert.equal(localStorage.getItem(SHAPE_HINT_SEEN_KEY), '1');
   });
   await scene({ stored: { [SHAPE_HINT_SEEN_KEY]: '1' } }, async (t) => assert.equal(t.q('shape-hint'), null));
+});
+
+test('with a mouse the hint says click', async () => {
+  await scene({ mouse: true }, async (t) => {
+    assert.equal(t.q('shape-hint').textContent, SHAPE_HINT_MOUSE);
+    assert.match(SHAPE_HINT_MOUSE, /^Click a chord/);
+  });
 });
 
 test('without onShape the chords stay plain text; an editor keeps its tap', () =>

@@ -202,6 +202,9 @@ const timeoutSchedule: Schedule = (fn, ms) => {
   return () => clearTimeout(t);
 };
 
+/** In Edit, on a set with no songs whose link is still on: opens the same sheet, to turn it off. */
+const SHARED_LINK = 'Shared link';
+
 export interface SetListViewProps {
   readonly id: string;
   /** Injectable timer for the Undo window (default: setTimeout). */
@@ -1066,10 +1069,10 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
               {PLAY_SET}
             </a>
           ) : null}
-          {/* An empty set has nothing to share, but a link that is on can always be turned off. */}
-          {editable && !editing && (itemCount > 0 || linkOn) ? (
+          {/* An empty set has nothing to share, but a link that is on can always be turned off: in Edit. */}
+          {editable && (itemCount > 0 ? !editing : editing && linkOn) ? (
             <button ref={shareButton} type="button" className={kit.secondary} data-testid="set-share-top" onClick={() => setSharing(true)}>
-              Share
+              {itemCount > 0 ? 'Share' : SHARED_LINK}
             </button>
           ) : null}
           {editable ? (
@@ -1117,7 +1120,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
 
       {list.items.length === 0 ? (
         <>
-          <p className={styles.status} data-testid="set-empty">
+          <p className={`${styles.status} ${styles.emptyLine}`} data-testid="set-empty">
             No songs yet.
           </p>
           {/* An empty set's one next step, so it is the lime one ("Done" gives it up). */}

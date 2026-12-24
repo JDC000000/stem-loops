@@ -408,6 +408,7 @@ test('closed on the turn-off question, the sheet opens again on its first step',
     try {
       await dom.mount(React.createElement(SetListView, { id: LIST }));
       await dom.act();
+      await click(dom, byId(dom, 'set-edit')); // no songs: the link is behind Edit
       await click(dom, byId(dom, 'set-share-top'));
       await click(dom, byShare(dom, 'off'));
       assert.ok(byShare(dom, 'confirm'));
@@ -422,18 +423,23 @@ test('closed on the turn-off question, the sheet opens again on its first step',
   });
 });
 
-test('closing the sheet after turning off an empty set’s link puts focus on Edit', async () => {
+test('an empty set has no Share; a link that is on is turned off in Edit, and closing the sheet puts focus on Done', async () => {
   await withDom(async (dom) => {
     const f = stubFetch((u, init) => (u.endsWith('/share') ? [200, { share: init.method === 'DELETE' ? null : { path: `/s/${TOKEN}` } }] : [200, { list: { id: LIST, name: 'X', is_demo: false, items: [] } }]));
     try {
       await dom.mount(React.createElement(SetListView, { id: LIST }));
       await dom.act();
+      assert.equal(byId(dom, 'set-share-top'), null, 'nothing to share yet');
+      await click(dom, byId(dom, 'set-edit'));
+      assert.equal(byId(dom, 'set-share-top').textContent, 'Shared link');
       for (const el of [() => byId(dom, 'set-share-top'), () => byShare(dom, 'off'), () => byShare(dom, 'confirm')]) {
         await click(dom, el());
         await dom.act();
       }
       await closeShare(dom);
+      assert.equal(byId(dom, 'set-share-top'), null);
       assert.equal(dom.window.document.activeElement, byId(dom, 'set-edit'));
+      assert.match(readFileSync(join(WEB, 'src/components/setlists/SetLists.module.css'), 'utf8'), /\.emptyLine \{ margin-bottom: 12px; \}/);
     } finally {
       f.restore();
       await dom.unmountAll();
@@ -692,7 +698,7 @@ test('/s/<token>: songs in order, each opening its chart; a song without chords 
 test('a set without one readable chart promises no chords, on either page, in any state; one Ready song is enough to say there are chords', async () => {
   const bare = (full) => ({ name: 'Copy of a copy', full, songs: THREE.songs.map((s) => ({ ...s, available: false })) });
   const promise = /with any chords we have|read its chords|see its chords|with (its |the )?chords/;
-  const NONE = /There are no chords for|shared-bare|from a link there/;
+  const NONE = /There are no chords for|shared-bare|made from a link/;
   for (const viewer of [null, { user_id: 'someone' }]) {
     for (const full of [false, true]) {
       for (const [Page, params] of [[SetPage, { token: TOKEN }], [SongPage, { token: TOKEN, item: ITEM(1) }]]) {
@@ -705,7 +711,7 @@ test('a set without one readable chart promises no chords, on either page, in an
           assert.ok(html.includes('data-testid="join-cta"') && !html.includes('join-lead'));
         } else assert.match(html, full
           ? /This set is full: 6 people have joined, the most a set allows\. You can still see its song names here\.</
-          : /Get this set in (a free|your) account and make each song from a link there\. Each new song uses 1 of your monthly songs\.</);
+          : />Get this set in (a free|your) account\. Each new song made from a link uses 1 of your monthly songs\.</);
         // Said once: over the list on the set page (not on every row), on the song itself on its page.
         assert.equal((html.match(/There are no chords for these songs right now\./g) ?? []).length, Page === SetPage ? 1 : 0);
         assert.equal((html.match(/Chords aren’t available for this song right now\./g) ?? []).length, Page === SetPage ? 0 : 1);

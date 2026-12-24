@@ -143,6 +143,9 @@
   margin: var(--space-2) 0;
 }
 
+/* "No songs yet.", over its button. */
+.emptyLine { margin-bottom: 12px; }
+
 .error {
   color: var(--status-failed);
   font-size: var(--text-md);
@@ -167,6 +170,11 @@
   overflow-y: auto;
   /* Room for the 2px focus outline, which overflow would otherwise clip. */
   padding: 4px 4px var(--space-2);
+}
+/* A computer's dialog has 20px on every side (Sheet.module.css): the room for the outline is taken out of it. */
+@media (min-width: 1024px) and (min-height: 500px) {
+  .sheetBody { margin: 0 -4px -4px; padding: 4px; }
+  .sheetBody:not(.sheetHead ~ .sheetBody) { margin-top: -4px; }
 }
 .label {
   color: var(--text-secondary);
@@ -383,6 +391,11 @@
 /* On a computer a short sheet is as wide as its text needs, not as the player's panels. */
 @media (min-width: 1024px) and (min-height: 500px) {
   .narrowSheet > div { width: 480px; }
+  /* No empty line kept under the buttons: when there is something to say the dialog grows downwards only
+     (it is centred, so half of the line and its gap is given back), and nothing moves under the pointer. */
+  .shareSaid { margin: 0; min-height: 0; }
+  .shareSaid:empty { margin-top: -12px; }
+  .narrowSheet > div:has(.shareSaid:not(:empty)) { position: relative; top: 16px; }
 }
 /* The request is on its way: both answers wait for it. */
 .shareActions > [aria-disabled='true'] { opacity: 0.5; cursor: default; }

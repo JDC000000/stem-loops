@@ -378,9 +378,9 @@ function measurePlayer() {
       inViewport: t.left >= -0.02 && t.right <= innerWidth + 0.02,
       clippedBy,
       runIndex: now.dataset.runIndex,
-      // The one chord drawn bold in the one marked bar.
+      // The one amber chord (--chord-now) in the one marked bar.
       markedBars: marked.length,
-      markedName: marked.flatMap((b) => [...b.children]).filter((c) => Number(getComputedStyle(c).fontWeight) >= 700).map((c) => c.textContent).join(' + '),
+      markedName: marked.flatMap((b) => [...b.children]).filter((c) => getComputedStyle(c).color === 'rgb(245, 158, 11)').map((c) => c.textContent).join(' + '),
     };
   }
 

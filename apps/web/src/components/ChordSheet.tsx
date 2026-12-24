@@ -30,8 +30,8 @@ export interface ChordSheetProps {
   readonly activeIdx: number;
   /** How the current bar and its sounding chord look: ChordOverlay's, so the song's "now" has one colour. */
   readonly mark: { readonly bar: (isCurrent: boolean) => CSSProperties; readonly chord: (isCurrent: boolean) => CSSProperties };
-  /** Go to this second. */
-  readonly onJump?: (sec: number) => void;
+  /** Go to second `sec`. `midSec`, the bar's middle, says which section or loop the bar is in: a bar line can fall a little before its section's start. */
+  readonly onJump?: (sec: number, midSec: number) => void;
 }
 
 /** Where a tap on a bar goes: its start, or its first chord when that starts just after the bar line. */
@@ -59,8 +59,10 @@ interface BarProps extends Omit<ChordSheetProps, 'current'> {
 const Bar = memo(function Bar({ model, runs, cell, current, activeIdx, mark, onJump }: BarProps) {
   const c = model.cells[cell];
   const names = c.slots.map((s) => leadSheetSymbol(runs[s.runIndex]));
-  // At a bar line the sounding chord can still be the one before (a chord starts a hair late): then the first.
-  const now = current ? (c.slots.find((s) => s.runIndex === activeIdx) ?? c.slots[0])?.runIndex : -1;
+  // Round a bar line the sounding chord can be one this bar does not show: the bar before's (a chord starts a
+  // hair late: then the first here), or already the next bar's (it starts a hair early: then the last here).
+  const last = c.slots[c.slots.length - 1];
+  const now = current ? (c.slots.find((s) => s.runIndex === activeIdx) ?? (last && activeIdx > last.runIndex ? last : c.slots[0]))?.runIndex : -1;
   const common = {
     className: styles.bar,
     style: mark.bar(current),
@@ -76,7 +78,7 @@ const Bar = memo(function Bar({ model, runs, cell, current, activeIdx, mark, onJ
     </span>
   ));
   return onJump ? (
-    <button type="button" {...common} onClick={() => onJump(barJumpSec(model, runs, cell))}>
+    <button type="button" {...common} onClick={() => onJump(barJumpSec(model, runs, cell), (c.startSec + c.endSec) / 2)}>
       {chords}
     </button>
   ) : (
@@ -110,6 +112,7 @@ export const ChordSheet = memo(function ChordSheet({ model, runs, current, activ
 
   // The current bar stays in view, unless the person is reading somewhere else.
   const scrolledAt = useRef(-Infinity);
+  const followedTo = useRef(-1);
   useEffect(() => {
     const box = scrollParent(root.current);
     if (!box) return undefined;
@@ -119,7 +122,13 @@ export const ChordSheet = memo(function ChordSheet({ model, runs, current, activ
     // Tab and the arrow keys move through the sheet too.
     const by = ['wheel', 'touchmove', 'keydown'] as const;
     for (const e of by) box.addEventListener(e, on, { passive: true });
+    // The scroll bar sends none of those, only the scroll itself; the sheet's own scroll does not count.
+    const onScroll = () => {
+      if (Math.abs(box.scrollTop - followedTo.current) > 1) on();
+    };
+    box.addEventListener('scroll', onScroll, { passive: true });
     return () => {
+      box.removeEventListener('scroll', onScroll);
       for (const e of by) box.removeEventListener(e, on);
     };
   }, []);
@@ -130,7 +139,10 @@ export const ChordSheet = memo(function ChordSheet({ model, runs, current, activ
     if (!box || !bar) return;
     const b = box.getBoundingClientRect();
     const r = bar.getBoundingClientRect();
-    if (r.top < b.top || r.bottom > b.bottom) box.scrollTop += r.top - b.top - b.height / 3;
+    if (r.top < b.top || r.bottom > b.bottom) {
+      box.scrollTop += r.top - b.top - b.height / 3;
+      followedTo.current = box.scrollTop; // read back: the browser stops at the end of the sheet
+    }
   }, [current]);
 
   // Under the sheet's own title in the player; straight under the song's name on a shared song.

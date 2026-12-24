@@ -620,14 +620,16 @@ export function PlayerScreen(props: ScreenProps) {
     else if (!playingNow) onPlay();
   };
   // A tap on a bar of "All chords" goes there, playing or paused, and the sheet stays to read on from.
-  // A loop that does not hold that bar goes off, or it would pull the song straight back.
-  const jumpRef = useRef<(sec: number) => void>(() => {});
-  jumpRef.current = (sec) => {
+  // A loop that does not hold that bar goes off, or it would pull the song straight back. The bar's middle
+  // decides: a section's first bar line can fall up to two beats before the section, and so before its loop.
+  const jumpRef = useRef<(sec: number, midSec: number) => void>(() => {});
+  jumpRef.current = (sec, midSec) => {
     const loop = snapshot.loop;
-    if (loop && (sec < loop.startSec - 0.05 || sec >= loop.endSec)) applyRun({ ...shown, on: false });
-    onSeek(sec);
+    const inLoop = loop !== null && midSec >= loop.startSec && midSec < loop.endSec;
+    if (loop && !inLoop) applyRun({ ...shown, on: false });
+    onSeek(loop && inLoop ? Math.max(sec, loop.startSec) : sec);
   };
-  const onSheetJump = useCallback((sec: number) => jumpRef.current(sec), []);
+  const onSheetJump = useCallback((sec: number, midSec: number) => jumpRef.current(sec, midSec), []);
   // The Loop button: loop the section under the playhead (or resume the run).
   const currentSection = sectionAt(sections, snapshot.positionSec);
   const onToggleLoop = () => {

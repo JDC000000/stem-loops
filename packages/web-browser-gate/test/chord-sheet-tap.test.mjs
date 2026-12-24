@@ -3,7 +3,7 @@
 //
 // The sheet was a zoomable strip of chips as wide as their chords were long, and some of those were
 // 2 to 4 px wide (#312 M-1). It is now a chord sheet: four bars to a line, and each bar is a button
-// that plays the song from there. This gate renders the real PlayerView (real CSS, real chord
+// that goes to that bar (the song keeps playing, or stays paused). This gate renders the real PlayerView (real CSS, real chord
 // loader), opens the sheet through the ⋯ menu, and measures EVERY bar with the layout engine:
 //
 //   * width and height >= 44px: a thumb on a phone that stands on a music stand;

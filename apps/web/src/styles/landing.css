@@ -330,8 +330,11 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .switch-line a { color: var(--text-secondary); text-underline-offset: 3px; white-space: nowrap; }
 @media (min-width: 1040px) {
   /* Right column: the switch beside the H1, the demo card beside the form. */
-  .home-switch { grid-column: 2; grid-row: 1; align-self: start; }
-  .hero-grid:has(> .home-switch) > .hero-demo { grid-row: 2 / span 2; }
+  /* The switch spans the H1's row and the flexible one under it, so the form follows the lead
+     straight away whatever the card's height is. */
+  .hero-grid:has(> .home-switch) { grid-template-rows: auto 1fr auto; }
+  .home-switch { grid-column: 2; grid-row: 1 / span 2; align-self: start; }
+  .hero-grid:has(> .home-switch) > .hero-demo { grid-row: 3; }
   /* Signed in: no switch card, so the demo card starts beside the H1. */
   .signed-in-hint .hero-grid:has(> .home-switch) > .hero-demo { grid-row: 1 / span 3; }
 }

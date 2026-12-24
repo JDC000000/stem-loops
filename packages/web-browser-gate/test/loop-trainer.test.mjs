@@ -1,6 +1,6 @@
 // REAL-BROWSER GATE (29C): the loop trainer's ⋯ menu toggle and its transport pill.
 //
-// Mounts the real PlayerView over a stand-in engine (onLoop and onSpeed are applied to the
+// Mounts the real PlayerView over a stand-in engine (onLoop, onSpeed and onTrainerSpeed are applied to the
 // snapshot it renders, as Player's engine wiring does) with the chorus looped, opens the ⋯ menu,
 // turns "Loop trainer" on, and asserts at 390x844 and 1280x800:
 //   * the toggle is a >= 44px tall target, wholly inside the menu, and the menu itself is inside
@@ -50,6 +50,7 @@ async function bundle() {
             jobId: 'gate-' + o.slug, phase: { kind: 'ready' }, snapshot: snap,
             sections, beatGrid: beatGridFromLoops(o.rows), lightAudio: true,
             onSpeed: (r) => setSnap((s) => ({ ...s, playbackRate: r })),
+            onTrainerSpeed: (r) => setSnap((s) => ({ ...s, playbackRate: r })),
             onLoop: (r) => setSnap((s) => ({ ...s, loop: r })),
             onSeek: (p) => setSnap((s) => ({ ...s, positionSec: p })),
             bpm: o.meta.bpm, musicalKey: o.meta.key, title: o.meta.title, artist: o.meta.artist,

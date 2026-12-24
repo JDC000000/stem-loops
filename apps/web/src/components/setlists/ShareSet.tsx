@@ -1,18 +1,25 @@
 'use client';
 
-// "Share this set" on /sets/[id] (an account's own list; never the Demo set). One tap makes the
-// link, or shows the live one; then Copy, the phone's own share sheet where there is one, and
-// "Turn off link" with a confirm in the page. Turned off, a link never works again: the next
+// "Share" on /sets/[id] (an account's own list or a bandmate's copy; never the Demo set): a sheet over
+// the page. It says who can see what first, and only then "Create link" makes one. With a link on:
+// Copy, the phone's own share sheet where there is one, and "Turn off" with a confirm in the sheet.
+// It stays mounted while closed, so the page knows if a link is on and the sheet opens as it is. Turned off, a link never works again: the next
 // share makes a new one.
 import { useEffect, useRef, useState } from 'react';
 import { SHARE_NOTE, type ShareResponse } from '@/lib/set-share';
 import { SHARE_FULL_NOTE, SHARE_LIMIT_NOTE } from '@/lib/set-share-join';
 import { fieldStyle } from '@/lib/ui/form-styles';
+import { Sheet } from '@/components/play/Sheet';
+import { kit } from '@/components/ui/PageKit';
 import styles from './SetLists.module.css';
 
 const FAILED = 'We could not reach stem-loops. Check your connection and try again.';
 
 export interface ShareSetProps {
+  readonly open: boolean;
+  readonly onClose: () => void;
+  /** The button that opened it: focus goes back there. */
+  readonly returnFocus?: () => HTMLElement | null;
   readonly listId: string;
   readonly name: string;
   readonly hasSongs: boolean;
@@ -22,7 +29,7 @@ export interface ShareSetProps {
   readonly onLink?: (on: boolean) => void;
 }
 
-export function ShareSet({ listId, name, hasSongs, copyNote, onLink }: ShareSetProps) {
+export function ShareSet({ open, onClose, returnFocus, listId, name, hasSongs, copyNote, onLink }: ShareSetProps) {
   const api = `/api/set-lists/${encodeURIComponent(listId)}/share`;
   const [url, setUrl] = useState<string | null>(null);
   const [full, setFull] = useState(false);
@@ -47,7 +54,7 @@ export function ShareSet({ listId, name, hasSongs, copyNote, onLink }: ShareSetP
 
   const linkOf = (b: ShareResponse | null): string | null => (b?.share?.path ? `${globalThis.location?.origin ?? ''}${b.share.path}` : null);
 
-  // Is a link already on? A failure shows "Share this set", which returns the live link anyway.
+  // Is a link already on? A failure shows "Create link", which returns the live link anyway.
   useEffect(() => {
     const ac = new AbortController();
     (async () => {
@@ -103,6 +110,16 @@ export function ShareSet({ listId, name, hasSongs, copyNote, onLink }: ShareSetP
       setMessage('Link turned off. It no longer opens this set.');
     }
   };
+  const keep = () => {
+    focusNext.current = 'off';
+    setConfirming(false);
+  };
+  // Opened again, the sheet starts from its first step, not from what was said last time.
+  useEffect(() => {
+    if (open) return;
+    setConfirming(false);
+    setMessage('');
+  }, [open]);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(url as string);
@@ -122,75 +139,81 @@ export function ShareSet({ listId, name, hasSongs, copyNote, onLink }: ShareSetP
     }
   };
 
-  // An empty set has nothing to share, but a link that is on can always be turned off.
-  if (!hasSongs && !url && !message) return null;
   return (
-    <section ref={root} className={styles.share} aria-label="Share this set" data-testid="set-share">
-      {url ? (
-        <>
-          <label className={styles.label} htmlFor="set-share-link">
-            Link to this set
-          </label>
-          <input id="set-share-link" ref={field} readOnly value={url} onFocus={(e) => e.currentTarget.select()} style={fieldStyle} />
-          {confirming ? (
-            <div role="group" aria-labelledby="set-share-confirm">
-              <p id="set-share-confirm" className={styles.status}>
-                Turn off this link? People who have it won’t be able to open this set. People who already joined keep their copy.
-              </p>
+    <Sheet open={open} onClose={onClose} labelledBy="set-share-title" returnFocus={returnFocus} testId="set-share-sheet" keepMounted className={styles.narrowSheet}>
+      <section ref={root} className={styles.sheetBody} aria-labelledby="set-share-title" data-testid="set-share">
+        <div className={styles.sheetHead}>
+          <h2 id="set-share-title" className={styles.sheetTitle}>
+            Share this set
+          </h2>
+          <button type="button" className={`${styles.iconBtn} ${styles.quietBtn}`} aria-label="Close" onClick={onClose}>
+            ×
+          </button>
+        </div>
+        {/* Who can see what, before there is a link. */}
+        <div className={styles.shareNotes}>
+          <p className={styles.status}>{copyNote ?? SHARE_NOTE}</p>
+          <p className={styles.status} data-testid="set-share-limit">
+            {full ? SHARE_FULL_NOTE : SHARE_LIMIT_NOTE}
+          </p>
+        </div>
+        {url ? (
+          <>
+            <label className={styles.srOnly} htmlFor="set-share-link">
+              Link to this set
+            </label>
+            <input id="set-share-link" ref={field} readOnly value={url} onFocus={(e) => e.currentTarget.select()} style={fieldStyle} />
+            {confirming ? (
+              <div role="group" aria-labelledby="set-share-confirm">
+                <p id="set-share-confirm" className={styles.shareConfirm}>
+                  Turn off this link? People who have it won’t be able to open this set. People who already joined keep their copy.
+                </p>
+                <div className={styles.shareActions}>
+                  {/* First, so a double tap on “Turn off” lands on “Keep it on”, never here. */}
+                  <button type="button" className={kit.danger} aria-disabled={busy} onClick={turnOff} data-share="confirm">
+                    Turn off link
+                  </button>
+                  <button type="button" className={kit.secondary} data-share="keep" onClick={keep}>
+                    Keep it on
+                  </button>
+                </div>
+              </div>
+            ) : (
               <div className={styles.shareActions}>
-                <button type="button" className={styles.danger} aria-disabled={busy} onClick={turnOff} data-share="confirm">
-                  Turn off link
+                <button type="button" className={kit.primary} data-share="copy" data-autofocus onClick={copy}>
+                  Copy link
                 </button>
+                {typeof globalThis.navigator?.share === 'function' ? (
+                  <button type="button" className={kit.secondary} data-share="send" onClick={share}>
+                    Send link
+                  </button>
+                ) : null}
                 <button
                   type="button"
-                  className={styles.secondary}
-                  data-share="keep"
+                  className={kit.danger}
+                  data-share="off"
                   onClick={() => {
-                    focusNext.current = 'off';
-                    setConfirming(false);
+                    focusNext.current = 'keep';
+                    setMessage('');
+                    setConfirming(true);
                   }}
                 >
-                  Keep it on
+                  Turn off
                 </button>
               </div>
-            </div>
-          ) : (
-            <div className={styles.shareActions}>
-              <button type="button" className={styles.secondary} data-share="copy" onClick={copy}>
-                Copy link
-              </button>
-              {typeof globalThis.navigator?.share === 'function' ? (
-                <button type="button" className={styles.secondary} data-share="send" onClick={share}>
-                  Send link
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className={styles.secondary}
-                data-share="off"
-                onClick={() => {
-                  focusNext.current = 'keep';
-                  setMessage('');
-                  setConfirming(true);
-                }}
-              >
-                Turn off link
-              </button>
-            </div>
-          )}
-        </>
-      ) : hasSongs ? (
-        <button type="button" className={styles.secondary} aria-disabled={busy} data-share="share" onClick={turnOn}>
-          Share this set
-        </button>
-      ) : null}
-      <p className={styles.status}>{copyNote ?? SHARE_NOTE}</p>
-      <p className={styles.status} data-testid="set-share-limit">
-        {full ? SHARE_FULL_NOTE : SHARE_LIMIT_NOTE}
-      </p>
-      <p className={`${styles.status} ${styles.focusTarget}`} role="status" tabIndex={-1} data-share="said" data-testid="set-share-message">
-        {message}
-      </p>
-    </section>
+            )}
+          </>
+        ) : hasSongs ? (
+          <div className={styles.shareActions}>
+            <button type="button" className={kit.primary} aria-disabled={busy} data-share="share" data-autofocus onClick={turnOn}>
+              Create link
+            </button>
+          </div>
+        ) : null}
+        <p className={`${styles.shareSaid} ${styles.focusTarget}`} role="status" tabIndex={-1} data-share="said" data-testid="set-share-message">
+          {message}
+        </p>
+      </section>
+    </Sheet>
   );
 }

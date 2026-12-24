@@ -9,7 +9,8 @@
   text-transform: uppercase;
   color: var(--text-secondary);
 }
-.meta { margin: 4px 0 12px; font-size: 14px; color: var(--text-secondary); }
+.meta { margin: 4px 0 0; font-size: 14px; color: var(--text-secondary); }
+.hint { margin: 8px 0 0; font-size: 15px; line-height: 1.4; color: var(--text-primary); }
 .note { margin: 0; font-size: 13px; line-height: 1.4; color: var(--text-secondary); text-align: center; }
 
 /* The bottom action, kept on screen while the list scrolls. */
@@ -39,7 +40,7 @@
   min-height: var(--h-field);
   padding: 0 16px;
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: 9999px;
   background: var(--accent);
   color: var(--accent-text);
   font: inherit;

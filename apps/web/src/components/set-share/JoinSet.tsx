@@ -1,7 +1,7 @@
 'use client';
 
 // S3 (and the join itself): the bottom of both shared pages, /s/<token> and /s/<token>/<item>. One lime action,
-// "Play along with this set". Signed out, it opens the sign-up panel with the set's name still
+// "Get this set, free" or, signed in, "Add to my set lists". Signed out, it opens the sign-up panel with the set's name still
 // on screen; the tap on either way in leaves a one-time mark for this set in this browser, and
 // both come back to /s/<token>?join=1. The page joins by itself only when that mark is there, so
 // an address with ?join=1 that was passed on, typed or opened elsewhere joins nobody: it just
@@ -24,6 +24,7 @@ import {
   HAVE_COPY,
   JOIN_AUDIO_NOTE,
   JOIN_CTA,
+  JOIN_CTA_SIGNED_IN,
   JOIN_LEAD,
   JOIN_LEAD_NO_CHORDS,
   JOIN_LEAD_SIGNED_IN,
@@ -243,7 +244,7 @@ export function JoinSet({ token, setName, songCount: count, signedIn, chords = t
         {signedIn ? (chords ? JOIN_LEAD_SIGNED_IN : JOIN_LEAD_SIGNED_IN_NO_CHORDS) : chords ? JOIN_LEAD : JOIN_LEAD_NO_CHORDS}
       </p>
       <button ref={cta} type="button" className={styles.primary} onClick={tap} aria-disabled={joining || undefined} data-testid="join-cta">
-        {JOIN_CTA}
+        {signedIn ? JOIN_CTA_SIGNED_IN : JOIN_CTA}
       </button>
       <p className={styles.note} role="status" data-testid="join-status">
         {joining ? JOINING : ''}

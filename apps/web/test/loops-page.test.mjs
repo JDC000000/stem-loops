@@ -442,7 +442,7 @@ test('library: signed out behaves exactly as before (old browser song closed wit
 
 // Design audit 2026-11-30, #15: the intro is ~40 words and states the retention rule once, with
 // the "Download what you want to keep" data-safety line; the footer keeps only the rights line.
-const INTRO_LEDE = 'Pick a song, choose the parts you want, and get bar-length WAV loops for your DAW.';
+const INTRO_LEDE = 'Pick a song, then the parts you want.';
 // 29C (CP-1): the retention rule is one quiet line under the list, not bold, not in the header.
 // Round 2 (reviews M8/M3): the general three-plan rule is DELETED (it was also wrong: signed-in Free
 // songs keep 7 days now, lib/retention.ts). Each song shows its own expiry instead.
@@ -459,7 +459,7 @@ for (const [name, mk] of [
   ['library unreadable', (d) => libraryDeps(d, { kind: 'error' })],
   ['no library dep', (d) => d],
 ]) {
-  test(`copy (#15, #344): ${name}, a ~40-word intro with the one true retention line`, async () => {
+  test(`copy (#15, #344): ${name}, a one-sentence intro, and the one true retention line under the list`, async () => {
     const LoopsView = await loadLoopsView();
     const { deps } = harness();
     await withDom(async (dom) => {
@@ -471,11 +471,13 @@ for (const [name, mk] of [
       if (noLede) assert.equal(dom.find('.lp-lede'), null, 'no lede over the signed-in empty state');
       else assert.equal(t('.lp-lede'), INTRO_LEDE);
       const { LOOPS_RETENTION_NOTE } = await import('../src/lib/loops/availability.ts');
-      assert.equal(t('.lp-head [data-testid="lp-window-note"]'), LOOPS_RETENTION_NOTE, 'the one retention line, in the intro');
+      assert.equal(t('[data-testid="lp-window-note"]'), LOOPS_RETENTION_NOTE, 'the one retention line');
+      assert.equal(dom.findAll('[data-testid="lp-window-note"]').length, 1);
+      assert.equal(dom.find('section.lp-songs').nextElementSibling, dom.find('[data-testid="lp-window-note"]'), 'right under the list');
       assert.doesNotMatch(dom.find('main').textContent, THREE_PLAN_RULE);
-      assert.equal(dom.findAll('.lp-head p').length, noLede ? 1 : 2, 'lede (not when signed in and empty) and the retention line');
+      assert.equal(dom.findAll('.lp-head p').length, noLede ? 0 : 1, 'one short sentence before the list (none when signed in and empty)');
       const words = [...dom.findAll('.lp-head p')].map((p) => p.textContent).join(' ').split(/\s+/).filter(Boolean).length;
-      assert.ok(words <= 46, `intro ${words} words (design sign-off #15 gate: <= 46)`);
+      assert.ok(words <= 12, `intro ${words} words: one short sentence`);
       // 26B (fable f15): the lede is shown too, not only present in the DOM.
       for (let el = noLede ? null : dom.find('.lp-lede'); el; el = el.parentElement) {
         assert.equal(el.hidden, false, `<${el.tagName.toLowerCase()}> around the lede is hidden (${name})`);

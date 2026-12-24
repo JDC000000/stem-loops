@@ -562,8 +562,8 @@ test('every signed-in layout opts its segment out of static rendering', async ()
 
 // PR #332 round 2: on a phone the current item is marked (aria-current + the brand selected state,
 // #222 with a 2px #fff edge, never lime or amber), and /loops, which has no phone item, keeps its
-// product tag under the wordmark (Story 8.4 at every width).
-test('phone: the current item is marked, and /loops keeps its product tag under the wordmark', async () => {
+// name once: the page's heading says it, so the product tag is a computer's (Story 8.4).
+test('phone: the current item is marked, and /loops says its name once (its heading, not the tag too)', async () => {
   const css = readFileSync(join(APP, '..', 'styles', 'signed-in-nav.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   const cur = [...css.matchAll(/\.sin-item\.sin-current\s*\{([^}]*)\}/g)].map((m) => m[1]).join(';');
   assert.match(cur, /background:\s*var\(--bg-selected\)/);
@@ -571,9 +571,9 @@ test('phone: the current item is marked, and /loops keeps its product tag under 
   assert.match(cur, /border-color:\s*var\(--text-primary\)/);
   assert.doesNotMatch(cur, /accent|chord-now|#a3e635|#f59e0b/);
   const phone = css.match(/@media \(max-width: 759px\) \{([\s\S]*?)\n\}/)?.[1] ?? '';
-  assert.match(phone, /\.sin-product\[data-product="Download loops"\] \{ min-height: 0;/);
-  assert.doesNotMatch(phone, /\.sin-product[^{]*\{[^}]*display:\s*none/, 'the tag is hidden on a phone');
-  assert.match(phone, /\.sin-brand:has\(\.sin-product\[data-product="Download loops"\]\) \{ flex-direction: column;/);
+  assert.match(phone, /\.sin-product\[data-product="Download loops"\] \{ display: none; \}/, 'the name shows twice on a phone');
+  assert.equal((css.match(/\.sin-product[^{]*\{[^}]*display:\s*none/g) ?? []).length, 1, 'the tag is hidden on a phone only');
+  assert.match(readFileSync(join(APP, 'loops', 'LoopsView.tsx'), 'utf8'), /<h1 className="lp-h1">Download loops<\/h1>/);
   for (const [path, current, tag] of [['/history', 'Song library', null], ['/', 'Play along', null], ['/loops', 'Download loops', 'Download loops']]) {
     const html = await chrome({ user: { user_id: 'u', email: 'a@b.c' }, path });
     const marked = [...html.matchAll(/<a\b[^>]*aria-current="page"[^>]*>([\s\S]*?)<\/a>/g)].map((m) => m[1].replace(PHONE_LABEL, '').replace(/<[^>]*>/g, '').trim());

@@ -740,17 +740,8 @@ export default function LoopsView({
       <div className="lp-master">
         <header className="lp-head">
           <h1 className="lp-h1">Download loops</h1>
-          {/* 29C (CP-1): a promise with the verb, not a spec line. */}
-          {/* Round 4 (design minor): no lede over the signed-in empty state; its one line says what to do. */}
-          {!(empty && libraryKind === 'ok') && <p className="lp-lede">Pick a song, choose the parts you want, and get bar-length WAV loops for your DAW.</p>}
-          {/* Round 4 (B1b/M4): the one general retention line, while the list is the screen. With a
-              song open it sits at the end of the song pane instead (one element, so a phone, where
-              this column is hidden then, still shows it; design sign-off #15). */}
-          {!jobId && (
-            <p className="lp-note" data-testid="lp-window-note">
-              {LOOPS_RETENTION_NOTE}
-            </p>
-          )}
+          {/* One short sentence; none over the signed-in empty state, whose one line says what to do. */}
+          {!(empty && libraryKind === 'ok') && <p className="lp-lede">Pick a song, then the parts you want.</p>}
         </header>
 
         <section className="lp-songs" aria-labelledby="lp-songs-h">
@@ -834,6 +825,14 @@ export default function LoopsView({
           )}
 
         </section>
+        {/* The one general retention line, under the list while the list is the screen. With a song open
+            it sits at the end of the song pane instead (one element, so a phone, where this column is
+            hidden then, still shows it). */}
+        {!jobId && (
+          <p className="lp-note" data-testid="lp-window-note">
+            {LOOPS_RETENTION_NOTE}
+          </p>
+        )}
 
         <footer className="lp-foot">
           <p className="lp-muted">

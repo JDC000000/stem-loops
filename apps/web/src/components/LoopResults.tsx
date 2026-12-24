@@ -40,7 +40,7 @@
 
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Job, Loop } from '@stem-loops/types';
-import { LoopCard, sectionTitles } from '@/components/LoopCard';
+import { LoopCard, loopTitles } from '@/components/LoopCard';
 import { downloadLoopPack } from '@/lib/zipLoops';
 import {
   LOOPS_CLOSED_SHORT,
@@ -692,9 +692,9 @@ export function LoopResults({
       {shownStems.map((s) => {
         const rows = loops.filter((l) => l.stem === s).sort((a, b) => Number(a.start_sec) - Number(b.start_sec));
         const cut = rows.filter(isCut);
-        // Round 4 (Sonnet M1): numbered over the part's whole song order, so "Verse 2" is the same
-        // loop whether or not "Verse 1" is cut yet.
-        const titles = sectionTitles(rows);
+        // Titled over the part's whole song order, so a loop keeps its name whether or not the ones
+        // before it are cut yet.
+        const titles = loopTitles(rows);
         if (!cut.length) return null;
         return (
           <section key={s} className="lp-group" data-stem={s} aria-labelledby={`lp-g-${s}`} data-testid="lp-group">

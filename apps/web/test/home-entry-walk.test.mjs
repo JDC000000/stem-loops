@@ -49,11 +49,13 @@ test('row 13: the product tag beside the wordmark is styled as a label, not a bu
   for (const m of css.matchAll(/([^{}]*\.sin-product[^{]*)\{([^}]*)\}/g)) {
     assert.doesNotMatch(m[2], /border-radius:\s*var\(--radius-full\)|background|border:\s*1px/, `rule ${m[1].trim()}`);
   }
-  // On /loops the tag stacks under the wordmark (phone, and the 760-899px band): there it must drop
+  // On /loops the tag is off on a phone (the page's heading says the name) and stacks under the wordmark
+  // in the 760-899px band: there it must drop
   // the divider and its indent, or a stray line sits in front of the stacked "Download loops".
   const stacked = [...css.matchAll(/\.sin-product\[data-product="Download loops"\] \{([^}]*)\}/g)].map((m) => m[1]);
-  assert.equal(stacked.length, 2, `stacked /loops tag rules: ${stacked.length}`);
-  for (const r of stacked) {
+  assert.equal(stacked.length, 2, `/loops tag rules: ${stacked.length}`);
+  assert.equal(stacked[1].trim(), 'display: none;', 'on a phone the tag is off');
+  for (const r of stacked.slice(0, 1)) {
     assert.match(r, /margin-left:\s*0;/, 'the stacked tag is indented');
     assert.match(r, /padding:\s*0;/, 'the stacked tag has side padding');
     assert.match(r, /border-left:\s*0;/, 'the stacked tag has a divider');

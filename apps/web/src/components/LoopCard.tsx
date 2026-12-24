@@ -11,36 +11,31 @@ type LoopWithUrl = Loop & { signed_url?: string | null };
 /** The waveform's height: every loop is a compact ~72px row at every width (loop-card.css, 29C round 2). */
 export const WAVE_PX = 24;
 
-/** "Intro", "Verse": the section name, capitalised. The DB allows only intro|verse|chorus|bridge|outro
- *  (migration 003 CHECK), lowercase and without a number. */
-const sectionOf = (loop: Pick<Loop, 'section_label'>): string => {
-  const t = (loop.section_label || '').trim();
-  return t ? `${t.charAt(0).toUpperCase()}${t.slice(1)}` : 'Loop';
-};
+/** Where a loop is in the song. Rows without a bar (older data) have only their place in the part. */
+type Bars = { readonly start_bar?: number | null; readonly bar_count?: number | null };
 
 /**
- * Round 4 (code review Sonnet M1): the visible titles of ONE part's loops, in order. A section that
- * repeats is numbered by its place among its kind ("Verse 1", "Verse 2", "Verse 3"); a section that
- * occurs once keeps its plain name ("Intro"). Built from `section_label` and the row order (start
- * time) only, so repeated sections never read the same and every WAV name differs.
+ * "Bars 1-4": where the loop is, counted from 1. Not "Verse 4": the player names the song's parts
+ * its own way (it joins neighbours, and the player's names can be the person's own), so a numbered
+ * section here meant another place in the song than the same words there.
  */
-export function sectionTitles(rows: readonly Pick<Loop, 'section_label'>[]): string[] {
-  const total = new Map<string, number>();
-  for (const r of rows) total.set(sectionOf(r), (total.get(sectionOf(r)) ?? 0) + 1);
-  const seen = new Map<string, number>();
-  return rows.map((r) => {
-    const s = sectionOf(r);
-    const k = (seen.get(s) ?? 0) + 1;
-    seen.set(s, k);
-    return (total.get(s) ?? 0) > 1 ? `${s} ${k}` : s;
-  });
+export function barsTitle(loop: Bars, n: number): string {
+  const from = Number(loop.start_bar ?? NaN) + 1;
+  const count = Number(loop.bar_count ?? NaN);
+  if (!(from >= 1) || !(count >= 1)) return `Loop ${n}`;
+  return count === 1 ? `Bar ${from}` : `Bars ${from}-${from + count - 1}`;
+}
+
+/** The visible titles of ONE part's loops, in order: no two loops of a part start on the same bar. */
+export function loopTitles(rows: readonly Bars[]): string[] {
+  return rows.map((r, i) => barsTitle(r, i + 1));
 }
 
 /**
- * The loop's accessible name stem: "bass loop 3, Intro". `n` is its 1-based place within its
+ * The loop's accessible name stem: "bass loop 3, Bars 9-12". `n` is its 1-based place within its
  * part, so 48 cards never share a name (inventory A-4). No glyphs: the icons are aria-hidden.
  */
-export function loopName(loop: Pick<Loop, 'stem' | 'section_label'>, n: number, title: string = sectionOf(loop)): string {
+export function loopName(loop: Pick<Loop, 'stem'> & Bars, n: number, title: string = barsTitle(loop, n)): string {
   return `${loop.stem} loop ${n}, ${title}`;
 }
 
@@ -68,14 +63,14 @@ const PART_NAME: Readonly<Record<string, string>> = {
   drums: 'drums', bass: 'bass', guitar: 'guitar', keys: 'keys', vocals: 'vocals', other: 'other',
 };
 
-/** Round 3 (29C lane, R2 M2): the per-loop WAV icon button's name, "Download Verse 2 bass WAV".
- *  Round 4: `title` is the numbered section (sectionTitles), so no two WAV names are the same. */
-export function wavName(loop: Pick<Loop, 'stem' | 'section_label'>, title: string = sectionOf(loop)): string {
+/** Round 3 (29C lane, R2 M2): the per-loop WAV icon button's name, "Download Bars 9-12 bass WAV".
+ *  `title` is the loop's bars (loopTitles), so no two WAV names are the same. */
+export function wavName(loop: Pick<Loop, 'stem'> & Bars, title: string = barsTitle(loop, 1)): string {
   return `Download ${title} ${PART_NAME[loop.stem] ?? loop.stem} WAV`;
 }
 
-export function LoopCard({ loop, n = 1, title }: { loop: LoopWithUrl; n?: number; /** "Verse 2" (sectionTitles). */ title?: string }) {
-  const shown = title || sectionOf(loop);
+export function LoopCard({ loop, n = 1, title }: { loop: LoopWithUrl; n?: number; /** "Bars 9-12" (loopTitles). */ title?: string }) {
+  const shown = title || barsTitle(loop, n);
   const waveRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<{ destroy: () => void } | null>(null);
   const { playing, loading, error, toggle } = useAudition(loop.signed_url);
@@ -134,8 +129,8 @@ export function LoopCard({ loop, n = 1, title }: { loop: LoopWithUrl; n?: number
 
       <div className="lc-body">
         <p className="lc-title">
-          {/* round 4 (Sonnet M1): the section, numbered when it repeats ("Verse 2"), tells loops apart;
-              the place in the part stays in the controls' names ("Play bass loop 4, Verse 2"). */}
+          {/* Its bars tell loops apart; the place in the part stays in the controls' names
+              ("Play bass loop 4, Bars 13-16"). */}
           <span className="lc-section">{shown}</span>
         </p>
         <div ref={waveRef} className="loop-card-waveform" aria-hidden="true" />

@@ -53,7 +53,7 @@ async function loadLoopResults() {
        'data-signed': String(Boolean(loop.signed_url)),
        'data-title': title ?? '',
      });
-     export const sectionTitles = (rows) => rows.map((r, i) => r.section_label + '#' + i);`,
+     export const loopTitles = (rows) => rows.map((r, i) => r.section_label + '#' + i);`,
   );
   const zipUrl = stub('zip-loops', `export const downloadLoopPack = async () => {};`);
 
@@ -1093,7 +1093,7 @@ test('round 4 (M3): leaving a song while its loops are being made reports making
   });
 });
 
-test('round 4 (Sonnet M1): each card gets its numbered section title, in song order, counted over the whole part', async () => {
+test('round 4 (Sonnet M1): each card gets its title, in song order, counted over the whole part', async () => {
   const { LoopResults } = await loadLoopResults();
   const rows = [
     { ...loop('c', 'drums', true), start_sec: 16, section_label: 'verse' },
@@ -1102,7 +1102,7 @@ test('round 4 (Sonnet M1): each card gets its numbered section title, in song or
   ];
   await withDom(async (dom) => {
     await dom.mount(React.createElement(LoopResults, { job: job(rows), deps: counters().deps }));
-    // the stub's sectionTitles tags each row with its index in the part's start order
+    // the stub's loopTitles tags each row with its index in the part's start order
     assert.deepEqual(dom.findAll('[data-testid="loop-card"]').map((c) => c.getAttribute('data-title')), ['chorus#1', 'verse#2']);
   });
 });

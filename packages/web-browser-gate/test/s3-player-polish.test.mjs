@@ -1045,8 +1045,8 @@ const STAIRWAY = 'Led Zeppelin - Stairway to Heaven (Remastered)';
 // beside Next, where it moved the bars before, and the finer steps set four cells larger.
 // Every other cell is still e387e32's.
 const NOW_E387 = {
-  // The one phone under its old size (C 96, loading 120): the named buttons take their row from it.
-  '320x568': { 'F♯m7': 72, C: 80, loading: 80 },
+  // The one phone where loading is under its old size (120): the named buttons take their row from it.
+  '320x568': { 'F♯m7': 72, C: 96, loading: 80 },
   '375x667': { 'F♯m7': 72, C: 120, loading: 120 },
   '390x844': { 'F♯m7': 80, C: 120, loading: 120 },
   '390x664': { 'F♯m7': 80, C: 120, loading: 120 },

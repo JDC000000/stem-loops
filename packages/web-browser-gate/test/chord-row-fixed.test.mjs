@@ -5,7 +5,9 @@
 // in its row, no name leaves the screen, and neither lies over the other.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { bundle, chromium, moveTo, open, synth } from './chord-phone-view.harness.mjs';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { WEB, bundle, chromium, moveTo, open, synth } from './chord-phone-view.harness.mjs';
 
 let browser;
 let built;
@@ -66,7 +68,7 @@ for (const vp of [[320, 568], [375, 667], [390, 844], [430, 932]])
             const where = JSON.stringify(s);
             assert.ok(s.nextLeft >= s.right - 0.5, `Next is not at the right of the chord: ${where}`);
             assert.ok(s.nextTop < s.nowBottom, `Next is under the chord: ${where}`);
-            assert.ok(s.nextRight <= vp[0] && s.px >= 28, `cut or too small: ${where}`);
+            assert.ok(s.nextRight <= vp[0] && s.px >= (vp[0] === 320 ? 56 : 72), `cut or too small: ${where}`);
           }
         } finally {
           await ctx.close();
@@ -90,5 +92,38 @@ for (const vp of [[375, 667], [390, 844], [430, 932]])
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();
+    }
+  });
+
+// The demo songs' own charts, on short, narrow and sideways phones too: one place for the bars through the whole
+// song, the last line included. The song's last chord has no Next and is left out (issue #1039).
+const BPM = { 'lucky-ticket': 102, 'im-asking-you': 128, offline: 95 };
+/** A short name keeps its full size wherever two lines of that song's bars fit under it: Lucky Ticket, everywhere here. */
+const A_PX = 120;
+for (const vp of [[320, 568], [360, 800], [375, 667], [390, 664], [667, 375], [844, 390]])
+  test(`${vp.join('x')}: the bars stay where they are through each demo song`, async () => {
+    for (const [slug, bpm] of Object.entries(BPM)) {
+      const payload = JSON.parse(readFileSync(join(WEB, `test/fixtures/demo-chords/${slug}.json`), 'utf8'));
+      const chords = payload.segments.filter((s) => s.label !== 'N');
+      const grid = { beatSec: 60 / bpm, anchorSec: chords[0].start_sec, measured: true };
+      const { ctx, page, errors } = await open(browser, built, vp, { pos: chords[0].start_sec + 0.1, grid, sections: [], payload, chordMode: 'simple' });
+      try {
+        const tops = new Map();
+        let largestA = 0;
+        const at = chords.slice(0, -1).filter((_, i) => i % 4 === 0 || i > chords.length - 12);
+        for (const c of at) {
+          await moveTo(page, c.start_sec + 0.12);
+          if (!(await page.$('[data-testid="phone-next"]'))) continue;
+          const s = await page.evaluate(read);
+          tops.set(Math.round(s.grid), `${s.now} before ${c.start_sec}`);
+          assert.ok(s.px >= 72, `${slug}: ${JSON.stringify(s)}`);
+          if (s.now === 'A') largestA = Math.max(largestA, s.px);
+        }
+        assert.deepEqual(errors, []);
+        assert.equal(tops.size, 1, `${slug}: ${JSON.stringify([...tops])}`);
+        if (slug === 'lucky-ticket') assert.ok(largestA === A_PX, `${slug}: A is ${largestA}px`);
+      } finally {
+        await ctx.close();
+      }
     }
   });

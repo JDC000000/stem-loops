@@ -430,9 +430,26 @@ test('review #333: Simple (bars) hides the beat dots beside the countdown; Next 
       }
       assert.ok(grown.length > 20, `${grown.length} last beats`);
       assert.ok(grown.some((p) => p < 64), `Next grew to 64 on every last beat at 250px: ${grown}`);
-      assert.ok(grown.every((p) => p >= 44));
+      // Next stays beside Now, so the bars never move: this narrow, it gives way to 32 before Now goes under 72.
+      assert.ok(grown.every((p) => p >= 32), `${grown}`);
     } finally {
       n.restore();
+      await dom.unmountAll();
+    }
+    // A normal phone's stage: never under 44.
+    const o = await mount(dom, { positionSec: 30, playing: true, simplify: false }, { w: 335, h: 520 });
+    try {
+      let seen = 0;
+      for (let t = 20; t < 200; t += 0.37) {
+        await o.rerender({ positionSec: t });
+        const next = dom.find('[data-testid="phone-next-name"]');
+        if (!next) continue;
+        seen++;
+        assert.ok(Number(next.dataset.growPx) >= 44, `Next ${next.dataset.growPx} at ${t.toFixed(2)}`);
+      }
+      assert.ok(seen > 200);
+    } finally {
+      o.restore();
       await dom.unmountAll();
     }
   });

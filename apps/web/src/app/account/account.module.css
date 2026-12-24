@@ -1,0 +1,6 @@
+/* R3 (Jon 2026-12-24, pictures R3-account-studio-*): on a computer the top bar has Download loops,
+   so the Account page's Download loops card is for phones only. 760px is the top bar's own
+   breakpoint (styles/signed-in-nav.css, .sin-wide-only), so exactly one of the two is shown. */
+@media (min-width: 760px) {
+  .phoneOnly { display: none; }
+}

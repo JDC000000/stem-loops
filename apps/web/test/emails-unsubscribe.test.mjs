@@ -1,4 +1,4 @@
-// 29B, migration 052: turning the lifecycle emails off ("Emails about your songs").
+// 29B, migration 052: turning the lifecycle emails off ("Song emails").
 //
 //   1. The stop link: both lifecycle emails (REAL templates) carry a plain link to
 //      /account#emails, in HTML and plain text, with the "you may need to sign in" copy, and the
@@ -341,7 +341,8 @@ test('toggle: shows the state the server stored, not the one it asked for', asyn
 });
 
 test('toggle: while the emails are not live it says they are not being sent yet', async () => {
-  const NOTE = 'These emails are not being sent yet. Your choice is saved for when they start.';
+  // R3 (Jon 2026-12-24): the switch is one short line, so the note is "Not sent yet." beside it.
+  const NOTE = 'Not sent yet.';
   for (const [props, shown] of [[{}, true], [{ live: false }, true], [{ live: true }, false]]) {
     for (const initial of ['on', 'off', 'unavailable']) {
       await withToggle(initial, () => ok(true), async ({ root }) => {

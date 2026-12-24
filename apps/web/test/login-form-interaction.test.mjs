@@ -130,7 +130,8 @@ test('29B row 1: one tap on it opens the sign-up form, with the email options op
     await press(dom, buttonByText(dom, FIRST_SIGNUP), FIRST_SIGNUP);
     assert.equal(heading(dom), 'Create account');
     assert.equal(dom.find('#login-email').hidden, false, 'the sign-up fields are on screen, not folded');
-    assert.equal(dom.find('[data-testid="login-email-toggle"]').getAttribute('aria-expanded'), 'true');
+    // R3: Create account has no fold, so nothing can hide the fields again.
+    assert.equal(dom.find('[data-testid="login-email-toggle"]'), null);
     assert.equal(dom.find('input[type="password"]').getAttribute('autocomplete'), 'new-password');
     assert.ok(globalThis.document.activeElement === dom.find('h1'), 'focus is on the new heading');
     assert.equal(buttonByText(dom, FIRST_SIGNUP), undefined, 'it leaves once used');
@@ -159,13 +160,20 @@ test('29B row 1: not offered in sign-up or reset mode, or when an error opened t
   }
 });
 
-test('29B row 1: not offered in sign-up or reset mode after the email options are folded again', async () => {
-  for (const props of [{ initialMode: 'signup' }, { initialMode: 'reset' }]) {
+// R3 (Jon 2026-12-24): Create account and Reset password have no "Hide email options", so their
+// form cannot be folded away; back on Sign in, the fold returns (open, as it was left).
+test('R3: sign-up and reset mode cannot fold the email options; Sign in gets the fold back', async () => {
+  for (const [props, back] of [[{ initialMode: 'signup' }, 'Already have an account? Sign in'], [{ initialMode: 'reset' }, 'Back to sign in']]) {
     await withDom(async (dom) => {
       await mountForm(dom, props);
-      await press(dom, dom.find('[data-testid="login-email-toggle"]'), 'Hide email options');
-      assert.equal(dom.find('#login-email').hidden, true, 'harness: the email options are folded');
+      assert.equal(dom.find('[data-testid="login-email-toggle"]'), null, JSON.stringify(props));
+      assert.equal(dom.find('#login-email').hidden, false, 'the form is on screen');
       assert.equal(buttonByText(dom, FIRST_SIGNUP), undefined, JSON.stringify(props));
+      assert.equal(buttonByText(dom, 'Email me a one-time link'), undefined, 'the one-time link is on Sign in only');
+      await press(dom, buttonByText(dom, back), back);
+      assert.equal(heading(dom), 'Sign in');
+      assert.equal(dom.find('[data-testid="login-email-toggle"]').textContent, 'Hide email options');
+      assert.ok(visible(buttonByText(dom, 'Email me a one-time link')), 'and the one-time link is back');
     });
   }
 });

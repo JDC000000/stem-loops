@@ -9,7 +9,7 @@ import {
   expiresAtMsOf,
   jobIdFrom,
 } from './loops/availability.ts';
-import { FREE_RETENTION_HOURS, RETENTION_MS } from './retention.ts';
+import { RETENTION_MS } from './retention.ts';
 
 const T = Date.parse('2026-11-14T12:00:00.000Z');
 

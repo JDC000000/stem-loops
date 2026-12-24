@@ -833,6 +833,7 @@ test('row 14: on Free an own ready row shows BPM · key, "Audio kept until <date
       assert.equal(dl.getAttribute('href'), `/loops?job=${LIVE}`);
       assert.equal(dl.textContent, 'Download loops');
       assert.equal(dl.style.minHeight, '44px');
+      assert.equal(dl.getAttribute('aria-label'), 'Download loops: Offline cover', 'the link names its song');
       assert.equal(job.contains(dl), false, 'the download link is not nested in the job link');
       // BPM unknown: only the key, and still the date and the link.
       const nb = liOf(dom, ROW14_NOBPM);

@@ -309,3 +309,34 @@ test('row 14: freeClockShown follows the Free note exactly', () => {
   assert.equal(freeClockShown('signed_out', { kind: 'known', code: 'free' }), false);
   assert.equal(freeClockShown('loading', { kind: 'known', code: 'free' }), false);
 });
+
+test('row 14: with no zone given the date is in the browser\'s own zone, not UTC', () => {
+  const prev = process.env.TZ;
+  process.env.TZ = 'America/Vancouver';
+  try {
+    assert.equal(keptUntilLine(own({ expires_at: '2026-11-22T05:00:00Z' }), true), 'Audio kept until Nov 21');
+  } finally {
+    if (prev === undefined) delete process.env.TZ;
+    else process.env.TZ = prev;
+  }
+});
+
+// GET /api/library selects jobs.bpm, a NUMERIC column, which `pg` returns as text ("102").
+test('bpmKey: a numeric string from the database shows its BPM; junk shows none', () => {
+  assert.equal(bpmKey('102', null), '102 BPM');
+  assert.equal(bpmKey('102', 'A major'), '102 BPM · A major');
+  assert.equal(bpmKey('119.6', null), '120 BPM');
+  assert.equal(bpmKey('', null), null);
+  assert.equal(bpmKey('abc', null), null);
+  assert.equal(bpmKey(null, null), null);
+  assert.equal(bpmKey('abc', 'G minor'), 'G minor');
+  assert.equal(bpmKey('0', null), null);
+  assert.equal(bpmKey('-90', null), null);
+  assert.equal(bpmKey('Infinity', null), null);
+  assert.equal(bpmKey('1e3', null), null);
+});
+
+test('a finished song row from /api/library (bpm as text) shows "102 BPM · key"', () => {
+  assert.equal(own({ bpm: '102', musical_key: 'A major' }).meta, '102 BPM · A major');
+  assert.equal(own({ bpm: null, musical_key: null }).meta, null);
+});

@@ -27,7 +27,8 @@ export type LibraryRow = {
   youtube_url?: string | null;
   /** Usually empty on recent rows (P5.1); the thumbnail falls back to youtube_url. */
   video_id?: string | null;
-  bpm?: number | null;
+  /** jobs.bpm is NUMERIC: `pg` returns it as text, e.g. "102". */
+  bpm?: number | string | null;
   musical_key?: string | null;
   status?: string;
   created_at: string;
@@ -101,8 +102,11 @@ export function stateChip(state: SongState): string | null {
 }
 
 /** "102 BPM · E♭ major", the key spelled as in the player. BPM is rounded; either half may be missing. */
-export function bpmKey(bpm: number | null | undefined, key: string | null | undefined): string | null {
-  const b = typeof bpm === 'number' && Number.isFinite(bpm) && bpm > 0 ? `${Math.round(bpm)} BPM` : null;
+export function bpmKey(bpm: number | string | null | undefined, key: string | null | undefined): string | null {
+  // jobs.bpm is NUMERIC, which `pg` returns as text ("102"); library_entries.bpm is REAL (a number).
+  const n = typeof bpm === 'number' ? bpm
+    : typeof bpm === 'string' && /^\s*\d+(\.\d+)?\s*$/.test(bpm) ? Number(bpm) : NaN;
+  const b = Number.isFinite(n) && n > 0 && Math.round(n) > 0 ? `${Math.round(n)} BPM` : null;
   const k = typeof key === 'string' && key.trim() ? (spellKey(key)?.text ?? key.trim()) : null;
   return b && k ? `${b} · ${k}` : b ?? k;
 }

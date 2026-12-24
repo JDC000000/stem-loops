@@ -368,7 +368,7 @@ function LiveRow({ s, freeClock }: { s: ListedSong; freeClock: boolean }) {
       {loops || kept ? (
         <span style={{ ...metaLine, columnGap: 12, rowGap: 0, padding: '0 0 0 10px' }} data-testid="song-extras">
           {loops ? (
-            <a href={loops} data-testid="song-download-loops" style={{ ...textBtn, display: 'inline-flex', alignItems: 'center', fontSize: 13 }}>
+            <a href={loops} data-testid="song-download-loops" aria-label={`${DOWNLOAD_LOOPS_LABEL}: ${s.label}`} style={{ ...textBtn, display: 'inline-flex', alignItems: 'center', fontSize: 13 }}>
               {DOWNLOAD_LOOPS_LABEL}
             </a>
           ) : null}

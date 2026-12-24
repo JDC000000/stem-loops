@@ -122,7 +122,8 @@ export const LOOPS_RETENTION_NOTE =
 export function songFailureLine(msg: string | null | undefined): string | null {
   const t = (msg ?? '').trim();
   if (!t) return null;
-  return t.replace(/(?<!\(non-live\) )\b([Vv])ideo(s?)\b(?!\s+files?\b)/g, (_m, v: string, pl: string) => `${v === 'V' ? 'S' : 's'}ong${pl}`);
+  // No regex lookbehind: Safari before 16.4 refuses the whole script file that holds one.
+  return t.replace(/(\(non-live\) )?\b([Vv])ideo(s?)\b(?!\s+files?\b)/g, (m: string, link: string | undefined, v: string, pl: string) => (link ? m : `${v === 'V' ? 'S' : 's'}ong${pl}`));
 }
 
 /** "Dec 23": the day a song expired (the expired state's one line). Null when unknown. */

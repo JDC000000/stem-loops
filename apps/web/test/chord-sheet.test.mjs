@@ -353,23 +353,23 @@ test('All chords while the last section loops: its last bar keeps the loop, thou
   const song = [...SONG.slice(0, -1), obs(22, 24.6, 'G:maj')];
   const sections = [SECTIONS[0], { ...SECTIONS[1], endSec: 24.6 }];
   await withPlayer({ status: 'playing', positionSec: 13, durationSec: 24.6, loop: { startSec: 12, endSec: 24.6, label: 'chorus' } }, async (dom, log) => {
-    assert.match(bars(dom).at(-1).getAttribute('aria-label'), /^Bar 7 of 7, Part 2/);
+    assert.match(bars(dom).at(-1).getAttribute('aria-label'), /^Bar 7 of 7, Section 2/);
     await dom.act(() => bars(dom).at(-1).click());
     assert.deepEqual(log, ['seek 24']);
   }, song, sections);
 });
 
 test('All chords while a part loops, bar lines half a bar after the sections: the bar over the edge belongs to the section it is listed under', async () => {
-  // Every chord changes a second after the worker's section line, so a bar runs from 11 to 13 s, listed under Part 1.
+  // Every chord changes a second after the worker's section line, so a bar runs from 11 to 13 s, listed under Section 1.
   const late = NAMES.concat('C:maj').map((n, i) => obs(Math.max(0, i * BAR - 1), Math.min(24, i * BAR + 1), n));
-  const last = (dom) => bars(dom)[bars(dom).findIndex((b) => /^Bar 1 of \d+, Part 2/.test(b.getAttribute('aria-label'))) - 1];
+  const last = (dom) => bars(dom)[bars(dom).findIndex((b) => /^Bar 1 of \d+, Section 2/.test(b.getAttribute('aria-label'))) - 1];
   await withPlayer({ status: 'playing', positionSec: 1, loop: { startSec: 0, endSec: 12, label: 'verse' } }, async (dom, log) => {
     await dom.act(() => last(dom).click());
-    assert.deepEqual(log, ['seek 11'], 'the loop on Part 1 stays');
+    assert.deepEqual(log, ['seek 11'], 'the loop on Section 1 stays');
   }, late);
   await withPlayer({ status: 'playing', positionSec: 13, loop: { startSec: 12, endSec: 24, label: 'chorus' } }, async (dom, log) => {
     await dom.act(() => last(dom).click());
-    assert.deepEqual(log, ['loop off', 'seek 11'], 'it is outside the loop on Part 2');
+    assert.deepEqual(log, ['loop off', 'seek 11'], 'it is outside the loop on Section 2');
   }, late);
 });
 

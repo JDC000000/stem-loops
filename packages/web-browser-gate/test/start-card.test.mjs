@@ -90,10 +90,11 @@ async function bundle() {
   return { js: js.text, css: nextCss(res) };
 }
 
-async function open(browser, built, [width, height], part = null) {
+async function open(browser, built, [width, height], part = null, init = null) {
   const phone = width < 1000;
   const ctx = await browser.newContext({ viewport: { width, height }, isMobile: phone, hasTouch: phone });
   if (part) await ctx.addInitScript((p) => localStorage.setItem('sl.play.part.v1', p), part);
+  if (init) await ctx.addInitScript(init);
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -278,6 +279,36 @@ for (const vp of SIZES) {
     }
   });
 }
+
+// Review R1 of #1131 (M1): on a computer the card is never drawn in a place it then leaves. Every
+// painted frame from the first, through loading, the chords arriving and the song becoming ready:
+// one top and one height while the card shows.
+for (const vp of [[1024, 500], [1024, 625], [1280, 800], [1366, 625]])
+  test(`${vp.join('x')}: from the first frame to ready, the card shows in one place only`, async () => {
+    const record = () => {
+      window.__frames = [];
+      const f = () => {
+        const c = document.querySelector('[data-testid="start-card"]');
+        if (c && getComputedStyle(c).visibility !== 'hidden') {
+          const r = c.getBoundingClientRect();
+          window.__frames.push(`${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)}x${Math.round(r.height)}`);
+        }
+        requestAnimationFrame(f);
+      };
+      requestAnimationFrame(f);
+    };
+    const { ctx, page, errors, show } = await open(browser, built, vp, null, record);
+    try {
+      await show({ kind: 'ready' }, ready());
+      await page.waitForTimeout(200);
+      const frames = await page.evaluate(() => window.__frames);
+      assert.ok(frames.length > 0, 'the card never showed');
+      assert.deepEqual([...new Set(frames)], [frames.at(-1)], 'the card showed in more than one place or size');
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
 
 test('320x568 with the text twice as big: the card stays clear of the controls and every choice can be reached', async () => {
   const { ctx, page, errors, show } = await open(browser, built, [320, 568]);

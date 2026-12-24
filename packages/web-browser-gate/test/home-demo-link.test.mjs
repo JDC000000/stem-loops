@@ -112,7 +112,7 @@ const layout = (page) =>
     };
   });
 const hint = (page, ...cls) => page.evaluate((c) => document.documentElement.classList.add(...c), cls);
-const SALES = [/What you get/, /Questions/, /account is free|free account/i];
+const SALES = [/What you get/, /Questions/, /Start free to play your own songs/];
 
 for (const [w, h] of [[320, 568], [390, 844], [1040, 800], [1280, 800]]) {
   test(`home @ ${w}x${h}: the form first, one demo card; signed in the same card without the sales text; with a last song one line`, async () => {

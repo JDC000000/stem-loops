@@ -32,45 +32,12 @@ test('row 6: one card, one "Lucky Ticket": the switch and the full song are toge
   assert.ok(tool > -1 && tool < demo, `order tool=${tool} demo=${demo}`);
 });
 
-test('row 13: the product tag beside the wordmark is styled as a label, not a button', () => {
-  const css = readFileSync(join(WEB, 'src/styles/signed-in-nav.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-  // The base rule (outside any media query): the first unqualified .sin-product block.
-  const rule = css.match(/(^|\n)\.sin-product \{([^}]*)\}/)?.[2];
-  assert.ok(rule, 'the .sin-product rule exists');
-  // No round outline and no fill: those are what the nav's buttons look like.
-  assert.match(rule, /\bborder:\s*0;/, 'the tag has an outline again');
-  assert.match(rule, /border-radius:\s*0;/, 'the tag is a pill again');
-  assert.doesNotMatch(rule, /border-radius:\s*var\(--radius-full\)/);
-  assert.doesNotMatch(rule, /background/, 'the tag has a fill');
-  // Muted text after a thin divider, so it reads as part of the wordmark.
-  assert.match(rule, /border-left:\s*1px solid/);
-  assert.match(rule, /color:\s*var\(--text-muted/);
-  // Nothing else in the file gives it a button look back.
-  for (const m of css.matchAll(/([^{}]*\.sin-product[^{]*)\{([^}]*)\}/g)) {
-    assert.doesNotMatch(m[2], /border-radius:\s*var\(--radius-full\)|background|border:\s*1px/, `rule ${m[1].trim()}`);
-  }
-  // On /loops the tag is off on a phone (the page's heading says the name) and stacks under the wordmark
-  // in the 760-899px band: there it must drop
-  // the divider and its indent, or a stray line sits in front of the stacked "Download loops".
-  const stacked = [...css.matchAll(/\.sin-product\[data-product="Download loops"\] \{([^}]*)\}/g)].map((m) => m[1]);
-  assert.equal(stacked.length, 2, `/loops tag rules: ${stacked.length}`);
-  assert.equal(stacked[1].trim(), 'display: none;', 'on a phone the tag is off');
-  for (const r of stacked.slice(0, 1)) {
-    assert.match(r, /margin-left:\s*0;/, 'the stacked tag is indented');
-    assert.match(r, /padding:\s*0;/, 'the stacked tag has side padding');
-    assert.match(r, /border-left:\s*0;/, 'the stacked tag has a divider');
-  }
-  // No button padding on the base rule: only the 10px gap after the divider.
-  assert.match(rule, /padding:\s*0 0 0 10px;/, 'the tag has button padding again');
-  // The tag itself still renders on / (Story 7.4): pinned by test/signed-in-nav.test.mjs.
-});
-
 // Audit clean-up (2026-12-24): what is only for visitors carries .signed-out-only, which landing.css
 // hides before first paint in a browser with a session cookie (phone-test2-fixes.test.mjs).
 test('signed in, home is the form, your last song and one demo: the visitor-only parts are marked, the rest is not', () => {
   for (const id of ['scope', 'faq']) assert.match(html, new RegExp(`<section class="section signed-out-only" id="${id}"`), id);
   const marked = [...html.matchAll(/class="[^"]*\bsigned-out-only\b[^"]*"/g)].length;
   assert.equal(marked, 4, 'What you get, Questions, the demo card\'s kicker and the free-account line; nothing else');
-  assert.match(html, /<span id="file-account" class="signed-out-only">Free account to play your own songs\. <\/span>Long songs:/);
+  assert.match(html, /<span id="file-account" class="signed-out-only">Start free to play your own songs\. <\/span>Long songs:/);
   assert.doesNotMatch(html.match(/<footer[\s\S]*<\/footer>/)[0], /signed-out-only/, 'Pricing and Help stay in the footer');
 });

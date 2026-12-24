@@ -286,7 +286,7 @@ test('the landing states the account rule as it is now: a link and a file both s
   assert.match(RENDER.html, /<a href="\/signup">create a free account<\/a>/);
   assert.doesNotMatch(faq, /on the sign-in page/i);
   // the tool's own note and the demo poster
-  assert.match(ctaNote(), /Free account to play your own songs\./);
+  assert.match(ctaNote(), /Start free to play your own songs\./);
   assert.match(RENDER.textSpaced, /Try it · no account needed Demo song Lucky Ticket/);
   // the old unscoped claims must not come back
   for (const [where, text] of [['tool note', ctaNote()], ['FAQ', faq]]) {
@@ -447,7 +447,7 @@ test('the page claims no submit-time length gate — a long song is trimmed, not
   for (const [where, text] of READ_AS) for (const re of banned) assert.doesNotMatch(text, re, `${where} claims a gate that does not exist (${re})`);
   // Design audit #9: the tool's own note is one line and says nothing about length; /terms and
   // the meta descriptions state the cap and the trim (legal-terms-copy compares them).
-  assert.equal(ctaNote(), 'Free account to play your own songs. Long songs: we use the first 5 minutes. Use audio you have the rights to.');
+  assert.equal(ctaNote(), 'Start free to play your own songs. Long songs: we use the first 5 minutes. Use audio you have the rights to.');
   assert.doesNotMatch(RENDER.textSpaced, /on our side/i, '"on our side" is on the brand-tone avoid list');
 });
 

@@ -44,7 +44,7 @@ const MAX_TRACK_MIN = Math.floor(MAX_TRACK_SEC / 60);
 
 /** The mixer order (lib/play/types.ts). Every new song asks for all six; the form offers no choice. */
 const STEM_ORDER: readonly string[] = PLAYABLE_STEMS;
-/** 29B walk row 2: signed out, the note's "Free account" (before the pick) links to sign-up, back to this form. */
+/** 29B walk row 2: signed out, the note's "Start free" (before the pick) links to sign-up, back to this form. */
 const FILE_SIGN_UP_HREF = signupHref('/#tool');
 
 /**
@@ -925,10 +925,10 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
             page's TrimNote) comes after the choice or after the spend. Wording is short on purpose.
             The rights sentence is legal and stays. A signed-out LINK signs in first
             (lib/pending-link.ts), and the demo songs need no account. */}
-        {/* 29B walk row 2: signed out, "Free account" links to sign-up (no extra line, same height), and
+        {/* 29B walk row 2: signed out, "Start free" links to sign-up (no extra line, same height), and
             describes the file button. Plain text while the after-submit sign-in prompt shows: one link, not two. */}
         <span id="file-account" className="signed-out-only">
-          {signedOut && phase.kind !== 'signin' ? <a href={FILE_SIGN_UP_HREF} id="file-sign-up">Free account</a> : 'Free account'} to play your own songs.{' '}
+          {signedOut && phase.kind !== 'signin' ? <a href={FILE_SIGN_UP_HREF} id="file-sign-up">Start free</a> : 'Start free'} to play your own songs.{' '}
         </span>
         Long songs: we use the first {MAX_TRACK_MIN}&nbsp;minutes. Use audio you have the rights to.
       </p>

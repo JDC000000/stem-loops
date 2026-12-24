@@ -382,7 +382,7 @@
   .root:not([data-large-text]) .body:has([data-over]) { position: relative; }
   .root:not([data-large-text]) .stage:has(> [data-over]),
   .root:not([data-large-text]) .chords[data-over] { position: static; }
-  .root:not([data-large-text]) .main:has([data-over]) > [data-testid='transport'] { visibility: hidden; }
+  .root:not([data-large-text]) .main:has([data-over]) > [data-testid='transport'] > :not([data-testid='transport-hint']) { visibility: hidden; }
   .root[data-large-text] .main:has([data-over]) + .aside { display: none; }
 }
 /* Behind the start card: there, but not something to read round its edges. */

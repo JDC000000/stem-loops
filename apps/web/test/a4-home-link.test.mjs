@@ -215,7 +215,7 @@ test('home form: one short note under the button: the 5-minute rule before the s
   const notes = [...FORM.matchAll(/<p class="hint cta-note">([\s\S]*?)<\/p>/g)];
   assert.equal(notes.length, 1, 'exactly one note under the button');
   const note = notes[0][1].replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-  assert.equal(note, 'Free account to play your own songs. Long songs: we use the first 5 minutes. Use audio you have the rights to.');
+  assert.equal(note, 'Start free to play your own songs. Long songs: we use the first 5 minutes. Use audio you have the rights to.');
   assert.doesNotMatch(FORM, /trimmed on our end|Uses the first/, 'the long-form trim sentence is back under the button');
   assert.match(TOOL_SRC, /Long songs: we use the first \{MAX_TRACK_MIN\}&nbsp;minutes\./, 'the cap is not fed by the binding');
 });

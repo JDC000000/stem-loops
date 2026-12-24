@@ -174,10 +174,10 @@ export function HomeDemo() {
           {busy ? 'Opening the player…' : <>Play the full song<span className="sr-only"> — {MAIN_SONG.title}</span></>}
         </button>
         <div className="demo-songs" role="group" aria-label="Play another demo song">
-          <span aria-hidden="true">Or play</span>
+          <span aria-hidden="true">Or play:</span>
           {OTHER_SONGS.map((s) => (
             <button key={s.slug} {...opens(s)} className="demo-song" data-testid={`home-demo-song-${s.slug}`}>
-              {s.title}
+              “{s.title}”
             </button>
           ))}
         </div>

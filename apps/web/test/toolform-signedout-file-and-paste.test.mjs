@@ -62,10 +62,10 @@ const pasteRefused = ({ atTap = null, ...opts }) => mount({
   },
 });
 
-const NOTE = 'Free account to play your own songs. Long songs: we use the first 5 minutes. Use audio you have the rights to.';
+const NOTE = 'Start free to play your own songs. Long songs: we use the first 5 minutes. Use audio you have the rights to.';
 const noteOf = (dom) => dom.find('.cta-note').textContent.replace(/\s+/g, ' ').trim();
 
-test('row 2: signed out, the note says it BEFORE any pick and its "Free account" links to sign-up; no extra line', async () => {
+test('row 2: signed out, the note says it BEFORE any pick and its "Start free" links to sign-up; no extra line', async () => {
   const r = await mount({
     after: (dom) => {
       return {
@@ -81,10 +81,10 @@ test('row 2: signed out, the note says it BEFORE any pick and its "Free account"
   });
   assert.equal(r.picked, true, 'nothing picked yet');
   assert.equal(r.note, NOTE, 'the note reads the same');
-  assert.equal(r.link, 'Free account');
+  assert.equal(r.link, 'Start free');
   assert.equal(r.inNote, true, 'the link is inside the one note');
   assert.equal(r.href, '/login?mode=signup&return_to=%2F%23tool', 'the sign-up form, back to the home form');
-  assert.equal(r.account, 'Free account to play your own songs.');
+  assert.equal(r.account, 'Start free to play your own songs.');
   assert.equal(r.describedBy, 'file-account', 'the file button is described by the account sentence');
 });
 

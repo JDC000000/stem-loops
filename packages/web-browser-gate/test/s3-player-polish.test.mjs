@@ -1082,6 +1082,13 @@ const oneLine = (m, t, f) => {
   if (m.whiteSpace !== 'nowrap' || m.clamp !== 'none' || m.textOverflow !== 'ellipsis' || m.overflowX !== 'hidden') f.push(`${t}: not the one-line cut (white-space ${m.whiteSpace}, line-clamp ${m.clamp}, text-overflow ${m.textOverflow}, overflow ${m.overflowX})`);
   if (m.clientH > m.lineH + 0.5 || m.scrollH > m.clientH + 0.5) f.push(`${t}: the title is ${m.clientH}/${m.scrollH}px tall, more than one ${m.lineH}px line`);
 };
+// QA F1 (Jon 12-24, approved): a portrait phone 700px or taller lets the title take up to two lines,
+// then the ellipsis; Now keeps its recorded size there too (measured: unchanged at 390x720, 390x844,
+// 412x915). Shorter phones keep the one-line cut.
+const twoLines = (m, t, f) => {
+  if (m.whiteSpace !== 'normal' || m.clamp !== '2' || m.overflowX !== 'hidden') f.push(`${t}: not the two-line clamp (white-space ${m.whiteSpace}, line-clamp ${m.clamp}, overflow ${m.overflowX})`);
+  if (m.clientH > 2 * m.lineH + 0.5) f.push(`${t}: the title is ${m.clientH}px tall, more than two ${m.lineH}px lines`);
+};
 const R6_PHONES = [[320, 568], [375, 667], [390, 844], [390, 664], [390, 720], [412, 664], [412, 915]];
 // Now in three states: a wide chord ("F♯m7" at 0:10), a one-letter chord ("C" at 0:00.5, the
 // largest Now a song shows) and the loading placeholder "—" (with the real 27A counts, 2 of 6).
@@ -1091,7 +1098,7 @@ const R6_STATES = [
   { name: 'loading', now: '—', opts: { loading: true, counts: { loaded: 2, total: 6 } } },
 ];
 for (const vp of R6_PHONES) {
-  test(`27C PR-2 R6 title @ ${vp[0]}x${vp[1]}: one line, cut with an ellipsis, for every title; Now EQUAL to the recorded size; transport on screen`, async () => {
+  test(`27C PR-2 R6 title @ ${vp[0]}x${vp[1]}: ${vp[1] >= 700 ? 'up to two lines (QA F1)' : 'one line'}, cut with an ellipsis, for every title; Now EQUAL to the recorded size; transport on screen`, async () => {
     assert.ok(browser && built, 'setup test did not run or failed');
     const tag = vp.join('x');
     const f = [];
@@ -1111,8 +1118,10 @@ for (const vp of R6_PHONES) {
         if (m.nowText !== st.now) f.push(`${t}: Now shows "${m.nowText}", not "${st.now}"`);
         if (m.text !== title || m.attr !== title) f.push(`${t}: the h1 does not carry the full title (text "${m.text}", title "${m.attr}")`);
         if (m.fontPx !== 22) f.push(`${t}: the title is ${m.fontPx}px, not 22`);
-        oneLine(m, t, f);
-        if (title === LONG_TITLE && !(m.scrollW > m.clientW)) f.push(`${t}: the 69-char title is not cut (${m.clientW}/${m.scrollW}px), so this case does not test the cut`);
+        const tall = vp[1] >= 700;
+        if (tall) twoLines(m, t, f);
+        else oneLine(m, t, f);
+        if (title === LONG_TITLE && !(tall ? m.scrollH > m.clientH : m.scrollW > m.clientW)) f.push(`${t}: the 69-char title is not cut (${m.clientW}/${m.scrollW}px wide, ${m.clientH}/${m.scrollH}px tall), so this case does not test the cut`);
         const was = NOW_E387[tag]?.[st.name];
         if (!(was > 0)) f.push(`${t}: no e387e32 Now size recorded (measured ${m.nowPx}px)`);
         else if (m.nowPx !== was) f.push(`${t}: Now is ${m.nowPx}px, not ${was}px as recorded`);

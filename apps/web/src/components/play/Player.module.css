@@ -83,7 +83,7 @@
 /* 27C PR-2 (R01 I1, V5 P04): the song title is THE header text: larger and heavier
    than everything else in the header, BPM · key included (which stays 20px, #fff:
    addendum v2.4 B3), one line, cut with an ellipsis (the h1 carries the full title in
-   `title`; Song info shows it whole, R6: Jon 12-13, one line at EVERY width, no clamp). */
+   `title`; Song info shows it whole, R6: Jon 12-13). A tall phone allows two lines (QA F1, below). */
 .title {
   margin: 0;
   font-size: 22px;
@@ -93,6 +93,23 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* QA F1 (Jon 12-24, "Let long song titles use two lines in the phone player": approved): on a
+   phone in portrait with room to spare, a long title takes up to two lines, then the ellipsis, so
+   it reads as more than two or three words. Shorter phones keep R6's one line, so Now (the big
+   chord) never loses a size step there; landscape and computers keep it too. */
+@media (max-width: 1023px) and (min-height: 700px) {
+  .title {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+  /* Two lines plus BPM · key outgrow the 64px header: a little air above and below, so the first
+     line does not touch the top edge. Inside the 64px when the title is one line. */
+  .head { padding-top: 4px; padding-bottom: 4px; }
 }
 
 /* One line under the title: "<BPM> BPM · <key>" and the capo / transpose badge, never cut. On a phone it

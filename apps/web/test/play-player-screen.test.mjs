@@ -175,7 +175,7 @@ test('27C PR-2 header: the title h1 comes FIRST, then the one meta line "<artist
   assert.match(h, />102 BPM · B♭ major<\/span>/);
 });
 
-test('27C PR-2 header: a long title is one line cut with an ellipsis at every width (R6, Jon 12-13), and the h1 names it in full (title attribute + text)', () => {
+test('27C PR-2 header: a long title is cut with an ellipsis (one line, R6 Jon 12-13; two lines on a tall phone, QA F1 Jon 12-24), and the h1 names it in full (title attribute + text)', () => {
   const long = 'A Very Long Song Title That Will Never Fit On A 320 Pixel Phone Header';
   const h = decode(ssr({ title: long }));
   assert.match(h, new RegExp(`<h1 class="title" data-testid="player-title" title="${long}">${long}</h1>`));
@@ -189,14 +189,21 @@ test('27C PR-2 header: a long title is one line cut with an ellipsis at every wi
 // R6 (Jon 12-13, FINAL): NO 2-line clamp anywhere. The title is ONE line at every width (phone,
 // landscape, desktop), cut with an ellipsis; the full title is in Song info (reachable on touch)
 // and in the h1's text and `title`. The drawn result is measured in s3-player-polish "R6".
-test('27C PR-2 R6 header CSS: no line clamp anywhere; every .title rule (base and every media block) keeps the one-line cut', () => {
+test('27C PR-2 R6 + QA F1 header CSS: one line everywhere except a portrait phone 700px or taller, where the title clamps at two lines', () => {
   const css = read('src/components/play/Player.module.css');
-  assert.doesNotMatch(css, /line-clamp\s*:/, 'no line-clamp (standard or -webkit-) in the player sheet');
-  assert.doesNotMatch(css, /display\s*:\s*-webkit-box/, 'no -webkit-box in the player sheet');
   const base = cssBlock(css, '.title');
   for (const re of [/white-space:\s*nowrap;/, /overflow:\s*hidden;/, /text-overflow:\s*ellipsis;/]) assert.match(base, re, `base .title keeps ${re}`);
-  // No later .title rule (in any @media) lets the title wrap.
-  const rules = [...css.matchAll(/(^|[\s,}])\.title\s*\{([^}]*)\}/g)].map((m) => m[2]);
+  // QA F1 (Jon 12-24): the one place the title may wrap, and only to two lines.
+  const F1 = '@media (max-width: 1023px) and (min-height: 700px) {';
+  const at = css.indexOf(F1);
+  assert.ok(at > 0, 'the F1 block');
+  const f1 = cssBlock(css.slice(at), '.title') ?? css.slice(at).match(/\n  \.title \{([^}]*)\}/)[1];
+  for (const re of [/white-space:\s*normal;/, /-webkit-line-clamp:\s*2;/, /line-clamp:\s*2;/, /display:\s*-webkit-box;/, /-webkit-box-orient:\s*vertical;/, /overflow-wrap:\s*anywhere;/]) assert.match(f1, re, `F1 .title ${re}`);
+  assert.doesNotMatch(f1, /font-size|line-height/, 'same size as one line: the title stays larger than BPM · key');
+  assert.equal(css.match(/line-clamp\s*:/g).length, 2, 'no other clamp in the player sheet');
+  // No other .title rule (in any other @media) lets the title wrap.
+  const rest = css.slice(0, at) + css.slice(at + F1.length + css.slice(at + F1.length).indexOf('\n}\n') + 3);
+  const rules = [...rest.matchAll(/(^|[\s,}])\.title\s*\{([^}]*)\}/g)].map((m) => m[2]);
   assert.ok(rules.length >= 1, 'a .title rule exists');
   for (const r of rules) assert.doesNotMatch(r, /white-space:\s*(normal|pre-wrap|pre-line|break-spaces)|line-clamp|-webkit-box/, `a .title rule wraps the title: ${r.trim()}`);
 });

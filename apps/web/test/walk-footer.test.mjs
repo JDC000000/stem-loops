@@ -71,6 +71,22 @@ test('footer styles load on every route and have one home', () => {
   assert.doesNotMatch(landing, /^\.(site-footer|footer-row|footer-line|footer-links|back-top)\b/m, 'a second copy of the footer styles is in landing.css');
 });
 
+test('site-footer.css: every rule is scoped to the footer, and the moved layout values are pinned', () => {
+  const css = read('src/styles/site-footer.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const m of css.matchAll(/^([^{}@\n]+)\{/gm)) {
+    for (const sel of m[1].split(',')) {
+      assert.match(sel.trim(), /^\.(site-footer|footer-row|footer-line|footer-links|back-top)\b/, `unscoped selector: ${sel.trim()}`);
+    }
+  }
+  const rule = (sel) => css.split('\n').find((l) => l.startsWith(`${sel} {`)) ?? '';
+  assert.match(rule('.site-footer'), /margin-top: var\(--sl-section\);/);
+  assert.match(rule('.site-footer p'), /margin: 0;/);
+  assert.match(rule('.site-footer .ic'), /width: 24px; height: 24px; flex: none;/);
+  assert.match(rule('.footer-row'), /column-gap: var\(--space-8\);.*justify-content: flex-start;/);
+  assert.match(rule('.back-top'), /margin-left: auto;/);
+  assert.match(rule('.back-top .ic'), /width: 20px; height: 20px;/);
+});
+
 const render = await loadLoginForm();
 const AGREE = /By creating an account you agree to the <a href="\/terms"[^>]*>Terms<\/a> and <a href="\/privacy"[^>]*>Privacy policy<\/a>\./;
 

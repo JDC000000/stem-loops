@@ -15,25 +15,33 @@ export default async function SuccessPage(
   const searchParams = await props.searchParams;
   const user = await getUser().catch(() => null);
   const credits = searchParams.credits && PACKS.has(searchParams.credits) ? searchParams.credits : null;
-  const balance = user ? await serverGet<CreditsBalance>('/api/billing/credits/balance') : null;
+  // No valid pack means a plan purchase (checkout adds &credits= only for packs). A plan buyer
+  // has no credit balance to show, so the balance is only read and shown for a pack.
+  const balance = user && credits ? await serverGet<CreditsBalance>('/api/billing/credits/balance') : null;
 
   return (
     <main style={{ minHeight: 'var(--page-min-h)', padding: '24px 16px', maxWidth: 560, margin: '0 auto', boxSizing: 'border-box' }}>
       {user ? (
         <>
           <h1 style={{ fontSize: 28, margin: 0, color: 'var(--text-primary)' }}>Thank you</h1>
-          <p style={{ color: 'var(--text-secondary)' }}>
-            {credits
-              ? `Your ${credits} credits appear on your account once the payment is confirmed.`
-              : 'Your purchase appears on your account once the payment is confirmed.'}
-          </p>
-          {balance?.ok ? (
-            <p style={{ color: 'var(--text-primary)', fontSize: 18 }}>
-              New balance: <strong>{balance.data.credits_remaining}</strong> credits
-            </p>
+          {credits ? (
+            <>
+              <p style={{ color: 'var(--text-secondary)' }}>
+                {`Your ${credits} credits appear on your account once the payment is confirmed.`}
+              </p>
+              {balance?.ok ? (
+                <p style={{ color: 'var(--text-primary)', fontSize: 18 }}>
+                  New balance: <strong>{balance.data.credits_remaining}</strong> credits
+                </p>
+              ) : (
+                <p style={{ color: 'var(--text-muted)', fontSize: 14 }}>
+                  Your balance may take a moment to update. Check your account shortly.
+                </p>
+              )}
+            </>
           ) : (
-            <p style={{ color: 'var(--text-muted)', fontSize: 14 }}>
-              Your balance may take a moment to update. Check your account shortly.
+            <p style={{ color: 'var(--text-secondary)' }}>
+              Your plan is active once the payment is confirmed. It can take a minute.
             </p>
           )}
           <a href="/account" style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, padding: '0 16px', borderRadius: 8, background: 'var(--btn-primary-bg, var(--accent))', color: 'var(--btn-primary-text, #000)', textDecoration: 'none', fontWeight: 600 }}>

@@ -11,7 +11,6 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import { PARTS, type Part, partLabel, presetBlocked } from '@/lib/play/presets';
 import type { StemProgress } from '@/lib/play/loading-notice';
 import type { StemState, TransportStatus } from '@/lib/play/types';
-import { COVER_PULL_PX } from '../ChordOverlay';
 import styles from './StartCard.module.css';
 
 export const START_TITLE = 'What do you play?';
@@ -122,8 +121,9 @@ export function StartCard({ part, pending, stems, canCount, progress, missing, m
         // is at its CSS place, where it was before 29C.
         card.style.removeProperty('top');
         if (hero && anchor) {
-          // Where the block's top is once covered (until then it still has its own 6px above it).
-          block = hero.getBoundingClientRect().top - (hero.dataset.covered ? 0 : COVER_PULL_PX);
+          // The block moves up a little once covered (its style): the observer below places the
+          // card again then, before the frame is drawn.
+          block = hero.getBoundingClientRect().top;
           // The current bar line at its least and the gap above it (the stage says).
           line = Number(area.querySelector<HTMLElement>('[data-testid="phone-bar-lines"]')?.dataset.lineMin) || 0;
           // The card's top is the block's, so the position line above the block stays in view.

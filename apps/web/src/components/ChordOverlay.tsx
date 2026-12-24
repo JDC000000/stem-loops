@@ -2306,7 +2306,7 @@ function coverChromePx(cover: number, textScale: number): number {
  * The card sits 6px closer under the position row than Now does (4px, not the stage's 10): where
  * it hung before (29C), and 6px more for the bars on a short laptop screen.
  */
-export const COVER_PULL_PX = 6;
+const COVER_PULL_PX = 6;
 /** When Next sits below Now: room for the big name's glyphs, which overhang its 1.05 line box. */
 const NEXT_BELOW_GAP_PX = 12;
 const LINE_GAP_PX = 6;

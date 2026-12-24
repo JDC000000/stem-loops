@@ -170,7 +170,7 @@ for (const vp of [[320, 568], [390, 844], [1024, 768]])
     }
   });
 
-for (const vp of [[390, 844], [360, 800], [1024, 768]]) {
+for (const vp of [[390, 844], [360, 800], [320, 800], [1024, 768]]) {
   const tag = vp.join('x');
   const phone = vp[0] < 1024;
   test(`${tag}, text at 200 %: no word cut or covered, every control in reach`, async () => {

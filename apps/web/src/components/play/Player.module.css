@@ -1005,6 +1005,10 @@
 .root[data-large-text] .menu { width: auto; max-width: calc(100vw - 16px); max-height: calc(100svh - 136px); }
 .root[data-large-text] .menuGroup { flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
 .root[data-large-text] .menuGroup > * { flex: none; }
+/* The three speeds: a little less padding, and they wrap rather than run past the menu's edge
+   (320x800 at 200 %: "75%" ended 17px outside it; 29C). Never cut: a pill is as wide as its words. */
+.root[data-large-text] .segmented3 { display: flex; flex-wrap: wrap; }
+.root[data-large-text] .segmented3 > .segment { flex: 1 1 auto; padding: 0 8px; }
 .root[data-large-text] .easiest { flex-direction: column; align-items: flex-start; gap: 0; padding: 4px 12px; white-space: normal; text-align: left; }
 .root[data-large-text] .chartMode { flex-direction: column; align-items: stretch; }
 .root[data-large-text] .chartMode > .segmented { flex: none; }

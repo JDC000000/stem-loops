@@ -2049,3 +2049,30 @@ test('B2: "Next song ›" is a >= 44px button, neutral (the Play button stays th
   const row = css.match(/\n\.nextRow\s*\{([^}]*)\}/)[1];
   assert.match(row, /flex-shrink:\s*0;/, 'the header row never squeezes the stage into a scroll');
 });
+
+test('QA F2 (29C 12-24): the ⋯ menu closes when keyboard focus leaves it, and stays open while focus is in it or back on ⋯', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    await dom.mount(React.createElement(Player.PlayerView, viewProps()));
+    const more = dom.find('[data-testid="player-more"]');
+    await dom.act(() => more.click());
+    await dom.act();
+    const menu = dom.find('#player-menu');
+    assert.ok(menu, 'open');
+    const items = [...menu.querySelectorAll('button, a')];
+    assert.ok(items.length > 1);
+    await dom.act(() => items[1].focus());
+    assert.ok(dom.find('#player-menu'), 'moving inside the menu keeps it open');
+    await dom.act(() => more.focus());
+    assert.ok(dom.find('#player-menu'), 'Shift+Tab back to ⋯ keeps it open');
+    const outside = dom.window.document.createElement('button');
+    dom.window.document.body.appendChild(outside);
+    await dom.act(() => outside.focus());
+    await dom.act();
+    assert.equal(dom.find('#player-menu'), null, 'Tab past the last item closes it');
+    assert.equal(more.getAttribute('aria-expanded'), 'false');
+    assert.equal(dom.window.document.activeElement, outside, 'focus stays where it went');
+    outside.remove();
+    await dom.unmountAll();
+  });
+});

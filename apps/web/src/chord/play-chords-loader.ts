@@ -13,7 +13,7 @@
 
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 /** One chord region. Matches ChordSegment in apps/worker/src/worker/chord_source.py
  *  one-for-one (snake_case → camelCase), so the on-wire contract is stable even
@@ -186,10 +186,16 @@ export async function fetchPlayChords(
  * A missing `jobId` returns `loading` without a fetch (the ChordOverlay's
  * live-capture mode ignores the value).
  */
-export function usePlayChords(jobId: string | null | undefined): PlayChordsResult {
+export function usePlayChords(jobId: string | null | undefined, retryKey = 0): PlayChordsResult {
   const [result, setResult] = useState<PlayChordsResult>(LOADING);
+  /** The job whose chords loaded (or were answered for): a later `retryKey` leaves those alone. */
+  const settledFor = useRef<string | null>(null);
 
   useEffect(() => {
+    // QA R10 (12-24): "Try again" bumps retryKey. Only a load that failed is fetched again, so
+    // chords on screen never blink back to loading.
+    if (jobId && settledFor.current === jobId) return;
+    settledFor.current = null;
     setResult(LOADING);
     if (!jobId) return;
     const controller = new AbortController();
@@ -198,7 +204,9 @@ export function usePlayChords(jobId: string | null | undefined): PlayChordsResul
     (async () => {
       try {
         const data = await fetchPlayChords(jobId, controller.signal);
-        if (!stopped) setResult(data);
+        if (stopped) return;
+        if (!(data.status === 'unavailable' && data.reason === 'load_failed')) settledFor.current = jobId;
+        setResult(data);
       } catch (err) {
         if ((err as Error)?.name === 'AbortError') return;
         // eslint-disable-next-line no-console
@@ -211,7 +219,7 @@ export function usePlayChords(jobId: string | null | undefined): PlayChordsResul
       stopped = true;
       controller.abort();
     };
-  }, [jobId]);
+  }, [jobId, retryKey]);
 
   return result;
 }

@@ -496,7 +496,7 @@ test('a next page that never comes: the row stops saying "Starting…" when the 
   });
 });
 
-test('Stop while the next page is opening, with the menu open: phone Back closes the menu again', async () => {
+test('Stop while the next page is opening, with the menu open: the end card takes focus, so the menu closes with its Back entry (QA F2)', async () => {
   await scene({ sets: [listOf(song(1), song(2))] }, async (t) => {
     await played(t);
     await t.end();
@@ -504,9 +504,11 @@ test('Stop while the next page is opening, with the menu open: phone Back closes
     await t.tap('player-more');
     await t.settle();
     assert.equal(history.state?.sheetDepth ?? 0, 0);
-    await t.tap('set-next-stop');
+    // A click that does not move focus (a screen reader's), as a pointer tap outside closes the menu anyway.
+    await t.dom.act(() => document.querySelector('[data-testid="set-next-stop"]').click());
     await t.settle();
-    assert.equal(history.state?.sheetDepth, 1);
+    assert.equal(document.querySelector('[data-testid="player-more"]').getAttribute('aria-expanded'), 'false', 'focus went to the end card, out of the menu');
+    assert.equal(history.state?.sheetDepth ?? 0, 0, 'no Back entry left for a closed menu');
   });
 });
 

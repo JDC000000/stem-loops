@@ -327,17 +327,118 @@ test('#7 @ 320x568: the header buttons wrap at 200 % page zoom; a long unbroken 
     await page.evaluate(() => { document.documentElement.style.zoom = '2'; });
     await settle();
     const hd = await page.evaluate(() => {
-      const box = document.querySelector('[class*="headActions"]');
+      // UI audit 12-23: the header's one action row (components/ui/PageKit): lime Play, then the
+      // ghost pills Share, Edit, Rename, and the red "Delete list" at the far end.
+      const box = document.querySelector('[data-testid="set-actions"]');
       return {
+        play: box.querySelector('[data-testid="set-play"]')?.textContent ?? null,
         buttons: [...box.querySelectorAll('button')].map((b) => { const r = b.getBoundingClientRect(); return { text: b.textContent, r: r.right, y: r.y }; }),
         boxOver: box.scrollWidth - box.clientWidth,
         docOver: document.scrollingElement.scrollWidth - document.scrollingElement.clientWidth,
       };
     });
-    if (JSON.stringify(hd.buttons.map((b) => b.text)) !== JSON.stringify(['Share', 'Rename', 'Edit', 'Delete'])) f.push(`head buttons are ${JSON.stringify(hd.buttons.map((b) => b.text))}`);
+    if (hd.play !== `Play ${RICK}`) f.push(`the header Play reads ${JSON.stringify(hd.play)}`);
+    if (JSON.stringify(hd.buttons.map((b) => b.text)) !== JSON.stringify(['Share', 'Edit', 'Rename', 'Delete list'])) f.push(`head buttons are ${JSON.stringify(hd.buttons.map((b) => b.text))}`);
     if (hd.boxOver > 1) f.push(`at 200 % zoom the header buttons overflow their box by ${hd.boxOver}px (they must wrap)`);
+    // The buttons themselves (not counting Play, which has a row of its own on a phone) wrap.
     if (new Set(hd.buttons.map((b) => Math.round(b.y))).size < 2) f.push('at 200 % zoom the header buttons are still on one line (expected to wrap; check is vacuous otherwise)');
     if (hd.docOver > 0) f.push(`at 200 % zoom the read-mode page scrolls sideways by ${hd.docOver}px`);
+    if (errors.length) f.push(`page errors: ${errors.join(' | ')}`);
+  } finally {
+    await ctx.close();
+  }
+  assert.deepEqual(f, []);
+});
+
+// R1 review of PR 1111: the list is one card that clips its rows (overflow: hidden, for the
+// rounded corners). The keyboard focus ring of a row must still be whole (drawn inside the row),
+// the row being dragged keeps the selected look (#222 + a 2px white edge) and the drop line is
+// not cut on the first or last row.
+test('#7 @ 390x844: a focused row shows its whole ring inside the list; the dragged row is selected; the drop line is inside the list', async () => {
+  assert.ok(browser && built, 'setup test did not run or failed');
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.route('**/*', async (route) => {
+    const u = new URL(route.request().url());
+    if (u.hostname !== 'gate.test') return route.abort();
+    if (u.pathname === '/')
+      return route.fulfill({ contentType: 'text/html', body:
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+        '<link rel="stylesheet" href="/out.css"></head><body><div id="root"></div><script src="/out.js"></script></body></html>' });
+    if (u.pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
+    if (u.pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
+    if (u.pathname === `/api/set-lists/${LIST}` && route.request().method() === 'GET')
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ list: { id: LIST, name: 'JAMS', is_demo: false, items: ITEMS } }) });
+    return route.fulfill({ status: 404, body: '' });
+  });
+  const f = [];
+  try {
+    await page.goto('http://gate.test/');
+    await page.waitForSelector('[data-testid="set-item"]', { timeout: 30000 });
+    await page.evaluate(() => document.fonts.ready);
+    // Keyboard focus on the first and the last playable row (Tab, so :focus-visible applies).
+    for (const idx of [0, 2]) {
+      await page.evaluate((i) => {
+        const links = [...document.querySelectorAll('[data-testid="set-item"] a')];
+        const target = document.querySelectorAll('[data-testid="set-item"]')[i].querySelector('a');
+        const before = links[links.indexOf(target) - 1] ?? document.querySelector('[data-testid="set-delete-top"]');
+        before.focus();
+      }, idx);
+      await page.keyboard.press('Tab');
+      const ring = await page.evaluate((i) => {
+        const a = document.querySelectorAll('[data-testid="set-item"]')[i].querySelector('a');
+        const list = document.querySelector('[data-testid="set-items"]');
+        const cs = getComputedStyle(a);
+        const lcs = getComputedStyle(list);
+        const w = parseFloat(cs.outlineWidth) || 0;
+        const off = parseFloat(cs.outlineOffset) || 0;
+        const r = a.getBoundingClientRect();
+        const l = list.getBoundingClientRect();
+        const bw = parseFloat(lcs.borderLeftWidth) || 0;
+        // The ring's outer edge: the link's box grown by offset + width.
+        const grow = off + w;
+        return {
+          focused: document.activeElement === a && a.matches(':focus-visible'),
+          style: cs.outlineStyle, w, clips: lcs.overflowX !== 'visible',
+          inside: r.left - grow >= l.left + bw - 0.5 && r.right + grow <= l.right - bw + 0.5 && r.top - grow >= l.top + bw - 0.5 && r.bottom + grow <= l.bottom - bw + 0.5,
+        };
+      }, idx);
+      if (!ring.focused) f.push(`row ${idx + 1}: the row link did not take keyboard focus`);
+      if (ring.style === 'none' || ring.w < 2) f.push(`row ${idx + 1}: no 2px focus ring (${ring.style} ${ring.w}px)`);
+      if (!ring.clips) f.push('the list no longer clips: this check is vacuous, update it');
+      if (!ring.inside) f.push(`row ${idx + 1}: the focus ring reaches outside the list, which clips it`);
+    }
+    // Drag the first row down by a pointer (the handle is pointer-only).
+    await page.click('[data-testid="set-edit"]');
+    await page.waitForSelector('[data-testid="set-drag"]');
+    const hb = await page.locator('[data-testid="set-drag"]').first().boundingBox();
+    await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2 + 40, { steps: 5 });
+    await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2 + 200, { steps: 8 });
+    await page.waitForSelector('[data-drop]', { timeout: 5000 });
+    const d = await page.evaluate(() => {
+      const row = document.querySelector('[data-drag="true"]');
+      const drop = document.querySelector('[data-drop]');
+      const list = document.querySelector('[data-testid="set-items"]');
+      const cs = getComputedStyle(row);
+      const after = getComputedStyle(drop, '::after');
+      const dr = drop.getBoundingClientRect();
+      const l = list.getBoundingClientRect();
+      const top = after.top === 'auto' ? dr.bottom - parseFloat(after.bottom) - parseFloat(after.height) : dr.top + parseFloat(after.top);
+      return {
+        bg: cs.backgroundColor, shadow: cs.boxShadow,
+        last: drop === list.lastElementChild, where: drop.dataset.drop,
+        lineTop: top, lineBottom: top + parseFloat(after.height), listTop: l.top, listBottom: l.bottom,
+      };
+    });
+    if (d.bg !== 'rgb(34, 34, 34)') f.push(`the dragged row's fill is ${d.bg}, want #222`);
+    if (!/rgb\(255, 255, 255\) 0px 0px 0px 2px inset/.test(d.shadow)) f.push(`the dragged row has no 2px white edge: ${d.shadow}`);
+    if (!d.last || d.where !== 'after') f.push(`the drop target is not after the last row (${d.where}, last=${d.last}); the end-of-list check is vacuous`);
+    if (d.lineTop < d.listTop || d.lineBottom > d.listBottom) f.push(`the drop line (${d.lineTop.toFixed(1)}..${d.lineBottom.toFixed(1)}) is cut by the list (${d.listTop.toFixed(1)}..${d.listBottom.toFixed(1)})`);
+    await page.mouse.up();
     if (errors.length) f.push(`page errors: ${errors.join(' | ')}`);
   } finally {
     await ctx.close();

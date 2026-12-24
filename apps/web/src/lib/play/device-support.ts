@@ -58,6 +58,17 @@ import { PLAYBACK_SAMPLE_RATE } from './types.ts';
 
 export type ConstrainedReason = 'mobile' | 'touch-only' | 'low-memory';
 
+/**
+ * How many stems of a DEMO song may decode at once (engine.ts "TWO AT ONCE"): 2 on the desktop
+ * path of a Chromium browser, else 1. Chromium is recognised by `navigator.userAgentData`, which
+ * Safari and Firefox lack: an iPad with a trackpad is on the desktop path, and WebKit must never
+ * decode two at once (WebKit bug 227636).
+ */
+export function demoDecodeLanes(profile: { readonly reason: ConstrainedReason | null }, nav: unknown): 1 | 2 {
+  const chromium = !!(nav as { userAgentData?: unknown } | null | undefined)?.userAgentData;
+  return profile.reason === null && chromium ? 2 : 1;
+}
+
 export interface DeviceSignals {
   /** `navigator.userAgentData?.mobile`; undefined where the API is absent. */
   readonly uaDataMobile?: boolean;

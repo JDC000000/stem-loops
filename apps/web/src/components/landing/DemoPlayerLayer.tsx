@@ -40,5 +40,5 @@ export default function DemoPlayerLayer({ jobId, onClose }: { jobId: string; onC
   }, []);
 
   if (!host) return null;
-  return createPortal(<JobView id={jobId} signedIn={false} onBack={onClose} />, host);
+  return createPortal(<JobView id={jobId} signedIn={false} onBack={onClose} demo />, host);
 }

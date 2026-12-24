@@ -100,17 +100,22 @@ main[tabindex="-1"]:focus { outline: none; }
   min-width: 0;
   margin-right: auto;
 }
+/* 29B walk row 13: a LABEL, not a button. It used to be an outlined pill, the same shape as the
+   nav's own buttons beside it, so it read as a third "Play along" to press. Now it is plain muted
+   text after a thin divider: no fill, no round outline, no button padding. */
 .sin-product {
   display: inline-flex;
   align-items: center;
   min-height: 24px;
-  padding: 0 10px;
-  border: 1px solid var(--border-default, #2a2a2a);
-  border-radius: var(--radius-full);
+  margin-left: 6px;
+  padding: 0 0 0 10px;
+  border: 0;
+  border-left: 1px solid var(--border-default, #2a2a2a);
+  border-radius: 0;
   font-size: 13px;
   line-height: 1;
   white-space: nowrap;
-  color: var(--text-secondary, #e0e0e0);
+  color: var(--text-muted, #999999);
 }
 
 /* ── Nav items ──────────────────────────────────────────── */
@@ -183,7 +188,7 @@ main[tabindex="-1"]:focus { outline: none; }
      wide fallback font), inside the 696px a 760px viewport leaves. Bar height is unchanged
      (44px wordmark + 16px tag < the 64px min-height). Only /loops: no other page carries this tag. */
   .sin-brand:has(.sin-product[data-product="Download loops"]) { flex-direction: column; align-items: flex-start; gap: 0; }
-  .sin-product[data-product="Download loops"] { min-height: 0; padding: 0 6px; font-size: 12px; line-height: 16px; }
+  .sin-product[data-product="Download loops"] { min-height: 0; margin-left: 0; padding: 0; border-left: 0; font-size: 12px; line-height: 16px; }
 }
 
 /* ── Phone ──────────────────────────────────────────────
@@ -200,7 +205,7 @@ main[tabindex="-1"]:focus { outline: none; }
      small, under the wordmark (the brand stacks; the bar stays one row of items). On Play along
      pages the current "Play" item already says it. */
   .sin-brand:has(.sin-product[data-product="Download loops"]) { flex-direction: column; align-items: flex-start; gap: 0; }
-  .sin-product[data-product="Download loops"] { display: inline-flex; min-height: 0; padding: 0 6px; font-size: 12px; line-height: 16px; }
+  .sin-product[data-product="Download loops"] { display: inline-flex; min-height: 0; margin-left: 0; padding: 0; border-left: 0; font-size: 12px; line-height: 16px; }
   /* wrap, not nowrap (29C 12-23 phone test 2): with larger text (130 %, 200 %) the items no longer
      fit beside the wordmark and used to cover it. Wrapping moves them to a second row only when
      they do not fit, so at normal text the bar is one row, as before. */

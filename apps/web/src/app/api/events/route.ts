@@ -1,5 +1,5 @@
 // POST /api/events — practice events for the KPI board, stored in OUR OWN database
-// (public.practice_events, migration 046). The page sends them with navigator.sendBeacon
+// (public.practice_events, migrations 046 and 054). The page sends them with navigator.sendBeacon
 // (lib/practice-queue.ts), which never reads the answer, so every answer is an empty body:
 // nothing is echoed back.
 //

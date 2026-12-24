@@ -10,8 +10,9 @@
 //   * the form sits ABOVE the demo on the home page, so its button is on the first screen of a phone;
 //   * a 44 px "Paste" button reads the clipboard on that tap only (never without a user gesture);
 //     a YouTube link is filled in and the focus moves to the button;
-//   * no stem picker on phones: a phone always asks for all six (the picker's toggle did nothing
-//     there, and play-along needs every stem); desktop keeps the chips;
+//   * no stem picker (phones 2026-11-21, every screen 2026-12-24): every new song, link or file, asks
+//     for all six stems, because play-along needs them all. Stems are a choice only when downloading
+//     loops, so that choice belongs to the Download loops page (/loops);
 //   * a signed-out visitor who submits a LINK signs in FIRST, and the link is started as soon as
 //     they are back (lib/pending-link.ts).
 //   * #836 (2026-12-07): a FILE needs sign-in too. Signed out, nothing is sent: the form shows a
@@ -32,15 +33,38 @@ import {
 import { hasSessionCookie } from '@/components/chrome/SignedInNav';
 import { MAX_TRACK_SEC, PLAYABLE_STEMS } from '@/lib/play/types';
 import { isFinalStartRefusal, startRefusalMessage } from '@/lib/error-copy';
-import { LINK_SIGN_IN_AGAIN, UPLOAD_SIGN_IN_HREF, UPLOAD_SIGN_IN_PROMPT, isUploadSignInRefusal } from '@/lib/upload-auth';
+import {
+  LINK_SIGN_IN_AGAIN, UPLOAD_SIGN_IN_HREF, UPLOAD_SIGN_IN_LEAD, UPLOAD_SIGN_IN_PROMPT, UPLOAD_SIGN_UP_HREF, isUploadSignInRefusal,
+} from '@/lib/upload-auth';
+import { signupHref } from '@/lib/auth/login-mode';
+import { readDeviceSignals } from '@/lib/play/device-support';
 import { Ic } from './Icons';
 
 const MAX_TRACK_MIN = Math.floor(MAX_TRACK_SEC / 60);
 
-/** The mixer order (lib/play/types.ts). A phone always asks for all six. */
+/** The mixer order (lib/play/types.ts). Every new song asks for all six; the form offers no choice. */
 const STEM_ORDER: readonly string[] = PLAYABLE_STEMS;
-/** Below the landing's 760px breakpoint there is no stem picker: every stem is sent. */
-const PHONE_QUERY = '(max-width: 759px)';
+/** 29B walk row 2: signed out, the note's "Free account" (before the pick) links to sign-up, back to this form. */
+const FILE_SIGN_UP_HREF = signupHref('/#tool');
+
+/**
+ * 29B walk row 12: phone or computer, for the "couldn’t read your clipboard" wording. The same rule as the
+ * player (lib/play/device-support.ts): touch-only = `(pointer: coarse)` and no `(any-pointer: fine)`;
+ * without matchMedia, any touch points. A touch laptop has a trackpad, so it gets the keyboard line.
+ */
+function touchOnly(): boolean {
+  const s = readDeviceSignals(typeof window !== 'undefined' ? window : globalThis);
+  if (typeof s.coarsePointer === 'boolean' && typeof s.anyFinePointer === 'boolean') return s.coarsePointer && !s.anyFinePointer;
+  return (s.maxTouchPoints ?? 0) > 0;
+}
+function isMac(): boolean {
+  try {
+    const n = navigator as Navigator & { userAgentData?: { platform?: string } };
+    return /mac/i.test(n.userAgentData?.platform || n.platform || '');
+  } catch {
+    return false;
+  }
+}
 
 type LockManagerLike = { request: (name: string, cb: () => Promise<unknown>) => Promise<unknown> };
 
@@ -113,6 +137,8 @@ const ERR = {
   clip_empty: ['Your clipboard is empty.', 'Copy the link in YouTube (Share, then Copy link) and tap Paste again.'],
   clip_other: ['That isn’t a YouTube video link.', 'Copy the video’s link in YouTube (Share, then Copy link) and tap Paste again.'],
   clip_denied: ['We couldn’t read your clipboard.', 'Press and hold the box, then choose Paste.'],
+  // A computer: the suffix is "Ctrl+V." or, on a Mac, "Cmd+V.".
+  clip_denied_key: ['We couldn’t read your clipboard.', 'Click the box, then press '],
   // Fail closed (PR #332, round 2): never start a signed-out link job on an unknown answer.
   auth_unknown: ['We couldn’t check whether you’re signed in.', 'Check your connection, then tap Try again.'],
   storage_blocked: ['Your browser is blocking site storage, so we can’t keep your link while you sign in.', 'Sign in first (top right), then paste the link again.'],
@@ -197,32 +223,25 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
   // No loop length here (2026-11-15): Download loops is its own product (/loops), and the Play
   // along form neither sells nor configures it. The job gets the API's default loop length
   // (4 bars, app/api/jobs/route.ts), which is what the /loops intro states.
-  const [stems, setStems] = useState<ReadonlySet<string>>(() => new Set(STEM_ORDER));
-  const setStemChecked = useCallback((name: string, checked: boolean) => {
-    setStems((prev) => {
-      const next = new Set(prev);
-      if (checked) next.add(name);
-      else next.delete(name);
-      return next;
-    });
-  }, []);
   const formRef = useRef<HTMLFormElement>(null);
   const sourceRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const replaceRef = useRef<HTMLButtonElement>(null);
   const fileBtnRef = useRef<HTMLButtonElement>(null);
-  const firstStemRef = useRef<HTMLInputElement>(null);
   const jobLinkRef = useRef<HTMLAnchorElement>(null);
   const ctaRef = useRef<HTMLButtonElement>(null);
+  // The sign-in prompt's first link (29B walk row 1: "Create a free account"), focused when it shows.
   const signInRef = useRef<HTMLAnchorElement>(null);
-  const focusNext = useRef<'source' | 'replace' | 'stem' | 'job' | 'cta' | 'signin' | null>(null);
+  const focusNext = useRef<'source' | 'replace' | 'job' | 'cta' | 'signin' | null>(null);
 
   const [text, setText] = useState('');
   const [file, setFileState] = useState<File | null>(null);
   const [err, setErr] = useState<{ code: ErrCode; suffix?: string } | null>(null);
-  const [stemsErr, setStemsErr] = useState(false);
   // The Paste button shows only where the async clipboard read exists (checked after mount).
   const [canPaste, setCanPaste] = useState(false);
+  // No session cookie (checked after mount, so the server render stays the same): say a file needs
+  // a free account before the pick. Only a hint; submit still checks the server (signedInNow).
+  const [signedOut, setSignedOut] = useState(false);
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const [dragging, setDragging] = useState(false);
   const [live, setLive] = useState('');
@@ -251,7 +270,6 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
     focusNext.current = null;
     if (f === 'source') (sourceRef.current ?? fileBtnRef.current)?.focus();
     else if (f === 'replace') replaceRef.current?.focus();
-    else if (f === 'stem') firstStemRef.current?.focus();
     else if (f === 'job') jobLinkRef.current?.focus();
     else if (f === 'cta') ctaRef.current?.focus();
     else if (f === 'signin') signInRef.current?.focus();
@@ -379,15 +397,15 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
     } catch {
       setCanPaste(false);
     }
+    try {
+      setSignedOut(!hasSessionCookie(document.cookie));
+    } catch {
+      setSignedOut(false);
+    }
   }, []);
 
-  const orderedStems = STEM_ORDER.filter((s) => stems.has(s));
-  const n = orderedStems.length;
-  const stemTxt = `${n}${n === 1 ? ' stem' : ' stems'}`;
-  const showStemsErr = stemsErr && n === 0;
-
   /** Start a job. Resolves true when it started (the browser is on its way to the job page). */
-  async function runJob(canonicalUrl: string | null, sendStems: readonly string[]): Promise<boolean> {
+  async function runJob(canonicalUrl: string | null): Promise<boolean> {
     const isFile = !!file;
     const base = { isFile, done: null, pct: 0 } as const;
     try {
@@ -437,7 +455,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
             jobId: sent.jobId,
             uploadKey: sent.key,
             filename: file.name,
-            stems: sendStems,
+            stems: STEM_ORDER,
           }, deps.fetch);
         } catch (e) {
           // The server does not know this upload reference: the next try sends the file again.
@@ -448,7 +466,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
         jobId = job.id;
       } else {
         setPhase({ kind: 'busy', ...base, now: null, pct: 100, label: 'Starting…', msg: 'Starting your song…' });
-        const job = await postJson<{ id: string; existing?: boolean }>('/api/jobs', { url: canonicalUrl, stems: sendStems }, deps.fetch);
+        const job = await postJson<{ id: string; existing?: boolean }>('/api/jobs', { url: canonicalUrl, stems: STEM_ORDER }, deps.fetch);
         jobId = job.id;
         existing = job.existing === true;
       }
@@ -483,14 +501,6 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
     }
   }
 
-  const isPhone = () => {
-    try {
-      return window.matchMedia(PHONE_QUERY).matches;
-    } catch {
-      return false;
-    }
-  };
-
   /** Show a fail-closed error: the CTA reads "Try again" and the link stays in the box. */
   const failClosed = (code: 'auth_unknown' | 'storage_blocked') => {
     setPhase({ kind: 'failed', head: ERR[code][0], body: ERR[code][1] });
@@ -512,22 +522,22 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
    * A file: signed in, it is sent here. Signed out, nothing is sent and the sign-in prompt
    * shows. Unknown (network error, 5xx): FAIL CLOSED with a retry, as for a link.
    */
-  async function submitFile(sendStems: readonly string[]) {
+  async function submitFile() {
     setPhase({ kind: 'busy', isFile: true, done: null, now: null, pct: 0, label: 'Starting…', msg: 'Checking you’re signed in…' });
     const signedIn = await signedInNow(deps);
     if (signedIn === true) {
-      await runJob(null, sendStems);
+      await runJob(null);
       return;
     }
     if (signedIn === null) return failClosed('auth_unknown');
     showSignIn();
   }
 
-  async function submitLink(canonical: string, sendStems: readonly string[]) {
+  async function submitLink(canonical: string) {
     setPhase({ kind: 'busy', isFile: false, done: null, now: null, pct: 0, label: 'Starting…', msg: 'Starting your song…' });
     const signedIn = await signedInNow(deps);
     if (signedIn === true) {
-      await runJob(canonical, sendStems);
+      await runJob(canonical);
       return;
     }
     if (signedIn === null) return failClosed('auth_unknown');
@@ -554,14 +564,6 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
       setPhase({ kind: 'idle' });
       return;
     }
-    // Phones have no stem picker: all six, always. Desktop sends what its chips say.
-    const sendStems = isPhone() ? [...STEM_ORDER] : orderedStems;
-    if (!sendStems.length) {
-      setStemsErr(true);
-      focusNext.current = 'stem';
-      setPhase((p) => (p.kind === 'failed' ? p : { kind: 'idle' }));
-      return;
-    }
     let canonical: string | null = null;
     if (!file) {
       canonical = canonicalizeYoutubeUrl(t);
@@ -579,8 +581,8 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
       }
     }
     setErr(null);
-    if (canonical) void submitLink(canonical, sendStems);
-    else void submitFile(sendStems);
+    if (canonical) void submitLink(canonical);
+    else void submitFile();
   }
 
   // Every home load settles the saved link (lib/pending-link.ts), once, on mount:
@@ -633,10 +635,10 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
       if (!link) return; // nothing saved for this nonce, or another tab already started it
       setText(link);
       setLive('Signed in. Starting your song.');
-      const ok = await runJob(link, isPhone() ? [...STEM_ORDER] : STEM_ORDER.filter((x) => stems.has(x)));
+      const ok = await runJob(link);
       if (!ok) clearInFlight(store, link); // a failed start may be retried by hand at once
     })();
-    // Runs once on mount; `stems` is the default set at that moment.
+    // Runs once on mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -665,7 +667,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
       // Read on this tap only: the browser may show its own Paste prompt.
       t = (await navigator.clipboard.readText()).trim();
     } catch {
-      setErr({ code: 'clip_denied' });
+      setErr(touchOnly() ? { code: 'clip_denied' } : { code: 'clip_denied_key', suffix: isMac() ? 'Cmd+V.' : 'Ctrl+V.' });
       focusNext.current = 'source';
       return;
     }
@@ -759,7 +761,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
             id="file-btn"
             ref={fileBtnRef}
             className="btn btn-secondary btn-field btn-field-full"
-            aria-describedby="source-label source-help source-error"
+            aria-describedby={`source-label source-help${signedOut ? ' file-account' : ''} source-error`}
             onClick={() => fileRef.current?.click()}
           >
             <Ic name="file" />
@@ -848,50 +850,13 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
           id="file-btn"
           ref={fileBtnRef}
           className="btn btn-ghost btn-file-alt"
+          aria-describedby={signedOut ? 'file-account' : undefined}
           onClick={() => fileRef.current?.click()}
         >
           <Ic name="file" />
           <span>Or choose a file</span>
         </button>
       )}
-
-      {/* Wide screens only: below 760px the picker is not shown and every stem is sent (landing.css). */}
-      <div className="options" id="options">
-        <fieldset className="group" id="stems-group">
-          <legend className="label">Stems</legend>
-          <div className="chips chips-3">
-            {STEM_ORDER.map((s, i) => (
-              <label className="chip" data-stem={s} key={s}>
-                <input
-                  type="checkbox"
-                  name="stem"
-                  value={s}
-                  ref={i === 0 ? firstStemRef : undefined}
-                  checked={stems.has(s)}
-                  aria-describedby={s === 'other' ? 'other-hint' : undefined}
-                  onChange={(e) => setStemChecked(s, e.target.checked)}
-                />
-                <span className="chip-face">
-                  <Ic name="check" className="chip-check" />
-                  {s}
-                </span>
-              </label>
-            ))}
-          </div>
-          <p className="hint hint-tight other-hint" id="other-hint">Other: whatever is left after the five.</p>
-          <p className="error" id="stems-error" role="alert" hidden={!showStemsErr}>
-            <Ic name="alert" />
-            <span>
-              <strong>Pick at least one stem.</strong> Choose any stem above.
-            </span>
-          </p>
-        </fieldset>
-
-      </div>
-
-      <p className="readout mono sr-only" id="readout" aria-live="polite">
-        {n ? stemTxt : 'No stems selected'}
-      </p>
 
       <button
         type="submit"
@@ -940,7 +905,11 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
               <Ic name="alert" />
               <span>
                 <strong>{UPLOAD_SIGN_IN_PROMPT[0]}</strong> {UPLOAD_SIGN_IN_PROMPT[1]}{' '}
-                <a href={UPLOAD_SIGN_IN_HREF} id="upload-sign-in" ref={signInRef}>
+                <a href={UPLOAD_SIGN_UP_HREF} id="upload-sign-up" ref={signInRef}>
+                  Create a free account
+                </a>{' '}
+                {UPLOAD_SIGN_IN_LEAD}{' '}
+                <a href={UPLOAD_SIGN_IN_HREF} id="upload-sign-in">
                   Sign in
                 </a>
               </span>
@@ -973,7 +942,12 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
             page's TrimNote) comes after the choice or after the spend. Wording is short on purpose.
             The rights sentence is legal and stays. A signed-out LINK signs in first
             (lib/pending-link.ts), and the demo songs need no account. */}
-        Free account to play your own songs. Long songs: we use the first {MAX_TRACK_MIN}&nbsp;minutes. Use audio you have the rights to.
+        {/* 29B walk row 2: signed out, "Free account" links to sign-up (no extra line, same height), and
+            describes the file button. Plain text while the after-submit sign-in prompt shows: one link, not two. */}
+        <span id="file-account">
+          {signedOut && phase.kind !== 'signin' ? <a href={FILE_SIGN_UP_HREF} id="file-sign-up">Free account</a> : 'Free account'} to play your own songs.
+        </span>{' '}
+        Long songs: we use the first {MAX_TRACK_MIN}&nbsp;minutes. Use audio you have the rights to.
       </p>
     </form>
   );

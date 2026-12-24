@@ -1,6 +1,6 @@
 // J9 — Slice 2a: a SIGNED-OUT visitor plays a demo song (design v1.5 P3.1, P4; DB-12a).
 //
-//   home → the live demo poster (no network until the tap) → Play the demo → the real player
+//   home → the live demo poster (no audio until the tap) → Play the demo → the real player
 //   → Play → chords visible → tap a section → it jumps there → hold it → it loops
 //   → back to home  (D4, 2026-11-21: tap = jump, long-press = loop)
 //
@@ -36,6 +36,17 @@ export async function makeDemo(j) {
     sql(`UPDATE jobs SET is_demo = false WHERE is_demo AND id <> '${jobId}'`);
     sql(`UPDATE jobs SET is_demo = true WHERE id = '${jobId}'`);
     j.step('setup: flagged is_demo, owned by the demo system account', 'info', `${jobId} owner=${sql(`SELECT user_id FROM jobs WHERE id='${jobId}'`)}`);
+    // The server keeps its demo list for DEMO_LIST_TTL_MS (60 s, lib/demo-songs.ts), and any home
+    // page that showed the demo card has already asked for it: this journey's own upload, or an
+    // earlier journey. Production's demos never change under a visitor; here, wait for the new one.
+    let listed = false;
+    for (let i = 0; i < 40 && !listed; i += 1) {
+      const res = await page.request.get('/api/demos', { failOnStatusCode: false });
+      const body = await res.json().catch(() => null);
+      listed = body?.demos?.length === 1 && body.demos[0].id === jobId;
+      if (!listed) await sleep(2000);
+    }
+    if (!j.check('setup: GET /api/demos lists the new demo, and only it', listed)) return null;
     return jobId;
   } finally {
     await ctx.close();
@@ -59,10 +70,11 @@ async function ahHa(j, demoId, vp) {
     // "Near the top": the Play button is on the first screen or one short scroll below it.
     j.check(`${tag}: home shows the demo's Play near the top (within 1.5 screens)`, box && box.y + box.height <= vp.height * 1.5, `play button bottom=${box && Math.round(box.y + box.height)}px`);
     j.check(`${tag}: the poster says no account is needed`, /no account needed/i.test(await poster.innerText()));
-    await sleep(500);
-    j.check(`${tag}: nothing is fetched before the tap (P4.2)`, api.length === 0, api.join(', ') || 'no /api requests');
     await page.locator('[data-testid="home-demo-play"]').scrollIntoViewIfNeeded();
     await j.shot(page, `${tag}-01-home-poster`, { fullPage: false });
+    // With the card on screen the demo ids may be asked for (HomeDemo.tsx LOADING), and nothing else.
+    await sleep(1500);
+    j.check(`${tag}: before the tap only the demo ids are fetched, never a job or its audio (P4.2)`, api.every((a) => a === 'GET /api/demos') && api.length <= 1, api.join(', ') || 'no /api requests');
 
     await page.locator('[data-testid="home-demo-play"]').tap();
     await page.locator('[data-testid="home-demo-layer"] [data-testid="player"]').waitFor({ timeout: 30_000 });

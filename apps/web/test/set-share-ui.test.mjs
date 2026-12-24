@@ -36,6 +36,13 @@ const graph = buildModuleGraph({
 const { ShareSet } = await import(graph.url('components/setlists/ShareSet.tsx'));
 const { SetListView } = await import(graph.url('components/setlists/SetListView.tsx'));
 const { SharedChart } = await import(graph.url('components/share/SharedChart.tsx'));
+// The same shared chart, with the chart component replaced by one that records what it is given.
+const chartGraph = buildModuleGraph({
+  name: 'set-share-ui-chart-props',
+  entries: ['components/share/SharedChart.tsx'],
+  overrides: { 'components/ChordOverlay.tsx': 'export function ChordOverlay(p) { globalThis.__chartProps.push(p); return null; }' },
+});
+const { SharedChart: SharedChartProps } = await import(chartGraph.url('components/share/SharedChart.tsx'));
 const SetPage = (await import(graph.url('app/s/[token]/page.tsx'))).default;
 const SongPage = (await import(graph.url('app/s/[token]/[item]/page.tsx'))).default;
 const layout = await import(graph.url('app/s/layout.tsx'));
@@ -135,6 +142,26 @@ test('a live link shows at once; no share sheet, no Send button; a failed turn-o
       assert.ok(dom.find('#set-share-link'));
     } finally {
       undo();
+      f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('turning the link off on a set with no songs: there is no Share button to go to, so the message takes focus', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch((_u, init) => [200, { share: init.method === 'DELETE' ? null : { path: `/s/${TOKEN}` } }]);
+    try {
+      await dom.mount(React.createElement(ShareSet, { listId: LIST, name: 'JAMS', hasSongs: false }));
+      await dom.act();
+      await dom.act(() => byShare(dom, 'off').click());
+      await dom.act(() => byShare(dom, 'confirm').click());
+      await dom.act();
+      assert.equal(byShare(dom, 'share'), null);
+      const said = dom.find('[data-testid="set-share-message"]');
+      assert.equal(said.textContent, 'Link turned off. It no longer opens this set.');
+      assert.equal(dom.window.document.activeElement, said);
+    } finally {
       f.restore();
       await dom.unmountAll();
     }
@@ -257,7 +284,7 @@ test('a set joined from a share link (from_share) shows the bandmate view (29C S
       // Sharing a copy on: the chords that came with it stay behind, and the sheet says so.
       await dom.act();
       const share = dom.find('[data-testid="set-share"]').textContent;
-      assert.match(share, /The chords that came with it are not passed on: people who open your link see chords, keys and sections only for songs that are Ready in this set\./);
+      assert.ok(share.includes('People with your link can’t change this set. They see its name, song names, and chords, keys and sections only for songs that are Ready. Chords that came with it aren’t passed on.'), share);
       assert.ok(!share.includes(NOTE), 'not the line for a set of your own');
     } finally {
       f.restore();
@@ -386,6 +413,36 @@ test('/s/<token> with no songs: no count line and no join bar (29C S1)', async (
   assert.ok(!html.includes('join-cta') && !html.includes('join-lead'));
 });
 
+test('/s/<token> with no songs: the owner and an earlier joiner still get the link to their own set; nobody else gets anything', async () => {
+  const COPY = '9e8d7c6b-5a4d-4e6f-8a9b-0c1d2e3f4a5b';
+  for (const [viewer, mine, want] of [
+    [{ user_id: 'someone' }, { mine: { id: LIST, own: true }, seat: false }, ['open-own-set', `/sets/${LIST}`]],
+    [{ user_id: 'someone' }, { mine: { id: COPY, own: false }, seat: true }, ['open-copy', `/sets/${COPY}`]],
+    [{ user_id: 'someone' }, { mine: null, seat: true }, null],
+    [{ user_id: 'someone' }, null, null],
+    [null, null, null],
+  ]) {
+    reset({ name: 'Empty gig', full: false, songs: [] });
+    globalThis.__sharedViewer = viewer;
+    globalThis.__sharedMine = mine;
+    const html = await render(SetPage, { token: TOKEN }).finally(() => { globalThis.__sharedViewer = null; });
+    assert.ok(html.includes('No songs in this set yet.'));
+    assert.ok(!/join-cta|join-lead|set-full/.test(html), 'nothing to join');
+    if (want) assert.match(html, new RegExp(`href="${want[1]}"[^>]*data-testid="${want[0]}"`));
+    else assert.ok(!/open-own-set|open-copy/.test(html));
+  }
+});
+
+test('both shared pages name the songs an earlier joiner’s copy lacks, as the page shows them', async () => {
+  for (const [Page, params] of [[SetPage, { token: TOKEN }], [SongPage, { token: TOKEN, item: ITEM(1) }]]) {
+    reset(THREE);
+    globalThis.__sharedViewer = { user_id: 'someone' };
+    globalThis.__sharedMine = { mine: { id: LIST, own: false, missing: [ITEM(2), ITEM(3)] }, seat: true };
+    const html = await render(Page, params).finally(() => { globalThis.__sharedViewer = null; });
+    assert.match(html, /This set has 2 songs we can’t find in your copy:<\/p><p[^>]*>Creep, Offline<\/p>/);
+  }
+});
+
 test('/s/<token>/<item>: the join action knows who is looking: signed in posts the join, signed out opens sign-up with the set', async () => {
   for (const viewer of [{ user_id: 'someone' }, null]) {
     reset(THREE);
@@ -503,12 +560,43 @@ test('the chart: chords through the share link only; transpose and Simple/Detail
       await dom.act(() => dom.find('[data-testid="transpose-up"]').click());
       assert.match(text(), /Bm/);
       assert.doesNotMatch(text(), /Am/);
+      // Easiest capo, here too: Am and F become Em and C.
+      await dom.act(() => dom.find('[data-testid="easiest-capo"]').click());
+      assert.match(text(), /Em/);
+      assert.equal(dom.find('[data-testid="transpose-value"]').textContent, 'Capo 5');
+      // Not for someone who plays keys: a capo is no use to them.
+      globalThis.localStorage.setItem('sl.play.part.v1', 'keys');
+      const other = await dom.mount(React.createElement(SharedChart, { token: TOKEN, itemId: ITEM(2) }));
+      await dom.act();
+      assert.ok(other.querySelector('[data-testid="transpose-group"]'));
+      assert.equal(other.querySelector('[data-testid="easiest-capo"]'), null);
+      globalThis.localStorage.removeItem('sl.play.part.v1');
       const detailed = [...dom.findAll('button')].find((b) => b.textContent === 'Detailed');
       await dom.act(() => detailed.click());
       assert.equal(detailed.getAttribute('aria-pressed'), 'true');
-      assert.deepEqual(f.calls, [`GET /api/s/${TOKEN}/songs/${ITEM(1)}/chords`]);
+      assert.deepEqual(f.calls, [1, 2].map((n) => `GET /api/s/${TOKEN}/songs/${ITEM(n)}/chords`));
     } finally {
       f.restore();
+      await dom.unmountAll();
+    }
+  });
+});
+
+test('the shared chart is for reading: it hands the chart no tap on a chord (H30)', async () => {
+  await withDom(async (dom) => {
+    globalThis.__chartProps = [];
+    const f = stubFetch(() => [200, { available: true, musical_key: 'A minor', beat_grid: null, sections: [], segments: [{ start_sec: 0, end_sec: 4, label: 'A:min', confidence: 1 }] }]);
+    try {
+      await dom.mount(React.createElement(SharedChartProps, { token: TOKEN, itemId: ITEM(1) }));
+      await dom.act();
+      assert.ok(globalThis.__chartProps.length > 0, 'the chart was drawn');
+      for (const p of globalThis.__chartProps) {
+        assert.equal(p.view, 'chart');
+        assert.equal(p.onShape, undefined);
+      }
+    } finally {
+      f.restore();
+      delete globalThis.__chartProps;
       await dom.unmountAll();
     }
   });
@@ -640,12 +728,48 @@ test('Done in a bandmate’s copy with a take-out that fails stays in edit, wher
   });
 });
 
+test('Done tapped twice, or after Undo ran out, while a take-out is slow and then fails: the edit view and its message stay', async () => {
+  for (const how of ['two taps on Done', 'the page sent it first']) {
+    await withDom(async (dom) => {
+      const items = [
+        { item_id: ITEM(1), position: 0, source: 'link', title: 'Creep', state: 'ready', job_id: 'j1' },
+        { item_id: ITEM(2), position: 1, source: 'link', title: 'Offline', state: 'ready', job_id: 'j2' },
+      ];
+      const f = stubFetch((u) => (u.endsWith('/share') ? [200, { share: null }] : [200, { list: { id: LIST, name: 'Friday gig', is_demo: false, from_share: true, items } }]));
+      const quick = globalThis.fetch;
+      let fail;
+      globalThis.fetch = (u, init) => (init?.method === 'DELETE' ? new Promise((r) => { fail = () => r({ ok: false, status: 500, json: async () => ({}) }); }) : quick(u, init));
+      let undoRanOut;
+      try {
+        await dom.mount(React.createElement(SetListView, { id: LIST, schedule: (fn) => { undoRanOut = fn; return () => {}; } }));
+        await dom.act();
+        await dom.act(async () => { dom.find('[data-testid="bandmate-edit"]').click(); });
+        await dom.act(async () => { dom.find(`[data-item="${ITEM(1)}"] [data-remove]`).click(); });
+        const done = () => dom.act(async () => { dom.find('[data-testid="set-edit"]').click(); });
+        if (how === 'two taps on Done') await done();
+        else await dom.act(async () => { undoRanOut(); });
+        await done();
+        assert.ok(dom.find('[data-testid="set-view"]'), `${how}: it waits for the answer`);
+        await dom.act(async () => { fail(); });
+        await dom.act();
+        assert.ok(dom.find('[data-testid="set-view"]'), `${how}: still the edit view`);
+        assert.match(dom.find('[data-testid="set-notice"]').textContent, /could not take that song out/);
+        await done();
+        assert.ok(dom.find('[data-testid="bandmate-set"]'), `${how}: the next tap on Done leaves`);
+      } finally {
+        f.restore();
+        await dom.unmountAll();
+      }
+    });
+  }
+});
+
 test('the join bar: not sticky on the song page or at very large text; the set page keeps focus clear of it; overflow-x: clip keeps sticky working (#1069 R2)', () => {
   const css = readFileSync(join(WEB, 'src/components/set-share/SetShare.module.css'), 'utf8');
   assert.match(css, /\.flat \{ position: static; \}/);
   assert.match(css, /@media \(max-width: 20em\), \(max-height: 20em\) \{ \.bar \{ position: static; \} \}/);
   assert.match(css, /:global\(html\):has\(\.bar:not\(\.flat\)\) \{ scroll-padding-bottom: 140px; \}/);
-  assert.match(css, /:has\(\.bar:not\(\.flat\) > \.missing\) \{ scroll-padding-bottom: 200px; \}/, 'the taller bar of an earlier joiner');
+  assert.match(css, /:has\(\.bar:not\(\.flat\) > \.missing\) \{ scroll-padding-bottom: 240px; \}/, 'the taller bar of an earlier joiner');
   const song = readFileSync(join(WEB, 'src/app/s/[token]/[item]/page.tsx'), 'utf8');
   assert.match(song, /<JoinSet[^>]*sticky=\{false\}/);
   const set = readFileSync(join(WEB, 'src/app/s/[token]/page.tsx'), 'utf8');

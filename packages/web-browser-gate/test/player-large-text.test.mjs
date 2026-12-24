@@ -75,7 +75,7 @@ after(() => browser?.close());
 
 const settle = (page) => page.evaluate(() => new Promise((r) => { let n = 6; const f = () => (n-- ? requestAnimationFrame(f) : r()); f(); }));
 
-async function open([width, height], percent, snap = SNAP, stored = {}, inSet = true) {
+async function open([width, height], percent, snap = SNAP, stored = {}, inSet = true, chords = CHORDS) {
   const ctx = await browser.newContext({ viewport: { width, height }, isMobile: true, hasTouch: true });
   await ctx.addInitScript((kv) => { for (const [k, v] of Object.entries(kv)) localStorage.setItem(k, v); }, stored);
   const page = await ctx.newPage();
@@ -96,7 +96,7 @@ async function open([width, height], percent, snap = SNAP, stored = {}, inSet = 
     if (pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
     if (pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
     if (pathname.endsWith('/play-chords')) return route.fulfill(json({ signed_url: '/signed.json', expires_in_sec: 60 }));
-    if (pathname === '/signed.json') return route.fulfill(json(CHORDS));
+    if (pathname === '/signed.json') return route.fulfill(json(chords));
     if (pathname === '/api/set-lists/demo') return route.fulfill(json({ list: LIST }));
     return route.fulfill({ status: 404, body: 'not found' });
   });
@@ -157,6 +157,19 @@ const faults = (scope) => {
   return [...new Set(out)];
 };
 
+for (const vp of [[320, 568], [390, 844], [1024, 768]])
+  test(`${vp.join('x')}, text at 200 %: the countdown to the next song of a set is whole`, async () => {
+    const { ctx, page, errors } = await open(vp, 200, { ...SNAP, status: 'ended' });
+    try {
+      await page.waitForSelector('[data-testid="set-next-stop"]');
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/large-${vp.join('x')}-next.png` });
+      assert.deepEqual(await page.evaluate(faults, '[data-testid="set-next-row"]'), []);
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
 for (const vp of [[390, 844], [360, 800], [1024, 768]]) {
   const tag = vp.join('x');
   const phone = vp[0] < 1024;
@@ -197,6 +210,62 @@ for (const vp of [[390, 844], [360, 800], [1024, 768]]) {
     }
   });
 }
+
+// Every chord a barre with a long name, so the easiest capo shows in the menu and on the chord shape.
+const HARD = (label) => ({ ...CHORDS, segments: CHORDS.segments.map((s, i) => ({ ...s, label: i % 2 ? 'F#:min' : label })) });
+for (const [w, h, percent] of [[320, 568, 130], [320, 568, 200], [390, 844, 200], [1024, 768, 200]])
+  for (const label of ['C#:min7', 'G#:min7/b7'])
+    test(`${w}x${h}, text at ${percent} %, the easiest capo with ${label}: no word cut or covered, before and after it is picked`, async () => {
+      const { ctx, page, errors } = await open([w, h], percent, SNAP, {}, false, HARD(label));
+      const all = [];
+      const look = async (name, scope) => {
+        await settle(page);
+        if (SHOTS) await page.screenshot({ path: `${SHOTS}/large-${w}-${percent}-${label.replace(/\W/g, '')}-${name}.png` });
+        for (const f of await page.evaluate(faults, scope)) all.push(`${name}: ${f}`);
+      };
+      try {
+        await page.tap('[data-testid="player-more"]');
+        assert.match(await page.textContent('[data-testid="easiest-capo"]'), /^Easiest: Capo \d/);
+        await look('menu', '#player-menu');
+        await page.keyboard.press('Escape');
+        await page.tap('[data-testid="now-shape"]');
+        assert.ok(await page.$('[data-testid="shape-capo"]'));
+        await look('shape', '[data-testid="shape-sheet"]');
+        await page.tap('[data-testid="shape-capo"]');
+        await look('shape-on', '[data-testid="shape-sheet"]');
+        assert.deepEqual(all, []);
+        assert.deepEqual(errors, []);
+      } finally {
+        await ctx.close();
+      }
+    });
+
+// Up to 115 % the large-text layout is off, yet at 320 px a long name and the capo pill do not fit one row.
+for (const [w, h] of [[320, 568], [360, 800]])
+  for (const percent of [100, 112, 115])
+    test(`${w}x${h}, text at ${percent} %, the easiest capo beside a long chord name: the name is whole`, async () => {
+      const all = [];
+      for (const label of ['C#:hdim7/b5', 'G#:minmaj7', 'G#:min7/b7', 'G#:sus4(b7)']) {
+        const { ctx, page, errors } = await open([w, h], percent, SNAP, {}, false, HARD(label));
+        try {
+          assert.equal(await page.locator('[data-large-text]').count(), 0);
+          await page.tap('[data-testid="now-shape"]');
+          assert.ok(await page.$('[data-testid="shape-capo"]'), label);
+          await settle(page);
+          if (SHOTS) await page.screenshot({ path: `${SHOTS}/small-${w}-${percent}-${label.replace(/\W/g, '')}.png` });
+          const [name, cut] = await page.evaluate(() => {
+            const e = document.querySelector('[data-testid="shape-name"]');
+            return [e.textContent, e.scrollWidth - e.clientWidth];
+          });
+          if (cut > 0) all.push(`${name}: cut by ${cut} px`);
+          for (const f of await page.evaluate(faults, '[data-testid="shape-sheet"]')) all.push(`${name}: ${f}`);
+          assert.deepEqual(errors, []);
+        } finally {
+          await ctx.close();
+        }
+      }
+      assert.deepEqual(all, []);
+    });
 
 /** The controls whose centre is not theirs, once each is scrolled into view. */
 const unreachable = (sel) => [...document.querySelectorAll(sel)].filter((c) => {
@@ -308,6 +377,9 @@ for (const vp of [[320, 568], [360, 800], [390, 844]])
       assert.match(await page.textContent('[data-testid="transport-loop-text"]'), /^Play mutes guitar · Looping /);
       assert.match(await page.textContent('[data-testid="transport-mix"]'), /muted/);
       assert.deepEqual(await page.evaluate(transportFaults), []);
+      // The browser also enlarges a line height given in px (18px to 36px), so the speed pill sets its own.
+      const lines = await page.$eval('[data-testid="transport-speed"]', (e) => parseFloat(getComputedStyle(e).lineHeight) / parseFloat(getComputedStyle(e).fontSize));
+      assert.ok(lines < 1.4, `the speed pill's line is ${lines} times its letters`);
     } finally {
       await ctx.close();
     }

@@ -112,6 +112,13 @@ test('buildCsp includes the required default-src and frame-ancestors tokens', as
   assert.match(csp, /default-src 'self'/);
   assert.match(csp, /frame-ancestors 'none'/);
   assert.match(csp, /worker-src blob:/);
+  // The upload form reads a picked file's length from a blob: URL (lib/upload-duration.ts).
+  assert.match(csp, /media-src [^;]*blob:/);
+  // Nothing but 'self' and blob: may sit beside the https:// hosts (no bare scheme, no wildcard).
+  assert.deepEqual(
+    csp.split('; ').find((d) => d.startsWith('media-src ')).split(' ').slice(1).filter((s) => !s.startsWith('https://')),
+    ["'self'", 'blob:'],
+  );
   assert.match(csp, /'wasm-unsafe-eval'/);
   assert.match(csp, /connect-src .*https:\/\/\*\.supabase\.co/);
   assert.match(csp, /connect-src .*https:\/\/\*\.r2\.cloudflarestorage\.com/);
@@ -166,6 +173,7 @@ test('buildCsp picks up R2_PUBLIC_HOST', async () => {
   assert.match(csp, /https:\/\/pub-abcdef\.r2\.dev/);
   // Also in media-src.
   assert.match(csp, /media-src .*https:\/\/pub-abcdef\.r2\.dev/);
+  assert.match(csp, /media-src [^;]*blob:/);
 });
 
 test('buildCsp ignores a malformed NEXT_PUBLIC_CHORDNET_MODEL_URL', async () => {

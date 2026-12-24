@@ -27,6 +27,7 @@ import {
   SWITCH_LOOP_SEC,
   SWITCH_PAD_SEC,
   DEMO_OPEN_EVENT,
+  SWITCH_EARLY_TAP_CLASS,
   switchLine,
   type Vocals,
   type SwitchPhase,
@@ -53,6 +54,8 @@ export function HomeSwitch() {
   // The full demo player is open on this page (HomeDemo.tsx, DEMO_OPEN_EVENT).
   const demoOpen = useRef(false);
   const vocalsRef = useRef<Vocals>('on');
+  // 29B R11: false in the server markup; the boot script treats a tap on a Play without data-ready as early.
+  const [ready, setReady] = useState(false);
 
   const applyGain = (g: Vocals, now = false) => {
     const e = engine.current;
@@ -140,6 +143,24 @@ export function HomeSwitch() {
       });
       engine.current = { ctx: c, gains, sources };
       applyGain(vocalsRef.current, true);
+      // 29B R11: started from a tap made before the page was ready, a browser may still hold the
+      // sound back (an iPhone wants a tap of its own). Then come up paused: the clips are loaded,
+      // so the next tap plays at once, instead of a loop that says "playing" in silence.
+      // A new context stays 'suspended' until the audio device opens, even inside a real tap, and
+      // cached clips can arrive first: give the device up to 400 ms before deciding.
+      if (c.state !== 'running') {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          c.resume().catch(() => undefined),
+          new Promise<void>((r) => { timer = setTimeout(r, 400); }),
+        ]);
+        clearTimeout(timer);
+        if (disposed.current) return;
+      }
+      if (c.state !== 'running') {
+        await pause();
+        return;
+      }
       // The tab went to the background (or the full player opened) while loading: come up paused.
       if (document.visibilityState === 'hidden' || demoOpen.current) {
         await pause();
@@ -185,6 +206,15 @@ export function HomeSwitch() {
     };
   }, [pause]);
 
+  // 29B R11: the tap made before hydration (lib/home-switch.ts SWITCH_EARLY_TAP_BOOT) counts as Play.
+  useEffect(() => {
+    setReady(true);
+    const html = document.documentElement;
+    if (!html.classList.contains(SWITCH_EARLY_TAP_CLASS)) return;
+    html.classList.remove(SWITCH_EARLY_TAP_CLASS);
+    resume();
+  }, [resume]);
+
   const playing = phase === 'playing';
   const loading = phase === 'loading';
 
@@ -205,6 +235,7 @@ export function HomeSwitch() {
           type="button"
           className="switch-play"
           data-testid="home-switch-play"
+          data-ready={ready || undefined}
           aria-label={playing ? 'Pause' : 'Play the chorus'}
           aria-busy={loading || undefined}
           onClick={playing ? pause : loading ? undefined : resume}

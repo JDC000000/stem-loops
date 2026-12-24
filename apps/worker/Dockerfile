@@ -20,7 +20,7 @@ RUN pip install --no-cache-dir -r requirements.txt -c constraints-prod.txt
 
 # Production image
 FROM deps AS production
-# BTC chord weights (CHORDS_PROVIDER=btc only; default is klangio). Fetched at build from a
+# BTC chord weights (CHORDS_PROVIDER=btc, also the default). Fetched at build from a
 # pinned commit and SHA-256-checked, never committed and never fetched at runtime. --soft: a
 # GitHub outage leaves no file and does not fail the build (btc then fails per job with a
 # provider_failed tombstone); klangio is unaffected. Own layer, cached across code changes.

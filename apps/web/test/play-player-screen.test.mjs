@@ -787,12 +787,13 @@ test('P1.2 no chords: the section name large, bar/beat, "No chords for this song
 const keyHold = (dom, el) => dom.keydown('Enter', { target: el, shiftKey: true });
 const pointerTap = (dom, el) => dom.act(() => el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })));
 
-test('the one-time strip hint says click where the pointer is a mouse', async () => {
+test('the one-time strip hint and the strip\'s spoken legend say click where the pointer is a mouse', async () => {
   await withDom(async (dom) => {
     globalThis.matchMedia = (q) => ({ matches: /pointer: fine/.test(q), addEventListener() {}, removeEventListener() {} });
     try { globalThis.localStorage?.removeItem('sl.play.sectionHintSeen.v1'); } catch { /* none */ }
     await dom.mount(React.createElement(EngineEcho, { calls: [] }));
     assert.equal(dom.find('[data-testid="section-first-hint"]').textContent, 'Click to jump \u00b7 hold to loop');
+    assert.match(dom.find('[data-testid="section-strip"] legend').textContent, /^Sections\. Click to jump, hold or Shift\+Enter to loop\./);
   });
 });
 

@@ -44,6 +44,7 @@ from psycopg.types.json import Json
 
 from . import fetch_canary, tmpdirs
 from .chord_source import (
+    DEFAULT_CHORDS_PROVIDER,
     ChordProviderPaused,
     ChordQuotaExceeded,
     ChordSubmitUnanswered,
@@ -1444,7 +1445,7 @@ def _maybe_run_chord_recognition(
     the worker's local disk — Fly machines are ephemeral). The web loader reads
     it via a short-TTL signed URL; the key is kept private.
     """
-    provider_name = os.environ.get("CHORDS_PROVIDER", "klangio")
+    provider_name = os.environ.get("CHORDS_PROVIDER", DEFAULT_CHORDS_PROVIDER)
     if not provider_name:
         log_structured("INFO", "chords_skipped_disabled", job_id=job_id)
         return _chords_unavailable(job_id, "disabled")
@@ -1669,7 +1670,7 @@ def _chords_shadow_enabled() -> bool:
 
 def _chords_enabled() -> bool:
     """Same switch the hook uses: ``CHORDS_PROVIDER=''`` disables chords entirely."""
-    return bool(os.environ.get("CHORDS_PROVIDER", "klangio"))
+    return bool(os.environ.get("CHORDS_PROVIDER", DEFAULT_CHORDS_PROVIDER))
 
 
 class _StemDeadline(Exception):
@@ -2087,7 +2088,7 @@ async def _run_pipeline(job_id: str, gates: contextlib.AsyncExitStack | None = N
         # too-short track fails the job there, and must do so BEFORE the $0.20 Klangio
         # request is made, not after. A beatless / rubato track does NOT fail there (B5):
         # it returns 0 loops and its chords ARE run, because stems + chords is what it gets. Default provider
-        # per the Y1 decision record is 'klangio'. Set CHORDS_PROVIDER='' to
+        # is our own model (DEFAULT_CHORDS_PROVIDER). Set CHORDS_PROVIDER='' to
         # DISABLE — useful for fixture / Gate-2 runs that must not call the
         # provider. Failures here NEVER fail the pipeline: chords are an optional
         # overlay feature; a missing play.chords.json degrades Y1 UI only.

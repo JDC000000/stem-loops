@@ -261,8 +261,7 @@ export function ShareSet({ open, onClose, onReopen, returnFocus, listId, name, h
           {message}
           {signedOut ? (
             <>
-              {' '}
-              <a className={styles.textLink} href={`/login?return_to=/sets/${encodeURIComponent(listId)}`}>
+              <a className={`${styles.textLink} ${styles.ownLine}`} href={`/login?return_to=/sets/${encodeURIComponent(listId)}`}>
                 Sign in
               </a>
             </>

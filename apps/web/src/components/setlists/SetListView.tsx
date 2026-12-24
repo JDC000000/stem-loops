@@ -1439,8 +1439,8 @@ export const SIGNED_OUT_LINE = 'You were signed out, so that change wasn’t sav
 function SignedOutLine({ id }: { id: string }) {
   return (
     <p className={styles.error} role="alert" data-testid="set-signed-out">
-      {SIGNED_OUT_LINE}{' '}
-      <a className={styles.textLink} href={`/login?return_to=/sets/${encodeURIComponent(id)}`}>
+      {SIGNED_OUT_LINE}
+      <a className={`${styles.textLink} ${styles.ownLine}`} href={`/login?return_to=/sets/${encodeURIComponent(id)}`}>
         Sign in
       </a>
     </p>

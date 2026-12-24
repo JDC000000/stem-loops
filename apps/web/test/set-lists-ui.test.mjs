@@ -552,7 +552,7 @@ test('QA R5: deleting after the session ended (401) says so, with a Sign in link
       assert.deepEqual(nav.went, []);
       const line = dom.find('[data-testid="set-signed-out"]');
       assert.equal(line.getAttribute('role'), 'alert');
-      assert.match(line.textContent, /^You were signed out, so that change wasn’t saved\. Sign in$/);
+      assert.match(line.textContent, /^You were signed out, so that change wasn’t saved\.Sign in$/);
       assert.equal(line.querySelector('a').getAttribute('href'), `/login?return_to=/sets/${LIST}`);
       assert.doesNotMatch(dom.find('[data-testid="set-notice"]').textContent, /Please try again/);
     } finally { nav.restore(); f.restore(); await dom.unmountAll(); }
@@ -653,7 +653,7 @@ test('QA R7: turning a share link on or off after the session ended says so, wit
       await dom.act(() => [...dom.findAll('button')].find((b) => b.textContent === 'Create link').click());
       await dom.act();
       const said = dom.find('[data-testid="set-share-message"]');
-      assert.match(said.textContent, /^You were signed out, so the link wasn’t changed\. Sign in$/);
+      assert.match(said.textContent, /^You were signed out, so the link wasn’t changed\.Sign in$/);
       assert.equal(said.querySelector('a').getAttribute('href'), `/login?return_to=/sets/${LIST}`);
       // Round 1 review: the link goes with its sentence. Close and open again: the line is empty, no lone "Sign in".
       await dom.act(() => dom.find('[data-testid="share-close"]').click());

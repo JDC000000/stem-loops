@@ -372,7 +372,7 @@ test('QA R7: a turn-off refused with 401 after the sheet was closed says the lin
       await dom.act();
       assert.ok(sheetOpen(dom));
       const said = byId(dom, 'set-share-message');
-      assert.equal(said.textContent, 'You were signed out, so your link is still on. Sign in');
+      assert.equal(said.textContent, 'You were signed out, so your link is still on.Sign in');
       assert.equal(said.querySelector('a').getAttribute('href'), `/login?return_to=/sets/${LIST}`);
       assert.equal(dom.window.document.activeElement, said, 'so it is read out');
     } finally {

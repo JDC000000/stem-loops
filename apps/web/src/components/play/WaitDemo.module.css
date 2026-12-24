@@ -43,7 +43,8 @@
   font-size: 14px;
 }
 .bar[data-state='ready'],
-.bar[data-state='failed'] { background: var(--bg-selected); color: var(--text-primary); }
+.bar[data-state='failed'],
+.bar[data-state='trouble'] { background: var(--bg-selected); color: var(--text-primary); }
 .words { min-width: 0; display: flex; flex-direction: column; justify-content: center; line-height: 1.25; }
 .line,
 .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -81,6 +82,9 @@
   font-size: 14px;
   font-weight: 700;
 }
+/* "Back" while the song is being made: an outline, not a fill (the demo's own Play is the fill). */
+.quiet span { background: none; color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--border-default); }
+.quiet:hover span { background: var(--bg-selected); }
 .primary span { background: var(--accent); color: var(--accent-text); }
 .primary:hover span { background: var(--accent-hover); }
 .go:focus-visible { outline: none; }

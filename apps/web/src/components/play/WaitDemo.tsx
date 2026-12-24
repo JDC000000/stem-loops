@@ -5,7 +5,9 @@
 //
 // THE RULE: never swap the screen under someone who is playing. While the demo is open JobView keeps
 // this component mounted whatever the job does (`onOpenChange`), and the bar above the demo player says
-// how the song is doing: "Getting your song ready · 40%", then "Your song is ready" with "Play it".
+// how the song is doing: "Getting your song ready · 40%" with a quiet "Back", then "Your song is ready"
+// with "Play it". The bar covers the demo player's own back arrow, and an installed app has no browser
+// Back, so the bar always has a way out (1136 R1).
 //
 // ONE SOUND AT A TIME: the waiting page has no sound of its own, and JobView mounts the song's player
 // only after the demo's is gone, so "Play it" (or Back) stops the demo before the song can start.
@@ -23,9 +25,18 @@ export const SONG_READY = 'Your song is ready';
 export const SONG_READY_ACTION = 'Play it';
 export const SONG_FAILED = 'Your song didn’t finish';
 export const SONG_FAILED_ACTION = 'See why';
+/** The waiting bar's way out of the demo, back to the waiting page and its "Play a demo song". */
+export const WAIT_BAR_BACK = 'Back';
+export const WAIT_BAR_BACK_LABEL = 'Back to the waiting page';
+/** Signed out, not found, stalled or unreachable under the demo: not "getting ready" any more. */
+export const SONG_TROUBLE = 'Your song needs a look';
 
-/** How the person's own song is doing. */
-export type WaitState = { readonly kind: 'waiting'; readonly pct: number } | { readonly kind: 'ready' } | { readonly kind: 'failed' };
+/** How the person's own song is doing. `trouble`: the page under the demo shows a panel instead of progress. */
+export type WaitState =
+  | { readonly kind: 'waiting'; readonly pct: number }
+  | { readonly kind: 'ready' }
+  | { readonly kind: 'failed' }
+  | { readonly kind: 'trouble' };
 
 export function WaitBar({ state, songName, onGo }: { state: WaitState; songName: string | null; onGo: () => void }) {
   const waiting = state.kind === 'waiting';
@@ -35,7 +46,11 @@ export function WaitBar({ state, songName, onGo }: { state: WaitState; songName:
       {/* Heard when the words change, never on every percent. The song's name is its own line, so a
           phone shows it too (29B, design jury round 1); with no name yet the words alone are enough. */}
       <span className={styles.words} role="status">
-        {waiting ? 'Getting your song ready' : <strong className={styles.line}>{ready ? SONG_READY : SONG_FAILED}</strong>}
+        {waiting ? (
+          'Getting your song ready'
+        ) : (
+          <strong className={styles.line}>{ready ? SONG_READY : state.kind === 'failed' ? SONG_FAILED : SONG_TROUBLE}</strong>
+        )}
         {!waiting && songName ? (
           <span className={styles.name} data-testid="wait-bar-name">
             {songName}
@@ -46,6 +61,16 @@ export function WaitBar({ state, songName, onGo }: { state: WaitState; songName:
         <>
           <span className={styles.pct} aria-hidden="true">{state.pct}%</span>
           <span className={styles.fill} aria-hidden="true" style={{ width: `${state.pct}%` }} />
+          {/* Quiet: the demo is what they came for, and the song is not ready to leave for. */}
+          <button
+            type="button"
+            className={`${styles.go} ${styles.quiet}`}
+            onClick={onGo}
+            aria-label={WAIT_BAR_BACK_LABEL}
+            data-testid="wait-bar-back"
+          >
+            <span>{WAIT_BAR_BACK}</span>
+          </button>
         </>
       ) : (
         // Ready: "Play it" is the screen's green button now (the demo is what you leave for it).

@@ -64,7 +64,9 @@ const playerMod = put(
   `import { createElement } from 'react';
    export default function Player(props) {
      // data-back: the back arrow's label (1136 R1: the waiting page's demo calls it "Back to your song").
-     return createElement('div', { 'data-testid': 'player', 'data-job-id': String(props.jobId), 'data-back': String(props.back?.label) });
+     // The h1 stands in for the real player's title (1136 R1: the focus goes there after "Play it").
+     return createElement('div', { 'data-testid': 'player', 'data-job-id': String(props.jobId), 'data-back': String(props.back?.label) },
+       createElement('h1', { 'data-testid': 'player-title' }, String(props.title)));
    }`,
 );
 const loopResultsMod = put(
@@ -1827,4 +1829,78 @@ test('1136 R1: the demo layer itself never offers a demo song (one waiting page,
     assert.ok(p.has(PROGRESS), 'setup: the song is being made');
     assert.equal(p.has('[data-testid="wait-demo"]'), false, 'the demo layer offers a demo inside itself');
   }, { demo: true });
+});
+
+// ═══ 1136 R1 step 3: where the focus goes, and what the bar says, when the demo closes ═══════
+
+const focused = (p) => p.dom.window.document.activeElement;
+const openDemo = (p) => p.dom.act(async () => WaitDemoStub.seen.props.onOpenChange(true));
+const closeDemo = (p) => p.dom.act(async () => WaitDemoStub.seen.props.onOpenChange(false));
+
+test('1136 R1: "Play it" puts the focus on the song player heading, not nowhere', async () => {
+  await drive(() => ({ body: job('separating') }), async (p) => {
+    await openDemo(p);
+    p.serve(() => ({ body: job('done') }));
+    await p.advance(POLL_MS);
+    await closeDemo(p);
+    assert.ok(p.has(PLAYER), 'setup: the song did not open');
+    assert.equal(focused(p), p.dom.find('[data-testid="player-title"]'), 'the focus is not on the player heading');
+    assert.equal(focused(p).getAttribute('tabindex'), '-1', 'a focused heading must stay out of the tab order');
+  });
+});
+
+test('1136 R1: "See why" puts the focus on the failed heading', async () => {
+  await drive(() => ({ body: job('separating') }), async (p) => {
+    await openDemo(p);
+    p.serve(() => ({ body: job('failed', { error_message_user: 'That file could not be read.' }) }));
+    await p.advance(POLL_MS);
+    assert.equal(WaitDemoStub.seen.props.state.kind, 'failed');
+    await closeDemo(p);
+    const h = p.dom.find('[data-testid="job-failed"] h1');
+    assert.ok(h, 'setup: no failed heading');
+    assert.equal(focused(p), h, 'the focus is not on the failed heading');
+  });
+});
+
+test('1136 R1: closing the demo onto the card leaves the focus where WaitDemo put it', async () => {
+  await drive(() => ({ body: job('separating') }), async (p) => {
+    await openDemo(p);
+    const card = p.dom.find('[data-testid="wait-demo"]');
+    card.setAttribute('tabindex', '-1');
+    card.focus();
+    await closeDemo(p);
+    assert.equal(focused(p), card, 'the page took the focus from the card');
+  });
+});
+
+test('1136 R1: stalled, signed out or not found under the open demo: the bar stops saying "Getting your song ready"', async () => {
+  // Stalled.
+  await drive(() => ({ body: job('queued') }), async (p) => {
+    await openDemo(p);
+    assert.equal(WaitDemoStub.seen.props.state.kind, 'waiting');
+    await p.advance(QUEUED_STALL_MS + MIN);
+    assert.ok(p.has(STALLED), 'setup: no stall panel');
+    assert.equal(WaitDemoStub.seen.props.state.kind, 'trouble');
+    await closeDemo(p);
+    assert.equal(focused(p), p.dom.find(`${STALLED} h1`), '"See why" did not land on the stall heading');
+  });
+  // Signed out (#800: a 404 and no session).
+  await drive(() => ({ body: job('separating') }), async (p) => {
+    await openDemo(p);
+    p.serve(NF);
+    p.session(NO_SESSION);
+    await p.advance(POLL_MS);
+    assert.ok(p.has(LAPSED), 'setup: no signed-out panel');
+    assert.equal(WaitDemoStub.seen.props.state.kind, 'trouble');
+  });
+  // Not found (a 404 with a live session, re-checked once).
+  await drive(() => ({ body: job('separating') }), async (p) => {
+    await openDemo(p);
+    p.serve(NF);
+    p.session(LIVE);
+    await p.advance(POLL_MS);
+    await p.advance(NOT_AVAILABLE_RECHECK_MS);
+    assert.ok(p.has(NOT_AVAILABLE), 'setup: no "not available" panel');
+    assert.equal(WaitDemoStub.seen.props.state.kind, 'trouble');
+  });
 });

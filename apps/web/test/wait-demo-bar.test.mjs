@@ -2,8 +2,8 @@
 //
 // 29B, design jury round 1 on 30B's package E: once the person's own song is ready the bar NAMES
 // it (its title, or no name line at all when there is none, never "YouTube song" or a host), and
-// its "Play it" is the screen's green primary button. While the song is being made the bar has no
-// button, and a failed song's "See why" stays the plain white pill: the green belongs to the one
+// its "Play it" is the screen's green primary button. While the song is being made the bar has only a
+// quiet "Back" (1136 R1: the way out of the demo), and a failed song's "See why" stays the plain white pill: the green belongs to the one
 // thing to do, and only "Play it" is that.
 //
 // HARNESS: the repo idiom (test/job-page-render.test.mjs): transpile the real WaitDemo.tsx into
@@ -96,11 +96,37 @@ test('29B: "Play it" is the green primary button; "See why" on a failed song is 
   assert.match(css, /\.go span\s*\{[^}]*background:\s*var\(--text-primary\)/);
 });
 
-test('29B: a failed bar names the song too, and a waiting bar has no button and no name', () => {
+test('29B: a failed bar names the song too, and a waiting bar has no go button (only Back) and no name', () => {
   assert.equal(nameLine(bar({ kind: 'failed' }, 'Lucky Ticket')), 'Lucky Ticket');
   const waiting = bar({ kind: 'waiting', pct: 40 }, 'Lucky Ticket');
   assert.equal(goButton(waiting), null);
   assert.equal(nameLine(waiting), null);
   assert.match(waiting, /Getting your song ready/);
   assert.match(waiting, />40%</);
+});
+
+const backButton = (html) => html.match(/<button [^>]*data-testid="wait-bar-back"[^>]*>/)?.[0] ?? null;
+
+test('1136 R1: the waiting bar has a quiet "Back" with a label that says where it goes; no other bar has one', () => {
+  const waiting = bar({ kind: 'waiting', pct: 40 }, 'Lucky Ticket');
+  const b = backButton(waiting);
+  assert.ok(b, 'no Back in the waiting bar');
+  assert.match(b, /aria-label="Back to the waiting page"/);
+  assert.match(b, /class="go quiet"/);
+  assert.match(waiting, /data-testid="wait-bar-back"[^>]*><span>Back<\/span><\/button>/);
+  for (const kind of ['ready', 'failed', 'trouble']) assert.equal(backButton(bar({ kind }, 'Lucky Ticket')), null, kind);
+  const css = read('src/components/play/WaitDemo.module.css');
+  assert.match(css, /\.quiet span\s*\{[^}]*background:\s*none/, 'Back is filled like a primary');
+});
+
+test('1136 R1: a panel under the demo (stalled, signed out, not found) is not "Getting your song ready"', () => {
+  const html = bar({ kind: 'trouble' }, 'Lucky Ticket');
+  assert.doesNotMatch(html, /Getting your song ready/);
+  assert.doesNotMatch(html, /%</);
+  assert.match(html, /<strong class="line">Your song needs a look<\/strong>/);
+  assert.match(goButton(html) ?? '', /class="go"/, '"See why" is not the plain pill');
+  assert.match(html, /data-testid="wait-bar-go"[^>]*><span>See why<\/span>/);
+  assert.match(html, /data-state="trouble"/);
+  const css = read('src/components/play/WaitDemo.module.css');
+  assert.match(css, /\.bar\[data-state='failed'\],\s*\.bar\[data-state='trouble'\]\s*\{/);
 });

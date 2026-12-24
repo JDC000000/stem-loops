@@ -20,7 +20,7 @@
  *     Player, and that is exactly the wiring that was missing.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import type { Job } from '@stem-loops/types';
 import { JobProgress } from '@/components/JobProgress';
@@ -267,6 +267,27 @@ export default function JobView({
   // 30C R1: a demo song is open over this page. The song's own player waits until it is closed.
   const [demoOpen, setDemoOpen] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 1136 R1: closing the demo with no card to go back to ("Play it", "See why") must not drop the
+  // focus to <body>: it goes to the heading of what is on the page now (the song's player, the failed
+  // box, a panel). Closing it with the card there, WaitDemo gives the focus to "Play a demo song".
+  const mainRef = useRef<HTMLElement | null>(null);
+  const focusAfterDemo = useRef(false);
+  const onDemoOpenChange = useCallback((open: boolean) => {
+    focusAfterDemo.current = !open;
+    setDemoOpen(open);
+  }, []);
+  useEffect(() => {
+    if (demoOpen || !focusAfterDemo.current) return;
+    focusAfterDemo.current = false;
+    const active = document.activeElement;
+    if (active && active !== document.body && document.contains(active)) return;
+    const main = mainRef.current;
+    if (!main) return;
+    const target = main.querySelector<HTMLElement>('h1') ?? main;
+    // A heading is not focusable by itself; -1 keeps it out of the tab order.
+    if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+    target.focus();
+  }, [demoOpen]);
 
   useEffect(() => {
     if (demo) requestManifestEarly(id);
@@ -558,7 +579,7 @@ export default function JobView({
   if (job && job.status === 'done' && !demoOpen && !missing && !notAvailable && !(trouble?.kind === 'unreachable' && !TERMINAL.has(job.status))) {
     const labels = playerLabels(job);
     return (
-      <main>
+      <main ref={mainRef}>
         {readyAnnouncer}
         <Player
           jobId={job.id}
@@ -590,10 +611,15 @@ export default function JobView({
       ? { kind: 'ready' }
       : job?.status === 'failed'
         ? { kind: 'failed' }
-        : { kind: 'waiting', pct: job ? progressPct(job.status, job.events) : 0 };
+        : // The demo can only be open over a song that was being made: once a panel replaces its
+          // progress (signed out, not found, stalled, unreachable), the bar must not still say "Getting
+          // your song ready" (1136 R1). "See why" closes the demo onto that panel.
+          !making && (job || missing || sessionLapsed || notAvailable || trouble)
+          ? { kind: 'trouble' }
+          : { kind: 'waiting', pct: job ? progressPct(job.status, job.events) : 0 };
 
   return (
-    <main style={wrap}>
+    <main ref={mainRef} style={wrap}>
       {readyAnnouncer}
       {sessionLapsed ? (
         <div
@@ -738,7 +764,7 @@ export default function JobView({
       )}
       {/* Always here, so an open demo survives whatever the job does meanwhile. */}
       {signedIn && !demo ? (
-        <WaitDemo offer={making} state={waitState} songName={job ? shownSongName(job) : null} onOpenChange={setDemoOpen} />
+        <WaitDemo offer={making} state={waitState} songName={job ? shownSongName(job) : null} onOpenChange={onDemoOpenChange} />
       ) : null}
       {/* Last: leaving is not the first thing to offer. The failed box has its own next step; under it,
           a quiet way back to the library (someone who pasted a link may have no file to upload),

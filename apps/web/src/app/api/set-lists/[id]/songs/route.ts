@@ -39,7 +39,7 @@ async function preamble(req: NextRequest, params: Awaited<Ctx['params']>) {
   if (refusal) return { res: fail(403, BAD_ORIGIN, refusal) } as const;
   const user = await getUser();
   if (!user) return { res: fail(401, 'AUTH_REQUIRED', 'Sign in to change your set lists.') } as const;
-  if (params?.id === DEMO_SET_ID) return { res: fail(405, 'DEMO_SET_READ_ONLY', 'The Demo set can’t be changed.') } as const;
+  if (params?.id === DEMO_SET_ID) return { res: fail(405, 'DEMO_SET_READ_ONLY', 'The example set can’t be changed.') } as const;
   if (!isUuid(params?.id)) return { res: notFound() } as const;
   let body: Record<string, unknown>;
   try {

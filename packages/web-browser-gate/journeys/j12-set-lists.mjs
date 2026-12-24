@@ -243,7 +243,7 @@ export default async function run() {
     try {
       await p.goto('/sets/demo');
       await p.locator('[data-testid="set-view"][data-state="ok"]').waitFor({ timeout: 20_000 });
-      j.check('signed out: /sets/demo shows the Demo set', (await p.locator('[data-testid="set-name"]').innerText()) === 'Demo set');
+      j.check('signed out: /sets/demo shows the Demo set', (await p.locator('[data-testid="set-name"]').innerText()) === 'Example set');
       j.check('signed out: the Demo set has 3 rows and no edit controls', (await p.locator('[data-testid="set-item"]').count()) === 3 && (await p.locator('[data-move]').count()) === 0);
       const st = async (method) => (await p.request.fetch('/api/set-lists/demo', { method, failOnStatusCode: false, headers: { origin: new URL(p.url()).origin } })).status();
       j.check('signed out: GET /api/set-lists/demo is 200', (await st('GET')) === 200);

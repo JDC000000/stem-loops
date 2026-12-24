@@ -514,7 +514,7 @@ test('AC 6: GET /api/set-lists/demo works signed out: the 3 songs in #322 order,
   as(null);
   const r = await demo.GET(req(undefined));
   assert.equal(r.status, 200);
-  assert.equal(r.body.list.name, 'Demo set');
+  assert.equal(r.body.list.name, 'Example set');
   assert.equal(r.body.list.is_demo, true);
   assert.deepEqual(r.body.list.items.map((x) => [x.title, x.state]), [['I’m Asking You', 'ready'], ['Offline', 'ready'], ['Lucky Ticket', 'ready']]);
   assert.deepEqual(r.body.list.items.map((x) => x.job_id.slice(0, 8)), ['32f99278', '3d43d743', '9c5ba587']);

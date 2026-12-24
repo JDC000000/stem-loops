@@ -14,11 +14,12 @@ import {
 
 const graph = buildModuleGraph({
   name: 'demo-sets',
-  entries: ['components/library/DemoSets.tsx', 'app/history/page.tsx'],
+  entries: ['components/library/DemoSets.tsx', 'app/history/page.tsx', 'components/setlists/SetListsIndex.tsx'],
   overrides: { 'lib/history.ts': 'export const getHistoryEntries = () => [];' },
 });
 const React = (await import('react')).default;
-const { DemoSets, DEMO_SETS_SIGNUP } = await import(graph.url('components/library/DemoSets.tsx'));
+const { DemoSets } = await import(graph.url('components/library/DemoSets.tsx'));
+const { SetListsIndex } = await import(graph.url('components/setlists/SetListsIndex.tsx'));
 const HistoryPage = (await import(graph.url('app/history/page.tsx'))).default;
 
 const tick = (dom) => dom.act(() => new Promise((r) => setTimeout(r, 0)));
@@ -119,7 +120,7 @@ test('a refusal is said and the cards work again; an ended session goes to sign 
       assert.equal(errorText(dom), DEMO_SET_COPY.INTERNAL_ERROR);
       assert.deepEqual(went, []);
       await tap();
-      assert.deepEqual([went, errorText(dom)], [[DEMO_SETS_SIGNUP], '']);
+      assert.deepEqual([went, errorText(dom)], [['/signup?return_to=%2Fhistory%3Fopen%3Djazz'], '']);
     });
   });
 });
@@ -146,7 +147,7 @@ async function page(dom, { cookie = true, library }) {
 }
 
 test('/history: under the three demo songs when the library is empty, and under the list when it is not', async () => {
-  for (const [songs, heading] of [[[], 'Or try a three-song set'], [[SONG], 'Try a three-song set']]) {
+  for (const [songs, heading] of [[[], 'Or try a demo set'], [[SONG], 'Try a demo set']]) {
     await withDom(async (dom) => {
       await withFetch((u) => (u === '/api/library' ? [200, { songs, entries: [], truncated: false }] : [200, { plan_code: 'free' }]), async () => {
         const p = await page(dom, {});
@@ -160,13 +161,82 @@ test('/history: under the three demo songs when the library is empty, and under 
   }
 });
 
-test('/history signed out: the cards are links to sign up that come back here, with no request', async () => {
+test('/history signed out: each card is a link to sign up that comes back for that set, with no request', async () => {
   await withDom(async (dom) => {
     await withFetch(() => [500, {}], async (calls) => {
       const p = await page(dom, { cookie: false });
-      assert.deepEqual(p.sets.map((a) => [a.tagName, a.getAttribute('href')]), DEMO_SETS.map(() => ['A', '/signup?return_to=%2Fhistory']));
+      assert.deepEqual(p.sets.map((a) => [a.tagName, a.getAttribute('href')]), DEMO_SETS.map((s) => ['A', `/signup?return_to=%2Fhistory%3Fopen%3D${s.slug}`]));
       assert.match(dom.document.body.textContent, /Open one with a free account\. Chords open right away\. These songs don’t count toward your monthly songs\./);
       assert.deepEqual(calls.filter((c) => /library|demo-sets/.test(c)), []);
+    });
+  });
+});
+
+// The whole way: the tap signed out, sign-up, and back on the address sign-up was given.
+const BACK = { url: 'https://stem-loops.test/history?open=rock&x=1' };
+const opened = (dom, went) => ({ went, address: dom.window.location.pathname + dom.window.location.search });
+async function tapSignedOut(dom, slug) {
+  await dom.mount(React.createElement(DemoSets, { signedIn: false }));
+  dom.document.addEventListener('click', (e) => e.preventDefault(), { once: true }); // stay on the page
+  await dom.act(() => card(dom, slug).click());
+  await dom.unmountAll();
+}
+
+test('back from sign-up: the picked set opens by itself, once, and the address is clean', async () => {
+  await withDom(async (dom) => {
+    await withFetch(() => [201, { set: { id: 'S1', name: 'Rock set' }, added: true }], async (calls) => {
+      await tapSignedOut(dom, 'rock');
+      const went = [];
+      const props = { signedIn: true, go: (h) => went.push(h) };
+      await dom.mount(React.createElement(DemoSets, props));
+      await tick(dom);
+      assert.deepEqual([calls, opened(dom, went)], [['POST /api/demo-sets/rock'], { went: ['/sets/S1'], address: '/history?x=1' }]);
+      await dom.unmountAll();
+      dom.window.history.replaceState(null, '', BACK.url); // the same address again: the mark is spent
+      await dom.mount(React.createElement(DemoSets, props));
+      await tick(dom);
+      assert.equal(calls.length, 1, 'nothing opens a second time');
+    });
+  }, BACK);
+});
+
+test('back from sign-up: a set that cannot be opened says so at its card, in view', async () => {
+  await withDom(async (dom) => {
+    await withFetch(() => [503, { message: DEMO_SET_COPY.NOT_READY }], async () => {
+      await tapSignedOut(dom, 'rock');
+      const seen = [];
+      const real = dom.window.Element.prototype.scrollIntoView;
+      dom.window.Element.prototype.scrollIntoView = function () { seen.push(this.getAttribute('data-demo-set')); };
+      await dom.mount(React.createElement(DemoSets, { signedIn: true, go: () => {} }));
+      await tick(dom);
+      dom.window.Element.prototype.scrollIntoView = real;
+      assert.deepEqual([seen, errorText(dom)], [['rock'], DEMO_SET_COPY.NOT_READY]);
+    });
+  }, BACK);
+});
+
+test('an address with ?open= that this browser did not ask for opens nothing: the card has the focus', async () => {
+  for (const [open, focus] of [['rock', 'rock'], ['nope', null]]) {
+    await withDom(async (dom) => {
+      await withFetch(() => [500, {}], async (calls) => {
+        await tapSignedOut(dom, 'jazz'); // a mark for another set does not count
+        await dom.mount(React.createElement(DemoSets, { signedIn: true, go: () => {} }));
+        await tick(dom);
+        assert.deepEqual(calls, []);
+        assert.equal(dom.document.activeElement?.getAttribute?.('data-demo-set') ?? null, focus);
+        assert.equal(dom.window.location.search, '');
+      });
+    }, { url: `https://stem-loops.test/history?open=${open}` });
+  }
+});
+
+test('one name each: the library has demo sets, Set lists has the read-only Example set', async () => {
+  await withDom(async (dom) => {
+    await withFetch(() => [401, {}], async () => {
+      await dom.mount(React.createElement(SetListsIndex));
+      await dom.act();
+      assert.equal(dom.find('[data-testid="sets-demo"]').textContent, 'Example set3 songs · read-only›');
+      assert.doesNotMatch(dom.document.body.textContent, /demo set/i);
     });
   });
 });

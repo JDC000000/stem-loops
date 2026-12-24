@@ -13,9 +13,13 @@ export const MAX_SET_LIST_SONGS = 200;
 /** Names are 1-60 characters after trimming (migration 044 set_lists_name_shape). */
 export const SET_LIST_NAME_MAX = 60;
 
-/** The id the code-defined Demo set answers to: /sets/demo, /api/set-lists/demo, ?set=demo. */
+/**
+ * The id the code-defined Demo set answers to: /sets/demo, /api/set-lists/demo, ?set=demo.
+ * On screen it is "Example set": there, "demo sets" are the four on the Song library page
+ * (lib/demo-sets.ts), which open as the visitor's own copy.
+ */
 export const DEMO_SET_ID = 'demo';
-export const DEMO_SET_NAME = 'Demo set';
+export const DEMO_SET_NAME = 'Example set';
 /**
  * The Demo set (brief D-c): defined in code, in #322's order. It resolves ONLY among
  * `is_demo` rows (lib/demo-songs.ts), has no database row, and no route can write it.

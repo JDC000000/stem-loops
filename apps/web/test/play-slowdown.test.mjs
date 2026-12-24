@@ -23,7 +23,6 @@ import {
   SPEED_KEY_PREFIX,
   readSpeed,
   soundTouchLatencySec,
-  speedLabel,
   writeSpeed,
 } from '../src/lib/play/stretch.ts';
 import { PLAYABLE_STEMS } from '../src/lib/play/types.ts';
@@ -445,14 +444,6 @@ test('storage that throws (private mode) never breaks the player', () => {
     assert.doesNotThrow(() => writeSpeed('job', 0.75));
     assert.doesNotThrow(() => writeSpeed('job', 1));
   });
-});
-
-test('speedLabel: a pill only below 100%', () => {
-  assert.equal(speedLabel(1), null);
-  assert.equal(speedLabel(undefined), null);
-  assert.equal(speedLabel(0.9), '90%');
-  assert.equal(speedLabel(0.75), '75%');
-  assert.equal(speedLabel(0.5), null);
 });
 
 // ─── round 2 (review R1 of #383) ────────────────────────────────────────────

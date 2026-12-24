@@ -172,6 +172,8 @@ type ItemRow = {
   live_title?: string | null;
   live_id: string | null;
   live_status: string | null;
+  /** The newest job of this song, only when that one failed and its page still opens. */
+  failed_id?: string | null;
   /** The chords of the shared song it was copied from can be read (CHART_JOB_SQL). */
   chart?: boolean | null;
 };
@@ -179,6 +181,7 @@ type ItemRow = {
 function stateOf(r: ItemRow): SetListItemState {
   if (r.live_status === 'done') return 'ready';
   if (r.live_status && IN_FLIGHT_STATUSES.includes(r.live_status)) return 'processing';
+  if (r.failed_id) return 'failed';
   // Nothing live: a link can be revived by re-pasting it; an upload or demo cannot.
   return r.source === 'link' ? 'expired' : 'unavailable';
 }
@@ -195,6 +198,7 @@ export function toItem(r: ItemRow): SetListItem {
     title: clipTitle(r.title) ?? clipTitle(r.live_title) ?? UNTITLED_SONG,
     state,
     job_id: state === 'ready' || state === 'processing' ? r.live_id : null,
+    ...(state === 'failed' && r.failed_id ? { failed_job_id: r.failed_id } : {}),
     ...(r.chart === true ? { chart: true as const } : {}),
   };
 }
@@ -211,9 +215,12 @@ export async function getSetList(ownerId: string, listId: string, q: Client = db
     [listId, ownerId],
   );
   if (list.rows.length === 0) return null;
+  // n.kept: the failed song's page still opens (GET /api/jobs/:id). It is not a filter on `n`, or an older
+  // failed try would stand in for the newest.
   const items = await q.query<ItemRow & { shared?: boolean }>(
     `SELECT s.item_id::text AS item_id, s.position, s.source, s.title,
             r.id AS live_id, r.status AS live_status, r.title AS live_title,
+            CASE WHEN r.id IS NULL AND n.status = 'failed' AND n.kept THEN n.id END AS failed_id,
             (r.status IS DISTINCT FROM 'done' AND s.shared_job_id IS NOT NULL AND EXISTS (
               SELECT 1 FROM jobs WHERE jobs.id = s.shared_job_id AND ${CHART_JOB_SQL})) AS chart,
             s.shared_job_id IS NOT NULL AS shared
@@ -231,6 +238,18 @@ export async function getSetList(ownerId: string, listId: string, q: Client = db
           ORDER BY jobs.created_at DESC
           LIMIT 1
        ) r ON true
+       LEFT JOIN LATERAL (
+         SELECT jobs.id::text AS id, jobs.status, ${JOB_RETAINED_UNTIL_SQL} > now() AS kept
+           FROM jobs
+          WHERE r.id IS NULL AND jobs.user_id = $2::uuid
+            AND CASE s.source
+                  WHEN 'link'   THEN jobs.youtube_url = s.youtube_url
+                  WHEN 'upload' THEN jobs.id = s.job_id
+                  ELSE               false
+                END
+          ORDER BY jobs.created_at DESC
+          LIMIT 1
+       ) n ON true
       WHERE s.set_list_id = $1::uuid
       ORDER BY s.position`,
     [listId, ownerId, IN_FLIGHT_STATUSES],

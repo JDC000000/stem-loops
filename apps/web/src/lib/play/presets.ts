@@ -1,32 +1,19 @@
-// Practice presets for the desktop mixer column (design v1.4, P1.3; DB-13
-// option (a); Phase A D5, Jon 2026-11-21). Pure: no DOM, no engine. Pinned by
-// test/play-presets.test.mjs.
+// Who is playing: the mixes the player can put on in one tap. Pure: no DOM, no engine.
+// Pinned by test/play-presets.test.mjs.
 //
-//   * Phones show no presets since design audit #6 (Jon, 2026-11-30): the Mix
-//     sheet has the six stem rows and one Reset (`resetOps`, = "Full song"),
-//     and the empty stage (P1.2) has none. The pills already lower, mute and solo
-//     a part in one tap.
-//
-//   * Three presets: "Mute my part", "Solo my part", "Full song" (D5: "No
-//     vocals" and "Drums + bass" are gone).
-//   * "Full song" puts every stem back: unmuted, unsoloed, at 100%. Since D5 the
-//     play screen's part pills set LEVELS (100% -> 30% -> muted), so "Full song"
-//     owns levels too, or it could read pressed while the guitar sat at 30%.
-//   * "Mute my part" keeps the pinned P1.3 rule (orchestrator, PR #331 fix
-//     round): it SETS MUTES (your part muted, every other stem unmuted), clears
-//     solos, and leaves every level as it is, so fader work is never thrown away.
-//   * "Solo my part" solos your part, unmutes it and brings it to 100% ("listen
-//     just to my part" at full level), and clears any other solo. It leaves the
-//     other stems' levels and mutes alone: they are silent while the solo holds,
-//     and come back as they were when it is cleared.
-//   * Which preset is pressed is DERIVED from the mix, never stored: the mix
-//     matches a preset or it is "Custom". So touching any control afterwards
-//     relabels the selection by construction, and the label can never disagree
-//     with what is playing.
-//   * Missing stems: a preset acts on the stems that exist. The part presets are
-//     disabled with a reason when the player's part is the missing stem.
-//   * The part presets ask "Which part do you play?" on their first tap (Guitar
-//     pre-selected), then remember the answer in localStorage.
+//   * 'mine' leaves the player's own part out, so they can play it. It SETS MUTES (that part muted,
+//     every other one not), clears solos, and leaves every level as it is, so fader work is never
+//     thrown away.
+//   * 'solo' lets them hear only their part: it solos it, unmutes it and brings it to 100%, and
+//     clears any other solo. The other parts' levels and mutes stay as they were, silent while the
+//     solo holds.
+//   * 'full' is the whole song: every part unmuted, unsoloed, at 100%. "Reset" in the Mix sheet and
+//     "Whole song" in the part sheet are both this.
+//   * Which one is on is DERIVED from the mix, never stored, so what the screen says can never
+//     disagree with what is playing.
+//   * Missing parts: a mix acts on the parts that exist. 'mine' and 'solo' are blocked with a
+//     reason when the player's part is the missing one.
+//   * The part itself is remembered in localStorage.
 
 import type { StemName, StemState } from './types';
 
@@ -35,23 +22,10 @@ export type PresetId = 'mine' | 'solo' | 'full';
 /** The parts a player can choose, in the order the question lists them. */
 export const PARTS = ['guitar', 'bass', 'keys', 'drums', 'vocals'] as const;
 export type Part = (typeof PARTS)[number];
-export const DEFAULT_PART: Part = 'guitar';
+const DEFAULT_PART: Part = 'guitar';
 
-export const PRESET_ORDER: readonly PresetId[] = ['mine', 'solo', 'full'];
-
-export const PRESET_NAMES: Readonly<Record<PresetId, string>> = Object.freeze({
-  mine: 'Mute my part',
-  solo: 'Solo my part',
-  full: 'Full song',
-});
-
-/** The verb on the confirm button after "Which part do you play?" ("Mute guitar"). */
-export const PRESET_VERBS: Readonly<Record<'mine' | 'solo', string>> = Object.freeze({ mine: 'Mute', solo: 'Solo' });
-
-/** True for the presets that act on the remembered part. */
-export const isPartPreset = (id: PresetId): id is 'mine' | 'solo' => id === 'mine' || id === 'solo';
-
-export const PART_QUESTION = 'Which part do you play?';
+/** True for the mixes that act on the remembered part. */
+const isPartPreset = (id: PresetId): id is 'mine' | 'solo' => id === 'mine' || id === 'solo';
 
 const titleCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export const partLabel = (p: Part): string => titleCase(p);
@@ -95,8 +69,7 @@ export function presetOps(id: PresetId, part: Part, stems: readonly StemState[])
 }
 
 /**
- * The phone Mix sheet's one Reset (design audit #6, Jon 2026-11-30; it replaced
- * the presets row on phones): exactly "Full song" — every stem that exists back
+ * The whole song (the Mix sheet's Reset): every part that exists back
  * to unmuted, unsoloed, 100%. The part never matters for it. Empty when the mix
  * is already reset, which is what makes the button read as unavailable.
  */
@@ -135,22 +108,22 @@ export function presetBlocked(id: PresetId, part: Part | null, stems: readonly S
 }
 
 /**
- * The small line under "Mix" on the transport (D5): what the mix is doing, in
- * the user's words. "Full song" when nothing is changed; one changed stem names
- * itself ("Guitar 30%", "Guitar muted", "Guitar solo"); a single solo names
- * itself whatever the silent stems are set to; anything more is "Custom".
+ * The part line by Play: who is playing, in words. `coming`: the part the next
+ * Play will mute, said before it happens because that is what Play does. A
+ * single solo names itself whatever the silent parts are set to; more than one
+ * change is "Your own mix".
  */
-export function mixStateLabel(stems: readonly StemState[]): string {
+export function mixLine(stems: readonly StemState[], part: Part | null, coming: Part | null = null): string {
+  if (coming) return `Without ${coming}`;
+  if (part && activePreset(stems, part) === 'mine') return `Without ${part}`;
   const live = stems.filter(present);
   const soloed = live.filter((s) => s.soloed);
-  if (soloed.length > 0) {
-    return soloed.length === 1 && !soloed[0].muted ? `${titleCase(soloed[0].name)} solo` : 'Custom';
-  }
+  if (soloed.length > 0) return soloed.length === 1 && !soloed[0].muted ? `Only ${soloed[0].name}` : 'Your own mix';
   const changed = live.filter((s) => s.muted || !full(s));
-  if (changed.length === 0) return 'Full song';
-  if (changed.length > 1) return 'Custom';
-  const s = changed[0];
-  return s.muted ? `${titleCase(s.name)} muted` : `${titleCase(s.name)} ${pct(s.gain)}%`;
+  if (changed.length === 0) return 'Whole song';
+  if (changed.length > 1) return 'Your own mix';
+  const [s] = changed;
+  return s.muted ? `Without ${s.name}` : `${titleCase(s.name)} ${pct(s.gain)}%`;
 }
 
 // ── the remembered part (localStorage; DB-13 (a)) ────────────────────────────

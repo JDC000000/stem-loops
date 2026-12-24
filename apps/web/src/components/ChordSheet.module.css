@@ -1,0 +1,59 @@
+/* The whole song as a chord sheet: a heading per section, four bars to a line, in the play
+   screen's own cells (the current bar on --bg-selected, edged in the current chord's colour). */
+.sheet {
+  container-type: inline-size;
+  color: var(--text-primary);
+  padding: 3px; /* room for a focus ring in a box that scrolls */
+}
+.section + .section { margin-top: 20px; }
+.heading {
+  margin: 0 0 8px;
+  font-size: 15px;
+  line-height: 1.3;
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.time { font-weight: var(--weight-normal); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.lines { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px 24px; }
+.line { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.bar {
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 48px;
+  margin: 0;
+  padding: 4px 2px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: center;
+  justify-content: space-evenly;
+  gap: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 18px;
+  line-height: 1.2;
+  font-weight: var(--weight-medium);
+  text-align: center;
+}
+button.bar { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.chord { min-width: 0; overflow-wrap: anywhere; }
+/* Three or more chords in a bar, or a long name: smaller, so they stay side by side longer. */
+.bar[data-dense] { font-size: 14px; }
+.bar[aria-current='true'] { background: var(--bg-selected); outline-offset: -2px; } /* its edge and its chord: ChordOverlay's sheetMark */
+@media (hover: hover) {
+  button.bar:hover { background: var(--bg-selected); }
+}
+button.bar:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button.bar[aria-current='true']:focus-visible { box-shadow: 0 0 0 3px var(--text-primary); outline-offset: -2px; } /* its outline is taken */
+.status { margin: 8px 0; font-size: 15px; color: var(--text-secondary); }
+
+/* A wide sheet: two lines side by side, so eight bars read across and most songs fit one screen. */
+@container (min-width: 760px) {
+  .lines { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bar { min-height: 52px; font-size: 20px; }
+  .bar[data-dense] { font-size: 16px; }
+}

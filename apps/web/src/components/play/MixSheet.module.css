@@ -35,7 +35,7 @@
 .round,
 .close {
   height: 44px;
-  border-radius: 22px;
+  border-radius: var(--radius-md);
   background: var(--bg-elevated);
   border: 1px solid var(--border-control);
   color: var(--text-primary);
@@ -43,7 +43,7 @@
   cursor: pointer;
 }
 .round {
-  margin-left: auto;
+  border-radius: 22px;
   width: 44px;
   flex-shrink: 0;
   display: flex;
@@ -63,31 +63,19 @@
   outline-offset: 2px;
 }
 
-/* One Reset (the old "Full song"), pinned under the header, and what the first Play does. */
-.tools {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-shrink: 0;
-  padding: 4px 0;
-}
+/* One Reset (the old "Full song"), in the header, so all six rows fit under it. */
 .reset {
+  margin-left: auto;
+  flex-shrink: 0;
   height: var(--touch-min, 44px);
   padding: 0 18px;
-  border-radius: 22px;
+  border-radius: var(--radius-md);
   background: var(--bg-elevated);
   border: 1px solid var(--border-control);
   color: var(--text-primary);
   font: inherit;
   font-size: 15px;
   cursor: pointer;
-}
-.says {
-  margin-left: auto;
-  min-width: 0;
-  font-size: 15px;
-  text-align: right;
-  color: var(--text-secondary);
 }
 .reset[aria-disabled='true'] {
   color: var(--text-disabled);
@@ -123,3 +111,5 @@
 :global([data-large-text]) .head { flex-wrap: wrap; }
 /* The next chord is on the stage above the sheet, whole. */
 :global([data-large-text]) .next[aria-hidden] { display: none; }
+/* Upright, the stage above the sheet shows the chords, bigger. */
+@media (min-height: 500px) { .now, .next { display: none; } }

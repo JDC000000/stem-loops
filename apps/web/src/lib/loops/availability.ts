@@ -2,7 +2,8 @@
 //
 // JON, 2026-11-14: loops can be requested only while the song is retained. After
 // that the control is DISABLED with a plain explanation.
-// JON, 2026-11-15: retention is per plan — Free 24 hours; Pro and Studio while
+// JON, 2026-11-15: retention is per plan — Free 7 days signed in (FREE_RETENTION_HOURS, from
+// 2026-12-24; 24 hours without an account); Pro and Studio while
 // subscribed plus 30 days (lib/retention.ts). So the window is per plan too.
 //
 // Why the window IS the retention window: the on-demand cut (migration 033,
@@ -10,8 +11,8 @@
 // with everything else when the job's retention ends. There is nothing to cut
 // from after that. The job routes return that end AS `expires_at`
 // (JOB_RETAINED_UNTIL_SQL), so `expiresAtMs` below is already per plan; the
-// `createdAtMs + LOOPS_WINDOW_MS` fallback is Free's 24 hours, read from
-// RETENTION_MS rather than restated.
+// `createdAtMs + LOOPS_WINDOW_MS` fallback (a browser-only entry: a song started without an
+// account, or not this viewer's) is 24 hours, read from RETENTION_MS rather than restated.
 //
 // The SERVER already refuses: POST /api/jobs/:id/loops selects with
 // `${JOB_RETAINED_UNTIL_SQL} > now()` and answers 404 past it. This module is the
@@ -20,7 +21,7 @@
 //
 // Erasable-syntax only, and no `@/` imports, so node's type stripping can run
 // its tests directly (test/loops-page.test.mjs).
-import { RETENTION_MS } from '../retention.ts';
+import { FREE_RETENTION_HOURS, PAID_RETENTION_GRACE_DAYS, RETENTION_MS } from '../retention.ts';
 
 /** How long after a FREE song is split its loops can be cut. Same as Free retention, by design. */
 export const LOOPS_WINDOW_MS = RETENTION_MS;
@@ -28,21 +29,19 @@ export const LOOPS_WINDOW_MS = RETENTION_MS;
 /** Why the Cut control is off. `null` means it is on. */
 export type LoopsClosedReason = 'expired' | 'not_found' | 'no_stems';
 
+// Round 5 (code review Fable m6): LOOPS_CLOSED_COPY, the long closed-state explanations, was
+// unused and still said "within 24 hours" (Free keeps songs 7 days now). Deleted; the page shows
+// LOOPS_CLOSED_SHORT and LOOPS_RETENTION_NOTE.
+
+
 /**
- * The plain explanations shown beside a disabled Cut control. One sentence of
- * what happened, one of what to do. Brand tone: "on our end".
+ * 29C loops redesign (inventory CP-3, PA-5): the one short sentence shown under "Add this song
+ * again" (round 2: the label says what it does).
  */
-export const LOOPS_CLOSED_COPY: Readonly<Record<LoopsClosedReason, string>> = {
-  expired:
-    'Loops can only be cut while a song is kept: within 24 hours of splitting it on Free, or while it is in your Pro or Studio library. ' +
-    'This song is past that, so its audio has been deleted on our end. To get its loops, start the song again. It counts as a new song.',
-  not_found:
-    // #357: since Phase B B1 only the audio and its files go at 24 h. No library promise here:
-    // a 404 can also be an unfinished, demo, someone else's or mistyped song (PR #358 review).
-    'We could not find that song. On Free, a song’s audio is deleted 24 hours after it is split, so it may be older than that, or the link may be wrong. ' +
-    'To get its loops, start the song again. It counts as a new song.',
-  no_stems:
-    'This song’s stems were not kept, so its loops cannot be cut. To get its loops, start the song again. It counts as a new song.',
+export const LOOPS_CLOSED_SHORT: Readonly<Record<LoopsClosedReason, string>> = {
+  expired: 'This song’s audio has been deleted. Adding it again counts as a new song.',
+  not_found: 'The link may be mistyped, or the song was deleted. Your songs are in the list.',
+  no_stems: 'This song’s parts weren’t kept, so loops can’t be made from it. Adding it again counts as a new song.',
 };
 
 /**
@@ -90,4 +89,46 @@ const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 export function jobIdFrom(input: string | null | undefined): string | null {
   const m = (input ?? '').trim().match(UUID_RE);
   return m ? m[0].toLowerCase() : null;
+}
+
+/** "24 hours", "7 days": whole days when the hours divide into them. */
+export function retentionWords(hours: number): string {
+  if (hours % 24 === 0) {
+    const d = hours / 24;
+    return `${d} ${d === 1 ? 'day' : 'days'}`;
+  }
+  return `${hours} ${hours === 1 ? 'hour' : 'hours'}`;
+}
+
+/**
+ * Round 4 (code review B1b / M4): the ONE retention line of the signed-in /loops page, small and
+ * muted. No song shows its own deletion date or countdown (lib/retention.ts, Jon 2026-11-30): a
+ * subscriber's songs are kept while they subscribe, and a per-song date read as a deadline to them.
+ * Built from lib/retention.ts so it cannot drift: FREE_RETENTION_HOURS for a song added under a free
+ * account (from FREE_7D_CUTOVER), PAID_RETENTION_GRACE_DAYS after a paid plan ends. Design sign-off
+ * #15 (packages/web-browser-gate/test/library-loops-header-fit.test.mjs) pins "Download what you
+ * want to keep." in it, seen with and without a song open.
+ */
+export const LOOPS_RETENTION_NOTE =
+  `Songs you add on Free are kept ${retentionWords(FREE_RETENTION_HOURS)}; on Pro and Studio, while you subscribe plus ${PAID_RETENTION_GRACE_DAYS} days. Download what you want to keep.`;
+
+/**
+ * Round 4 (code review Fable m1): the worker's failure line (apps/worker/src/worker/errors.py
+ * user_message) says "video"; this page says "song". ONLY that word is swapped, case kept, so the
+ * cause and the advice survive ("That song is too long. Pick a shorter one, …"). "video file" is
+ * the file type an upload may be ("Upload an audio or video file"), so it is left as written, and so
+ * is "a regular (non-live) video", which is about the link (round 5, Fable m8).
+ * The worker is not changed.
+ */
+export function songFailureLine(msg: string | null | undefined): string | null {
+  const t = (msg ?? '').trim();
+  if (!t) return null;
+  // No regex lookbehind: Safari before 16.4 refuses the whole script file that holds one.
+  return t.replace(/(\(non-live\) )?\b([Vv])ideo(s?)\b(?!\s+files?\b)/g, (m: string, link: string | undefined, v: string, pl: string) => (link ? m : `${v === 'V' ? 'S' : 's'}ong${pl}`));
+}
+
+/** "Dec 23": the day a song expired (the expired state's one line). Null when unknown. */
+export function expiredOnLabel(endMs: number | null | undefined): string | null {
+  if (typeof endMs !== 'number' || !Number.isFinite(endMs)) return null;
+  return new Date(endMs).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }

@@ -127,7 +127,7 @@ test('M20: --border-control is >= 3:1 on every surface a control sits on, and co
   const section = uncomment(read('src/components/play/SectionLoop.module.css'));
   assert.match(section, /\.chip\s*\{[^}]*--sec:\s*var\(--border-control\)/);
   assert.match(section, /\.chip\s*\{[^}]*border:\s*1px solid var\(--sec\)/);
-  for (const f of ['Transport', 'Presets', 'MixSheet']) {
+  for (const f of ['Transport', 'PracticeSheets', 'MixSheet']) {
     const css = uncomment(read(`src/components/play/${f}.module.css`));
     assert.match(css, /border:\s*1(\.5)?px solid var\(--border-control\)/, `${f}: controls take the control edge`);
     assert.doesNotMatch(css, /border[\w-]*:[^;]*var\(--border-(default|strong)\)[^;]*;[^}]*cursor:\s*pointer/, `${f}: a 1.35-1.71:1 control edge`);
@@ -208,8 +208,8 @@ test('A5/M19: no link, selected state or progress is lime', () => {
   assert.doesNotMatch(transport.match(/\.thumb\s*\{([^}]*)\}/)[1], /accent/, 'the seek thumb is not lime');
   assert.doesNotMatch(transport.match(/\.band\s*\{([^}]*)\}/)[1], /accent|chord-now/, 'the loop band is neutral');
   assert.doesNotMatch(transport.match(/\.loop\[data-state='on'\]\s*\{([^}]*)\}/)[1], /accent|chord-now/, 'the pressed loop button is neutral');
-  const presets = uncomment(read('src/components/play/Presets.module.css'));
-  assert.doesNotMatch(presets.match(/\.preset\[aria-pressed='true'\],\s*\.part\[aria-pressed='true'\]\s*\{([^}]*)\}/)[1], /accent|chord-now/, 'the pressed preset is neutral');
+  const sheets = uncomment(read('src/components/play/PracticeSheets.module.css'));
+  assert.doesNotMatch(sheets.match(/\.choice\[aria-pressed='true'\]\s*\{([^}]*)\}/)[1], /accent|chord-now/, 'the chosen part and speed are neutral');
   const nav = uncomment(read('src/styles/signed-in-nav.css'));
   assert.doesNotMatch(nav.match(/\.sin-item\.sin-current\s*\{([^}]*)\}/)[1], /accent|#1c1c1f/, 'current nav item is white on --bg-selected');
 });
@@ -232,9 +232,10 @@ test('A3: every stem list, key and strip uses the mixer order (Story 2.1)', () =
   const playable = [...types.match(/export const PLAYABLE_STEMS = \[([\s\S]*?)\]/)[1].matchAll(/'(\w+)'/g)].map((m) => m[1]);
   assert.deepEqual(playable, ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other']);
   const lists = {
-    'src/components/JobProgress.tsx': /const STEM_ORDER = \[([^\]]*)\]/,
     'src/components/LoopResults.tsx': /const STEM_ORDER = \[([^\]]*)\]/,
   };
+  // 30C R1: the waiting page's bar is one colour, so JobProgress lists no stems at all (and so none out of order).
+  assert.doesNotMatch(read('src/components/JobProgress.tsx'), /STEM_ORDER|--stem-/);
   for (const [file, re] of Object.entries(lists)) {
     const order = [...read(file).match(re)[1].matchAll(/'(\w+)'/g)].map((m) => m[1]);
     assert.deepEqual(order, playable, `${file} lists stems out of order`);
@@ -453,9 +454,22 @@ test('A5: lime is ONE primary fill per player view: the Play button', () => {
     }
     if (/\.tsx?$/.test(f)) assert.doesNotMatch(css, /background\w*:\s*['`]var\(--accent/, `${relative(WEB, f)}: an inline lime fill`);
   }
+  // The end of a demo, signed out (30M audit 12-24): its "Start free" takes the lime, and the same
+  // file takes it off the Play button for as long as it shows, so there is still one.
+  const demoEnd = uncomment(readFileSync(join(WEB, 'src/components/play/DemoEnd.module.css'), 'utf8'));
+  assert.match(demoEnd, /:global\(\[data-testid='player'\]\):has\(\.root\) :global\(button\[data-testid='transport-play'\]\)\s*\{\s*background:\s*transparent/);
+  assert.match(demoEnd, /\.primary\s*\{\s*background:\s*var\(--accent\);\s*color:\s*var\(--accent-text\)/);
+  assert.match(demoEnd, /prefers-reduced-motion:\s*reduce\)\s*\{\s*\.root\s*\{\s*animation:\s*none/);
   assert.deepEqual(fills, [
+    'src/components/play/DemoEnd.module.css .primary',
+    'src/components/play/DemoEnd.module.css .primary:hover',
     'src/components/play/Transport.module.css .play',
     'src/components/play/Transport.module.css .play:hover:not(:disabled)',
+    // 29B (design jury round 1 on 30B's waiting page): the one exception, the bar over a DEMO song once
+    // the person's own song is ready. "Play it" is then the thing to do, so it is the lime one. It is
+    // drawn only in that state (WaitDemo.tsx WaitBar, ready), never over the person's own song.
+    'src/components/play/WaitDemo.module.css .primary span',
+    'src/components/play/WaitDemo.module.css .primary:hover span',
   ]);
 });
 

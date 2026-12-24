@@ -1,6 +1,6 @@
 // THE #212 WIDTH REFERENCE IS THE CI CHROMIUM, and this is what makes that true.
 //
-// apps/web/test/chord-default-zoom.test.mjs (Node, no layout engine) and the
+// apps/web/test/chord-name-widths.test.mjs (Node, no layout engine) and the
 // headless table in ChordOverlay.helpers.ts (ADVANCE_16PX, ESTIMATE_PAD_PX) run
 // on PINNED Chromium widths, now in apps/web/test/fixtures/chord-label-widths.json.
 // A pin is only as good as the machine that produced it. This test re-measures

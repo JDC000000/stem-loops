@@ -57,7 +57,7 @@ const GRID = { beatSec: BEAT, anchorSec: F.anchor_sec, measured: true };
 // The planted sections are intro, verse, chorus, verse, chorus, bridge, chorus,
 // outro. D2 (Jon 2026-11-21): the player names them neutrally by position and
 // never shows the worker's labels, so these are the names the gate expects.
-const NAMES = ['Part 1', 'Part 2', 'Part 3', 'Part 4', 'Part 5', 'Part 6', 'Part 7', 'Part 8'];
+const NAMES = ['Section 1', 'Section 2', 'Section 3', 'Section 4', 'Section 5', 'Section 6', 'Section 7', 'Section 8'];
 const CHORUS_2 = 4; // the planted second chorus
 const BRIDGE = 5;
 // Section i's true first bar: its worker start is one beat before the downbeat (intro: the first downbeat).
@@ -246,7 +246,7 @@ function measure() {
     return ratio(over(parse(getComputedStyle(el).color), bg), bg);
   };
   const root = document.querySelector('[data-testid="phone-chords"]');
-  const out = { countdown: null, mode: root?.dataset.mode, beatsPerBar: root?.dataset.beatsPerBar, reason: root?.dataset.reason, now: null, position: null, beat: null, dots: [], next: null, curCells: [], curSlots: [], lineCur: [], lineNextFirst: null, slots: [], barNumbers: [], live: 0, primaries: 0, cellsMulti: 0 };
+  const out = { countdown: null, mode: root?.dataset.mode, beatsPerBar: root?.dataset.beatsPerBar, reason: root?.dataset.reason, now: null, position: null, beat: null, dots: [], next: null, curCells: [], curSlots: [], lineCur: [], lineNextFirst: null, slots: [], barNumbers: [], sectionStarts: [], live: 0, cellsMulti: 0 };
   if (!root) return out;
   const name = root.querySelector('[data-testid="playhead-now-name"]');
   if (name) {
@@ -333,9 +333,13 @@ function measure() {
     });
   }
   out.barNumbers = [...root.querySelectorAll('[data-testid="phone-bar-number"]')].map((n) => ({ text: n.textContent, c: textContrast(n) }));
+  out.sectionStarts = [...root.querySelectorAll('[data-testid="phone-section-start"]')].map((n) => {
+    const a = n.getBoundingClientRect();
+    const b = n.parentElement.getBoundingClientRect();
+    return { text: n.textContent, c: textContrast(n), px: parseFloat(getComputedStyle(n).fontSize), group: n.parentElement.getAttribute('aria-label') ?? '', out: Math.max(b.left - a.left, a.right - b.right, b.top - a.top) };
+  });
   out.cellsMulti = [...root.querySelectorAll('[role="group"], [data-testid^="phone-cell-"]')].filter((c) => Number(c.dataset.slots) > 1).length;
   out.live = root.querySelectorAll('[aria-live]').length;
-  out.primaries = [...document.querySelectorAll('[data-testid^="chord-chip-"]')].filter((c) => /^chord-chip-\d+$/.test(c.dataset.testid)).length;
   return out;
 }
 
@@ -371,6 +375,13 @@ function checkSlots(m, f, ctx) {
   for (const n of m.barNumbers) {
     if (!(Number(n.text) >= 1)) f.push(`bar number "${n.text}" is not >= 1 @ ${ctx}`);
     if (n.c < TEXT_CONTRAST) f.push(`bar number ${n.text} contrast ${n.c.toFixed(2)} @ ${ctx}`);
+  }
+  // Where a section starts, its name stands where the 1 would be.
+  for (const n of m.sectionStarts) {
+    if (!/^Bar 1\b/.test(n.group) || !n.group.includes(n.text)) f.push(`section name "${n.text}" on ${n.group} @ ${ctx}`);
+    if (n.c < TEXT_CONTRAST) f.push(`section name ${n.text} contrast ${n.c.toFixed(2)} @ ${ctx}`);
+    if (n.px < 12) f.push(`section name ${n.text} at ${n.px}px @ ${ctx}`);
+    if (n.out > 0.5) f.push(`section name ${n.text} leaves its bar by ${n.out.toFixed(1)}px @ ${ctx}`);
   }
   if (m.live) f.push(`aria-live inside the phone view @ ${ctx}`);
 }

@@ -22,7 +22,7 @@ test('skip links sit fully above the page at any text size', () => {
   }
 });
 
-test('returning player on a phone: the boot script marks a session cookie before paint, and the switch card is left out', () => {
+test('returning player: the boot script marks a session cookie before paint, and home leaves out what is for visitors', () => {
   const src = read('src/app/(landing)/layout.tsx');
   const body = /function signedInHint\(\): string \{\s*return `([^`]*)`;/.exec(src)?.[1];
   assert.ok(body, 'signedInHint found');
@@ -38,7 +38,10 @@ test('returning player on a phone: the boot script marks a session cookie before
   assert.equal(run('a=1'), false, 'signed out');
   assert.equal(run('sb-abc-auth-token-code-verifier=x'), false, 'half-finished sign-in');
   const css = read('src/styles/landing.css');
-  assert.match(css, /@media \(max-width: 1039px\) \{ \.signed-in-hint \.home-switch \{ display: none; \} \}/);
+  // The one demo card is for everybody; only a returning player with a last song gets the line (home-demo).
+  assert.doesNotMatch(css, /\.signed-in-hint \.(?:home-switch|demo-card|hero-demo)/);
+  assert.match(css, /^\.signed-in-only, \.signed-in-hint \.signed-out-only \{ display: none; \}$/m);
+  assert.match(css, /^\.signed-in-hint \.signed-in-only \{ display: inline; \}$/m);
 });
 
 test('a focused skip link comes back on screen: :focus undoes the -110% shift', () => {

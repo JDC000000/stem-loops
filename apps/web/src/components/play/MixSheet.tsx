@@ -27,8 +27,6 @@ export interface MixSheetProps {
   readonly playing: boolean;
   /** Play's name when it does more than play ("Play without guitar"). */
   readonly playLabel?: string | null;
-  /** The same in words on the screen ("Play mutes guitar"): the line above the seek bar is behind the sheet. */
-  readonly playText?: string | null;
   readonly canPlay: boolean;
   readonly onTogglePlay: () => void;
 }
@@ -37,14 +35,13 @@ export interface MixSheetProps {
  * The Mix sheet (design v1.4, P1.3; Phase A D5): a NON-MODAL, half-height
  * bottom sheet (Sheet modal={false}), so the chord stage stays visible and
  * bright above it while mixing. PlayerScreen makes the player body inert while
- * it is open, so Tab and taps never land on what the sheet covers. The header is pinned (title, the Now/Next chord names so the harmony stays in
- * view while mixing, play/pause and Close), one Reset pinned under it, and
- * the six stem rows (name · M · S · slider) scrolling below.
+ * it is open, so Tab and taps never land on what the sheet covers. The header is pinned: title, Reset,
+ * play/pause and Close, all on one line so the six stem rows (name · Mute · Solo · slider) fit under it. The
+ * chord names are in it only on a phone on its side, where the sheet covers the stage (the CSS file).
  *
- * Design audit #6 (Jon, 2026-11-30): no presets row and no helper text here.
- * The pills on the play screen lower, mute and solo a part in one tap; the
- * rows do the rest; Reset is the old "Full song". The sheet stays complete on
- * its own, because on short phones the pills are hidden (PartPills.module.css). Kept MOUNTED while closed (`hidden`) so
+ * Design audit #6 (Jon, 2026-11-30): no helper text here.
+ * "Change" on the play screen mutes or solos the player's own part in one tap; the
+ * rows here do the rest, and Reset is the whole song. Kept MOUNTED while closed (`hidden`) so
  * the Mixer's per-job memory (sessionStorage, Story 2.7) is restored when the
  * song loads, not when the sheet first opens.
  */
@@ -63,7 +60,6 @@ export function MixSheet({
   whereText = null,
   playing,
   playLabel = null,
-  playText = null,
   canPlay,
   onTogglePlay,
 }: MixSheetProps) {
@@ -93,6 +89,17 @@ export function MixSheet({
         ) : null}
         <button
           type="button"
+          className={styles.reset}
+          data-testid="mix-reset"
+          aria-disabled={clean ? true : undefined}
+          onClick={() => {
+            if (!clean) onReset();
+          }}
+        >
+          Reset<span className={styles.sr}> mix</span>
+        </button>
+        <button
+          type="button"
           className={styles.round}
           aria-label={playing ? 'Pause' : (playLabel ?? 'Play')}
           disabled={!canPlay}
@@ -113,25 +120,7 @@ export function MixSheet({
           Close
         </button>
       </div>
-      <div className={styles.tools}>
-        <button
-          type="button"
-          className={styles.reset}
-          data-testid="mix-reset"
-          aria-disabled={clean ? true : undefined}
-          onClick={() => {
-            if (!clean) onReset();
-          }}
-        >
-          Reset<span className={styles.sr}> mix</span>
-        </button>
-        {playText ? (
-          <span className={styles.says} data-testid="mix-play-text">
-            {playText}
-          </span>
-        ) : null}
-      </div>
-      <div className={styles.list} role="group" aria-label="Stems">
+      <div className={styles.list} role="group" aria-label="Parts">
         <Mixer stems={stems} onGain={onGain} onMute={onMute} onSolo={onSolo} onTouch={onTouch} jobId={jobId} layout="rows" />
       </div>
     </Sheet>

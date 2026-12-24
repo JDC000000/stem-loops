@@ -4,7 +4,7 @@
 // packages/web-browser-gate/journeys/j11-library.mjs measures them in real Chromium.
 //
 // AC 9:  an expired row: title 16 px, "BPM · key" 13 px, "Audio expired", Re-make with the copy
-//        "Re-make · uses 1 of your songs" (one tap -> the job page), no amber, no lime.
+//        "Make it again", its cost beside it (one tap -> the job page), no amber, no lime.
 // AC 10: search (title; artist for demo rows only), sort control (Recent / A–Z; design audit #11 dropped Newest).
 // AC 11: Remove asks first, then deletes the entry (DELETE /api/library/:entryId).
 // Q3:    an upload offers "Upload again", never Re-make.
@@ -50,6 +50,13 @@ const LIBRARY = {
   ],
   truncated: false,
 };
+/** Eight songs: search and sort are shown from here up (LibraryList TOOLS_FROM_SONGS). */
+const LIBRARY_8 = {
+  ...LIBRARY,
+  entries: [...LIBRARY.entries, ...['Echo', 'Delta', 'Charlie', 'Bravo', 'Alpha'].map((title, i) => ({
+    ...LIBRARY.entries[0], entry_id: `33333333-0000-4000-8000-00000000000${i}`, title, video_id: null, created_at: iso(NOW - (5 + i) * D),
+  }))],
+};
 
 function stubFetch(handler) {
   const real = globalThis.fetch;
@@ -90,13 +97,43 @@ test('AC 9: an expired link row shows title (16 px), BPM · key (13 px), "Audio 
       assert.equal(meta.textContent, '113 BPM · A major');
       assert.equal(meta.parentElement.style.fontSize, '13px');
       assert.equal(row.querySelector('[data-testid="song-status"]').textContent, 'Audio expired');
+      assert.ok(meta.compareDocumentPosition(row.querySelector('[data-testid="song-status"]')) & 4, 'the same order as every row: artist, speed and key, then how it stands');
       const btn = row.querySelector('[data-testid="library-remake"]');
-      assert.equal(btn.textContent, 'Re-make · uses 1 of your songs');
+      assert.equal(btn.textContent, 'Make it again');
+      // The same words as an expired song in a set, the cost beside the button.
+      const cost = row.querySelector('[data-testid="library-remake-cost"]');
+      assert.equal(cost.textContent, 'Uses 1 of your monthly songs');
+      assert.equal(btn.getAttribute('aria-describedby'), cost.id);
+      // Several expired rows: each button says which song it is for.
+      assert.match(btn.getAttribute('aria-label'), /^Make it again: .*Never Gonna/);
+      assert.match(row.querySelector('[data-testid="library-remove"]').getAttribute('aria-label'), /^Remove: .*Never Gonna/);
+      assert.equal(row.querySelector('.jp-chip'), null, 'plain words, no pill');
       assert.equal(btn.style.minHeight, '44px');
       assert.equal(row.querySelector('a[href^="/jobs/"]') === null, true, 'an expired row does not link to a job (it has none)');
       // A live row next to it keeps its job link and shows BPM · key too.
       const live = dom.find(`a[href="/jobs/${LIVE}"]`);
       assert.equal(live.querySelector('[data-testid="song-meta"]').textContent, '95 BPM · G major');
+    } finally {
+      f.restore();
+    }
+  });
+});
+
+test('every library row has a tile, with a picture or without: live, expired, upload', async () => {
+  await withDom(async (dom) => {
+    // The live song is an upload too: no link, so no picture.
+    const live = { ...LIBRARY.songs[0], youtube_url: null, original_filename: 'take-5.mp3' };
+    const f = stubFetch(() => [200, { ...LIBRARY, songs: [live] }]);
+    try {
+      await mountPage(dom);
+      const tile = (row) => [...row.querySelectorAll('[data-testid="song-thumb"], [data-testid="song-thumb-placeholder"]')].map((t) => [t.dataset.testid, t.style.width, t.style.height]);
+      const none = [['song-thumb-placeholder', '64px', '36px']];
+      assert.deepEqual(tile(dom.find(`a[href="/jobs/${LIVE}"]`)), none, 'a live song without a picture');
+      assert.deepEqual(tile(entryRow(dom, UPLOAD)), none, 'an expired upload');
+      assert.deepEqual(tile(entryRow(dom, LINK)), [['song-thumb', '64px', '36px']], 'control: an expired song with its picture');
+      const rows = dom.findAll('li').filter((li) => li.querySelector('[data-testid="song-title"]'));
+      assert.ok(rows.length >= 3);
+      for (const li of rows) assert.equal(tile(li).length, 1, li.textContent);
     } finally {
       f.restore();
     }
@@ -259,6 +296,7 @@ test('Q3: an expired upload offers "Upload again" (home), never Re-make', async 
       assert.equal(row.querySelector('[data-testid="library-remake"]') === null, true, 'an upload offers no Re-make');
       const again = row.querySelector('[data-testid="library-upload-again"]');
       assert.equal(again.textContent, 'Upload again');
+      assert.match(again.getAttribute('aria-label'), /^Upload again: .+/);
       assert.equal(again.getAttribute('href'), '/');
     } finally {
       f.restore();
@@ -289,7 +327,7 @@ test('AC 11: Remove asks first; confirming deletes the entry and the row goes', 
 
 test('AC 10: search narrows the list; no match says so', async () => {
   await withDom(async (dom) => {
-    const f = stubFetch(() => [200, LIBRARY]);
+    const f = stubFetch(() => [200, LIBRARY_8]);
     try {
       await mountPage(dom);
       const box = dom.find('[data-testid="library-search"]');
@@ -325,11 +363,11 @@ function assertShown(el, what) {
 // label; the placeholder says it and aria-label keeps its accessible name.
 test('audit #1 #11: one-line retention note; search box named "Search your songs" with no visible label', async () => {
   await withDom(async (dom) => {
-    const f = stubFetch(() => [200, LIBRARY]);
+    const f = stubFetch(() => [200, LIBRARY_8]);
     try {
       await mountPage(dom);
       const note = dom.find('[data-testid="history-retention-note"]');
-      assert.equal(note.textContent, 'On Free, audio is deleted after 24 hours. Download what you want to keep.');
+      assert.equal(note.textContent, 'On Free, audio is deleted after 7 days. Download what you want to keep.');
       assertShown(note, 'signed-in /history note');
       assertNoteUnderList(dom);
       const tools = dom.find('[data-testid="library-tools"]');
@@ -408,7 +446,7 @@ test('R2 #609 / PR-20: while the library read is pending there is no note (never
       await dom.act(() => new Promise((r) => setTimeout(r, 0)));
       await dom.act();
       // Both reads got LIBRARY: the plan read has no plan_code (failed) -> the Free note.
-      assert.equal(note().textContent, 'On Free, audio is deleted after 24 hours. Download what you want to keep.');
+      assert.equal(note().textContent, 'On Free, audio is deleted after 7 days. Download what you want to keep.');
     } finally {
       globalThis.fetch = real;
     }
@@ -418,7 +456,7 @@ test('R2 #609 / PR-20: while the library read is pending there is no note (never
 // 27C S3 (Jon 2026-12-13): the REAL page reads GET /api/entitlements. Free keeps today's note
 // exactly; Pro and Studio see no retention note at all; an unknown plan (failed or odd read)
 // keeps the Free note. The signed-out note is untouched.
-const FREE_NOTE = 'On Free, audio is deleted after 24 hours. Download what you want to keep.';
+const FREE_NOTE = 'On Free, audio is deleted after 7 days. Download what you want to keep.';
 const byUrl = (ent) => (url) => (url === '/api/entitlements' ? (typeof ent === 'function' ? ent() : ent) : [200, LIBRARY]);
 for (const [name, ent, want] of [
   ['free', [200, { plan_code: 'free' }], FREE_NOTE],
@@ -440,7 +478,7 @@ for (const [name, ent, want] of [
         const note = dom.find('[data-testid="history-retention-note"]');
         if (want === null) {
           assert.equal(note, null, 'a paid viewer gets no retention note element');
-          assert.doesNotMatch(dom.window.document.body.textContent, /deleted after 24 hours/);
+          assert.doesNotMatch(dom.window.document.body.textContent, /deleted after (24 hours|7 days)/);
         } else {
           assert.equal(note.textContent, want);
           assertShown(note, 'signed-in Free /history note');
@@ -478,8 +516,8 @@ const PRO = [200, { plan_code: 'pro' }];
 const STUDIO = [200, { plan_code: 'studio' }];
 const ENT_503 = [503, { error: 'Entitlements unavailable.' }];
 const THROWS = 'throws';
-// LibraryList's search/sort tools and its (empty) removed-note live region sit above its <ul>.
-const TOOLS = 'library-tools > library-removed-note';
+// LibraryList's (empty) removed-note live region sits above its <ul>; three songs show no search or sort.
+const TOOLS = 'library-removed-note';
 /** UI audit round 3: the retention note is a footnote after the song list, never above the rows. */
 function assertNoteUnderList(dom) {
   const main = dom.find('main');
@@ -765,7 +803,7 @@ test('PR-20: first render (before any read is asked) has no retention note, cook
 
 test('AC 10 / audit #11: the sort control has Recent (default) / A–Z only, one selected, named "Sort songs"', async () => {
   await withDom(async (dom) => {
-    const f = stubFetch(() => [200, LIBRARY]);
+    const f = stubFetch(() => [200, LIBRARY_8]);
     try {
       await mountPage(dom);
       // UI audit round 5: a quiet <select> menu, not pressed buttons, so it is not mistaken for the
@@ -790,11 +828,11 @@ test('AC 10 / audit #11: the sort control has Recent (default) / A–Z only, one
       });
       await pick('az');
       const titles = [...dom.window.document.querySelectorAll('[data-testid="song-title"]')].map((t) => t.textContent);
-      assert.deepEqual(titles, ['band take', 'Never Gonna', 'Offline cover']);
+      assert.deepEqual(titles, ['Alpha', 'band take', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Never Gonna', 'Offline cover']);
       assert.equal(select.value, 'az');
       await pick('recent');
       assert.equal(select.value, 'recent');
-      assert.deepEqual([...dom.window.document.querySelectorAll('[data-testid="song-title"]')].map((t) => t.textContent), ['Offline cover', 'Never Gonna', 'band take']);
+      assert.deepEqual([...dom.window.document.querySelectorAll('[data-testid="song-title"]')].map((t) => t.textContent), ['Offline cover', 'Never Gonna', 'band take', 'Echo', 'Delta', 'Charlie', 'Bravo', 'Alpha']);
     } finally {
       f.restore();
     }
@@ -883,3 +921,38 @@ test('library fetch error (500): the set lists link is hidden', async () => {
     }
   });
 });
+
+// The way to Download loops is said once, in the note under the list, and never repeated under every song.
+const BPM_ROWS = {
+  ...LIBRARY,
+  songs: [
+    ...LIBRARY.songs,
+    { id: 'aaaaaaaa-0000-4000-8000-0000000000b2', title: 'my-band-practice', youtube_url: null, video_id: null, bpm: null, musical_key: 'A minor', status: 'done', created_at: iso(NOW - D), expires_at: iso(NOW + 6 * D), is_demo: false },
+    { id: 'aaaaaaaa-0000-4000-8000-0000000000b3', title: 'Still cooking', youtube_url: null, video_id: null, bpm: null, musical_key: null, status: 'running', created_at: iso(NOW - 60e3), expires_at: iso(NOW + 7 * D), is_demo: false },
+  ],
+};
+for (const plan of ['free', 'pro']) {
+  test(`on ${plan} a song's row is one link with its BPM and key, and Download loops is offered ${plan === 'free' ? 'once, in the note' : 'in the menu only'}`, async () => {
+    await withDom(async (dom) => {
+      const f = stubFetch((url) => (url === '/api/entitlements' ? [200, { plan_code: plan }] : [200, BPM_ROWS]));
+      try {
+        await mountPage(dom);
+        const li = (id) => dom.find(`a[href="/jobs/${id}"]`).closest('li');
+        const meta = (id) => li(id).querySelector('[data-testid="song-meta"]')?.textContent ?? null;
+        assert.equal(meta(LIVE), '95 BPM \u00b7 G major');
+        assert.equal(meta('aaaaaaaa-0000-4000-8000-0000000000b2'), 'A minor', 'BPM unknown: only the key');
+        assert.equal(meta('aaaaaaaa-0000-4000-8000-0000000000b3'), null, 'nothing known: no meta text');
+        assert.equal(li(LIVE).querySelectorAll('a').length, 1, 'no second link under a song');
+        assert.doesNotMatch(dom.find('ul.jp-list').textContent, /Download loops|Audio kept until/);
+        const link = dom.find('[data-testid="history-note-loops"]');
+        if (plan === 'free') {
+          assert.equal(link.getAttribute('href'), '/loops');
+          assert.equal(link.textContent, 'Download what you want to keep.');
+          assert.equal(dom.find('[data-testid="history-retention-note"]').textContent, 'On Free, audio is deleted after 7 days. Download what you want to keep.');
+        } else assert.equal(link, null);
+      } finally {
+        f.restore();
+      }
+    });
+  });
+}

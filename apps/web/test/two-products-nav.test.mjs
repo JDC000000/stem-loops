@@ -45,7 +45,6 @@ const currentItems = (html) =>
   links(headerOf(html) ?? '')
     .filter((l) => /aria-current="page"/.test(l.attrs))
     .map((l) => l.text);
-const productTag = (html) => html.match(/data-testid="sin-product"[^>]*>([\s\S]*?)<\/span>/)?.[1].trim() ?? null;
 
 // ═══ 1–2. The marketing pages carry the one nav ═══════════════════════════════════════════
 
@@ -234,12 +233,13 @@ test('/loops intro: names the product, links sign-in with a return path to /loop
   assert.ok(mainLinks.some((x) => x.href === '/' && /Play along/.test(x.text)), 'no way to Play along from the intro body');
   // D4b (design sign-off, audit #15): ~40 words, the retention rule once, the keep line.
   const flat = html.replace(/&nbsp;|\u00a0/g, ' ').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
-  const main = html.match(/<main[\s\S]*?<\/main>/)[0].replace(/<[^>]*>/g, ' ').replace(/&gt;|&amp;/g, ' ').replace(/\s+/g, ' ').trim();
+  // 29C: the example loop pack's rows are an aria-hidden picture (part and section names), not copy.
+  const main = html.match(/<main[\s\S]*?<\/main>/)[0].replace(/<div class="lp-preview-rows"[\s\S]*?<\/figure>/, ' ').replace(/<[^>]*>/g, ' ').replace(/&gt;|&amp;/g, ' ').replace(/\s+/g, ' ').trim();
   const words = main.split(' ').filter((w) => /[A-Za-z0-9]/.test(w));
-  assert.ok(words.length >= 30 && words.length <= 45, `intro is ${words.length} words: ${main}`);
-  assert.match(html, /<p class="lp-lede">\s*Bar-length loops from each stem, as 24-bit WAV files\.\s*<\/p>/);
+  assert.ok(words.length >= 30 && words.length <= 50, `intro is ${words.length} words: ${main}`);
+  assert.match(html, /<p class="lp-lede">\s*Choose the parts of a song you want and get bar-length WAV loops for your DAW\.\s*<\/p>/);
   const when = html.match(/data-testid="loops-intro-retention"[^>]*>([\s\S]*?)<\/p>/)[1].replace(/\s+/g, ' ').trim();
-  assert.equal(when, 'On Free, songs are kept 24 hours after you split them. Download what you want to keep.');
+  assert.equal(when, 'With a free account, songs you add are kept 7 days. Download what you want to keep.');
   assert.equal((flat.match(/Download what you want to keep\./g) ?? []).length, 1);
   for (const gone of [/What you get/, /How it works/, /Hear one first/, /Can I use the loops commercially/, /press Cut/i, /\bjob\b/i, /separate tool from Play along/i])
     assert.doesNotMatch(flat, gone);

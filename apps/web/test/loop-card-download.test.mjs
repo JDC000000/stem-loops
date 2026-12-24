@@ -62,6 +62,8 @@ const loop = (over = {}) => ({
   id: 'l1',
   stem: 'drums',
   section_label: 'verse',
+  start_bar: 8,
+  bar_count: 4,
   energy_class: 'mid',
   bpm: 120,
   musical_key: 'C major',
@@ -76,11 +78,12 @@ function setAudition(over = {}) {
 
 async function render(l) {
   const { LoopCard } = await loadLoopCard();
-  return LoopCard && React.createElement(LoopCard, { loop: l });
+  // 29C: a card is an <li> of its part's list, numbered within the part.
+  return LoopCard && React.createElement('ul', null, React.createElement(LoopCard, { loop: l, n: 3 }));
 }
 
 /** The WAV control: whatever element in the action row carries the class. */
-const wav = (dom) => dom.find('.action-row .btn-download-wav');
+const wav = (dom) => dom.find('.loop-card .btn-download-wav');
 
 /** Shared "this is not a live control" assertions for the no-URL cases. */
 function assertDeadWav(dom) {
@@ -90,7 +93,7 @@ function assertDeadWav(dom) {
   const el = wav(dom);
   assert.ok(el, 'the greyed WAV control must still be shown');
   assert.equal(el.getAttribute('aria-disabled'), 'true');
-  assert.match(el.textContent, /WAV/);
+  assert.match(el.getAttribute('aria-label'), /WAV, not available$/, 'round 3: an icon, named by aria-label');
   assert.equal(el.hasAttribute('href'), false);
   assert.equal(el.hasAttribute('download'), false);
   assert.equal(el.hasAttribute('tabindex'), false, 'must not be in the Tab order');
@@ -113,16 +116,41 @@ test('with a signed_url the WAV control is the same download link', async () => 
   });
 });
 
-test('the key tag is spelled as in the player, and an unreadable one is shown as stored', async () => {
+test('29C: BPM and key are said once in the song header, not on every card (CP-5)', async () => {
   setAudition();
-  for (const [stored, shown] of [['A# minor', 'B♭ minor'], ['F# minor', 'F♯ minor'], ['C mixolydian', 'C mixolydian']]) {
-    const el = await render(loop({ musical_key: stored }));
-    await withDom(async (dom) => {
-      await dom.mount(el);
-      assert.equal(dom.find('.tag-key').textContent, shown);
-      await dom.unmountAll();
-    });
-  }
+  const el = await render(loop({ musical_key: 'A# minor' }));
+  await withDom(async (dom) => {
+    await dom.mount(el);
+    const text = dom.find('.loop-card').textContent;
+    assert.doesNotMatch(text, /BPM|minor|major/);
+    assert.equal(dom.find('.lc-section').textContent, 'Bars 9-12', 'its bars, counted from 1');
+    await dom.unmountAll();
+  });
+});
+
+// 29C, Jon's delete rule: the energy word ("low/medium/high") told a DAW user nothing they could
+// act on; the section name is the loop's title and is enough to choose by.
+test('29C: no energy word on the card; the section name is the title', async () => {
+  setAudition();
+  const el = await render(loop({ energy_class: 'high' }));
+  await withDom(async (dom) => {
+    await dom.mount(el);
+    assert.equal(dom.find('.lc-energy'), null);
+    assert.doesNotMatch(dom.find('.loop-card').textContent, /high/);
+    await dom.unmountAll();
+  });
+});
+
+test('29C: the WAV link is named for its loop, with no glyph in the name (A-4)', async () => {
+  setAudition();
+  const el = await render(loop());
+  await withDom(async (dom) => {
+    await dom.mount(el);
+    assert.equal(wav(dom).getAttribute('aria-label'), 'Download Bars 9-12 drums WAV', '"Download <bars> <part> WAV"');
+    assert.equal(wav(dom).textContent, '', 'round 3: an icon button, the name carries the words');
+    assert.equal(dom.find('.play-btn').getAttribute('aria-label'), 'Play drums loop 3, Bars 9-12');
+    await dom.unmountAll();
+  });
 });
 
 test('null signed_url with a filename (signing failed): not a link, not focusable', async () => {
@@ -171,23 +199,23 @@ test('loading: Play has an accessible name and is disabled', async () => {
   await withDom(async (dom) => {
     await dom.mount(el);
     const play = dom.find('.play-btn');
-    assert.equal(play.getAttribute('aria-label'), 'Loading loop', 'the "…" button needs a name');
+    assert.equal(play.getAttribute('aria-label'), 'Loading drums loop 3, Bars 9-12', 'the loading button needs a name');
     assert.equal(play.disabled, true);
     await dom.unmountAll();
   });
 });
 
-test('not loading: no aria-label, the visible text names the button', async () => {
+test('not loading: the name says which loop, the visible text says Play or Stop', async () => {
   for (const [playing, text] of [
-    [false, '▶ Play'],
-    [true, '⏸ Stop'],
+    [false, 'Play'],
+    [true, 'Stop'],
   ]) {
     setAudition({ playing });
     const el = await render(loop());
     await withDom(async (dom) => {
       await dom.mount(el);
       const play = dom.find('.play-btn');
-      assert.equal(play.hasAttribute('aria-label'), false);
+      assert.equal(play.getAttribute('aria-label'), 'Play drums loop 3, Bars 9-12');
       assert.equal(play.textContent.trim(), text);
       assert.equal(play.disabled, false);
       assert.equal(play.getAttribute('aria-pressed'), String(playing));
@@ -213,4 +241,19 @@ test('CSS: the 44px touch-target rule covers the .btn-download-wav class, not on
   assert.match(m[1], /(^|,)\s*\.btn-download-wav\s*(,|$)/, 'the span needs the class selector');
   assert.match(m[2], /min-width:\s*44px/);
   assert.match(css, /\.btn-download-wav\[aria-disabled="true"\]\s*\{[^}]*cursor:\s*not-allowed/);
+});
+
+// A loop's row says its bars, counted from 1. It said "Verse 4", numbered by the row's place among the
+// verses, while the player joins neighbours and names the parts its own way: the same words were another
+// place in the song. The section is not on the row at all, so the two pages cannot disagree.
+test('each loop is titled by its bars, never by a numbered section, and every WAV name in a part differs', async () => {
+  const { loopTitles, wavName, loopName } = await loadLoopCard();
+  const rows = ['intro', 'verse', 'chorus', 'verse', 'bridge', 'chorus', 'verse', 'outro'].map((section_label, i) => ({ section_label, stem: 'bass', start_bar: i * 4, bar_count: 4 }));
+  const titles = loopTitles(rows);
+  assert.deepEqual(titles, ['Bars 1-4', 'Bars 5-8', 'Bars 9-12', 'Bars 13-16', 'Bars 17-20', 'Bars 21-24', 'Bars 25-28', 'Bars 29-32']);
+  const names = rows.map((r, i) => wavName(r, titles[i]));
+  assert.equal(new Set(names).size, names.length, 'unique WAV names');
+  assert.equal(names[3], 'Download Bars 13-16 bass WAV');
+  assert.equal(loopName(rows[3], 4, titles[3]), 'bass loop 4, Bars 13-16');
+  assert.deepEqual(loopTitles([{ start_bar: 2, bar_count: 1 }, {}, { start_bar: null, bar_count: 4 }]), ['Bar 3', 'Loop 2', 'Loop 3'], 'no bars: only its place, never a guess');
 });

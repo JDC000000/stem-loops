@@ -14,6 +14,7 @@
 // Pure and free of `@/` imports so src/lib/library.test.mjs can load it directly.
 import { jobLabel, shortSource } from './job-label.ts';
 import { RETENTION_MS } from './retention.ts';
+import { DID_NOT_FINISH } from './song-state.ts';
 import { songThumbnailUrl } from './song-thumb.ts';
 import { demoForJobId } from './demo-catalog.ts';
 import { spellKey } from './play/notation.ts';
@@ -27,7 +28,8 @@ export type LibraryRow = {
   youtube_url?: string | null;
   /** Usually empty on recent rows (P5.1); the thumbnail falls back to youtube_url. */
   video_id?: string | null;
-  bpm?: number | null;
+  /** jobs.bpm is NUMERIC: `pg` returns it as text, e.g. "102". */
+  bpm?: number | string | null;
   musical_key?: string | null;
   status?: string;
   created_at: string;
@@ -94,15 +96,18 @@ export function songState(status: string | null | undefined): SongState {
 
 /** The chip a row carries, or null for a playable (or unknown) one. */
 export function stateChip(state: SongState): string | null {
-  if (state === 'failed') return 'Failed';
+  if (state === 'failed') return DID_NOT_FINISH;
   if (state === 'processing') return 'Processing';
   if (state === 'expired') return AUDIO_EXPIRED;
   return null;
 }
 
 /** "102 BPM · E♭ major", the key spelled as in the player. BPM is rounded; either half may be missing. */
-export function bpmKey(bpm: number | null | undefined, key: string | null | undefined): string | null {
-  const b = typeof bpm === 'number' && Number.isFinite(bpm) && bpm > 0 ? `${Math.round(bpm)} BPM` : null;
+export function bpmKey(bpm: number | string | null | undefined, key: string | null | undefined): string | null {
+  // jobs.bpm is NUMERIC, which `pg` returns as text ("102"); library_entries.bpm is REAL (a number).
+  const n = typeof bpm === 'number' ? bpm
+    : typeof bpm === 'string' && /^\s*\d+(\.\d+)?\s*$/.test(bpm) ? Number(bpm) : NaN;
+  const b = Number.isFinite(n) && n > 0 && Math.round(n) > 0 ? `${Math.round(n)} BPM` : null;
   const k = typeof key === 'string' && key.trim() ? (spellKey(key)?.text ?? key.trim()) : null;
   return b && k ? `${b} · ${k}` : b ?? k;
 }
@@ -241,18 +246,23 @@ export function recordLastOpened(store: KV | null | undefined, id: string, nowMs
 
 /** Copy (Phase B, B1). */
 export const AUDIO_EXPIRED = 'Audio expired';
-export const REMAKE_LABEL = 'Re-make · uses 1 of your songs';
-export const REMAKE_BUSY_LABEL = 'Re-making…';
+/** The same words in the library and in a set (SetListView): the button, and what it costs beside it. */
+export const REMAKE_LABEL = 'Make it again';
+export const REMAKE_COST = 'Uses 1 of your monthly songs';
+export const REMAKE_BUSY_LABEL = 'Starting…';
 export const UPLOAD_AGAIN_LABEL = 'Upload again';
 export const UPLOAD_AGAIN_MSG = 'This song was an upload. Upload the file again to play it.';
 export const REMOVE_NOTE = 'Its link, title, BPM and key are deleted. This can’t be undone.';
 
 /**
- * The retention line under the page heading (design audit 2026-11-30, #1). Free's 24 h stays
- * exact (PB-1). One line only: the full policy (what is kept, Pro and Studio's 30 days) is on
+ * The retention line under the page heading (design audit 2026-11-30, #1). Free's figure stays
+ * exact (PB-1): 7 days signed in (FREE_RETENTION_HOURS), 24 hours signed out (RETENTION_HOURS).
+ * One line only: the full policy (what is kept, Pro and Studio's 30 days) is on
  * /help (components/landing/faq.tsx) and /pricing (lib/pricing-copy.ts RETENTION).
  */
-export const LIBRARY_NOTE_SIGNED_IN = 'On Free, audio is deleted after 24 hours. Download what you want to keep.';
+/** The part of the Free note that is a link to Download loops, once per page (no line under every row). */
+export const LIBRARY_NOTE_LINK = 'Download what you want to keep.';
+export const LIBRARY_NOTE_SIGNED_IN = `On Free, audio is deleted after 7 days. ${LIBRARY_NOTE_LINK}`;
 export const LIBRARY_NOTE_SIGNED_OUT = 'Files are deleted after 24 hours.';
 
 /** The paid plan codes (lib/billing/types.ts PlanCode minus 'free'; plans.code, migrations 013/034). */

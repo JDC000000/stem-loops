@@ -4,6 +4,8 @@
 // Copy rule (design v1.4, P7): `headline` is ONE sentence saying what happened; `action` is
 // ONE sentence saying what to do. Never empty, never two sentences (test/error-copy-shape).
 // Slice 1b brought the entries that broke it into line.
+import type { FailedSongOptions } from '@/lib/jobs/retry-policy';
+
 export const ERROR_COPY: Record<string, { headline: string; action: string }> = {
   // v1 pipeline codes
   DOWNLOAD_BLOCKED: { headline: 'YouTube is blocking us from getting this video right now.', action: 'Try again in a few minutes, or upload the file.' },
@@ -26,11 +28,11 @@ export const ERROR_COPY: Record<string, { headline: string; action: string }> = 
   // running out, a cancelled prediction. None of those is about the song, and "Try a
   // different song" sent people away from a track that would work on a retry.
   SEPARATION_FAILED: {
-    headline: "Splitting the song didn't finish, because of a problem on our end, not your song.",
+    headline: 'Something broke on our end.',
     action: 'Add the same song again in a few minutes.',
   },
   EXTRACTION_FAILED: { headline: "We couldn't find a steady beat in this audio.", action: 'Try a longer song with a clear beat.' },
-  UPLOAD_FAILED: { headline: "We split your song but couldn't save the stems.", action: 'Add the same song again.' },
+  UPLOAD_FAILED: { headline: "We got your song ready but couldn't save it.", action: 'Add the same song again.' },
   RATE_LIMITED: { headline: "We're busy or you've hit the limit.", action: 'Wait a moment and try again.' },
   INTERNAL_ERROR: { headline: 'Something went wrong on our end, and we have logged it.', action: 'Try again in a moment.' },
   // B8: the GLOBAL in-flight cap (admission.ts checkGlobalCapacity). Distinct from
@@ -210,14 +212,14 @@ export function entitlementMessage(code: string, detail?: string): string {
 
 /**
  * Codes whose failed-job sentence comes from ERROR_COPY instead of the worker's stored
- * `error_message_user`. Deliberately an allow-list of one. The worker has subclasses that
+ * `error_message_user`. Deliberately a short allow-list. The worker has subclasses that
  * share a parent's code but carry a more accurate sentence of their own (FetchPausedError,
  * LiveStreamNotSupportedError, VideoBlocklistedError, LinkUnmeasurableError, the reaper's
  * poison message), and copy-audit v1.3 (#262) edited the worker strings, not this map.
  * Letting the map win for every code it knows would replace all of those with older text.
  * Add a code here only after its ERROR_COPY entry is audited and no subclass shares it.
  */
-const FAILED_JOB_COPY_OVERRIDES: ReadonlySet<string> = new Set(['SEPARATION_FAILED']);
+const FAILED_JOB_COPY_OVERRIDES: ReadonlySet<string> = new Set(['SEPARATION_FAILED', 'UPLOAD_FAILED']);
 
 export const FAILED_JOB_FALLBACK = "We couldn't finish this song. Try another file.";
 
@@ -238,6 +240,9 @@ export const USAGE_RETURNED_SENTENCES: readonly string[] = [
   UPLOAD_ADDED_SENTENCE,
 ];
 
+/** After "Something broke on our end." on a failed song's page: the song is not the cause. */
+export const SONG_IS_FINE = 'Your song is fine.';
+
 /**
  * The sentence in a failed job's box on /jobs/[id]. For SEPARATION_FAILED (a provider
  * outage, not the song) the web map's sentence wins over the worker's "Try a different
@@ -252,7 +257,9 @@ export function failedJobMessage(job: { error_code?: string | null; error_messag
     const copy = ERROR_COPY[code];
     const stored = job.error_message_user ?? '';
     const returned = USAGE_RETURNED_SENTENCES.filter((s) => stored.includes(s));
-    return [copy.headline, copy.action, ...returned].filter(Boolean).join(' ');
+    // No `action`: the button under it is the next step, and the two must not disagree (30C R2).
+    const fine = code === 'SEPARATION_FAILED' ? SONG_IS_FINE : '';
+    return [copy.headline, fine, ...returned].filter(Boolean).join(' ');
   }
   return job.error_message_user ?? FAILED_JOB_FALLBACK;
 }
@@ -290,6 +297,7 @@ export const UPLOAD_CONNECTION_LOST_MSG =
 // ── What else to do about a failed link song (30B items 3 and 4) ────────────────────────────
 // Shown under the reason, from the `options` GET /api/jobs/:id/retry computes for THIS account.
 export const UPLOAD_FILE_LABEL = 'Upload the file';
+export const LINKS_OFF_STEP = 'YouTube links are off right now, so upload the file to try again.';
 export const UPLOAD_FILE_INSTEAD_LABEL = 'Upload the file instead';
 export const TRY_ANOTHER_LINK_LABEL = 'Try another link';
 export const GO_TO_SONGS_LABEL = 'Go to your songs';
@@ -302,6 +310,34 @@ export function uploadUsesCreditMessage(credits: number, freeUploadAdded = false
   if (freeUploadAdded) return `A free upload is 1 credit. You have ${credits}.`;
   return credits === 1 ? 'An upload uses your 1 credit.' : `An upload uses 1 of your ${credits} credits.`;
 }
+// The button and the line of a failed link song, the same on its own page (JobView) and in Download loops.
+const canUpload = (o: FailedSongOptions): boolean => o.upload_helps && o.upload !== 'none';
+
+/** The ways on for a failed link song, in order. The first is the main one when it can't be retried. */
+export function otherWaysActions(o: FailedSongOptions, eligible: boolean): { href: string; label: string; testid: string }[] {
+  const actions: { href: string; label: string; testid: string }[] = [];
+  if (canUpload(o)) {
+    actions.push({ href: '/#tool', label: eligible ? UPLOAD_FILE_INSTEAD_LABEL : UPLOAD_FILE_LABEL, testid: 'job-upload-file' });
+  }
+  // One step: with "Try this song again" on screen, another link is not the way to this song.
+  if (o.links === 'ok' && !eligible) actions.push({ href: '/#tool', label: TRY_ANOTHER_LINK_LABEL, testid: 'job-another-link' });
+  if (!actions.length) actions.push({ href: '/history', label: GO_TO_SONGS_LABEL, testid: 'job-go-to-songs' });
+  return actions;
+}
+
+/** What that upload costs, or null where none is offered. */
+export function uploadCostNote(o: FailedSongOptions, freeUploadAdded = false): string | null {
+  if (!canUpload(o)) return null;
+  if (o.upload === 'credit') return uploadUsesCreditMessage(o.credits, freeUploadAdded);
+  return freeUploadAdded && !o.paid && o.credits > 0 ? UPLOAD_USES_PLAN_FIRST_MSG : UPLOAD_USES_PLAN_MSG;
+}
+
+/** Why the button says "Upload the file" for a song that came from a link, unless `message` says it already. */
+export function linksOffStep(message: string, options: FailedSongOptions | null | undefined): string {
+  if (options?.links !== 'off' || !canUpload(options)) return '';
+  return message.includes('YouTube link') ? '' : ` ${LINKS_OFF_STEP}`;
+}
+
 /** `timeZone` is for tests; the page uses the browser's own, as the Account page does. */
 export function songsUsedUpMessage(resetsAt: string | null, timeZone?: string): string {
   return withResetDay("You've used all your songs for this month.", resetsAt, timeZone);
@@ -319,7 +355,7 @@ function withResetDay(head: string, resetsAt: string | null, timeZone?: string):
 
 /** The wait, said honestly. The busy case covers a queue and slow YouTube tries. */
 export const WAIT_MSG =
-  "Usually about 5 minutes. When it's busy it can take 30 or more. You can close this page; your song will be in your Song library.";
+  "Usually about 5 minutes. When it's busy it can take 30 minutes or more. You can close this page; your song will be in your Song library.";
 /** A song waiting for its automatic retry: the retry line already says how long. */
 export const WAIT_CLOSE_MSG = 'You can close this page.';
 

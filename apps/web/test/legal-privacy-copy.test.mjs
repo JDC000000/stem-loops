@@ -85,7 +85,7 @@ test('privacy: the job-link fragments are the un-overstated ones', async () => {
   assertSays(assert, page, 'cannot be recalled once issued', 'privacy');
 });
 
-test('privacy: the 24-hour deletion sentence names the chord track, as a whole sentence', async () => {
+test('privacy: the deletion sentence (7 days Free, 24 hours without an account) names the chord track, as a whole sentence', async () => {
   const page = await renderPage(PRIVACY);
   // PIN THE SENTENCE, not a fragment. The next test asserts only 'deleted after 24 hours',
   // which survives deleting "the estimated chord track" — the clause PR #214 made true by
@@ -95,17 +95,19 @@ test('privacy: the 24-hour deletion sentence names the chord track, as a whole s
   // does not satisfy it. The 'i' flag is dropped: casing is part of the sentence.
   // Phase B, B1: the library paragraph follows these two (pinned whole in the next test).
   const how = section(page, 'How long', 'Your song library outlives that');
-  // 2026-11-15 (Jon): the 24 h sentence now names WHO it applies to, and the paid library
+  // 2026-11-15 (Jon): the 24 h sentence now names WHO it applies to (2026-12-23: Free signed in is
+  // 7 days = FREE_RETENTION_HOURS from FREE_7D_CUTOVER; without an account, or before it, 24 h), and the paid library
   // follows it. Pinned whole, both paragraphs, so dropping Free's exactness or the paid
   // grace terms is a red test. The rule itself: lib/retention.ts JOB_RETAINED_UNTIL_SQL.
   // Its one other branch, is_demo (migration 040), keeps the operator's own demo songs
   // (docs/legal/demo-songs-rights.md) and no user's content, so this sentence is unchanged;
   // no application path sets is_demo on a user's job.
   const sentence =
-    'How long Uploaded files, fetched audio, stems, loops, the estimated chord track and our processing record for the song are deleted after 24 hours. Copies of a shared set that other people saved can keep some of this for longer; see \u201cLinks to song pages\u201d below. ' +
-    'That is the Free plan, and every song started without an account. On Pro and Studio, the songs in your account are kept instead, as your library: ' +
+    'How long Uploaded files, fetched audio, stems, loops, the estimated chord track and our processing record for the song are deleted after 7 days. Copies of a shared set that other people saved can keep some of this for longer; see \u201cLinks to song pages\u201d below. ' +
+    'That is the Free plan, for a song you start while signed in from 24 December 2026. A song started without an account, or before that day, is deleted after 24 hours. ' +
+    'On Pro and Studio, the songs in your account are kept instead, as your library: ' +
     'while your subscription is active (including up to 7 days while a failed renewal payment is retried), and for 30 days after it ends. ' +
-    'Then they are deleted the same way. A song you start after your plan has ended is deleted after 24 hours.';
+    'Then they are deleted the same way. A song you start after your plan has ended is deleted after 7 days.';
   const re = new RegExp(`^${phrase(sentence).source}\\s*$`);
   assert.match(how.textSpaced.trim(), re, 'privacy (tags\u2192space): the 24-hour sentence changed');
   assert.match(how.textTight.trim(), re, 'privacy (tags\u2192nothing): the 24-hour sentence changed');
@@ -141,7 +143,10 @@ test('privacy: a fragment of each known 24-hour survivor is still present', asyn
   // 1. the shell, when a FK refuses the delete — credit_consumption ON DELETE RESTRICT
   //    (migration 013:246) or chord_edits (migration 025:39, no ON DELETE clause).
   assertSays(assert, page, 'charged a credit', 'privacy');
-  assertSays(assert, page, 'the stems and loop length you chose', 'privacy');
+  // Since #1133 nobody chooses stems or a loop length (the home form asks for all six and the
+  // API's default 4 bars; /loops offers no choice), but both columns are still kept on the shell
+  // (requested_stems, loop_length_bars: _anonymise_job blanks neither).
+  assertSays(assert, page, 'a link, which stems were asked for and the loop length, the progress trace', 'privacy');
   // _anonymise_job does NOT blank klangio_job_id (migration 030) — a pointer into a third
   // party that holds the audio. The copy named only the Replicate reference before.
   assertSays(assert, page, 'including the one held by Klangio', 'privacy');
@@ -169,7 +174,7 @@ test('privacy: metadata is the privacy metadata, not another page’s', async ()
   assert.match(page.metaSpaced, /\/privacy/);
 });
 
-test('privacy (B-8w): Klangio is named as Klangio GmbH, Germany, with what it actually receives', async () => {
+test('privacy (B-8w): our own server estimates the chords; Klangio GmbH, Germany, stays named with what it received and until when', async () => {
   // apps/worker/src/worker/pipeline.py: _maybe_run_chord_recognition -> _choose_chord_input sends
   // ONE file built from the separated stems (default: keys + guitar + other, plus bass, mixed;
   // or a single keys/guitar/other stem under CHORDS_STEM). vocals and drums are never
@@ -178,8 +183,8 @@ test('privacy (B-8w): Klangio is named as Klangio GmbH, Germany, with what it ac
   const page = await renderPage(PRIVACY);
   const list = section(page, 'Who else handles it', 'We don');
   const line =
-    'Klangio (Klangio GmbH, Germany) estimates the chords. We send them one audio file made from the ' +
-    'instrument stems of your song; the vocal and drum stems are never sent.';
+    'We estimate the chords on our own server. Until 1 December 2026 Klangio (Klangio GmbH, Germany) did this: ' +
+    'we sent them one audio file made from the instrument stems of a song, never the vocal or drum stems.';
   assert.match(list.textSpaced, phrase(line), 'privacy (tags→space): the Klangio line changed');
   assert.match(list.textTight, phrase(line), 'privacy (tags→nothing): the Klangio line changed');
   // The old wording said the audio itself went to Klangio; the original is never sent.
@@ -195,6 +200,25 @@ test('privacy (B-8w): the Klangio claim matches the worker code (vocals/drums ne
   assert.equal([...src.matchAll(/\.recognize\(/g)].length, 1, 'a second chord-provider call site: re-check the Klangio line');
 });
 
+test('privacy: play activity is named, and what it says matches the table (user_id unlinked on account deletion)', async () => {
+  const page = await renderPage(PRIVACY);
+  const line =
+    'Play activity, kept without a time limit: when a song was played and for how long, whether it was one of our demo songs, and which ' +
+    'practice tools were used. We use it to see what helps people practise. It is linked to your account when you are signed in, ' +
+    'until you delete the account, and otherwise to a code made from your IP address that changes every week. Never the song’s name.';
+  const ip =
+    'A code made from your IP address, used to limit how often one visitor can do something, and to count people who play ' +
+    'without signing in. We store the code (a keyed hash), not the IP itself.';
+  assert.match(page.textSpaced, phrase(ip), 'the two uses of the IP hash (jobs.client_ip_hash; practice_events.anon_hash)');
+  assert.doesNotMatch(page.textSpaced, /used only to rate-limit/);
+  assert.match(page.textSpaced, phrase(line));
+  assert.match(page.textSpaced, /Four other things outlive those times:/);
+  const list = page.html.split('Four other things outlive')[1].split('</ul>')[0];
+  assert.equal([...list.matchAll(/<li>/g)].length, 4, 'the count in the sentence');
+  const sql = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'worker', 'migrations', '046_v3_practice_events.sql'), 'utf8');
+  assert.match(sql, /user_id\s+uuid[^,]*ON DELETE SET NULL/);
+});
+
 // D11 (design audit #12; #837 round 2): the user-facing copy says "song" (or "upload"), never
 // "job", and names no song or job IDs. The meaning is unchanged: each identifier the page
 // disclosed is still disclosed, as a "reference number" or by what it identifies.
@@ -208,9 +232,9 @@ test('privacy (D11): no "job" and no song/job IDs in the rendered text or metada
     // The disclosures the IDs carried, as they now read (meaning kept).
     for (const s of [
       'Your recent songs. Your browser keeps a list of reference numbers for your recent songs (local storage plus a small signed cookie; each one is dropped once its song is deleted, and the cookie expires 24 hours after the last song you started) so the Song library page works.',
-      'Song details. The link or file name, the song\u2019s title (the video\u2019s title on YouTube, or the file name without its extension), the stems and loop length you chose, and how far its processing has got.',
+      'Song details. The link or file name, the song\u2019s title (the video\u2019s title on YouTube, or the file name without its extension), which stems were asked for and the loop length (a new song asks for all six stems, with 4-bar loops), and how far its processing has got.',
       'A shell of a song that charged a credit, kept so purchases and credits stay accounted for. It holds its reference number, status, timestamps and expiry, which account it belonged to,',
-      'On the Free plan we delete your audio, stems, loops and processing records after 24 hours;',
+      'On the Free plan we delete your audio, stems, loops and processing records after 7 days (24 hours for a song started without an account, or before 24 December 2026);',
       'that a song was started,',
       'YouTube sees your IP address and which video it is.',
       'Supabase hosts our database and handles sign-in and password storage.',
@@ -219,7 +243,7 @@ test('privacy (D11): no "job" and no song/job IDs in the rendered text or metada
       'Where you came from. When you create an account we note how you first found us:',
       'Your browser keeps that note in its local storage until you sign in. Never the full address of that page, and no cookie is used.',
       'the campaign tag or referral code on the link you followed, or the name of the website that sent you, or that you came directly.',
-      'Last updated 23 December 2026',
+      'Last updated 24 December 2026',
     ]) assertSays(assert, page, s, `privacy D11 ${JSON.stringify(env)}`);
   }
 });
@@ -234,4 +258,38 @@ test('privacy (D11): the account rule agrees with /terms and with the sign-in-re
   const jobs = readFileSync(join(root, 'app', 'api', 'jobs', 'route.ts'), 'utf8');
   const uploads = readFileSync(join(root, 'app', 'api', 'uploads', 'route.ts'), 'utf8');
   for (const [f, src] of [['api/jobs', jobs], ['api/uploads', uploads]]) assert.match(src, /AUTH_REQUIRED/, `${f}: the #841 sign-in refusal is gone; re-check /privacy`);
+});
+
+// 29B visitor walk 2026-12-24, row 9 (after #1050): the retention sentences name the date and the
+// signed-in qualifier; a song started without an account, or before 24 December 2026, keeps its
+// 24 hours (lib/retention.ts).
+test('privacy (29B walk row 9): the retention sentences name the date and the signed-in qualifier', async () => {
+  const page = await renderPage(PRIVACY);
+  assertSays(assert, page, 'That is the Free plan, for a song you start while signed in from 24 December 2026. A song started without an account, or before that day, is deleted after 24 hours.', 'privacy');
+  assertSays(assert, page, '(24 hours for a song started without an account, or before 24 December 2026)', 'privacy');
+});
+
+// Row 15: the chord-edit write path is not wired (components/ChordOverlay.tsx: no handler, no
+// track_hash anywhere), so the player cannot save a correction. The disclosure stays (the
+// /api/chord-edits route and table exist); the last sentence says plainly that it is not usable yet.
+test('privacy (29B walk row 15): chord corrections say the player cannot save one yet', async () => {
+  const page = await renderPage(PRIVACY);
+  assertSays(assert, page, 'they stay until you delete your account. The player has no way to save one yet; if that changes, this notice will be updated first.', 'privacy');
+  assert.doesNotMatch(page.textSpaced, /Nothing in the player sends them today/);
+});
+
+// #1133: the home form no longer offers stems (every new song asks for all six) and no page
+// offers a loop length (the API's default 4 bars; /loops offers no choice), so "you chose" is no
+// longer true. What is kept is unchanged: requested_stems and loop_length_bars, on the song and
+// on a shell (worker/cleanup.py _anonymise_job blanks neither).
+test('privacy (#1133): stems and loop length are no longer described as chosen', async () => {
+  for (const env of [{}, { CHORDS_CLAIMS: 'off' }]) {
+    const page = await renderPage(PRIVACY, { env });
+    for (const t of [page.textSpaced, page.textTight]) {
+      assert.doesNotMatch(t, /stems and loop length you chose/i, `${JSON.stringify(env)}: the old "you chose" phrase is back`);
+      assert.doesNotMatch(t, /stems?[^.]{0,40}\byou (chose|picked|selected)\b/i, `${JSON.stringify(env)}: stems are described as chosen`);
+    }
+    assertSays(assert, page, 'which stems were asked for and the loop length (a new song asks for all six stems, with 4-bar loops)', `privacy #1133 ${JSON.stringify(env)}`);
+    assertSays(assert, page, 'a link, which stems were asked for and the loop length, the progress trace', `privacy #1133 ${JSON.stringify(env)}`);
+  }
 });

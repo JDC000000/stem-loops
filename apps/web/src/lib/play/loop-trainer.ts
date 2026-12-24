@@ -139,14 +139,6 @@ export function trainerRate(state: TrainerState): number | null {
   return null;
 }
 
-/** "75% · 2/3" for the transport pill while running; null otherwise. */
-export function trainerLabel(state: TrainerState): string | null {
-  if (!state.on) return null;
-  const rate = STEPS[state.step];
-  if (rate === undefined || rate === 1) return null;
-  return `${Math.round(rate * 100)}% · ${Math.min(state.passes + 1, PASSES_PER_STEP)}/${PASSES_PER_STEP}`;
-}
-
 /** The live announcement for a step-up from `prev` to `next`, or null. */
 export function trainerAnnouncement(prev: TrainerState, next: TrainerState): string | null {
   if (!prev.on || next.step <= prev.step || !sameTrainerRegion(prev.region, next.region)) return null;
@@ -154,6 +146,17 @@ export function trainerAnnouncement(prev: TrainerState, next: TrainerState): str
   return rate === undefined ? null : `Up to ${Math.round(rate * 100)}%`;
 }
 
-export const LOOP_TRAINER_NAME = 'Loop trainer';
-export const LOOP_TRAINER_NOTE = '75% → 90% → 100%, 3 loops each';
-export const LOOP_TRAINER_NEEDS_LOOP = 'Hold a part to loop it first';
+export const LOOP_TRAINER_NAME = 'Speed up as I loop';
+
+/** What the switch will do, or is doing. */
+export function trainerNote(state: TrainerState): string {
+  const pct = (i: number) => `${Math.round((STEPS[i] ?? 1) * 100)}%`;
+  if (state.on) return `${pct(state.step)} now, loop ${Math.min(state.passes + 1, PASSES_PER_STEP)} of ${PASSES_PER_STEP}. Then ${pct(state.step + 1)}.`;
+  if (state.finished) return `Done, you are at ${pct(STEPS.length - 1)}. Turn on to go again.`;
+  return `Starts at ${pct(0)}, faster every ${PASSES_PER_STEP} loops.`;
+}
+
+/** "1 of 3", beside the speed on the Speed button while it climbs; null otherwise. */
+export function trainerPass(state: TrainerState): string | null {
+  return !state.on ? null : `${Math.min(state.passes + 1, PASSES_PER_STEP)} of ${PASSES_PER_STEP}`;
+}

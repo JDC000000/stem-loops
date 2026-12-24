@@ -1,4 +1,4 @@
-// /s/<token>/<item> — one song of a shared set: its full chord chart, with the previous and next
+// /s/<token>/<item>: one song of a shared set: all its chords, with the previous and next
 // song. An item that is not in that set is the same 404 as a bad token.
 import { notFound } from 'next/navigation';
 import { SharedChart } from '@/components/share/SharedChart';
@@ -7,7 +7,9 @@ import { ShareRateLimited, sharedViewer } from '@/components/share/ShareFooter';
 import { JoinSet } from '@/components/set-share/JoinSet';
 import shareStyles from '@/components/set-share/SetShare.module.css';
 import styles from '@/components/setlists/SetLists.module.css';
+import songStyles from '@/components/share/SharedSong.module.css';
 import { anyChords, CHORDS_UNAVAILABLE, sharePath, sharedSongPath } from '@/lib/set-share';
+import { songName } from '@/lib/song-title';
 
 export default async function SharedSongPage(props: { params: Promise<{ token: string; item: string }> }) {
   const { token, item } = await props.params;
@@ -16,10 +18,11 @@ export default async function SharedSongPage(props: { params: Promise<{ token: s
   const i = set.songs.findIndex((s) => s.item_id === item.toLowerCase());
   if (i < 0) notFound();
   const song = set.songs[i];
+  const name = songName(song.title);
   const prev = set.songs[i - 1];
   const next = set.songs[i + 1];
   return (
-    <main className={`${styles.page} ${styles.sharePage}`} data-testid="shared-song-page">
+    <main className={`${styles.page} ${songStyles.songPage}`} data-testid="shared-song-page">
       {/* 29C S2: the set on the left, where this song sits in it on the right. */}
       <p className={shareStyles.crumbs}>
         <a className={styles.textLink} href={sharePath(token)}>
@@ -31,10 +34,8 @@ export default async function SharedSongPage(props: { params: Promise<{ token: s
           {i + 1} of {set.songs.length}
         </span>
       </p>
-      <h1 className={styles.title}>{song.title}</h1>
-      {/* The same one action as the set page (S1): get the whole set, or open the one they have.
-          Jon 2026-12-23: above the chart, not under it, so it is seen without scrolling a long chart. */}
-      <JoinSet token={token} setName={set.name} songCount={set.songs.length} chords={anyChords(set.songs)} {...await sharedViewer(token, set)} sticky={false} />
+      <h1 className={styles.title}>{name.song}</h1>
+      {name.artist ? <p className={styles.songArtist}>{name.artist}</p> : null}
       {song.available ? <SharedChart token={token} itemId={song.item_id} /> : <p className={styles.status}>{CHORDS_UNAVAILABLE}</p>}
       <nav className={styles.shareNav} aria-label="Songs in this set">
         {prev ? (
@@ -48,6 +49,9 @@ export default async function SharedSongPage(props: { params: Promise<{ token: s
           </a>
         ) : null}
       </nav>
+      {/* The set page's bar (S1), at the bottom of the screen: the chords come first, and the one
+          action (get the whole set, or open the one they have) is in sight without a scroll. */}
+      <JoinSet token={token} chords={anyChords(set.songs)} {...await sharedViewer(token, set)} />
     </main>
   );
 }

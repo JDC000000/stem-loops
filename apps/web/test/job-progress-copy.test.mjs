@@ -67,7 +67,8 @@ test('the bar stays: role=progressbar, 0-100, its value is the percentage shown,
   assert.match(html, /aria-valuemax="100"/);
   assert.match(html, /aria-valuenow="61"/);
   assert.match(html, /role="progressbar" aria-label="Getting your song ready"/);
-  assert.match(html, /class="jp-progress-fill is-stems"[^>]*style="width:61%/);
+  // 30C R1: one colour. In the six part colours the bar looked like six parts finishing one by one.
+  assert.match(html, /class="jp-progress-fill"[^>]*style="width:61%/);
   // The live region holds only the fixed words: the figure and the dot sit outside it, so a screen
   // reader hears the line once, not on every percent (the bar's aria-valuenow carries the figure).
   assert.match(html, /<span aria-live="polite">Getting your song ready<\/span>/);
@@ -84,12 +85,15 @@ test('with no percentage reported yet, the page shows the start of the stage ban
   assert.match(render({ id: 'j', status: 'queued' }), /aria-valuenow="0"/);
 });
 
-test('a done job reads 100% and the fill is the per-stem key', () => {
+test('a done job reads 100%, and the fill is one colour at every stage (30C R1: no per-part key)', () => {
   const html = render({ id: 'j', status: 'done', events: [{ stage: 'uploading', phase: 'progress', pct: 12, created_at: new Date(NOW).toISOString() }] });
   assert.match(html, /aria-valuenow="100"/);
   assert.match(textOf(html), /100%/);
-  assert.match(html, /jp-progress-fill is-stems/);
-  assert.doesNotMatch(render(job('downloading')), /is-stems/, 'the stem key starts at separating');
+  for (const status of ['queued', 'downloading', 'separating', 'extracting', 'uploading', 'done']) {
+    const h = render(job(status));
+    assert.doesNotMatch(h, /is-stems|--sl-req-|--stem-/, `${status}: a part colour in the bar`);
+    assert.match(h, /class="jp-progress-fill"/, status);
+  }
 });
 
 test('the component keeps no timer: it neither imports react state nor sets an interval', () => {

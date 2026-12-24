@@ -6,7 +6,7 @@
  * never leaks to another song. On a song the signed-in user owns, names are saved to the
  * account instead and the device only holds what has not been sent yet (./part-name-sync).
  *
- * Sections default to neutral or detected names ("Part 1", "Chorus 2?"; nameRegions in
+ * Sections default to neutral or detected names ("Section 1", "Chorus 2?"; nameRegions in
  * ./sections). A saved name replaces the default wherever the screen names a part; the start
  * time is never part of it.
  *

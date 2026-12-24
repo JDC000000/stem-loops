@@ -23,12 +23,12 @@ export const entityOneLiner = (): string => chordsLineShown()
 export const siteDescription = (): string => chordsLineShown()
   ? `Split a song into six stems with faders and a chord track, and play along. Uses the first ${MAX_TRACK_MIN} minutes of any song, on a computer or a phone.`
   : `Split a song into six stems with faders, and play along. Uses the first ${MAX_TRACK_MIN} minutes of any song, on a computer or a phone.`;
-// Source of truth for the figures below: 24 hours = RETENTION_HOURS (lib/retention.ts; jobs.expires_at
-// default, migration 007); 30 days = PAID_RETENTION_GRACE_DAYS and the '30 days' interval in
+// Source of truth for the figures below: 7 days = FREE_RETENTION_HOURS / 24 (lib/retention.ts,
+// signed-in Free songs); 30 days = PAID_RETENTION_GRACE_DAYS and the '30 days' interval in
 // JOB_RETAINED_UNTIL_SQL (lib/retention.ts = worker cleanup.py RETAINED_UNTIL_SQL). Pinned by
 // test/chords-switch-surfaces.test.mjs ("numeric claims").
 export const ENTITY_LIMITS =
-  `It runs in the browser on a phone or a computer (built and tested in Chrome), loads lighter audio on phones, uses the first ${MAX_TRACK_MIN} minutes of any song and, on the Free plan, deletes files after 24 hours ` +
+  `It runs in the browser on a phone or a computer (built and tested in Chrome), loads lighter audio on phones, uses the first ${MAX_TRACK_MIN} minutes of any song and, on the Free plan, deletes files after 7 days ` +
   '(Pro and Studio keep a song library while subscribed, plus 30 days). ' +
   // D-SEO-7 / QA-55: since #302 the /demo/<slug> songs (lib/demo-catalog.ts) play signed out, so the
   // account sentence is about opening the player with your own songs.

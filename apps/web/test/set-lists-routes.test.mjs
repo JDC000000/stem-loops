@@ -412,11 +412,14 @@ test('AC 3: one song in two lists; deleting a list removes its items only, never
   assert.ok(!fake.st.statements.some((s) => /DELETE FROM (public\.)?jobs/i.test(s)), 'a set-list route deleted a job');
 });
 
-test('AC 3: the list page says deleting a list never deletes songs, beside the delete control and in the confirm', () => {
+test('AC 3: the delete confirm says deleting a set never deletes songs; nothing else on the page repeats it', () => {
   const src = read('src/components/setlists/SetListView.tsx');
-  // A copy of a bandmate's set says something else in both places (set-share-ui.test.mjs), and a demo set drops the bandmate (demo-sets.test.mjs).
-  assert.equal((src.match(/from_share === true \? deleteCopyNote\(list\.items, DELETE_COPY_NOTE\) : (`\$\{)?DELETE_LIST_NOTE/g) ?? []).length, 2);
-  assert.match(src, /<ShareSet .*copyNote=\{list\.from_share === true \? shareCopyNote\(list\.items, SHARE_COPY_NOTE\) : undefined\}/);
+  // A copy of a bandmate's set says something else there (set-share-ui.test.mjs), and a demo set drops the bandmate (demo-sets.test.mjs).
+  assert.equal((src.match(/from_share === true \? deleteCopyNote\(list\.items, DELETE_COPY_NOTE\) : (`\$\{)?DELETE_LIST_NOTE/g) ?? []).length, 1);
+  // 30B: the line that stood under the list is gone; the one left is inside the confirm sheet.
+  assert.equal((src.match(/\bDELETE_LIST_NOTE\b/g) ?? []).length, 2, 'the import and the confirm, nothing more');
+  assert.match(src, /testId="set-delete-sheet">(?:(?!<\/Sheet>)[\s\S])*DELETE_LIST_NOTE/);
+  assert.match(src, /<ShareSet\s(?:(?!\/>)[\s\S])*?copyNote=\{list\.from_share === true \? shareCopyNote\(list\.items, SHARE_COPY_NOTE\) : undefined\}/);
 });
 
 // ═══ AC 4: reorder ═══════════════════════════════════════════════════════════

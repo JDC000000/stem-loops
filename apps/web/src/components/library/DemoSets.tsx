@@ -16,19 +16,29 @@ import styles from './DemoSets.module.css';
 export const DEMO_SETS_NOTE = 'Chords open right away. These songs don’t count toward your monthly songs.';
 export const DEMO_SETS_NOTE_SIGNED_OUT = 'Open one with a free account. Chords open right away. These songs don’t count toward your monthly songs.';
 
+/** With this many songs of your own the demo sets are one line, opened by a tap. */
+export const DEMO_SETS_FOLD_FROM = 5;
+
 export interface DemoSetsProps {
   readonly signedIn: boolean;
   /** The three demo songs are listed just above. */
   readonly afterStarters?: boolean;
+  /** One line until tapped (DEMO_SETS_FOLD_FROM). */
+  readonly folded?: boolean;
   readonly go?: (href: string) => void;
 }
+
+/** Back from sign-up with a set picked: its card must be on screen. */
+const hasPick = (): boolean => typeof window !== 'undefined' && new URLSearchParams(window.location.search).has(PICKED_SET_PARAM);
 
 /** The shared sets' one-time mark (30B), under a key no share token can have. */
 const pickMark = (set: DemoSet): string => `demo-set:${set.slug}`;
 
 const navigate = (href: string) => window.location.assign(href);
 
-export function DemoSets({ signedIn, afterStarters = false, go = navigate }: DemoSetsProps) {
+export function DemoSets({ signedIn, afterStarters = false, folded = false, go = navigate }: DemoSetsProps) {
+  const [unfolded, setUnfolded] = useState(hasPick);
+  const shown = !folded || unfolded;
   const [opening, setOpening] = useState<string | null>(null);
   const [error, setError] = useState<{ slug: string; message: string } | null>(null);
   const busy = useRef(false);
@@ -93,9 +103,15 @@ export function DemoSets({ signedIn, afterStarters = false, go = navigate }: Dem
 
   return (
     <section aria-labelledby="demo-sets-title" data-testid="demo-sets">
-      <h2 id="demo-sets-title" className={styles.head}>
-        {afterStarters ? 'Or try a demo set' : 'Try a demo set'}
+      <h2 id="demo-sets-title" className={folded ? styles.foldHead : styles.head}>
+        {folded ? (
+          <button type="button" className={styles.fold} aria-expanded={shown} aria-controls="demo-sets-body" onClick={() => setUnfolded(!shown)} data-testid="demo-sets-fold">
+            <span className={styles.foldName}>Try a demo set</span>{' '}
+            <span className={styles.foldGenres}>{DEMO_SETS.map((s) => s.genre).join(', ')}</span>
+          </button>
+        ) : afterStarters ? 'Or try a demo set' : 'Try a demo set'}
       </h2>
+      <div id="demo-sets-body" hidden={!shown}>
       <p className={styles.note}>{signedIn ? DEMO_SETS_NOTE : DEMO_SETS_NOTE_SIGNED_OUT}</p>
       <ul ref={cards} className={styles.grid} data-demo-sets="">
         {DEMO_SETS.map((set) => {
@@ -132,6 +148,7 @@ export function DemoSets({ signedIn, afterStarters = false, go = navigate }: Dem
           );
         })}
       </ul>
+      </div>
       <p className={styles.said} role="status" data-testid="demo-sets-status">
         {opening ? `Opening the ${DEMO_SETS.find((s) => s.slug === opening)?.genre} set…` : ''}
       </p>

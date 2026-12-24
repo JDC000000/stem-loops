@@ -1,4 +1,4 @@
-// Phase C C1 (Beta): the Speed control in the player ⋯ menu and the speed pill.
+// Phase C C1 (Beta): the Speed button by Play and the sheet it opens (SpeedSheet.tsx).
 // Rendered from the real module graph, like play-player-screen.test.mjs.
 import { test } from 'node:test';
 import assert from './helpers/dom-assert.mjs';
@@ -42,71 +42,88 @@ const viewProps = (over = {}) => ({
 globalThis.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 
 const openMenu = async (dom) => dom.act(() => dom.find('[data-testid="player-more"]').click());
+const openSpeed = async (dom) => dom.act(() => dom.find('[data-testid="transport-speed"]').click());
+const pick = async (dom, pct) => { await openSpeed(dom); await dom.act(() => dom.find(`[data-testid="speed-${pct}"]`).click()); };
 
-test('⋯ → Speed: 100% · 90% · 75% (Beta); no 50%; picking calls onSpeed; the playing speed is pressed', async () => {
+test('Speed → 100% · 90% · 75% (Beta); no 50%; picking calls onSpeed and closes the sheet; the playing speed is pressed', async () => {
   await withDom(async (dom) => {
     const picks = [];
     await dom.mount(React.createElement(Player.PlayerView, viewProps({ onSpeed: (r) => picks.push(r) })));
-    await openMenu(dom);
+    assert.equal(dom.find('[data-testid="speed-sheet"]'), null);
+    await openSpeed(dom);
+    const sheet = dom.find('[data-testid="speed-sheet"]');
+    assert.match(dom.find('#speed-sheet-title').textContent, /^Speed\s*Beta$/);
+    assert.match(sheet.textContent, /Slower, in the same key\./);
     const group = dom.find('[data-testid="speed-group"]');
-    assert.ok(group, 'Speed group in the menu');
     assert.equal(group.getAttribute('role'), 'group');
-    assert.match(dom.find('#player-speed').textContent, /^Speed\s*Beta$/);
-    const buttons = [...group.querySelectorAll('button[data-testid^="speed-"]')];
-    assert.deepEqual(buttons.map((b) => b.textContent), ['100%', '90%', '75%']);
-    // 29C: the only other button in the group is the Loop trainer toggle, under the speeds.
-    assert.deepEqual([...group.querySelectorAll('button:not([data-testid^="speed-"])')].map((b) => b.dataset.testid), ['loop-trainer-toggle']);
-    assert.equal(group.querySelector('[data-testid="speed-50"]'), null, '50% is not offered');
-    assert.ok(!/50%/.test(group.textContent));
+    assert.deepEqual([...group.querySelectorAll('button')].map((b) => b.textContent), ['100%', '90%', '75%']);
+    assert.ok(!/50%/.test(sheet.textContent), '50% is not offered');
+    assert.equal(dom.find('[data-testid="loop-trainer-toggle"]'), null, 'no loop on: nothing to speed up in');
     assert.equal(dom.find('[data-testid="speed-100"]').getAttribute('aria-pressed'), 'true');
     assert.equal(dom.find('[data-testid="speed-75"]').getAttribute('aria-pressed'), 'false');
     await dom.act(() => dom.find('[data-testid="speed-75"]').click());
-    await dom.act(() => dom.find('[data-testid="speed-90"]').click());
-    await dom.act(() => dom.find('[data-testid="speed-100"]').click());
+    assert.equal(dom.find('[data-testid="speed-sheet"]'), null, 'one tap is all');
+    await pick(dom, 90);
+    await pick(dom, 100);
     assert.deepEqual(picks, [0.75, 0.9, 1]);
+    // It is by Play now, not in the menu too.
+    await openMenu(dom);
+    assert.doesNotMatch(dom.find('#player-menu').textContent, /speed/i);
+    assert.doesNotMatch(dom.find('[data-testid="player-more"]').getAttribute('aria-label'), /speed/i);
     await dom.unmountAll();
     await dom.mount(React.createElement(Player.PlayerView, viewProps({ onSpeed: noop, snapshot: snap({ playbackRate: 0.75 }) })));
-    await openMenu(dom);
+    await openSpeed(dom);
     assert.equal(dom.find('[data-testid="speed-75"]').getAttribute('aria-pressed'), 'true');
     assert.equal(dom.find('[data-testid="speed-100"]').getAttribute('aria-pressed'), 'false');
+    await dom.unmountAll();
+    // Still getting ready to play slower: the speed asked for is shown, and says it is on its way.
+    await dom.mount(React.createElement(Player.PlayerView, viewProps({ onSpeed: noop, snapshot: snap({ playbackRate: 1, pendingRate: 0.75, speedPending: true }) })));
+    assert.equal(dom.find('[data-testid="transport-speed"]').textContent, 'Speed 75%');
+    assert.equal(dom.find('[data-testid="transport-speed"]').getAttribute('aria-busy'), 'true');
+    await openSpeed(dom);
+    assert.equal(dom.find('[data-testid="speed-75"]').getAttribute('aria-busy'), 'true');
+    assert.equal(dom.find('[data-testid="speed-90"]').getAttribute('aria-busy'), null);
   });
 });
 
-test('no Speed control where the browser cannot slow down (no onSpeed)', async () => {
+test('"Speed up as I loop" is in the sheet only while a loop is on', async () => {
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(Player.PlayerView, viewProps({ onSpeed: noop, onTrainerSpeed: noop, snapshot: snap({ loop: { startSec: 0, endSec: 60 } }) })));
+    await openSpeed(dom);
+    const up = dom.find('[data-testid="loop-trainer-toggle"]');
+    assert.equal(up.getAttribute('role'), 'switch');
+    assert.equal(up.getAttribute('aria-checked'), 'false');
+    assert.equal(up.textContent, 'Speed up as I loop Starts at 75%, faster every 3 loops.');
+  });
+});
+
+test('no Speed button where the browser cannot slow down (no onSpeed)', async () => {
   await withDom(async (dom) => {
     await dom.mount(React.createElement(Player.PlayerView, viewProps()));
+    assert.equal(dom.find('[data-testid="transport-speed"]'), null);
     await openMenu(dom);
-    assert.equal(dom.find('[data-testid="speed-group"]'), null);
-    assert.ok(dom.find('#player-menu'), 'the rest of the menu is still there');
+    assert.ok(dom.find('#player-menu'), 'the menu is still there');
   });
 });
 
-test('speed pill next to the play state only when not 100%', () => {
-  const at100 = renderToStaticMarkup(React.createElement(Player.PlayerView, viewProps({ onSpeed: noop })));
-  assert.ok(!at100.includes('data-testid="transport-speed"'));
-  assert.match(at100, /data-testid="transport-time" aria-hidden="true"/, '100%: the time row is exactly as before');
-  for (const [rate, label] of [[0.9, '90%'], [0.75, '75%']]) {
+test('the Speed button always says the speed, also at 100%', () => {
+  for (const [rate, label] of [[1, '100%'], [0.9, '90%'], [0.75, '75%']]) {
     const h = renderToStaticMarkup(React.createElement(Player.PlayerView, viewProps({ onSpeed: noop, snapshot: snap({ playbackRate: rate }) })));
-    const m = h.match(/data-testid="transport-speed">(.*?)<\/span><\/span>|data-testid="transport-speed">(.*?)<\/span>/s);
-    assert.ok(h.includes('data-testid="transport-speed"'), `pill at ${label}`);
-    assert.ok(h.includes(label));
-    assert.ok(m);
+    const button = h.match(/<button[^>]*data-testid="transport-speed"[^>]*>(.*?)<\/button>/)[1];
+    assert.equal(button.replace(/<[^>]+>/g, ''), `Speed ${label}`);
   }
 });
 
-test('styles: selected = #222 fill + 2px #fff edge (brand tokens), ≥44 px targets, pill neutral (no lime / amber), no animation', () => {
-  const css = read('src/components/play/Player.module.css');
-  const seg = css.match(/\.segment \{[^}]*\}/)[0];
-  assert.match(seg, /min-height: var\(--touch-min, 44px\)/);
-  assert.match(seg, /border: 2px solid/);
-  const pressed = css.match(/\.segment\[aria-pressed='true'\] \{[^}]*\}/)[0];
-  assert.match(pressed, /background: var\(--bg-selected\)/);
-  assert.match(pressed, /border-color: var\(--text-primary\)/);
-  assert.match(css, /\.segmented3 \{\s*grid-template-columns: 1fr 1fr 1fr;/);
-  const tcss = read('src/components/play/Transport.module.css');
-  const pill = tcss.match(/\.speed \{[^}]*\}/)[0];
-  assert.ok(!/accent|lime|amber|warn|transition|animation/i.test(pill), pill);
-  const beta = css.match(/\.beta \{[^}]*\}/)[0];
+test('styles: selected = #222 fill + 2px white edge, >= 44 px targets, no lime or amber, no animation', () => {
+  const css = read('src/components/play/PracticeSheets.module.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rule = (sel) => css.split(`${sel} {`)[1].split('}')[0];
+  assert.match(rule('\n.choice'), /min-height: 52px/);
+  assert.match(rule('\n.up'), /min-height: 48px/);
+  assert.match(rule(".choice[aria-pressed='true']"), /border: 2px solid var\(--text-primary\);\s*background: var\(--bg-selected\)/);
+  assert.match(rule('\n.three'), /grid-template-columns: repeat\(3, 1fr\)/);
+  const outsideFocus = css.replace(/[^{}]*:focus-visible[^{]*\{[^}]*\}/g, '');
+  assert.doesNotMatch(outsideFocus, /accent|chord-now|#a3e635|#f59e0b|transition|animation/);
+  const beta = read('src/components/play/Player.module.css').match(/\.beta \{[^}]*\}/)[0];
   assert.ok(!/accent|lime|amber|warn|background/i.test(beta), beta);
 });
 

@@ -1,20 +1,18 @@
 // REAL-BROWSER GATE for #951 (28C PR-18): at 320x568 a missing-stem notice + an artist wider
 // than the line + "Capo 2" pushed Play below the fold (Play bottom ~574 of 568, the player
 // scrolled 16px). The fix is scoped to short portrait phones, @media (max-width: 559px) and
-// (max-height: 600px), WHILE A NOTICE SHOWS: a tighter stage (Player.module.css), a 72px
-// buttons row (Transport.module.css), and the notice's second sentence visually hidden
-// (PlayerScreen noticeParts + .noticeMore) but still in the text and the pills' accessible
-// description. Without a notice nothing changes (more stage height there can make Now
-// smaller: the stage prefers the next bar line at 72 to Now 96 alone, s3-player-polish R6).
+// (max-height: 600px), WHILE A NOTICE SHOWS: a tighter stage (Player.module.css), a 64px
+// buttons row (72px without a notice, Transport.module.css), and the notice's second sentence visually hidden
+// (PlayerScreen noticeParts + .noticeMore) but still in the text, so it is
+// read. Without a notice the stage keeps its plain padding.
 //
 // Real Chromium, the real PlayerView and the real CSS, bundled the way s3-player-polish does.
 //   #951       320x568, the repro, for four chord names: Play fully on screen, no scroll, Now
 //              never smaller than v3/main's (ddbb9e6) size, Next on screen, the notice one line,
-//              "Every other stem still plays." visually hidden but in the AX tree (a text node).
-//   360x600    inside the query with the pills shown (a notice hides them at 500-599 tall):
-//              the disabled Keys pill's accessible description still ends with that sentence.
-//   scope      320x568 with a notice and no cue (the plain values); 320x568 with no notice;
-//              375x667 with and without the "+N more" cue; the landscape phones: outside the
+//              "Every other part still plays." visually hidden but in the AX tree (a text node).
+//   360x600    a missing part cannot be picked in the part sheet, and the sheet says why.
+//   scope      320x568 with and without a notice, few and many sections;
+//              375x667 with a notice; the landscape phones: outside the
 //              query or without a notice nothing changes (stage padding / gap, buttons row
 //              height, the whole notice drawn), except that #961 (28C PR-23) hides the
 //              second sentence on landscape phones too (play-fit-961).
@@ -42,7 +40,7 @@ const LUCKY = JSON.parse(readFileSync(join(WEB, 'test/fixtures/demo-section-rows
 const STEMS = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
 const LONG_ARTIST = 'The Royal Sundowners and the Midnight Ferry Orchestra';
 const SHORT_ARTIST = 'The Royal Sundowners';
-const SECOND = 'Every other stem still plays.';
+const SECOND = 'Every other part still plays.';
 // The playhead sits mid segment 10, relabelled per case. With "Capo 2" (transpose -2) the
 // stage shows the label two semitones lower, so the source label is two higher.
 const SEG = 10;
@@ -103,13 +101,12 @@ async function bundle() {
   return { js: js.text, css: nextCss(res) };
 }
 
-async function open(browser, built, [width, height], { name = 'F♯m7', missing = ['other'], capo2 = false, artist = SHORT_ARTIST, hintSeen = false, rows = LUCKY.rows } = {}) {
+async function open(browser, built, [width, height], { name = 'F♯m7', missing = ['other'], capo2 = false, artist = SHORT_ARTIST, rows = LUCKY.rows } = {}) {
   const touch = width < 1024;
   const ctx = await browser.newContext({ viewport: { width, height }, isMobile: touch, hasTouch: touch });
-  await ctx.addInitScript(([semis, seen]) => {
+  await ctx.addInitScript((semis) => {
     if (semis) localStorage.setItem('sl.play.transpose.v1.polish-gate', String(semis));
-    if (seen) localStorage.setItem('sl.play.sectionHintSeen.v1', '1');
-  }, [capo2 ? -2 : 0, hintSeen]);
+  }, capo2 ? -2 : 0);
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -196,9 +193,10 @@ async function axNodes(page) {
   return nodes.filter((n) => !n.ignored).map((n) => ({ role: n.role?.value, name: n.name?.value ?? '', description: n.description?.value ?? '' }));
 }
 
-// .stage inside the #951 query: 6/6 gap 6; with the strip's first-run hint or "+N more" cue, 0/20.
-const CUE_STAGE = { pt: '0px', pb: '20px', gap: '6px' };
-const FEW_ROWS = LUCKY.rows.slice(0, 3); // three parts: no "+N more" cue at these widths
+// .stage inside the #951 query, with a notice.
+const TIGHT_STAGE = { pt: '6px', pb: '6px', gap: '6px' };
+const PLAIN_STAGE = { pt: '14px', pb: '10px', gap: '12px' };
+const FEW_ROWS = LUCKY.rows.slice(0, 3); // three sections: the row does not slide
 const inside = (b, w, h) => !!b && b.top >= -0.5 && b.left >= -0.5 && b.bottom <= h + 0.5 && b.right <= w + 0.5;
 const fmt = (b) => (b ? `${Math.round(b.top)}-${Math.round(b.bottom)}` : 'none');
 
@@ -226,8 +224,8 @@ for (const name of Object.keys(NAMES)) {
       if (m.docScroll > 0) f.push(`the page scrolls by ${m.docScroll}px`);
       if (m.nowPx < NAMES[name][2]) f.push(`Now is ${m.nowPx}px, smaller than v3/main's ${NAMES[name][2]}px`);
       if (!inside(m.next, m.innerW, m.innerH)) f.push(`Next is not on screen (${fmt(m.next)})`);
-      if (m.buttonsH !== 72) f.push(`buttons row ${m.buttonsH}px, expected 72`);
-      if (JSON.stringify(m.stage) !== JSON.stringify(CUE_STAGE)) f.push(`stage ${JSON.stringify(m.stage)}, expected ${JSON.stringify(CUE_STAGE)} (the "+N more" cue shows)`);
+      if (m.buttonsH !== 64) f.push(`buttons row ${m.buttonsH}px, expected 64`);
+      if (JSON.stringify(m.stage) !== JSON.stringify(TIGHT_STAGE)) f.push(`stage ${JSON.stringify(m.stage)}, expected ${JSON.stringify(TIGHT_STAGE)}`);
       if (m.noticeLines !== 1) f.push(`the notice takes ${m.noticeLines} lines, not 1`);
       if (!m.noticeText?.endsWith(` ${SECOND}`)) f.push(`the notice text lost its second sentence: ${JSON.stringify(m.noticeText)}`);
       if (!m.more) f.push('no player-notice-more span');
@@ -246,11 +244,8 @@ for (const name of Object.keys(NAMES)) {
   });
 }
 
-// The pills' description: at 320x568 a notice hides the pills (PartPills.module.css, 500-599
-// tall), so the description is checked where both apply: 360x600 is inside the #951 query
-// (max-height: 600px) and outside the pills' (max-height: 599px). Keys missing, so the
-// Keys pill is aria-disabled and described by the notice text.
-test('#951 @ 360x600, Keys missing: the second sentence is hidden, and the Keys pill\'s accessible description still ends with it', async () => {
+// Keys missing: Keys cannot be the part to leave out, and the sheet says why to a screen reader too.
+test('#951 @ 360x600, Keys missing: the second sentence is hidden, and in the part sheet Keys is off and says why', async () => {
   assert.ok(browser && built, 'setup test did not run or failed');
   const { ctx, page, errors } = await open(browser, built, [360, 600], { missing: ['keys'] });
   try {
@@ -258,10 +253,13 @@ test('#951 @ 360x600, Keys missing: the second sentence is hidden, and the Keys 
     const f = [];
     if (!m.more?.box || m.more.box.width > 1 || m.more.position !== 'absolute') f.push(`the second sentence is not visually hidden (${JSON.stringify(m.more)})`);
     if (m.noticeLines !== 1) f.push(`the notice takes ${m.noticeLines} lines, not 1`);
-    const pill = await axOf(page, '[data-testid="part-pills"] [data-stem="keys"]');
-    if (LOG) console.log(`# 360x600 Keys pill: ${JSON.stringify(pill)}`);
-    if (!pill || pill.ignored) f.push(`the Keys pill is not in the accessibility tree (${JSON.stringify(pill)})`);
-    else if (pill.description !== `Keys is not available for this song. ${SECOND}`) f.push(`the Keys pill's description is ${JSON.stringify(pill.description)}`);
+    await page.tap('[data-testid="part-change"]');
+    const keys = await axOf(page, '[data-testid="part-pick-keys"]');
+    if (!keys || keys.ignored) f.push(`Keys is not in the accessibility tree (${JSON.stringify(keys)})`);
+    else if (!/^Keys\b.*not available/.test(keys.description)) f.push(`the description of Keys is ${JSON.stringify(keys.description)}`);
+    if (await page.getAttribute('[data-testid="part-pick-keys"]', 'aria-disabled') !== 'true') f.push('Keys can be picked');
+    const reason = await page.$eval('#part-sheet-why', (e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.height > 0; });
+    if (!reason) f.push('the reason is not on the screen');
     if (errors.length) f.push(`page errors ${errors.join(' | ')}`);
     if (f.length) assert.fail(`GATE-FAIL ${f.length} (360x600):\n  ${f.join('\n  ')}`);
   } finally {
@@ -269,27 +267,24 @@ test('#951 @ 360x600, Keys missing: the second sentence is hidden, and the Keys 
   }
 });
 
-// Scope: outside (max-width: 559px) and (max-height: 600px) nothing of #951 applies. The
-// expected values outside it are v3/main's (ddbb9e6), measured: .stage 14/10 gap 12 (4/20
-// while the "+N more" cue shows), buttons 84 portrait / 64 landscape; the notice drawn whole.
+// Scope: outside (max-width: 559px) and (max-height: 600px) nothing of #951 applies: the stage's
+// plain padding, buttons 84 portrait / 64 landscape, the notice drawn whole. How many sections
+// there are changes nothing.
 const SCOPE = [
-  // inside the query with a notice, no cue: the plain #951 values (the control row)
-  { vp: [320, 568], rows: FEW_ROWS, notice: true, stage: { pt: '6px', pb: '6px', gap: '6px' }, buttonsH: 72, hidden: true },
-  // inside the query with NO notice: v3/main's values (no cue, then the cue)
-  { vp: [320, 568], rows: FEW_ROWS, notice: false, stage: { pt: '14px', pb: '10px', gap: '12px' }, buttonsH: 84 },
-  { vp: [320, 568], rows: LUCKY.rows, notice: false, stage: { pt: '4px', pb: '20px', gap: '12px' }, buttonsH: 84 },
-  // outside the query: v3/main's values, with and without the cue
-  { vp: [375, 667], rows: FEW_ROWS, notice: true, stage: { pt: '14px', pb: '10px', gap: '12px' }, buttonsH: 84, hidden: false },
-  { vp: [375, 667], rows: LUCKY.rows, notice: true, stage: { pt: '4px', pb: '20px', gap: '12px' }, buttonsH: 84, hidden: false },
+  { vp: [320, 568], rows: FEW_ROWS, notice: true, stage: TIGHT_STAGE, buttonsH: 64, hidden: true },
+  { vp: [320, 568], rows: FEW_ROWS, notice: false, stage: PLAIN_STAGE, buttonsH: 72 },
+  { vp: [320, 568], rows: LUCKY.rows, notice: false, stage: PLAIN_STAGE, buttonsH: 72 },
+  { vp: [375, 667], rows: FEW_ROWS, notice: true, stage: PLAIN_STAGE, buttonsH: 84, hidden: false },
+  { vp: [375, 667], rows: LUCKY.rows, notice: true, stage: PLAIN_STAGE, buttonsH: 84, hidden: false },
   // landscape phones: #961 (28C PR-23) hides the second sentence there too (Player.module.css
-  // landscape block); the stage padding / gap and the buttons row stay v3/main's
-  { vp: [568, 320], rows: LUCKY.rows, notice: true, stage: { pt: '4px', pb: '20px', gap: '12px' }, buttonsH: 64, hidden: true },
-  { vp: [844, 390], rows: LUCKY.rows, notice: true, stage: { pt: '4px', pb: '20px', gap: '12px' }, buttonsH: 64, hidden: true },
+  // landscape block); the stage's padding and gap stay plain
+  { vp: [568, 320], rows: LUCKY.rows, notice: true, stage: PLAIN_STAGE, buttonsH: 64, hidden: true },
+  { vp: [844, 390], rows: LUCKY.rows, notice: true, stage: PLAIN_STAGE, buttonsH: 64, hidden: true },
 ];
 for (const s of SCOPE) {
-  test(`#951 scope @ ${s.vp.join('x')}, ${s.rows.length} parts, notice ${s.notice ? 'on' : 'off'}, hint seen: stage ${s.stage.pt}/${s.stage.pb} gap ${s.stage.gap}, buttons ${s.buttonsH}${s.notice ? `, second sentence ${s.hidden ? 'hidden' : 'drawn'}` : ''}`, async () => {
+  test(`#951 scope @ ${s.vp.join('x')}, ${s.rows.length} sections, notice ${s.notice ? 'on' : 'off'}: stage ${s.stage.pt}/${s.stage.pb} gap ${s.stage.gap}, buttons ${s.buttonsH}${s.notice ? `, second sentence ${s.hidden ? 'hidden' : 'drawn'}` : ''}`, async () => {
     assert.ok(browser && built, 'setup test did not run or failed');
-    const { ctx, page, errors } = await open(browser, built, s.vp, { name: 'F♯m7', hintSeen: true, rows: s.rows, missing: s.notice ? ['other'] : [] });
+    const { ctx, page, errors } = await open(browser, built, s.vp, { name: 'F♯m7', rows: s.rows, missing: s.notice ? ['other'] : [] });
     try {
       const m = await page.evaluate(MEASURE);
       const f = [];

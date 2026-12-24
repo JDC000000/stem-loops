@@ -119,9 +119,3 @@ export function writeSpeed(jobId: string | null | undefined, rate: number): void
     /* private mode: the speed simply resets next time */
   }
 }
-
-/** "75%" for the pill and the menu; null at 100% (no pill). */
-export function speedLabel(rate: number | null | undefined): string | null {
-  if (rate == null || rate === 1 || !isPlaybackRate(rate)) return null;
-  return `${Math.round(rate * 100)}%`;
-}

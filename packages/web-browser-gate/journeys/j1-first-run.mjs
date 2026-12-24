@@ -2,7 +2,7 @@
 // landing → real file input upload → job page through its states → player with 6 stems →
 // chords visible → mixer mute / solo / volume (checked on the engine's GainNode targets) →
 // on-demand loop cut → loop plays → loop WAV download → ZIP.
-import { GAIN_PROBE, Journey, mintUser, newContext, sleep, uploadViaLanding } from './lib.mjs';
+import { GAIN_PROBE, Journey, closeStartCard, mintUser, newContext, sleep, uploadViaLanding } from './lib.mjs';
 import { recentListsUploadByTitle } from './recent-label.mjs';
 
 export const id = 'j1-first-run';
@@ -53,29 +53,39 @@ export default async function run() {
     // Player loads 6 stems
     await page.waitForSelector('[data-testid="player"][data-phase="ready"], [data-testid="player"][data-phase="load-error"], [data-testid="player"][data-phase="no-stems"]', { timeout: 60_000 }).catch(() => {});
     const phase = await page.getAttribute('[data-testid="player"]', 'data-phase');
-    const channels = await page.locator('section[aria-label="Stem mixer"] [role="group"]').count();
-    const enabledFaders = await page.locator('section[aria-label="Stem mixer"] input[type="range"]:not([disabled])').count();
+    const channels = await page.locator('section[aria-label="Mixer"] [role="group"]').count();
+    const enabledFaders = await page.locator('section[aria-label="Mixer"] input[type="range"]:not([disabled])').count();
     j.check('player ready with 6 stems', phase === 'ready' && channels === 6 && enabledFaders === 6, `phase=${phase} channels=${channels} enabledFaders=${enabledFaders}`);
     await j.shot(page, 'player-ready');
 
     // Chords — Slice 1a: the chord STAGE is the screen (Now/Next + two bar
-    // lines); the full chart is one tap away ("See all chords" on desktop).
+    // lines); the whole song's chord sheet is one tap away ("See all chords" on desktop).
+    // First open: the start card asks what you play. The bars go on under it, whole; closed, the stage is all there.
+    const underCard = await page.locator('[data-testid="start-card"]').waitFor({ timeout: 30_000 })
+      .then(() => page.locator('[data-testid^="phone-line-"]:visible').first().waitFor({ timeout: 30_000 }))
+      .then(() => page.evaluate(() => {
+        const card = document.querySelector('[data-testid="start-card"]').getBoundingClientRect();
+        const lines = [...document.querySelectorAll('[data-testid^="phone-line-"]')].filter((e) => getComputedStyle(e).visibility !== 'hidden').map((e) => e.getBoundingClientRect());
+        return { lines: lines.length, clear: lines.every((r) => r.top >= card.bottom && r.bottom <= innerHeight) };
+      }), () => null);
+    j.check('first open: "What do you play?" is asked, with whole lines of chords under it', !!underCard && underCard.lines > 0 && underCard.clear, JSON.stringify(underCard));
+    j.check('the start card closes', await closeStartCard(page));
     const nowName = page.locator('[data-testid="phone-chords"] [data-testid="playhead-now-name"]').first();
     const stageOk = await nowName.waitFor({ state: 'visible', timeout: 30_000 }).then(() => true, () => false);
     const slotLabels = stageOk ? await page.locator('[data-testid^="phone-slot-"]').evaluateAll((els) => els.slice(0, 6).map((e) => e.getAttribute('aria-label'))) : [];
     const chordMsg = await page.locator('[data-testid="completed-job-message"]').innerText().catch(() => '');
     j.check('chords visible on the stage (Now + bar lines)', stageOk && slotLabels.length > 0, stageOk ? `${await nowName.innerText()} | ${slotLabels.join(' | ')}` : `no stage; message="${chordMsg}"`);
     await page.getByRole('button', { name: 'See all chords' }).click().catch(() => {});
-    const chip = page.locator('[data-testid="chart-sheet"] [data-testid^="chord-chip-"]').first();
-    const chartOk = await chip.waitFor({ state: 'visible', timeout: 30_000 }).then(() => true, () => false);
-    j.check('the full chart opens ("See all chords")', chartOk, chartOk ? 'chips rendered' : 'no chips in the chart sheet');
+    const bar = page.locator('[data-testid="chart-sheet"] [data-testid^="sheet-bar-"]').first();
+    const chartOk = await bar.waitFor({ state: 'visible', timeout: 30_000 }).then(() => true, () => false);
+    j.check('the chord sheet opens ("See all chords")', chartOk, chartOk ? 'bars rendered' : 'no bars in the sheet');
     await page.keyboard.press('Escape');
 
     // Mixer — mute, solo, volume, checked on the engine's gain targets.
     const gains = () => page.evaluate(() => (window.__w4gains ?? []).map((g) => Math.round(g.target * 100) / 100));
     const g0 = await gains();
     j.step('engine gain nodes (baseline)', g0.length >= 6 ? 'info' : 'fail', JSON.stringify(g0));
-    const names = await page.locator('section[aria-label="Stem mixer"] [role="group"]').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
+    const names = await page.locator('section[aria-label="Mixer"] [role="group"]').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
     const first = names[0];
     const second = names[1];
 

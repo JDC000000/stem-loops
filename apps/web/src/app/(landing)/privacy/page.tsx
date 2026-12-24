@@ -38,14 +38,15 @@ export default function PrivacyPage() {
               No ads, no tracking cookies, nothing sold. You need a free account to start a song, to open the
               player with your own songs and to reach your results. The demo songs open without signing in.{' '}
               {chords
-                ? 'Your audio goes to two outside services to be processed — one to split it into stems, one to estimate the chords — and both are named below.'
+                ? 'Your audio goes to an outside service that splits it into stems, named below. We estimate the chords on our own server.'
                 : 'Your audio goes to outside services to be processed, and every one of them is named below.'}{' '}
-              {/* Source of truth: 24 hours = RETENTION_HOURS, 30 days = PAID_RETENTION_GRACE_DAYS, 7 days =
+              {/* Source of truth: 7 days (Free) = FREE_RETENTION_HOURS / 24 from FREE_7D_CUTOVER, 24 hours =
+                  RETENTION_HOURS, 30 days = PAID_RETENTION_GRACE_DAYS, 7 days while a renewal is retried =
                   the past_due interval in JOB_RETAINED_UNTIL_SQL (lib/retention.ts; migration 007). Pinned by
                   test/chords-switch-surfaces.test.mjs. */}
               {/* Phase B, B1 (PB-1): the library entry (migration 043) outlives the audio. */}
               On the Free plan we delete your audio, stems, loops
-              and processing records after 24 hours; for a song you started while signed in, your song library keeps its link
+              and processing records after 7 days (24 hours for a song started without an account, or before 24 December 2026); for a song you started while signed in, your song library keeps its link
               or file name, title, BPM and key until you remove it or delete your account. On Pro and Studio they stay in your library while you are subscribed, and for
               30 days after your plan ends. Account details stay until you delete the account.
             </p>
@@ -55,10 +56,10 @@ export default function PrivacyPage() {
               <li>
                 <strong>Your audio.</strong> The file you upload, or the audio fetched from the YouTube link you paste. It is
                 sent to the processors named below to be separated into stems
-                {chords ? '; some of those stems are then sent on to have the chords estimated.' : '.'}
+                {chords ? '. We then estimate the chords from some of those stems on our own server.' : '.'}
               </li>
               <li>
-                <strong>Song details.</strong> The link or file name, the song’s title (the video’s title on YouTube, or the file name without its extension), the stems and loop length you chose, and how far its processing has got.
+                <strong>Song details.</strong> The link or file name, the song’s title (the video’s title on YouTube, or the file name without its extension), which stems were asked for and the loop length (a new song asks for all six stems, with 4-bar loops), and how far its processing has got.
               </li>
               <li>
                 <strong>Your account.</strong> We store your email address. If you set a password, it is stored by Supabase as a
@@ -74,7 +75,8 @@ export default function PrivacyPage() {
                 address of that page, and no cookie is used.
               </li>
               <li>
-                <strong>A hashed IP address,</strong> used only to rate-limit. We store a keyed hash, not the IP itself.
+                <strong>A code made from your IP address,</strong> used to limit how often one visitor can do something, and to
+                count people who play without signing in. We store the code (a keyed hash), not the IP itself.
               </li>
               <li>
                 <strong>Error reports and server logs.</strong> When something breaks we record technical details. They are used
@@ -90,14 +92,15 @@ export default function PrivacyPage() {
             <h2>How long</h2>
             <p>
               Uploaded files, fetched audio, stems, loops, the estimated chord track and our processing record for the
-              song are deleted after 24 hours. Copies of a shared set that other people saved can keep some of this for
+              song are deleted after 7 days. Copies of a shared set that other people saved can keep some of this for
               longer; see “Links to song pages” below.
             </p>
             <p>
-              That is the Free plan, and every song started without an account. On Pro and Studio, the songs in your account
+              That is the Free plan, for a song you start while signed in from 24 December 2026. A song started without an
+              account, or before that day, is deleted after 24 hours. On Pro and Studio, the songs in your account
               are kept instead, as your library: while your subscription is active (including up to 7 days while a failed
               renewal payment is retried), and for 30 days after it ends. Then they are deleted the same way. A song you
-              start after your plan has ended is deleted after 24 hours.
+              start after your plan has ended is deleted after 7 days.
             </p>
             {/* Phase B (PB-1): library_entries (migration 043, written by the retention sweep) and
                 set lists (migration 044). Both are deleted with the account (FK cascade, and a
@@ -119,19 +122,20 @@ export default function PrivacyPage() {
               delete the account, which you can do yourself from your <a href="/account">account page</a> at any time, or by
               emailing us.
             </p>
-            <p>Three other things outlive those times:</p>
+            <p>Four other things outlive those times:</p>
             <ul>
               <li>
                 <strong>A shell of a song that charged a credit,</strong> kept so purchases and credits stay accounted for. It
                 holds its reference number, status, timestamps and expiry, which account it belonged to, whether it was an upload or
-                a link, the stems and loop length you chose, the progress trace, how many attempts it took and any error it
+                a link, which stems were asked for and the loop length, the progress trace, how many attempts it took and any error it
                 ended with, and the reference numbers for the separation and chord-recognition runs — including the one held
                 by Klangio. Your file names, song titles, links and audio are gone from it.
               </li>
               <li>
                 <strong>Chord corrections you save,</strong> kept to improve the chord estimates: the part of the song a
                 correction covers, what we estimated, what you changed it to, and a one-way fingerprint of the audio. These are
-                not on that clock — they stay until you delete your account. Nothing in the player sends them today.
+                not on that clock — they stay until you delete your account. The player has no way to save one yet; if that
+                changes, this notice will be updated first.
               </li>
               <li>
                 <strong>Counters and diagnostics,</strong> kept without a time limit: that a song was started, that a payment
@@ -140,6 +144,14 @@ export default function PrivacyPage() {
                 recorded against a one-way hash that identifies the video, never the address you pasted. When a failed link
                 adds a free upload to your account, we keep a one-way hash of your account and that link, so that one
                 link earns one upload.
+              </li>
+              {/* practice_events (migration 046): user_id ON DELETE SET NULL; anon_hash = practiceAnonHash (week + IP), new every Monday.
+                  Names and props: lib/practice-allowlist.ts. */}
+              <li>
+                <strong>Play activity,</strong> kept without a time limit: when a song was played and for how long, whether it
+                was one of our demo songs, and which practice tools were used. We use it to see what helps people practise. It
+                is linked to your account when you are signed in, until you delete the account, and otherwise to a code made
+                from your IP address that changes every week. Never the song’s name.
               </li>
             </ul>
             <p>Deleting your account removes your account details and your chord corrections. It also removes your song library and your set lists.</p>
@@ -150,15 +162,16 @@ export default function PrivacyPage() {
               <li>
                 <strong>Replicate</strong> runs the stem separation. Your audio is sent to them.
               </li>
-              {/* B-8w. What Klangio receives (apps/worker/src/worker/pipeline.py, _maybe_run_chord_recognition ->
-                  _choose_chord_input; chord_providers/klangio.py _submit, multipart field `file`): ONE file built
-                  from the separated stems -- by default keys + guitar + other mixed with bass
-                  ("harmonic_mix", ffmpeg amix in a job tmpdir), or a single keys/guitar/other stem if
-                  the operator sets CHORDS_STEM. vocals and drums are never candidates. Never the
-                  uploaded or fetched original. A DISCLOSURE: DB-17 leaves it on whatever the switch says. */}
+              {/* B-8w. New songs: CHORDS_PROVIDER=btc on the worker (chord_providers/btc.py, our own server). The
+                  last Klangio request was on 2026-12-01 (jobs.klangio_job_id). What Klangio received (pipeline.py
+                  _choose_chord_input; klangio.py _submit): ONE file built from the separated stems, by default keys +
+                  guitar + other mixed with bass; vocals and drums are never candidates. Never the uploaded or fetched
+                  original. A DISCLOSURE: DB-17 leaves it on whatever the switch says. If CHORDS_PROVIDER ever goes
+                  back to klangio, this text changes FIRST. */}
               <li>
-                <strong>Klangio</strong> (Klangio GmbH, Germany) estimates the chords. We send them one audio file made
-                from the instrument stems of your song; the vocal and drum stems are never sent.
+                We estimate the chords on our own server. Until 1 December 2026 <strong>Klangio</strong> (Klangio GmbH,
+                Germany) did this: we sent them one audio file made from the instrument stems of a song, never the vocal or
+                drum stems.
               </li>
               <li>
                 <strong>Cloudflare R2</strong> stores your files until they are deleted.

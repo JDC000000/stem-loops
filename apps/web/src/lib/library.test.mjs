@@ -1,10 +1,11 @@
 // Run: pnpm --filter web test
 // The /history list: library rows (server deadline) merged with this browser's anonymous history.
+import { FREE_RETENTION_HOURS, RETENTION_HOURS } from './retention.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   listedSongs, filterSongs, sortSongs, bpmKey, searchFold, readLastOpened, recordLastOpened, stateChip,
-  LIBRARY_NOTE_SIGNED_IN, LIBRARY_NOTE_SIGNED_OUT, libraryRetentionNote, historyRetentionNote, isPaidPlanCode, REMAKE_LABEL, AUDIO_EXPIRED, LAST_OPENED_KEY, SORT_LABELS,
+  LIBRARY_NOTE_SIGNED_IN, LIBRARY_NOTE_SIGNED_OUT, libraryRetentionNote, historyRetentionNote, isPaidPlanCode, REMAKE_COST, REMAKE_LABEL, AUDIO_EXPIRED, LAST_OPENED_KEY, SORT_LABELS,
 } from './library.ts';
 
 const NOW = Date.parse('2026-11-15T12:00:00Z');
@@ -44,10 +45,12 @@ test('the library row wins over the same id in this browser; newest first; expir
   assert.deepEqual(out.map((s) => [s.id, s.source]), [[B, 'browser'], [A, 'library']]);
 });
 
-test('notes: Free\'s 24 hours stays exact; the paid library names both terms', () => {
+test('notes: Free\'s figures stay exact (7 days signed in, 24 hours signed out); the paid library names both terms', () => {
   assert.equal(LIBRARY_NOTE_SIGNED_OUT, 'Files are deleted after 24 hours.');
+  assert.ok(LIBRARY_NOTE_SIGNED_OUT.includes(`after ${RETENTION_HOURS} hours`), 'signed out: RETENTION_HOURS');
+  assert.ok(LIBRARY_NOTE_SIGNED_IN.includes(`after ${FREE_RETENTION_HOURS / 24} days`), 'signed in: FREE_RETENTION_HOURS');
   // Design audit 2026-11-30, #1: one line. PB-1: Free's 24 h stays exact; the full policy is on /help and /pricing.
-  assert.equal(LIBRARY_NOTE_SIGNED_IN, 'On Free, audio is deleted after 24 hours. Download what you want to keep.');
+  assert.equal(LIBRARY_NOTE_SIGNED_IN, 'On Free, audio is deleted after 7 days. Download what you want to keep.');
   assert.doesNotMatch(LIBRARY_NOTE_SIGNED_IN + LIBRARY_NOTE_SIGNED_OUT, /on our side|forever|unlimited/i);
   // R1 (#609): no re-make promise. Re-make fails for uploads, a Free user out of songs and dead links.
   assert.doesNotMatch(LIBRARY_NOTE_SIGNED_IN + LIBRARY_NOTE_SIGNED_OUT, /re-?make|any song/i);
@@ -56,7 +59,7 @@ test('notes: Free\'s 24 hours stays exact; the paid library names both terms', (
 // 27C S3 (Jon 2026-12-13): Free keeps today's note exactly; any paid tier sees no note; an
 // unknown plan (loading, failed read, unexpected value) keeps the Free note (safe default).
 test('27C S3: signed in on Free -> the Free note, exactly', () => {
-  assert.equal(libraryRetentionNote(true, 'free'), 'On Free, audio is deleted after 24 hours. Download what you want to keep.');
+  assert.equal(libraryRetentionNote(true, 'free'), 'On Free, audio is deleted after 7 days. Download what you want to keep.');
   assert.equal(isPaidPlanCode('free'), false);
 });
 for (const paid of ['pro', 'studio']) {
@@ -110,7 +113,7 @@ test('PR-20: historyRetentionNote, every library kind x plan read (exact table)'
 });
 test('PR-20: the plan read is pending -> no note, signed in; a failed read -> the Free note, exactly', () => {
   assert.equal(historyRetentionNote('ok', { kind: 'pending' }), null);
-  assert.equal(historyRetentionNote('ok', { kind: 'failed' }), 'On Free, audio is deleted after 24 hours. Download what you want to keep.');
+  assert.equal(historyRetentionNote('ok', { kind: 'failed' }), 'On Free, audio is deleted after 7 days. Download what you want to keep.');
   assert.equal(historyRetentionNote('signed_out', { kind: 'pending' }), 'Files are deleted after 24 hours.');
 });
 
@@ -162,7 +165,8 @@ test('an expired entry is listed with state expired, its BPM · key, Re-make for
   assert.equal(out[1].thumbUrl, 'https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg');
   assert.equal(stateChip('expired'), AUDIO_EXPIRED);
   assert.equal(AUDIO_EXPIRED, 'Audio expired');
-  assert.equal(REMAKE_LABEL, 'Re-make · uses 1 of your songs');
+  assert.equal(REMAKE_LABEL, 'Make it again');
+  assert.equal(REMAKE_COST, 'Uses 1 of your monthly songs');
 });
 
 test('bpmKey: either half, rounded, nothing for neither', () => {
@@ -255,4 +259,31 @@ test('last opened: round-trips through storage, ignores junk, keeps the newest 2
   mem.set(LAST_OPENED_KEY, '[1,2]');
   assert.deepEqual(readLastOpened(store), {});
   assert.deepEqual(readLastOpened(null), {});
+});
+
+const own = (over = {}) =>
+  listedSongs([{ id: A, title: 'Mine', status: 'done', created_at: iso(NOW - H), expires_at: '2026-11-22T12:00:00Z', ...over }], [], NOW)[0];
+
+// GET /api/library selects jobs.bpm, a NUMERIC column, which `pg` returns as text ("102").
+test('bpmKey: a numeric string from the database shows its BPM; junk shows none', () => {
+  assert.equal(bpmKey('102', null), '102 BPM');
+  assert.equal(bpmKey('102', 'A major'), '102 BPM · A major');
+  assert.equal(bpmKey('119.6', null), '120 BPM');
+  assert.equal(bpmKey('', null), null);
+  assert.equal(bpmKey('abc', null), null);
+  assert.equal(bpmKey(null, null), null);
+  assert.equal(bpmKey('abc', 'G minor'), 'G minor');
+  assert.equal(bpmKey('0', null), null);
+  assert.equal(bpmKey('-90', null), null);
+  assert.equal(bpmKey('Infinity', null), null);
+  assert.equal(bpmKey('1e3', null), null);
+  assert.equal(bpmKey('0.4', null), null);
+  assert.equal(bpmKey(0.4, null), null);
+  assert.equal(bpmKey(Infinity, null), null);
+  assert.equal(bpmKey(' 102 ', null), '102 BPM');
+});
+
+test('a finished song row from /api/library (bpm as text) shows "102 BPM · key"', () => {
+  assert.equal(own({ bpm: '102', musical_key: 'A major' }).meta, '102 BPM · A major');
+  assert.equal(own({ bpm: null, musical_key: null }).meta, null);
 });

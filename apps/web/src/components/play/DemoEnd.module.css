@@ -1,0 +1,87 @@
+/* The end of a demo, signed out: fills the chord area it stands in (PlayerScreen .chords), whose
+   chords are hidden meanwhile. On a short screen it scrolls inside that area, never over a control. */
+.host { position: relative; }
+/* Mounted, but with no height: chords taller than the area would scroll the card away with them. */
+.host > :not(.root) { visibility: hidden; max-height: 0; min-height: 0; overflow: hidden; }
+.root { position: absolute; inset: 0; animation: demoEndIn 160ms ease-out; }
+.scroll { height: 100%; display: flex; overflow-y: auto; overscroll-behavior: contain; }
+@keyframes demoEndIn { from { opacity: 0; } }
+/* margin auto centres it, and still lets a short screen scroll to its top. */
+.inner {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 520px;
+  margin: auto;
+  padding: 4px 4px 8px;
+  text-align: center;
+}
+.title { margin: 0; font-size: 26px; line-height: 1.15; font-weight: var(--weight-bold); color: var(--text-primary); text-wrap: balance; }
+.text { margin: 8px 0 0; font-size: 16px; line-height: 1.4; color: var(--text-secondary); text-wrap: balance; }
+.actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 20px; }
+.primary,
+.second {
+  box-sizing: border-box;
+  flex: 1 1 220px;
+  min-height: 48px;
+  padding: 4px 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-md);
+  font-size: 16px;
+  font-weight: var(--weight-bold);
+  text-decoration: none;
+}
+.primary { background: var(--accent); color: var(--accent-text); }
+.second { border: 1.5px solid var(--border-control); color: var(--text-primary); }
+.primary:focus-visible,
+.second:focus-visible { outline: 2px solid var(--text-primary); outline-offset: -4px; }
+.primary:focus-visible { outline-color: var(--accent-text); }
+/* The replay button's place, on a computer. */
+.play { display: flex; justify-content: center; margin-top: 12px; }
+@media (hover: hover) {
+  .primary:hover { background: var(--accent-hover); }
+  .second:hover { border-color: var(--text-secondary); }
+}
+/* On a computer: in the middle of the whole window, three buttons of one width under each other. */
+@media (min-width: 1024px) and (min-height: 500px) {
+  .inner { max-width: 640px; }
+  .title { font-size: 40px; }
+  .actions { flex-direction: column; align-items: center; }
+  .actions > a { flex: none; width: 100%; max-width: 320px; }
+  .play > button { width: 320px; }
+}
+@media (max-height: 640px) {
+  .title { font-size: 20px; }
+  .text { margin-top: 4px; font-size: 14px; }
+  .actions { margin-top: 10px; }
+  .primary,
+  .second { flex: 1 1 130px; min-height: 44px; padding: 2px 10px; font-size: 14px; }
+}
+@media (prefers-reduced-motion: reduce) { .root { animation: none; } }
+
+/* Enlarged text (the player's own large-text mode): the title is never smaller than without it. On a
+   phone the buttons come before the sentence, which moves under them. */
+:global([data-large-text]) .inner { display: flex; flex-direction: column; text-align: left; }
+:global([data-large-text]) .text { order: 1; }
+:global([data-large-text]) .title { margin: 0; font-size: min(26px, calc(28px / var(--text-scale))); }
+:global([data-large-text]) .actions { margin-top: 6px; align-items: flex-start; }
+:global([data-large-text]) .primary,
+:global([data-large-text]) .second { flex: 1 1 130px; min-height: 44px; padding: 2px 10px; border-radius: var(--radius-md); font-size: 14px; }
+
+@media (min-width: 1024px) and (min-height: 500px) {
+  :global([data-large-text]) .title { font-size: calc(32px / var(--text-scale)); }
+  :global([data-large-text]) .text { order: 0; margin-top: 2px; }
+  :global([data-large-text]) .play { margin-top: 6px; justify-content: flex-start; }
+  /* The enlarged words need the height: the buttons stand beside each other here, so all three stay on screen. */
+  :global([data-large-text]) .actions { flex-direction: row; }
+  :global([data-large-text]) .actions > a { flex: 1 1 130px; width: auto; max-width: none; }
+  :global([data-large-text]) .play > button { width: auto; }
+}
+
+/* One lime action per screen: here it is "Start free", so replay is an outline until this closes. */
+:global([data-testid='player']):has(.root) :global(button[data-testid='transport-play']) {
+  background: transparent;
+  border: 1.5px solid var(--border-control);
+  color: var(--text-primary);
+}

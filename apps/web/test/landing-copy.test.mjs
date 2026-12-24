@@ -286,8 +286,8 @@ test('the landing states the account rule as it is now: a link and a file both s
   assert.match(RENDER.html, /<a href="\/signup">create a free account<\/a>/);
   assert.doesNotMatch(faq, /on the sign-in page/i);
   // the tool's own note and the demo poster
-  assert.match(ctaNote(), /Free account to play your own songs\./);
-  assert.match(RENDER.textSpaced, /No account needed Play a full song/);
+  assert.match(ctaNote(), /Start free to play your own songs\./);
+  assert.match(RENDER.textSpaced, /Try it · no account needed Demo song Lucky Ticket/);
   // the old unscoped claims must not come back
   for (const [where, text] of [['tool note', ctaNote()], ['FAQ', faq]]) {
     assert.doesNotMatch(text, /Starting a job needs no account|Not to start one\./, `${where} still says starting needs no account`);
@@ -351,7 +351,7 @@ test('the landing links to /pricing from its teaser line and its footer, plus th
   assert.equal(inSource, 2, 'the landing source carries two /pricing links: the teaser line and the footer');
   // P6 (Jon, 2026-11-17): the shared top nav adds one more on every page (desktop; A4).
   assert.equal((RENDER.html.match(/href="\/pricing/g) ?? []).length, 3, 'the rendered page: the teaser line, the footer and the nav item');
-  assert.match(RENDER.html, /<a href="\/pricing">See the monthly song limits →<\/a>/, 'the pricing teaser line');
+  assert.match(RENDER.html, /<a href="\/pricing">See plans →<\/a>/, 'the pricing teaser line');
   const header = RENDER.html.match(/<header\b[^>]*class="sin-bar"[\s\S]*?<\/header>/)?.[0] ?? '';
   assert.equal((header.match(/href="\/pricing/g) ?? []).length, 1, 'exactly one of them is in the nav');
 });
@@ -373,14 +373,14 @@ test('the landing states the device scope truthfully and phone first (Story 8; A
   for (const [where, text] of READ_AS) for (const re of banned) assert.doesNotMatch(text, re, `${where} says ${re}`);
 });
 
-test('the landing names where Speed and Capo / transpose are (the ⋯ menu), and overclaims neither', () => {
+test('the landing names where Speed and Capo / transpose are (in the player), and overclaims neither', () => {
   // QW-4 (QA 2026-11-26): Speed (Beta, 90% / 75%, pitch kept) and Capo / transpose shipped in the
   // player's ⋯ menu with no flag, so the old "Coming soon: slow a song down" line went false. It is
-  // now one "In the player's ⋯ menu" line, read from the RENDERED page so that a commented-out or
+  // now one "In the player" line, read from the RENDERED page so that a commented-out or
   // hidden line cannot satisfy it.
   const more = RENDER.html.match(/<p class="wyg-more"[^>]*>([\s\S]*?)<\/p>/);
-  assert.ok(more, 'the "In the player\u2019s \u22ef menu" line is not rendered');
-  assert.equal(flatten(more[1]), 'In the player\u2019s \u22ef menu: slow down to 90% or 75%, same pitch (Beta), or set a capo.');
+  assert.ok(more, 'the "In the player" line is not rendered');
+  assert.equal(flatten(more[1]), 'In the player: slow down to 90% or 75%, same pitch (Beta), or set a capo.');
   // The rates are the engine's, not typed from memory.
   const rates = readFileSync(join(WEB, 'src/lib/play/engine.ts'), 'utf8').match(/export const PLAYBACK_RATES = \[([^\]]*)\]/)[1];
   assert.equal(rates.replace(/\s/g, ''), '1,0.9,0.75', 'PLAYBACK_RATES changed: update the home line and the FAQ');
@@ -447,7 +447,7 @@ test('the page claims no submit-time length gate — a long song is trimmed, not
   for (const [where, text] of READ_AS) for (const re of banned) assert.doesNotMatch(text, re, `${where} claims a gate that does not exist (${re})`);
   // Design audit #9: the tool's own note is one line and says nothing about length; /terms and
   // the meta descriptions state the cap and the trim (legal-terms-copy compares them).
-  assert.equal(ctaNote(), 'Free account to play your own songs. Long songs: we use the first 5 minutes. Use audio you have the rights to.');
+  assert.equal(ctaNote(), 'Start free to play your own songs. Long songs: we use the first 5 minutes. Use audio you have the rights to.');
   assert.doesNotMatch(RENDER.textSpaced, /on our side/i, '"on our side" is on the brand-tone avoid list');
 });
 
@@ -462,7 +462,7 @@ test('the page itself names the player, the faders, mute, solo, the chords and t
   // comment, or the words surviving in one component). A4: the words now live in the three
   // proof points and the demo note, so the gate reads the RENDERED page, which no comment or
   // dead literal can satisfy.
-  for (const re of [/\bplayer\b/i, /\bfaders?\b/i, /\bmute\b/i, /\bsolo\b/i, /\bchords?\b/i, /\bsection\b/i, /6 stems/i]) {
+  for (const re of [/\bplayer\b/i, /\bfaders?\b/i, /\bmute\b/i, /\bsolo\b/i, /\bchords?\b/i, /\bsection\b/i, /every part on its own fader: drums, bass, guitar, keys, vocals/i]) {
     assert.match(RENDER.textSpaced, re, `the rendered landing page never says ${re}`);
   }
 });
@@ -535,8 +535,8 @@ test('CANARY: the inversion ban list still matches the wording it exists to stop
   }
 });
 
-test('FAQ: files are deleted after 24 hours, and a subscription keeps a library for 30 days after (2026-11-15)', () => {
+test('FAQ: signed-in Free files are deleted after 7 days (24 hours without an account), and a subscription keeps a library for 30 days after (2026-11-15)', () => {
   const a = faqAnswer('What happens to my files?');
-  assert.match(a, /Sources, stems and loops are deleted after 24 hours\./);
+  assert.match(a, /Sources, stems and loops are deleted after 7 days\./);
   assert.match(a, /With a subscription, the songs in your account are kept as a library while you subscribe, and for 30 days after it ends\./);
 });

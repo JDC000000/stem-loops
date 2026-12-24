@@ -14,7 +14,7 @@ export interface RenamePartsProps {
   readonly open: boolean;
   readonly onClose: () => void;
   readonly returnFocus?: () => HTMLElement | null;
-  /** The default names ("Part 1", ...), in strip order. */
+  /** The default names ("Section 1", ...), in strip order. */
   readonly defaults: readonly string[];
   /** Each part's saved name, or the default. */
   readonly current: readonly string[];
@@ -27,7 +27,7 @@ export interface RenamePartsProps {
 }
 
 /**
- * "Rename parts" (Phase C C3). A sheet with one text field per part: max 24
+ * "Rename sections" (Phase C C3). A sheet with one text field per section: max 24
  * characters, an empty field puts the default name back. Names are
  * saved to the owner's account, or on this device only (lib/play/part-name-sync). Reached from the player's ⋯ menu;
  * the chips' tap / long-press gestures are untouched.
@@ -49,7 +49,7 @@ export function RenameParts({ open, onClose, returnFocus, defaults, current, tim
     <Sheet open={open} onClose={onClose} labelledBy="rename-parts-title" returnFocus={returnFocus} testId="rename-parts-sheet">
       <form className={styles.form} onSubmit={submit} data-testid="rename-parts-form">
         <h2 id="rename-parts-title" className={styles.title}>
-          Rename parts
+          Rename sections
         </h2>
         <p className={styles.note}>
           {onAccount ? SAVED_TO_ACCOUNT : SAVED_ON_DEVICE} Leave a field empty to use the default name.

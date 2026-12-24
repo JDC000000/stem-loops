@@ -3,10 +3,10 @@
 //   signed in: /sets → "+ New set list" → "Create" (prefilled "Set list 1") → the empty list
 //   → a processed song → ⋯ → "Add to Set list 1" (one tap) → a second song the same way
 //   → /sets/<id> shows both (nav: Songs is the current section, aria-current="true"), read-only
-//   (design audit #7: no handle, no ↑ ↓ × until "Edit") → Edit → Move down /
+//   (design audit #7: no handle, no ↑ ↓ × until "Edit") → Edit → tap a song's name → Move down /
 //   Move up → drag song 1 below song 2 and back with the mouse, then again with real TOUCH events
 //   (the page must not scroll; the order must persist) (B2 follow-up: one PUT per drop) → open song 1 → "Next song ›" (one tap)
-//   → song 2, last in the list: no Next → delete the list (confirm says songs are kept)
+//   → song 2, last in the list: no Next → Edit → delete the set (confirm says songs are kept)
 //   signed out: /sets/demo → the Demo set, read-only.
 //
 // SETUP: two songs uploaded through the landing by the journey's own user and processed by
@@ -91,6 +91,10 @@ async function walk(j, vp, user, songs) {
     await enterEdit();
     const doneFocus = await page.evaluate(() => [document.activeElement?.getAttribute('data-testid'), document.activeElement?.textContent]);
     j.check(`${tag}: Edit shows the controls and focus stays on "Done"`, JSON.stringify(doneFocus) === JSON.stringify(['set-edit', 'Done']), JSON.stringify(doneFocus));
+    // A song's name shows its Up and Down, only for that song.
+    const name = page.locator('[data-testid="set-item"]').first().locator('[data-move-toggle]');
+    j.check(`${tag}: no Up or Down before a name is tapped`, (await page.locator('[data-move]').count()) === 0);
+    await name.tap();
     const box = await page.locator('[data-move="down"]').first().boundingBox();
     j.check(`${tag}: Move down is at least 44×44`, box && box.width >= 44 && box.height >= 44, JSON.stringify(box));
     const first = await page.locator('[data-testid="set-item"]').first().getAttribute('data-item');
@@ -102,6 +106,8 @@ async function walk(j, vp, user, songs) {
     await page.locator(`[data-item="${first}"] [data-move="up"]`).focus();
     await page.keyboard.press('Enter');
     await sleep(800);
+    await page.locator(`[data-item="${first}"] [data-move-toggle]`).tap(); // closes Up and Down again
+    j.check(`${tag}: a second tap on the name hides Up and Down`, (await page.locator('[data-move]').count()) === 0);
 
     // Drag to reorder (B2 follow-up): drag song 1's handle below song 2; one PUT; then back.
     const dragTo = async (fromIdx, toIdx, shotName) => {
@@ -194,9 +200,10 @@ async function walk(j, vp, user, songs) {
     j.check(`${tag}: at the last song there is no Next`, (await page.locator('[data-testid="set-next"]').count()) === 0);
 
     await page.goto(`/sets/${listId}`);
+    await enterEdit(); // Delete set is under the list, in Edit only
     await page.locator('[data-testid="set-delete"]').tap();
     const confirm = await page.locator('[data-testid="set-delete-sheet"]').innerText();
-    j.check(`${tag}: the delete confirm says songs are kept`, /Deleting a list never deletes songs\./.test(confirm), confirm.replace(/\s+/g, ' '));
+    j.check(`${tag}: the delete confirm says songs are kept`, /Deleting a set never deletes songs\./.test(confirm), confirm.replace(/\s+/g, ' '));
     await j.shot(page, `${tag}-05-delete-confirm`, { fullPage: false });
     const jobsBefore = sql(`SELECT count(*) FROM jobs WHERE user_id = (SELECT user_id FROM jobs WHERE id='${songs[0]}')`);
     await page.locator('[data-testid="set-delete-confirm"]').tap();

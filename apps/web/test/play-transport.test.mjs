@@ -193,7 +193,7 @@ test('play button name reflects state; disabled only when it cannot act', () => 
   assert.match(btn({ status: 'ready' }), /aria-label="Play"/);
   assert.doesNotMatch(btn({ status: 'ready' }), /disabled/);
   assert.match(btn({ status: 'playing' }), /aria-label="Pause"/);
-  assert.match(btn({ status: 'ended' }), /aria-label="Replay"/);
+  assert.match(btn({ status: 'ended' }), /aria-label="Play again"/);
   assert.doesNotMatch(btn({ status: 'ended' }), /disabled/);
   for (const status of ['idle', 'loading', 'error']) assert.match(btn({ status }), /disabled/, status);
 });
@@ -244,7 +244,7 @@ test('seek and ⟲ are disabled when idle/loading/error (D4: the -5 s / +5 s ski
 test('error and loading explain themselves; error is an alert', () => {
   assert.match(render({ status: 'error' }), /role="alert"[^>]*>Playback unavailable/);
   assert.match(render({ status: 'loading' }), /aria-busy="true"/);
-  assert.match(render({ status: 'loading' }), /Loading stems/);
+  assert.match(render({ status: 'loading' }), /Loading the parts/);
   assert.doesNotMatch(render({ status: 'ready' }), /transport-hint/);
 });
 test('time readout: elapsed and remaining under the bar', () => {
@@ -253,40 +253,80 @@ test('time readout: elapsed and remaining under the bar', () => {
   assert.equal(T.remainingText(83.4, 151.29), '-1:07');
   assert.equal(T.remainingText(NaN, 0), '-0:00');
 });
-test('section ticks and the loop band are drawn on the seek line; the readout states the run', () => {
+test('section ticks and the loop band are drawn on the seek line; the Loop button says what is looping', () => {
   const h = render({
     status: 'playing', positionSec: 10, durationSec: 100, ticks: [0, 25, 50, 150], tickTones: [0, 1, 2, 0],
-    loopBand: { startSec: 25, endSec: 75 }, loopText: 'Looping Verse 1 → Chorus 1 · 0:25–1:15', loopState: 'on',
+    loopBand: { startSec: 25, endSec: 75 }, loopName: 'Verse 1 → Chorus 1', loopState: 'on',
   });
   assert.equal((h.match(/class="tick"/g) || []).length, 2, 'ticks inside (0, duration) only');
   // D2: each tick carries its section's colour slot (the same index as its tick).
   assert.deepEqual([...h.matchAll(/class="tick" data-tone="(\d)"/g)].map((m) => m[1]), ['1', '2']);
   assert.match(h, /data-testid="transport-loop-band" style="left:25%;width:50%"/);
-  assert.match(h, /data-testid="transport-loop-text">Looping Verse 1 → Chorus 1 · 0:25–1:15</);
+  assert.match(h, /data-testid="transport-loop"[^>]*>.*?Loop<\/span> <span class="toolState">Verse 1 → Chorus 1<\/span>/);
   assert.doesNotMatch(render({ status: 'playing', durationSec: 100, loopBand: null }), /transport-loop-band/);
 });
-test('the loop button: on (pressed) / off / disabled-with-aria-disabled and the D4 labels', () => {
-  const btn = (loopState) => render({ loopState }).match(/<button[^>]*data-testid="transport-loop"[^>]*>/)[0];
-  assert.match(btn('on'), /aria-pressed="true"/);
-  assert.match(btn('on'), /aria-label="Loop"/);
-  assert.match(btn('off'), /aria-pressed="false"/);
-  assert.match(btn('off'), /aria-label="Loop this section"/, 'off: one tap loops where the playhead is');
-  assert.doesNotMatch(btn('off'), /aria-disabled/);
-  const d = btn('disabled');
-  assert.match(d, /aria-disabled="true"/);
-  assert.match(d, /aria-label="Loop \(no sections\)"/);
-  assert.doesNotMatch(d, / disabled=""/, 'shown and focusable, not removed from the tab order');
+test('the loop button: named "Loop", pressed while on, says what loops or "Off"; no button when there is nothing to loop', () => {
+  const btn = (loopState, loopName) => render({ loopState, loopName }).match(/<button[^>]*data-testid="transport-loop"[^>]*>.*?<\/button>/)?.[0];
+  const words = (h) => h.replace(/<[^>]+>/g, '');
+  assert.match(btn('on', 'Verse 1'), /aria-pressed="true"/);
+  assert.equal(words(btn('on', 'Verse 1')), 'Loop Verse 1');
+  assert.match(btn('on', 'Verse 1'), /aria-label="Loop Verse 1"/);
+  assert.doesNotMatch(btn('on', 'Verse 1'), /title=/, 'its words are its name');
+  const run = render({ loopState: 'on', loopName: 'Verse 1 \u2192 Chorus 1', loopSpoken: 'Verse 1 to Chorus 1' });
+  assert.match(run, /aria-label="Loop Verse 1 to Chorus 1"[^>]*data-testid="transport-loop"/, 'no arrow is read out');
+  assert.match(btn('off', 'Verse 1'), /aria-pressed="false"/);
+  assert.equal(words(btn('off', 'Verse 1')), 'Loop Off', 'a remembered loop is off');
+  assert.doesNotMatch(btn('off', 'Verse 1'), /aria-label=/);
+  assert.match(btn('off', 'Verse 1'), /<span class="toolState" aria-hidden="true">Off</, 'aria-pressed says it is off; the name stays "Loop"');
+  assert.match(btn('off'), /title="Loop this section"/, 'off: one tap loops where the playhead is');
+  assert.equal(btn('disabled'), undefined);
 });
-test('the Mix button shows the mix state and opens a dialog; absent where the mixer is always shown', () => {
-  const h = render({ mix: { label: 'guitar off', open: false, onOpen: noop } });
-  assert.match(h, /<button[^>]*aria-haspopup="dialog"[^>]*aria-expanded="false"[^>]*data-testid="transport-mix"[^>]*><span class="mixName">Mix<\/span><span class="mixState">guitar off<\/span>/);
-  assert.doesNotMatch(render({}), /transport-mix/);
+
+test('the Speed button says the speed, opens a dialog, and shows the climb; absent where the engine has no speed', () => {
+  const btn = (speed) => render({ speed: { rate: 1, pending: false, open: false, onOpen: noop, ...speed } }).match(/<button[^>]*data-testid="transport-speed"[^>]*>.*?<\/button>/)[0];
+  const words = (h) => h.replace(/<[^>]+>/g, '');
+  assert.match(btn({}), /data-state="off"[^>]*aria-haspopup="dialog"[^>]*aria-expanded="false"/);
+  assert.doesNotMatch(btn({}), /aria-busy/);
+  assert.equal(words(btn({})), 'Speed 100%');
+  assert.match(btn({ rate: 0.75, pending: true, open: true }), /data-state="on"[^>]*aria-expanded="true"[^>]*aria-busy="true"/);
+  assert.equal(words(btn({ rate: 0.9 })), 'Speed 90%');
+  // Climbing: two short lines, like Loop, so nothing runs to the button's edge. Its name keeps the word.
+  assert.match(btn({ rate: 0.75, climb: '2 of 3' }), /aria-label="Speed 75%, 2 of 3"[^>]*><span class="toolName">75%<\/span> <span class="toolState">2 of 3<\/span>/);
+  assert.doesNotMatch(btn({ rate: 0.75 }), /aria-label/, 'otherwise its words are its name');
+  assert.doesNotMatch(render({}), /transport-speed/);
 });
-test('transport order (D4): ⟲, Play/Pause, Loop, Mix', () => {
-  const h = render({ onRestart: noop, mix: { label: 'full song', open: false, onOpen: noop } });
-  const order = [...h.matchAll(/<button[^>]*(?:aria-label="([^"]+)"|data-testid="transport-mix")/g)].map((m) => m[1] ?? 'Mix');
-  assert.deepEqual(order, ['Back to the start of this section', 'Play', 'Loop (no sections)', 'Mix']);
+
+test('an end card is up: the green button has the row; on a computer Loop and Speed only hide, so the timeline stays', () => {
+  const p = { status: 'ended', positionSec: 100, durationSec: 100, onRestart: noop, loopState: 'off', speed: { rate: 1, pending: false, open: false, onOpen: noop } };
+  assert.match(render({ ...p, endCard: true }), /class="buttons" data-end-card=""/);
+  assert.doesNotMatch(render(p), /data-end-card/);
+  const css = readFileSync(join(WEB, 'src/components/play/Transport.module.css'), 'utf8');
+  assert.match(css, /\n\.buttons\[data-end-card\] \.tool \{ display: none; \}/);
+  assert.match(css, /@media \(min-width: 1024px\) and \(min-height: 500px\) \{\n  \.buttons\[data-end-card\] \.again \{ flex: none; \}\n  \.buttons\[data-end-card\] \.tool \{ display: flex; visibility: hidden; \}/);
+  assert.match(render({ ...p, onNextSong: noop, onPlaySet: noop }), /aria-label="Next song"[^>]*data-testid="transport-play"/, 'the next song wins');
+});
+
+test('transport order (D4): ⟲, Play/Pause, Loop, Speed; the seek line first on phones, the buttons first on a computer', () => {
+  const p = { onRestart: noop, loopState: 'off', speed: { rate: 1, pending: false, open: false, onOpen: noop } };
+  const ids = (h) => [...h.matchAll(/data-testid="(transport-(?:seek|restart|play|loop|speed))"/g)].map((m) => m[1].slice(10));
+  assert.deepEqual(ids(render(p)), ['seek', 'restart', 'play', 'loop', 'speed']);
+  assert.deepEqual(ids(render({ ...p, buttonsFirst: true })), ['restart', 'play', 'loop', 'speed', 'seek']);
   assert.doesNotMatch(render({}), /transport-restart/, 'no handler, no button');
+});
+
+// A round arrow says "Play again". The section-start button must not wear it, or two buttons look the same.
+test('back to the start of the section has its own glyph, a bar and a triangle, and says its name', () => {
+  const button = (html, id) => html.match(new RegExp(`<button(?=[^>]*data-testid="${id}")[^>]*>[\\s\\S]*?</button>`))[0];
+  const back = button(render({ onRestart: noop }), 'transport-restart');
+  const again = button(render({ status: 'ended', onRestart: noop }), 'transport-play');
+  assert.equal(attr(back, 'aria-label'), 'Back to the start of this section');
+  assert.match(again, /Play again/);
+  // The widest arc a glyph draws: a round arrow has a big one, rounded corners only small ones.
+  const widestArc = (html) => Math.max(0, ...[...html.matchAll(/ d="([^"]*)"/g)].flatMap((d) => [...d[1].matchAll(/a\s*([\d.]+)/gi)].map((m) => Number(m[1]))));
+  assert.ok(widestArc(again) >= 5, 'control: Play again is the round arrow');
+  assert.ok(widestArc(back) <= 2, 'the section-start button wears a round arrow, like Play again');
+  assert.equal((back.match(/<rect /g) ?? []).length, 1, 'the bar');
+  assert.equal((back.match(/<path /g) ?? []).length, 1, 'the triangle');
 });
 
 test('transport CSS (D4): ⟲ is 44px, Play stays 64px', () => {
@@ -297,27 +337,7 @@ test('transport CSS (D4): ⟲ is 44px, Play stays 64px', () => {
   assert.doesNotMatch(css, /\.skip\b/);
 });
 
-test('#922 part 1: the Mix state line is sr-only (not display:none) only in landscape under 640px', () => {
-  const css = readFileSync(join(WEB, 'src/components/play/Transport.module.css'), 'utf8');
-  const Q = '@media (max-height: 499px) and (min-width: 560px) and (max-width: 639px)';
-  const blocks = [...css.matchAll(/@media[^{]*\{(?:[^{}]*\{[^}]*\})*[^{}]*\}/g)].map((b) => b[0]);
-  const narrow = blocks.filter((b) => b.includes('.mixState'));
-  assert.equal(narrow.length, 1, 'one at-rule touches .mixState');
-  assert.ok(narrow[0].startsWith(`${Q} {`), `that at-rule is exactly "${Q}"`);
-  const inner = narrow[0].slice(narrow[0].indexOf('{') + 1, -1);
-  const rules = [...inner.matchAll(/([^{}]+)\{([^}]*)\}/g)];
-  assert.deepEqual(rules.map((r) => r[1].trim()), ['.mixState'], 'the query restyles .mixState and nothing else');
-  const decl = rules[0][2];
-  for (const d of [/position:\s*absolute/, /width:\s*1px/, /height:\s*1px/, /overflow:\s*hidden/, /clip:\s*rect\(0 0 0 0\)/, /white-space:\s*nowrap/])
-    assert.match(decl, d);
-  assert.doesNotMatch(decl, /display:\s*none|visibility:\s*hidden|aria-hidden/, 'hidden visually only: it stays in the accessible name');
-  // The base rule (outside any query) still shows the state line everywhere else.
-  const outside = css.replace(/@media[^{]*\{(?:[^{}]*\{[^}]*\})*[^{}]*\}/g, '');
-  assert.match(outside, /\.mixState\s*\{\s*font-size:\s*13px;[^}]*\}/);
-  assert.doesNotMatch(outside.match(/\.mixState\s*\{[^}]*\}/)[0], /position|clip|display/);
-});
-
-test('(DOM) ⟲ calls onRestart (the screen decides where); the loop button toggles unless disabled', async () => {
+test('(DOM) ⟲ calls onRestart (the screen decides where); the loop button toggles, and is not there without sections', async () => {
   await withDom(async (dom) => {
     const seeks = [];
     let toggles = 0;
@@ -330,8 +350,7 @@ test('(DOM) ⟲ calls onRestart (the screen decides where); the loop button togg
     await dom.act(() => dom.find('[data-testid="transport-loop"]').click());
     assert.equal(toggles, 1);
     await dom.rerender(host, React.createElement(T.Transport, { ...props, loopState: 'disabled' }));
-    await dom.act(() => dom.find('[data-testid="transport-loop"]').click());
-    assert.equal(toggles, 1, 'a disabled loop button does nothing');
+    assert.equal(dom.find('[data-testid="transport-loop"]'), null, 'nothing to loop: no button that does nothing');
     await dom.unmountAll();
   });
 });
@@ -393,5 +412,24 @@ test('Space on a button that was clicked is play/pause; on one reached with Tab 
       assert.deepEqual(calls, ['pause']);
       await dom.unmountAll();
     }
+  });
+});
+
+test('(DOM) at the end of a set the green button and Space play the set again, never this song', async () => {
+  await withDom(async (dom) => {
+    const calls = [];
+    const props = { status: 'ended', positionSec: 100, durationSec: 100, onPlay: () => calls.push('play'), onPause: noop, onSeek: () => calls.push('seek') };
+    const host = await dom.mount(React.createElement(T.Transport, { ...props, onPlaySet: () => calls.push('set') }));
+    const play = () => dom.find('[data-testid="transport-play"]');
+    assert.equal(play().getAttribute('aria-label'), 'Play the set');
+    assert.equal(play().textContent, 'Play the set');
+    await dom.act(() => play().click());
+    await dom.keydown(' ', { target: dom.window.document.body });
+    assert.deepEqual(calls, ['set', 'set']);
+    await dom.rerender(host, React.createElement(T.Transport, props));
+    assert.equal(play().textContent, 'Play again');
+    await dom.act(() => play().click());
+    assert.deepEqual(calls.slice(2), ['seek', 'play'], 'from 0:00');
+    await dom.unmountAll();
   });
 });

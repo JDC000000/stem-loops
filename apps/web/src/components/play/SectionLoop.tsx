@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { type RunState, stripLegend } from '@/lib/play/sections';
 import styles from './SectionLoop.module.css';
@@ -26,13 +26,10 @@ export const LONG_PRESS_SLOP_PX = 10;
  */
 export const SWALLOW_WINDOW_MS = 700;
 
-// The strip's two one-time hints live with the rules they describe.
-export { RUN_HINT, STRIP_HINT } from '@/lib/play/sections';
-
 export interface SectionStripProps {
-  /** Display names, in strip order ("Part 1", "Part 2", ...). */
+  /** Display names, in strip order ("Section 1", "Section 2", ...). */
   readonly names: readonly string[];
-  /** Each section's start, shown after the name ("Part 3 · 1:50"). */
+  /** Each section's start, shown after the name ("Section 3 · 1:50"). */
   readonly times?: readonly string[];
   /** Each section's colour slot (nameRegions `tone`); absent = no colour. */
   readonly tones?: readonly number[];
@@ -44,63 +41,36 @@ export interface SectionStripProps {
   readonly onTap: (i: number) => void;
   /** Long-press or Shift+Enter on chip `i`: loop (the table lives in holdChip). */
   readonly onLongPress: (i: number) => void;
-  /** A line under the strip (STRIP_HINT or RUN_HINT), or nothing. */
-  readonly hint?: string | null;
-  /**
-   * The first-run line ("Tap to jump · hold to loop") drawn on the strip's TOP
-   * edge, left, like the "+N more" cue on the right: it names the chips, sits
-   * above them (never next to or under the "my part" pills, where "hold" means
-   * solo), and costs the stage above no height (PR #331 r2 M-1).
-   */
-  readonly firstHint?: string | null;
-  /** The pointer is a mouse: the legend says "Click", like the hint. */
+  /** The pointer is a mouse: the legend says "Click". */
   readonly mouse?: boolean;
-  /** The small control beside the chips that names part `i`, the one its label says; absent = no control. */
-  readonly onName?: (i: number, button: HTMLElement) => void;
 }
 
-/** How many chips sit outside the strip's visible box, above and below (the "+N" cue). */
-export interface Overflow {
-  readonly above: number;
-  readonly below: number;
-}
-export const NO_OVERFLOW: Overflow = Object.freeze({ above: 0, below: 0 });
+/** Less than this still to the right is the row's own padding, not a section. */
+const MORE_PX = 20;
 
-/** Count the chips of `list` that are not fully inside its visible box. */
-export function countOverflow(list: HTMLElement): Overflow {
-  const l = list.getBoundingClientRect();
-  let above = 0;
-  let below = 0;
-  for (const chip of Array.from(list.querySelectorAll<HTMLElement>('button[data-index]'))) {
-    const c = chip.getBoundingClientRect();
-    if (c.bottom > l.bottom + 0.5) below += 1;
-    else if (c.top < l.top - 0.5) above += 1;
-  }
-  return { above, below };
+/** Where to scroll the sliding row so `chip` sits in its middle, clamped to its ends. Pure. */
+export function centredScroll(chipLeft: number, chipWidth: number, listWidth: number, scrollWidth: number): number {
+  return Math.max(0, Math.min(chipLeft - (listWidth - chipWidth) / 2, scrollWidth - listWidth));
 }
 
-/** The cue's text: "+3 more ↓" (the way to scroll); "" when every chip is visible. */
-export function overflowText(o: Overflow): string {
-  const n = o.above + o.below;
-  if (n === 0) return '';
-  return `+${n} more ${o.below > 0 ? '\u2193' : '\u2191'}`;
-}
-
-// useLayoutEffect warns under server rendering; the strip measures only in a browser.
-const useIsoLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
-
-/** Scroll `list` (only it, never the page) so `chip` is fully inside it. */
-export function scrollChipIntoList(list: HTMLElement, chip: HTMLElement): void {
+/** Bring `chip` into view in `list` (only it, never the page): to the middle of the sliding row,
+ *  or onto the shown rows where the chips wrap (a computer). */
+export function showChip(list: HTMLElement, chip: HTMLElement, smooth: boolean): void {
   const l = list.getBoundingClientRect();
   const c = chip.getBoundingClientRect();
-  if (c.top < l.top) list.scrollTop += c.top - l.top;
-  else if (c.bottom > l.bottom) list.scrollTop += c.bottom - l.bottom;
+  const behavior: ScrollBehavior = smooth ? 'smooth' : 'auto';
+  if (list.scrollWidth > list.clientWidth) {
+    list.scrollTo({ left: centredScroll(c.left - l.left + list.scrollLeft, c.width, list.clientWidth, list.scrollWidth), behavior });
+  } else if (list.scrollHeight > list.clientHeight) {
+    if (c.top < l.top) list.scrollTo({ top: list.scrollTop + c.top - l.top, behavior });
+    else if (c.bottom > l.bottom) list.scrollTo({ top: list.scrollTop + c.bottom - l.bottom, behavior });
+  }
 }
 
 /**
  * The section strip (design v1.4 P1.1 + P2.1; D2 + D4, 2026-11-21): chips that
- * WRAP onto rows, at most two rows tall (then the strip scrolls and keeps the
- * current section in view), in a fieldset whose legend says how to use it and
+ * sit in ONE row that slides sideways on phones and keeps the section being played in
+ * its middle, and wrap onto rows on a computer, in a fieldset whose legend says how to use it and
  * names the run. Stateless about the run itself: `state` comes from the
  * player, which owns it, so what is pressed can never disagree with what the
  * engine loops.
@@ -111,22 +81,15 @@ export function scrollChipIntoList(list: HTMLElement, chip: HTMLElement): void {
  * and the click that follows its release is SWALLOWED, or the release would
  * read as a tap and stop the loop it just started.
  *
- * Those gestures are taken, so naming a part has its own button after the chips
- * (`onName`): it names the part under the playhead, which a tap on a chip moves.
+ * The section being played is filled with its colour; a looping one has a white edge and
+ * the loop sign, so the two never look alike, also when they are the same section.
  */
-export function SectionLoop({ names, times, tones, current = -1, state, onTap, onLongPress, hint = null, firstHint = null, mouse = false, onName }: SectionStripProps) {
+export function SectionLoop({ names, times, tones, current = -1, state, onTap, onLongPress, mouse = false }: SectionStripProps) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
   const swallow = useRef(false);
   const swallowTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
-  const [overflow, setOverflow] = useState<Overflow>(NO_OVERFLOW);
-  const measure = useCallback(() => {
-    const el = listRef.current;
-    if (!el) return;
-    const next = countOverflow(el);
-    setOverflow((o) => (o.above === next.above && o.below === next.below ? o : next));
-  }, []);
 
   const cancel = () => {
     if (timer.current) clearTimeout(timer.current);
@@ -147,40 +110,41 @@ export function SectionLoop({ names, times, tones, current = -1, state, onTap, o
   );
 
   const namesKey = names.join('\u0000');
-  // Keep the current section in view when the strip is taller than two rows
-  // and scrolls, also when a rename re-flows the chips. Only the strip moves, and
-  // instantly (nothing to reduce).
+  // Follow the song: the section being played slides to the middle of the row. Also after a
+  // rename (the chips' widths change) and a resize. The first time, and when motion is
+  // reduced, at once.
+  const placed = useRef(false);
   useEffect(() => {
     const el = listRef.current;
-    if (!el || current < 0 || !(el.scrollHeight > el.clientHeight)) return;
-    const chip = el.querySelector<HTMLElement>(`button[data-index="${current}"]`);
-    if (chip) scrollChipIntoList(el, chip);
-    measure();
-  }, [current, namesKey, measure]);
+    if (!el || current < 0) return undefined;
+    const go = (smooth: boolean) => {
+      const chip = el.querySelector<HTMLElement>(`button[data-index="${current}"]`);
+      if (chip) showChip(el, chip, smooth);
+    };
+    go(placed.current && !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+    placed.current = true;
+    const onResize = () => go(false);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [current, namesKey]);
 
-  // The "+N more" cue (review B1/M2 on #330): whenever chips do not all fit
-  // (a short phone, a long song), say how many are out of view and which way.
-  const count = names.length;
-  // A rename changes the chips' widths (so how many fit) without changing the
-  // count or the list's own box, so the names are a dependency too (Phase C C3,
-  // review R1 F1): the cue must be right the moment a name changes.
-  useIsoLayoutEffect(() => {
-    measure();
+  // More sections to the right: the row fades out there. Four "Section N" chips end almost exactly
+  // at the edge of a 375 or 390px phone, which looked like the end of the song.
+  const [more, setMore] = useState(false);
+  useEffect(() => {
     const el = listRef.current;
     if (!el) return undefined;
-    const RO = (globalThis as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
-    const ro = RO ? new RO(measure) : null;
-    ro?.observe(el);
-    globalThis.addEventListener?.('resize', measure);
+    const look = () => setMore(el.scrollWidth - el.clientWidth - el.scrollLeft > MORE_PX);
+    look();
+    el.addEventListener('scroll', look, { passive: true });
+    window.addEventListener('resize', look);
     return () => {
-      ro?.disconnect();
-      globalThis.removeEventListener?.('resize', measure);
+      el.removeEventListener('scroll', look);
+      window.removeEventListener('resize', look);
     };
-  }, [count, namesKey, measure]);
+  }, [namesKey]);
 
   if (names.length === 0) return null;
-  // The part the name control is for: its label and what it opens both come from this.
-  const namePart = Math.min(Math.max(0, current), names.length - 1);
 
   const down = (i: number) => (e: ReactPointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -212,7 +176,7 @@ export function SectionLoop({ names, times, tones, current = -1, state, onTap, o
     <fieldset className={styles.root} data-testid="section-strip">
       <legend className={styles.srOnly}>{stripLegend(names, state, mouse)}</legend>
       <div className={styles.listWrap}>
-        <div className={styles.list} ref={listRef} onScroll={measure}>
+        <div className={styles.list} ref={listRef} data-more={more ? '' : undefined}>
           {names.map((name, i) => {
             const inRun = !!state.run && i >= state.run.lo && i <= state.run.hi;
             const pressed = inRun && state.on;
@@ -255,8 +219,11 @@ export function SectionLoop({ names, times, tones, current = -1, state, onTap, o
                   onTap(i);
                 }}
               >
+                {pressed ? <LoopSign /> : null}
                 <span className={styles.label}>
-                  <span className={styles.name}>{name}</span>
+                  <span className={styles.name} data-name={name}>
+                    {name}
+                  </span>
                   {time ? (
                     <span className={styles.time}>
                       <span className={styles.sep}>{' · '}</span>
@@ -268,40 +235,17 @@ export function SectionLoop({ names, times, tones, current = -1, state, onTap, o
             );
           })}
         </div>
-        {onName ? (
-          <button
-            type="button"
-            className={styles.nameButton}
-            aria-label={`Name this part: ${names[namePart]}`}
-            aria-haspopup="dialog"
-            title="Name this part"
-            onClick={(e) => onName(namePart, e.currentTarget)}
-            data-testid="name-part"
-          >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-              <path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z" />
-            </svg>
-          </button>
-        ) : null}
-        {firstHint ? (
-          <span className={styles.first} data-testid="section-first-hint">
-            {firstHint}
-          </span>
-        ) : null}
-        {overflowText(overflow) ? (
-          // Not a control (swipe the strip; every chip is in the tab order), so it
-          // is hidden from assistive tech, which reaches every chip anyway.
-          <span className={styles.more} data-testid="section-more" data-dir={overflow.below > 0 ? 'down' : 'up'} aria-hidden="true">
-            {overflowText(overflow)}
-          </span>
-        ) : null}
       </div>
-      {hint ? (
-        <p className={styles.hint} data-testid="section-hint">
-          {hint}
-        </p>
-      ) : null}
     </fieldset>
+  );
+}
+
+/** The Loop button's sign, on the chip it loops. */
+function LoopSign() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+      <path d="M17 2l4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3" />
+    </svg>
   );
 }
 

@@ -1,4 +1,4 @@
-/* "Name this part" sheet (one-tap fix). Tokens only. Targets >= 44px, pills 22px round. No lime
+/* "Name this part" sheet (one-tap fix). Tokens only. Targets >= 44px. No lime
    fill: lime is the player's ONE primary fill (Play; brand A5 tests). The name the part already
    has is the neutral selected style (#222 + 2px white edge). */
 .head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-shrink: 0; }
@@ -10,7 +10,7 @@
 .choice, .button, .input {
   height: 44px;
   box-sizing: border-box;
-  border-radius: 22px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-control);
   color: var(--text-primary);
   font: inherit;

@@ -37,8 +37,8 @@ export default async function DeleteAccountPage() {
           your links and your audio are gone from it.
         </li>
         <li>
-          Counters and diagnostics, including the record that a payment was attempted or refunded. They hold no audio,
-          no file names and no links.
+          Counters and diagnostics, including play activity, which is no longer linked to you, and the record that a
+          payment was attempted or refunded. They hold no audio, no file names and no links.
         </li>
       </ul>
       <p style={{ color: 'var(--text-secondary)' }}>

@@ -11,6 +11,7 @@ import { type MouseEvent as ReactMouseEvent, useEffect, useState } from 'react';
 import { type Instrument, type ShapeChord, parseChord, shapeFor, spokenNote } from '@/lib/play/chord-shapes';
 import { FretDiagram, PianoDiagram } from './ChordShape';
 import { Sheet } from './Sheet';
+import player from './Player.module.css';
 import styles from './ChordShapeSheet.module.css';
 
 export const SHAPE_INSTRUMENT_KEY = 'sl.play.shapeInstrument.v1';
@@ -131,10 +132,8 @@ export function ChordShapeSheet({ chord, tap = chord, now, next, defaultInstrume
             {`Easiest: Capo ${capo.capo}`}
           </button>
         ) : null}
-        <button type="button" className={styles.close} onClick={onClose} aria-label="Close" data-autofocus data-testid="shape-close">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" focusable="false">
-            <path d="M6 6l12 12M18 6L6 18" />
-          </svg>
+        <button type="button" className={`${player.sheetClose} ${styles.close}`} onClick={onClose} data-autofocus data-testid="shape-close">
+          Close
         </button>
       </div>
       <div className={styles.tabs} role="group" aria-label="Instrument">

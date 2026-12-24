@@ -56,12 +56,29 @@ const errorCopyMod = put('error-copy.mjs', toJs(read('src/lib/error-copy.ts')));
 const inputTrimMod = put('input-trim.mjs', toJs(read('src/lib/input-trim.ts')));
 const jobLabelMod = put('job-label.mjs', toJs(read('src/lib/job-label.ts')));
 const jobRetryInfoMod = put('job-retry-info.mjs', toJs(read('src/lib/job-retry-info.ts')));
+// 30B package E: the real song-name and progress helpers (pure), and a WaitDemo stub.
+const songTitleMod = put('song-title.mjs', toJs(read('src/lib/song-title.ts')));
+const jobProgressLibMod = put('job-progress-lib.mjs', toJs(read('src/lib/job-progress.ts')));
+const waitDemoMod = put(
+  'WaitDemo.mjs',
+  `import { createElement } from 'react';
+   // WaitDemo stub (30B package E): its last props are kept for a test to read and drive; the card shows only when offered.
+   export const seen = { props: null };
+   export function WaitDemo(props) {
+     seen.props = props;
+     return props.offer ? createElement('div', { 'data-testid': 'wait-demo', 'data-state': props.state.kind, 'data-song': props.songName }) : null;
+   }`,
+);
 const processingHeadingMod = put(
   'ProcessingHeading.mjs',
-  toJs(read('src/components/ProcessingHeading.tsx')).replace(/from ['"]@\/lib\/job-label['"]/g, `from '${jobLabelMod}'`),
+  toJs(read('src/components/ProcessingHeading.tsx')).replace(/from ['"]@\/lib\/job-label['"]/g, `from '${jobLabelMod}'`)
+    .replace(/from ['"]@\/lib\/song-title['"]/g, `from '${songTitleMod}'`),
 );
 const demoCatalogMod = put('demo-catalog.mjs', toJs(read('src/lib/demo-catalog.ts')));
 const js = toJs(read('src/app/jobs/[id]/JobView.tsx'))
+  .replace(/from ['"]@\/components\/play\/WaitDemo['"]/g, `from '${waitDemoMod}'`)
+  .replace(/from ['"]@\/lib\/job-progress['"]/g, `from '${jobProgressLibMod}'`)
+  .replace(/from ['"]@\/lib\/song-title['"]/g, `from '${songTitleMod}'`)
   .replace(/from ['"]react['"]/g, `from '${reactShim}'`)
   .replace(/from ['"]@\/components\/play\/Player['"]/g, `from '${playerMod}'`)
   .replace(/from ['"]@\/components\/JobProgress['"]/g, `from '${jobProgressMod}'`)
@@ -224,7 +241,12 @@ function renderProps(job, retryInfo, props) {
   return renderToStaticMarkup(React.createElement(JobView, { id: job.id, ...props }));
 }
 const START = /Start a new song</; // the box's action, not the page's top "Start a new song →" back link
-const failedBox = (html) => html.slice(html.indexOf('data-testid="job-failed"'));
+// The failed box only: from its start to the page's quiet "Back to your songs" under it (29B), when that is there.
+const failedBox = (html) => {
+  const box = html.slice(html.indexOf('data-testid="job-failed"'));
+  const back = box.indexOf('data-testid="job-failed-songs"');
+  return back < 0 ? box : box.slice(0, box.lastIndexOf('<a ', back));
+};
 
 test('#778: a signed-in failed link job with the retry facts pending shows no action at all', () => {
   for (const info of ['pending', undefined /* the initial state */]) {
@@ -274,7 +296,7 @@ test('#896: the failed alert holds no retry action, pending line, cost or note, 
     const m = html.match(/<div role="alert" data-testid="job-failed-alert">(.*?)<\/div>/);
     assert.ok(m, `no failed alert (${JSON.stringify(info)})`);
     assert.doesNotMatch(m[1], /job-retry-of/, `the retry-of line is inside the alert (${JSON.stringify(info)})`);
-    assert.match(m[1], /^<h1[^>]*>Something went wrong<\/h1><p[^>]*>[^<]+<\/p>$/, `the alert is not just the heading and reason (${JSON.stringify(info)})`);
+    assert.match(m[1], /^<h1[^>]*>We couldn’t finish “A song”<\/h1><p[^>]*>[^<]+<\/p>$/, `the alert is not just the heading and reason (${JSON.stringify(info)})`);
     assert.doesNotMatch(html.match(/<div class="jp-failed"[^>]*>/)[0], /role=/, 'the whole panel is the alert again');
     assert.equal((html.match(/role="alert"/g) || []).length, 1, `one alert on the page (${JSON.stringify(info)})`);
   }
@@ -341,9 +363,10 @@ test('options with a retry: the retry is the one primary, the upload is "instead
   const html = withOptions({ upload: 'credit', credits: 2 }, 'eligible');
   assert.ok(button(html));
   assert.equal(primaryCount(html), 1);
-  assert.deepEqual(links(html), [['Upload the file instead', '/#tool', false], ['Try another link', '/#tool', false]]);
+  // 30B R2: one step. With "Try this song again" on screen, another link is not the way to this song.
+  assert.deepEqual(links(html), [['Upload the file instead', '/#tool', false]]);
   assert.ok(html.indexOf('data-testid="job-retry"') < html.indexOf('data-testid="job-upload-file"'));
-  for (const id of ['job-upload-file', 'job-another-link']) {
+  for (const id of ['job-upload-file']) {
     assert.match(html.match(new RegExp(`<a [^>]*data-testid="${id}"[^>]*>`))[0], /min-height:44px/, 'a 44 px tap target');
   }
 });
@@ -354,4 +377,42 @@ test('the reset day is in the note, and a bad date is left out', () => {
   for (const bad of [null, '', 'soon']) assert.equal(copy.songsUsedUpMessage(bad), "You've used all your songs for this month.");
   assert.equal(copy.trialLinksOnlyMessage('2027-01-01T12:00:00Z', 'UTC'), "Your trial songs work for links, not uploads. You've used all your monthly songs. You get more on January 1.");
   assert.match(noteOf(withOptions({ links: 'used_up', resets_at: '2027-01-10T12:00:00Z' })), /You get more on January (9|10|11)\./);
+});
+
+// ── 29B (design jury round 1 on 30B's R2): the failed page's quiet way back ─────────────────
+// Someone who pasted a link may have no file to upload, so "Upload the file" alone can leave them
+// nowhere to go. Under the box, beside its one next step: "Back to your songs", a plain link.
+const backToSongs = (html) => html.match(/<a ([^>]*data-testid="job-failed-songs"[^>]*)>([^<]*)<\/a>/);
+
+test('29B: a signed-in failed song has a quiet "Back to your songs" under its box, after its one next step', () => {
+  for (const [name, html] of [
+    ['link, retry facts pending', render(LINK_FAILED, 'pending')],
+    ['link, upload offered', decode(render(LINK_FAILED, { action: 'none', options: { ...OPT, upload: 'plan', links: 'off' } }))],
+    ['link, retry offered', decode(render(LINK_FAILED, { action: 'eligible', charge: 'free', retries_left: 2, options: { ...OPT, upload: 'plan' } }))],
+    ['upload', render(UPLOAD_FAILED, null)],
+  ]) {
+    const m = backToSongs(html);
+    assert.ok(m, `no way back (${name})`);
+    assert.equal(m[2], 'Back to your songs', name);
+    assert.equal(JobViewMod.BACK_TO_SONGS_LABEL, 'Back to your songs');
+    assert.match(m[1], /href="\/history"/, name);
+    assert.match(m[1], /class="jp-back"/, `quiet, not a second primary (${name})`);
+    assert.ok(html.indexOf('data-testid="job-failed-songs"') > html.indexOf('data-testid="job-failed-alert"'), `after the box (${name})`);
+    assert.equal(failedBox(html).includes('job-failed-songs'), false, `outside the box (${name})`);
+    assert.equal(primaryCount(html), name.includes('pending') ? 0 : 1, `still one next step (${name})`);
+  }
+});
+
+test('29B: no "Back to your songs" when the box\'s own step already is "Go to your songs", or for someone signed out', () => {
+  const both = decode(render(LINK_FAILED, { action: 'none', options: { ...OPT, paid: true, links: 'used_up' } }));
+  assert.match(both, /data-testid="job-go-to-songs"/, 'setup: the box goes to the library itself');
+  assert.equal(backToSongs(both), null, 'two links to the same library');
+  assert.equal(backToSongs(renderProps(LINK_FAILED, null, { signedIn: false })), null, 'a signed-out page has no library');
+  assert.equal(backToSongs(render({ ...LINK_FAILED, status: 'separating', error_code: null }, null)), null, 'only the failed page');
+});
+
+test('links off with an upload to offer: the box says why the button asks for a file', () => {
+  const html = decode(render(LINK_FAILED, { action: 'none', options: { ...OPT, upload: 'plan', links: 'off' } }));
+  assert.match(html, /YouTube links are off right now, so upload the file to try again\./);
+  assert.doesNotMatch(decode(render(LINK_FAILED, { action: 'none', options: { ...OPT, upload: 'plan' } })), /YouTube links are off/);
 });

@@ -63,7 +63,10 @@ const playerMod = put(
   'Player.mjs',
   `import { createElement } from 'react';
    export default function Player(props) {
-     return createElement('div', { 'data-testid': 'player', 'data-job-id': String(props.jobId) });
+     // data-back: the back arrow's label (1136 R1: the waiting page's demo calls it "Back to your song").
+     // The h1 stands in for the real player's title (1136 R1: the focus goes there after "Play it").
+     return createElement('div', { 'data-testid': 'player', 'data-job-id': String(props.jobId), 'data-back': String(props.back?.label) },
+       createElement('h1', { 'data-testid': 'player-title' }, String(props.title)));
    }`,
 );
 const loopResultsMod = put(
@@ -105,14 +108,31 @@ const inputTrimMod = put('input-trim.mjs', toJs(read('src/lib/input-trim.ts')));
 const jobLabelMod = put('job-label.mjs', toJs(read('src/lib/job-label.ts')));
 const jobRetryInfoMod = put('job-retry-info.mjs', toJs(read('src/lib/job-retry-info.ts')));
 // The real processing heading (QA A-04), wired to the real job-label module.
+// 30B package E: the real song-name and progress helpers (pure), and a WaitDemo stub.
+const songTitleMod = put('song-title.mjs', toJs(read('src/lib/song-title.ts')));
+const jobProgressLibMod = put('job-progress-lib.mjs', toJs(read('src/lib/job-progress.ts')));
+const waitDemoMod = put(
+  'WaitDemo.mjs',
+  `import { createElement } from 'react';
+   // WaitDemo stub (30B package E): its last props are kept for a test to read and drive; the card shows only when offered.
+   export const seen = { props: null };
+   export function WaitDemo(props) {
+     seen.props = props;
+     return props.offer ? createElement('div', { 'data-testid': 'wait-demo', 'data-state': props.state.kind, 'data-song': props.songName }) : null;
+   }`,
+);
 const processingHeadingMod = put(
   'ProcessingHeading.mjs',
-  toJs(read('src/components/ProcessingHeading.tsx')).replace(/from ['"]@\/lib\/job-label['"]/g, `from '${jobLabelMod}'`),
+  toJs(read('src/components/ProcessingHeading.tsx')).replace(/from ['"]@\/lib\/job-label['"]/g, `from '${jobLabelMod}'`)
+    .replace(/from ['"]@\/lib\/song-title['"]/g, `from '${songTitleMod}'`),
 );
 // The REAL demo catalog (pure data; Slice 2a): a demo song's title and artist come from it.
 const demoCatalogMod = put('demo-catalog.mjs', toJs(read('src/lib/demo-catalog.ts')));
 
 const jobViewJs = toJs(read('src/app/jobs/[id]/JobView.tsx'))
+  .replace(/from ['"]@\/components\/play\/WaitDemo['"]/g, `from '${waitDemoMod}'`)
+  .replace(/from ['"]@\/lib\/job-progress['"]/g, `from '${jobProgressLibMod}'`)
+  .replace(/from ['"]@\/lib\/song-title['"]/g, `from '${songTitleMod}'`)
   .replace(/from ['"]@\/components\/play\/Player['"]/g, `from '${playerMod}'`)
   .replace(/from ['"]@\/components\/LoopResults['"]/g, `from '${loopResultsMod}'`)
   .replace(/from ['"]@\/components\/JobProgress['"]/g, `from '${jobProgressMod}'`)
@@ -636,6 +656,7 @@ test('a signed-OUT page (demo) stops at the first 404 and says the job is gone',
     () => ({ status: 404, body: { error_code: 'NOT_FOUND' } }),
     async (p) => {
       assert.match(p.text(), /We couldn't find that song\./);
+      assert.match(p.text(), /On Free, files are deleted after 7 days, so it may have expired\./, 'the missing-song line names Free\'s 7 days');
       assert.doesNotMatch(p.text(), /\bjob\b/i, 'a missing song still says job');
       assert.equal(p.has(UNREACHABLE), false, 'a 404 is "gone", not "unreachable"');
       assert.equal(p.has(LAPSED), false);
@@ -1562,7 +1583,8 @@ test('D13: a job that FAILS while watched shows its failed panel as an alert, an
       assert.ok(panel, 'no failed panel');
       const alert = panel.querySelector('[role="alert"]');
       assert.ok(alert, 'failure is not announced');
-      assert.match(alert.textContent, /Something went wrong/);
+      // 30B R2: the heading names the song that failed.
+      assert.match(alert.textContent, /We couldn’t finish “slow\.mp3”/);
       assert.equal(p.dom.find(ANNOUNCE).textContent, '', 'a failed song was announced as ready');
     },
   );
@@ -1722,7 +1744,7 @@ test('#896: the failed alert holds the heading and reason only, so the actions b
       const alerts = panel.querySelectorAll('[role="alert"]');
       assert.equal(alerts.length, 1, 'expected exactly one alert inside the failed panel');
       const alert = alerts[0];
-      assert.equal(alert.querySelector('h1')?.textContent, 'Something went wrong');
+      assert.equal(alert.querySelector('h1')?.textContent, 'We couldn’t finish “slow.mp3”');
       assert.match(alert.textContent, /That file could not be read\./);
       assert.equal(alert.querySelectorAll('a, button').length, 0, 'an action is inside the alert');
       assert.ok(panel.querySelector('[data-testid="job-upload-again"]'), 'setup: the panel still has its action');
@@ -1743,4 +1765,143 @@ test('a demo page asks for the stem list while the job read is still out; any ot
       { id: 'demo-early', demo },
     );
   }
+});
+
+// ═══ 1136 R1: the waiting page's demo, as JobView drives it ══════════════════
+
+const WaitDemoStub = await import(pathToFileURL(join(dir, 'WaitDemo.mjs')).href);
+test('1136 R1: a song that finishes while the demo is open does not take the screen; closing the demo opens it', async () => {
+  await drive(() => ({ body: job('separating', { progress_pct: 10 }) }), async (p) => {
+    assert.equal(WaitDemoStub.seen.props.offer, true);
+    await p.dom.act(async () => WaitDemoStub.seen.props.onOpenChange(true));
+    p.serve(() => ({ body: job('done') }));
+    await p.advance(POLL_MS);
+    assert.equal(p.has(PLAYER), false, 'the song took the screen from the open demo');
+    assert.equal(WaitDemoStub.seen.props.state.kind, 'ready'); assert.equal(WaitDemoStub.seen.props.offer, false);
+    await p.dom.act(async () => WaitDemoStub.seen.props.onOpenChange(false));
+    assert.ok(p.has(PLAYER), 'closing the demo did not open the song');
+  });
+});
+
+test('1136 R1: the demo card is not offered on the stalled or the unreachable page', async () => {
+  await drive(
+    () => ({ body: job('queued') }),
+    async (p) => {
+      assert.equal(WaitDemoStub.seen.props.offer, true, 'setup: a fresh queued song offers the demo');
+      await p.advance(QUEUED_STALL_MS + MIN);
+      assert.ok(p.has(STALLED), 'setup: no stall panel');
+      assert.equal(WaitDemoStub.seen.props.offer, false, 'the demo is offered under the stall panel');
+      assert.equal(p.has('[data-testid="wait-demo"]'), false);
+    },
+  );
+  await drive(
+    () => ({ body: job('separating') }),
+    async (p) => {
+      assert.equal(WaitDemoStub.seen.props.offer, true, 'setup: a song being made offers the demo');
+      p.serve(() => ({ status: 500 }));
+      await p.advance(POLL_MS);
+      for (let i = 0; i < 4; i++) await p.advance(BACKOFF_POLL_MS);
+      assert.ok(p.has(UNREACHABLE), 'setup: no unreachable panel');
+      assert.equal(WaitDemoStub.seen.props.offer, false, 'the demo is offered under the unreachable panel');
+    },
+  );
+});
+
+test('1136 R1: the demo layer names the player back arrow as it is told; a page with no label keeps the library', async () => {
+  await drive(() => ({ body: job('done') }), async (p) => {
+    assert.equal(p.dom.find(PLAYER).getAttribute('data-back'), 'Back to your song');
+  }, { backLabel: 'Back to your song' });
+  await drive(() => ({ body: job('done') }), async (p) => {
+    assert.notEqual(p.dom.find(PLAYER).getAttribute('data-back'), 'Back to your song');
+    assert.notEqual(p.dom.find(PLAYER).getAttribute('data-back'), 'undefined');
+  });
+});
+
+test('1136 R1: the waiting page heading is the song, the artist is the line under it', async () => {
+  await drive(() => ({ body: job('separating', { title: 'Queen - Bohemian Rhapsody (Official Video)' }) }), async (p) => {
+    const h = p.dom.find('[data-testid="job-heading"]');
+    assert.equal(h.textContent, 'Bohemian Rhapsody');
+    assert.equal(h.nextElementSibling?.textContent, 'Queen');
+  });
+});
+
+test('1136 R1: the demo layer itself never offers a demo song (one waiting page, one card)', async () => {
+  await drive(() => ({ body: job('separating') }), async (p) => {
+    assert.ok(p.has(PROGRESS), 'setup: the song is being made');
+    assert.equal(p.has('[data-testid="wait-demo"]'), false, 'the demo layer offers a demo inside itself');
+  }, { demo: true });
+});
+
+// ═══ 1136 R1 step 3: where the focus goes, and what the bar says, when the demo closes ═══════
+
+const focused = (p) => p.dom.window.document.activeElement;
+const openDemo = (p) => p.dom.act(async () => WaitDemoStub.seen.props.onOpenChange(true));
+const closeDemo = (p) => p.dom.act(async () => WaitDemoStub.seen.props.onOpenChange(false));
+
+test('1136 R1: "Play it" puts the focus on the song player heading, not nowhere', async () => {
+  await drive(() => ({ body: job('separating') }), async (p) => {
+    await openDemo(p);
+    p.serve(() => ({ body: job('done') }));
+    await p.advance(POLL_MS);
+    await closeDemo(p);
+    assert.ok(p.has(PLAYER), 'setup: the song did not open');
+    assert.equal(focused(p), p.dom.find('[data-testid="player-title"]'), 'the focus is not on the player heading');
+    assert.equal(focused(p).getAttribute('tabindex'), '-1', 'a focused heading must stay out of the tab order');
+  });
+});
+
+test('1136 R1: "See why" puts the focus on the failed heading', async () => {
+  await drive(() => ({ body: job('separating') }), async (p) => {
+    await openDemo(p);
+    p.serve(() => ({ body: job('failed', { error_message_user: 'That file could not be read.' }) }));
+    await p.advance(POLL_MS);
+    assert.equal(WaitDemoStub.seen.props.state.kind, 'failed');
+    await closeDemo(p);
+    const h = p.dom.find('[data-testid="job-failed"] h1');
+    assert.ok(h, 'setup: no failed heading');
+    assert.equal(focused(p), h, 'the focus is not on the failed heading');
+  });
+});
+
+test('1136 R1: closing the demo onto the card leaves the focus where WaitDemo put it', async () => {
+  await drive(() => ({ body: job('separating') }), async (p) => {
+    await openDemo(p);
+    const card = p.dom.find('[data-testid="wait-demo"]');
+    card.setAttribute('tabindex', '-1');
+    card.focus();
+    await closeDemo(p);
+    assert.equal(focused(p), card, 'the page took the focus from the card');
+  });
+});
+
+test('1136 R1: stalled, signed out or not found under the open demo: the bar stops saying "Getting your song ready"', async () => {
+  // Stalled.
+  await drive(() => ({ body: job('queued') }), async (p) => {
+    await openDemo(p);
+    assert.equal(WaitDemoStub.seen.props.state.kind, 'waiting');
+    await p.advance(QUEUED_STALL_MS + MIN);
+    assert.ok(p.has(STALLED), 'setup: no stall panel');
+    assert.equal(WaitDemoStub.seen.props.state.kind, 'trouble');
+    await closeDemo(p);
+    assert.equal(focused(p), p.dom.find(`${STALLED} h1`), '"See why" did not land on the stall heading');
+  });
+  // Signed out (#800: a 404 and no session).
+  await drive(() => ({ body: job('separating') }), async (p) => {
+    await openDemo(p);
+    p.serve(NF);
+    p.session(NO_SESSION);
+    await p.advance(POLL_MS);
+    assert.ok(p.has(LAPSED), 'setup: no signed-out panel');
+    assert.equal(WaitDemoStub.seen.props.state.kind, 'trouble');
+  });
+  // Not found (a 404 with a live session, re-checked once).
+  await drive(() => ({ body: job('separating') }), async (p) => {
+    await openDemo(p);
+    p.serve(NF);
+    p.session(LIVE);
+    await p.advance(POLL_MS);
+    await p.advance(NOT_AVAILABLE_RECHECK_MS);
+    assert.ok(p.has(NOT_AVAILABLE), 'setup: no "not available" panel');
+    assert.equal(WaitDemoStub.seen.props.state.kind, 'trouble');
+  });
 });

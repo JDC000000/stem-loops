@@ -64,7 +64,7 @@ export const CATCH_UP_COPY: Readonly<Record<CatchUpErrorCode, string>> = {
   RATE_LIMITED: 'Too many requests just now. Wait a minute and try again.',
   AUTH_REQUIRED: 'Sign in to add these songs.',
   NOT_FOUND: 'These songs can’t be added now. The set they’re from may not be shared any more.',
-  SET_LIST_FULL: 'A set holds up to 200 songs, and these don’t all fit in yours. Take some out with “Edit this set”, then try again.',
+  SET_LIST_FULL: 'A set holds up to 200 songs, and these don’t all fit in yours. Take some out with “Edit”, then try again.',
   INTERNAL_ERROR: 'Those songs weren’t added. Please try again.',
 };
 
@@ -86,5 +86,5 @@ export type ItemChordsErrorCode = 'AUTH_REQUIRED' | 'NOT_FOUND' | 'RATE_LIMITED'
 export type MakeAudioResponse = { id: string; status?: 'queued' };
 /** 409: an uploaded song has no link to make audio from. */
 export const NO_LINK = 'NO_LINK';
-export const NO_LINK_MSG = 'This song has no link, so we can’t make its audio here. To play it, upload the song yourself and add it to this set. It goes in as a new song at the end, so you can then take this one out with “Edit this set”.';
+export const NO_LINK_MSG = 'This song has no link, so we can’t make its audio here. To play it, upload the song yourself and add it to this set. It goes in as a new song at the end, so you can then take this one out with “Edit”.';
 /** The other refusals of the audio route are a pasted link's own: 402, 403, 429 and 503. */

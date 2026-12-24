@@ -82,7 +82,7 @@ export default async function run() {
     const failed = await page.locator('.jp-failed').waitFor({ timeout: 120_000 }).then(() => true, () => false);
     const tf = await panelText(page);
     const code = sql(`SELECT coalesce(error_code,'') FROM jobs WHERE id='${fid}'`);
-    j.check('failed: failed panel shown with a way out', failed && /Something went wrong/.test(tf) && /Start a new song/.test(tf), `${code}: ${tf.slice(0, 250)}`);
+    j.check('failed: failed panel shown with a way out', failed && /We couldn’t finish/.test(tf) && /Upload again/.test(tf) && /Back to your songs/.test(tf), `${code}: ${tf.slice(0, 250)}`);
     j.check('failed (provider outage, SEPARATION_FAILED): copy does not tell the user to change songs', !/different song|another file/i.test(tf.replace(/Start a new song( →)?/g, '')), tf.slice(0, 250));
     await j.shot(page, 'failed-separation');
     stack('ctl', JSON.stringify({ status: 'succeeded' }));
@@ -102,7 +102,7 @@ export default async function run() {
     await page.goto(`/jobs/${jid}`);
     const dReady = await page.locator('[data-testid="player"][data-phase="ready"]').waitFor({ timeout: 60_000 }).then(() => true, () => false);
     const degraded = await page.locator('[data-testid="player-degraded"]').innerText().catch(() => '');
-    const chans = await page.locator('section[aria-label="Stem mixer"] input[type="range"]:not([disabled])').count();
+    const chans = await page.locator('section[aria-label="Mixer"] input[type="range"]:not([disabled])').count();
     j.check('degraded (one stem fails to load): player loads, says a stem is missing, 5 faders live', dReady && /not available for this song/.test(degraded) && chans === 5, `ready=${dReady} live faders=${chans} notice="${degraded}"`);
     await j.shot(page, 'degraded-stem-load-404');
     await page.unroute(otherOpus);
@@ -146,7 +146,7 @@ export default async function run() {
     // the decode, purge and one re-download finish before `ready`; the store follows the decode
     await page.waitForTimeout(500);
     page.off('request', onHealGet);
-    const hChans = await page.locator('section[aria-label="Stem mixer"] input[type="range"]:not([disabled])').count();
+    const hChans = await page.locator('section[aria-label="Mixer"] input[type="range"]:not([disabled])').count();
     const hNotice = await page.locator('[data-testid="player-degraded"]').count();
     const healedHead = await page.evaluate(async (job) => {
       const c = await caches.open('sl-stems-v1');
@@ -171,11 +171,11 @@ export default async function run() {
     sql(`INSERT INTO credit_adjustments (user_id, credits_delta, reason, provider, provider_event_id) VALUES ('${user.user_id}', 1, 'manual_grant', 'beta', 'w4-j3-partial-${user.user_id}')`);
     await sleep(31_000);
     stack('ctl', JSON.stringify({ output: 'five' }));
-    // The job page shows the worker's stored sentence for UPLOAD_FAILED (lib/error-copy.ts
-    // failedJobMessage: only SEPARATION_FAILED is overridden by ERROR_COPY). Worker copy:
-    // apps/worker/src/worker/errors.py UploadFailedError.user_message, plus job_failure.py
-    // ALLOWANCE_RETURNED_SENTENCE only when a monthly song came back.
-    const PARTIAL_COPY = "We separated your stems but couldn't save them. Add the song again to retry.";
+    // UPLOAD_FAILED is overridden by ERROR_COPY on the job page (lib/error-copy.ts failedJobMessage,
+    // FAILED_JOB_COPY_OVERRIDES): the map's headline, without its action (the button under it is the
+    // next step), then job_failure.py ALLOWANCE_RETURNED_SENTENCE only when the worker stored it,
+    // i.e. only when a monthly song came back.
+    const PARTIAL_COPY = "We got your song ready but couldn't save it.";
     const SONG_BACK = "This didn't count toward your monthly songs.";
     // The app takes 3 uploads per account per minute (lib/billing/rate-limit.ts). These steps are
     // quicker than that on a fast runner, so wait for room instead of running into the refusal.
@@ -193,7 +193,7 @@ export default async function run() {
       const uploadAgain = await page.locator('[data-testid="job-upload-again"]').count();
       const pPlayer = await page.locator('[data-testid="player"]').count();
       j.check(`partial (5 stems), ${paidBy}: job ends failed UPLOAD_FAILED, not done`, pRow === 'failed|UPLOAD_FAILED', `db=${pRow}`);
-      j.check(`partial (5 stems), ${paidBy}: failed panel with the "couldn't save them" copy and Upload again, no player`, pFailed && /Something went wrong/.test(tp) && pMsg === copy && uploadAgain === 1 && pPlayer === 0, `msg="${pMsg}" uploadAgain=${uploadAgain} player=${pPlayer}`);
+      j.check(`partial (5 stems), ${paidBy}: failed panel with the "couldn't save it" copy and Upload again, no player`, pFailed && /We couldn’t finish/.test(tp) && pMsg === copy && uploadAgain === 1 && pPlayer === 0, `msg="${pMsg}" uploadAgain=${uploadAgain} player=${pPlayer}`);
       await j.shot(page, `partial-five-stems-failed-${paidBy.replace(/ /g, '-')}`);
       return {
         used: entitlement('jobs_used'),
@@ -227,6 +227,15 @@ export default async function run() {
       return t && !/Loading chords/.test(t);
     }, null, { timeout: 30_000 }).catch(() => {});
     const msg = await page.locator('[data-testid="completed-job-message"]').innerText().catch(() => '');
+    // First open, "What do you play?" still up: a person can read the reason now, not only after closing it.
+    const inSight = await page.evaluate(() => {
+      const e = document.querySelector('[data-testid="completed-job-message"]');
+      if (!e) return false;
+      const r = e.getBoundingClientRect();
+      const at = document.elementFromPoint(r.left + 5, r.top + r.height / 2);
+      return !!at && e.contains(at) && r.top >= 0 && r.bottom <= innerHeight;
+    });
+    j.check('at cap: the reason is on the screen at first open, nothing over it', inSight, `card up=${await page.locator('[data-testid="start-card"]').count()}`);
     j.check('at cap: job still finishes with a player', done, cid);
     j.step('at cap: chord-area copy', 'info', msg);
     j.check('at cap: chord copy does not blame the track ("failed for this track")', msg.length > 0 && !/Loading chords/.test(msg) && !/failed for this track/i.test(msg), msg || '(no message)');

@@ -21,8 +21,8 @@
 // The dynamic routes that make the claim (/pricing and /loops metadata, the loops page note) and
 // the welcome email read it per request / per send, from the same deployment's environment.
 // Server-side only: a client component cannot read process.env (only NEXT_PUBLIC_* values are
-// inlined), so the client components that make the claim (HomeDemo, LoopsView) receive the value
-// as a prop from the server page that renders them.
+// inlined), so the client component that makes the claim (LoopsView) receives the value
+// as a prop from the server page that renders it.
 //
 // /terms and /privacy promise "the date above shows the latest version", and the switch changes
 // their text. CHORDS_CLAIMS_CHANGED_ON (YYYY-MM-DD, optional) is the date of the flip: each legal
@@ -31,7 +31,7 @@
 //
 // Surfaces that read it:
 //   - home: the hero lead, the "What you get" Chords line (components/landing/what-you-get.ts),
-//     the demo poster's note (components/landing/HomeDemo.tsx, via a prop), the home FAQ
+//     the home FAQ
 //     (components/landing/faq.tsx), the Open Graph description, image and its alt text;
 //   - /help (components/landing/faq.tsx): "What do I actually get?", "How good are the chords?"
 //     (leaves the page), "Do I need an account?", "What happens to my files?";
@@ -45,7 +45,7 @@
 //   - the loops page's "no steady beat" note (app/loops/LoopsView.tsx, via a prop).
 //
 // NOT switched, on purpose (DISCLOSURES, not promises): /privacy's processor list keeps
-// "Klangio estimates the chords", and /privacy, /terms and /account/delete keep naming the
+// the chord line (our own server now, Klangio until 1 December 2026), and /privacy, /terms and /account/delete keep naming the
 // chord data that already exists — the estimated chord track inside the 24-hour deletion, the
 // chord-recognition reference numbers in a credit shell, and saved chord corrections. While any
 // of that data exists the notice has to say so; over-disclosing is safe, under-disclosing is not.
@@ -53,8 +53,9 @@
 // FLIP-DAY CHECKLIST (review SF-5), for the operator:
 //   1. in Vercel production set CHORDS_CLAIMS=off AND CHORDS_CLAIMS_CHANGED_ON=<today, YYYY-MM-DD>,
 //      then Redeploy (the rebuild re-reads both into the static pages);
-//   2. clear CHORDS_PROVIDER on the worker (Fly secret) the same day, so no new audio goes to
-//      Klangio once nothing promises chords; /privacy keeps naming Klangio while any chord data exists.
+//   2. set CHORDS_PROVIDER on the worker (Fly secret) to an EMPTY value the same day, so new songs get no
+//      chords once nothing promises them. Do NOT unset it: a missing value means 'klangio' in the worker
+//      code, which would send audio there again; /privacy keeps naming Klangio while any chord data exists.
 //   The OFF text of /terms and /privacy is reviewed and pinned today by
 //   test/chords-switch-surfaces.test.mjs, so what readers see on flip day is already reviewed.
 //

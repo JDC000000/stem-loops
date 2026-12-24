@@ -1,6 +1,6 @@
 // What this browser holds for the user who is leaving: buffered player edits, a link saved for
 // a sign-in round trip, the song history (lib/history.ts), the library's Recent order
-// (`sl-last-opened`, lib/library.ts) and custom part names (lib/play/part-names.ts) (#801), per-song speed and transpose and the link in-flight marks (#889) and the cached stem audio
+// (`sl-last-opened`, lib/library.ts), where each song was left (lib/play/resume.ts) and custom part names (lib/play/part-names.ts) (#801), per-song speed and transpose and the link in-flight marks (#889) and the cached stem audio
 // (lib/play/stem-cache.ts, Q2), and the per-song mixer memory in sessionStorage (#934). Each step is
 // best-effort and independent: blocked storage holds nothing, and one failure must not skip the
 // next. The httpOnly `sl-history` cookie is cleared by the routes.
@@ -14,7 +14,7 @@
 //     revoked or rejected), usually just before the person signs straight back in. Clears the
 //     account-linked state only and KEEPS the device-only data.
 // Account-linked (both paths): the saved link and its in-flight marks and claim token, the
-// anonymous song history, the Recent order, per-song speed/transpose, the stem cache and this
+// anonymous song history, the Recent order, where each song was left, per-song speed/transpose, the stem cache and this
 // tab's mixer memory. Device-only (chosen sign-out only): custom part names (with those not yet sent to
 // the account) and unsent buffered chord edits (every bucket). Both paths tell the other open tabs to clear their mixer memory
 // (lib/auth/sign-out-tabs.ts).
@@ -23,6 +23,7 @@ import { clearPendingLink, clearPendingLinkResidue } from '@/lib/pending-link';
 import { clearHistory } from '@/lib/history';
 import { LAST_OPENED_KEY } from '@/lib/library';
 import { clearAllPartNames } from '@/lib/play/part-names';
+import { RESUME_KEY } from '@/lib/play/resume';
 import { clearStemCache } from '@/lib/play/stem-cache';
 import { announceSignOutToOtherTabs, clearMixerMemory } from '@/lib/auth/sign-out-tabs';
 
@@ -77,6 +78,11 @@ function clearAccountLinkedState(): void {
   }
   try {
     window.localStorage.removeItem(LAST_OPENED_KEY);
+  } catch {
+    /* blocked storage holds nothing */
+  }
+  try {
+    window.localStorage.removeItem(RESUME_KEY);
   } catch {
     /* blocked storage holds nothing */
   }

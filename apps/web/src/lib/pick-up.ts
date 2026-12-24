@@ -8,11 +8,14 @@
 //     done and still kept. A song that has expired or been deleted is simply not answered: no card.
 //   * the part: lib/play/presets.ts readPart() (localStorage). The player reads the same key when
 //     it opens, so the Play link needs no part parameter: same browser, same part.
-//   * minutes: the user's own play_minutes rows in practice_events (migration 046) since the start
-//     of this week. Recorded only as full minutes; under 1 the line is not shown at all.
+//   * where in the song: lib/play/resume.ts (localStorage, written by the player). None: the card
+//     says "Your last song", because it would open at the start.
 //
 // Pure: no DOM, no fetch. Pinned by test/pick-up.test.mjs.
 import { PARTS, partLabel, type Part } from '@/lib/play/presets';
+import type { ResumePoint } from '@/lib/play/resume';
+import { formatTime } from '@/lib/play/sections';
+import { songName } from '@/lib/song-title';
 
 /** How many of the newest opened ids are offered to the server, newest first. */
 export const PICK_UP_MAX_IDS = 20;
@@ -71,17 +74,23 @@ export type PickUpResponse = { song: PickUpSong | null; minutes_this_week: numbe
 
 /** Copy. Plain words; no competitor names. */
 export const PICK_UP_KICKER = 'Pick up where you left off';
+/** No place is remembered: the song opens at its start, so nothing more is promised. */
+export const PICK_UP_KICKER_START = 'Your last song';
 export const PICK_UP_PLAY = 'Play';
+export const PICK_UP_CONTINUE = 'Continue';
 
 export const partLine = (part: Part): string => `Your part: ${partLabel(part)}`;
-export const minutesLine = (m: number): string => `${m} ${m === 1 ? 'minute' : 'minutes'} played this week`;
 
 export type PickUpView = {
+  kicker: string;
+  /** The song alone when the title names its artist too (lib/song-title.ts). */
   title: string;
+  artist: string | null;
+  /** "Chorus 1 · 0:47", where the player opens it; null: at the start. */
+  place: string | null;
+  action: string;
   /** Null when no part is remembered: the line is left out. */
   part: string | null;
-  /** Null under 1 full minute: never "0 minutes". */
-  minutes: string | null;
   href: string;
 };
 
@@ -91,17 +100,21 @@ export const PICK_UP_SHOWN_KEY = 'sl-pick-up-shown';
 /** Set on <html> before first paint when the card is expected: its space is held above the paste box. */
 export const PICK_UP_EXPECTED_CLASS = 'pick-up-expected';
 
-export function pickUpView(res: unknown, part: Part | null): PickUpView | null {
+export function pickUpView(res: unknown, part: Part | null, resumeOf: (jobId: string) => ResumePoint | null = () => null): PickUpView | null {
   const r = res as Partial<PickUpResponse> | null | undefined;
   const song = r?.song;
   if (!song || !isJobId(song.id)) return null;
   const title = typeof song.label === 'string' && song.label.trim() ? song.label.trim() : 'Your last song';
-  const m = typeof r?.minutes_this_week === 'number' && Number.isFinite(r.minutes_this_week) ? Math.floor(r.minutes_this_week) : 0;
   const p = part && (PARTS as readonly string[]).includes(part) ? part : null;
+  const at = resumeOf(song.id);
+  const name = songName(title);
   return {
-    title,
+    kicker: at ? PICK_UP_KICKER : PICK_UP_KICKER_START,
+    title: name.song,
+    artist: name.artist,
+    place: at ? `${at.name} \u00b7 ${formatTime(at.atSec)}` : null,
+    action: at ? PICK_UP_CONTINUE : PICK_UP_PLAY,
     part: p ? partLine(p) : null,
-    minutes: m >= 1 ? minutesLine(m) : null,
     href: `/jobs/${encodeURIComponent(song.id)}`,
   };
 }

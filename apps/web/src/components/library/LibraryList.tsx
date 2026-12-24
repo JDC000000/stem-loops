@@ -2,7 +2,7 @@
 
 // The song library list (/history; Phase B, B1). Search, sort and the rows: live songs (a link
 // to the player), and EXPIRED songs (migration 043) whose audio is gone: title, "BPM · key",
-// "Audio expired", and one action: "Re-make · uses 1 of your songs" for a link (one tap ->
+// "Audio expired", and one action: "Make it again" (its cost beside it, as in a set) for a link (one tap ->
 // POST /api/library/remake -> the job page) or "Upload again" for an upload. "Remove" deletes
 // an expired row's entry after a confirm.
 //
@@ -12,11 +12,13 @@
 import { kit } from '@/components/ui/PageKit';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Sheet } from '@/components/play/Sheet';
+import { songName } from '@/lib/song-title';
 import { StarterSongs } from '@/components/library/StarterSongs';
 import { noteStemRetention } from '@/lib/play/stem-cache';
 import {
   AUDIO_EXPIRED,
   REMAKE_BUSY_LABEL,
+  REMAKE_COST,
   REMAKE_LABEL,
   REMOVE_NOTE,
   SORT_LABELS,
@@ -46,7 +48,7 @@ export const browserLibraryDeps: LibraryListDeps = {
       });
       const body = (await res.json().catch(() => ({}))) as { id?: string; message?: string };
       if (res.ok && typeof body.id === 'string') return { ok: true, id: body.id };
-      return { ok: false, message: body.message ?? 'We could not re-make that song. Please try again.' };
+      return { ok: false, message: body.message ?? 'We could not make that song again. Please try again.' };
     } catch {
       return { ok: false, message: 'We couldn’t reach stem-loops. Check your connection and try again.' };
     }
@@ -69,6 +71,9 @@ export const browserLibraryDeps: LibraryListDeps = {
   },
 };
 
+/** Fewer songs than this fit on one screen: a search box and a sort menu would only push them down. */
+export const TOOLS_FROM_SONGS = 8;
+
 const SORTS: readonly SortMode[] = ['recent', 'az'];
 
 /** Library rows' server deadlines (never the browser-only guess) for the stem cache sweep. */
@@ -83,7 +88,7 @@ export function retentionNotes(songs: readonly ListedSong[]): { jobId: string; r
 const secondary: React.CSSProperties = {
   minHeight: 44,
   padding: '0 14px',
-  borderRadius: 22,
+  borderRadius: 'var(--radius-md)',
   border: '1.5px solid var(--border-control)',
   background: 'transparent',
   color: 'var(--text-primary)',
@@ -128,7 +133,11 @@ export function LibraryList({
 }) {
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortMode>('recent');
-  const [opened, setOpened] = useState<Record<string, number>>({});
+  // Read before the first draw: sorted a moment later, a long list moved under the reader and
+  // pushed what the page had just scrolled to (a picked demo set, and its error) off screen.
+  // Safe to read here: the list is never part of the server's or the hydration draw (the page
+  // shows it only once its own first read is done).
+  const [opened] = useState<Record<string, number>>(() => deps.lastOpened());
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
   const [rowError, setRowError] = useState<{ entryId: string; message: string } | null>(null);
@@ -164,7 +173,6 @@ export function LibraryList({
     };
   }, []);
 
-  useEffect(() => setOpened(deps.lastOpened()), [deps]);
   // Q2: the server's deletion deadlines, so the on-device stem copy of a song is swept once its
   // audio is gone even if it is never opened again (lib/play/stem-cache.ts). Never rejects.
   useEffect(() => {
@@ -206,41 +214,46 @@ export function LibraryList({
     }
   }
 
+  // Removing a song does not shorten `songs`, so a typed search never disappears mid-visit.
+  const showTools = songs.length >= TOOLS_FROM_SONGS;
+
   return (
     <>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '24px 0 16px' }} data-testid="library-tools">
-        {/* Design audit 2026-11-30, #11: no visible label; the placeholder says it, and
-            aria-label keeps the box's accessible name for screen readers. */}
-        <input
-          id="library-search"
-          type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search your songs"
-          aria-label="Search your songs"
-          autoComplete="off"
-          data-testid="library-search"
-          className={kit.search}
-        />
-        {/* UI audit round 5: the sort is a quiet menu, so it can't be mistaken for the Songs | Set lists switch. */}
-        <label className={kit.sortWrap} data-testid="library-sort">
-          <span className={kit.srOnly}>Sort songs</span>
-          <select className={kit.sort} value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
-            {SORTS.map((m) => (
-              <option key={m} value={m} data-sort={m}>
-                {SORT_LABELS[m]}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
+      {showTools ? (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '24px 0 16px' }} data-testid="library-tools">
+          {/* Design audit 2026-11-30, #11: no visible label; the placeholder says it, and
+              aria-label keeps the box's accessible name for screen readers. */}
+          <input
+            id="library-search"
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search your songs"
+            aria-label="Search your songs"
+            autoComplete="off"
+            data-testid="library-search"
+            className={kit.search}
+          />
+          {/* UI audit round 5: the sort is a quiet menu, so it can't be mistaken for the Songs | Set lists switch. */}
+          <label className={kit.sortWrap} data-testid="library-sort">
+            <span className={kit.srOnly}>Sort songs</span>
+            <select className={kit.sort} value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
+              {SORTS.map((m) => (
+                <option key={m} value={m} data-sort={m}>
+                  {SORT_LABELS[m]}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      ) : null}
 
       <p
         ref={note}
         role="status"
         tabIndex={-1}
         data-testid="library-removed-note"
-        style={{ color: 'var(--text-muted)', fontSize: 14, margin: '0 0 8px', outline: 'none' }}
+        style={{ color: 'var(--text-muted)', fontSize: 14, margin: showTools ? '0 0 8px' : '16px 0 8px', outline: 'none' }}
       >
         {removedNote}
       </p>
@@ -312,8 +325,21 @@ export function LibraryList({
   );
 }
 
+/** "Creedence Clearwater Revival · A major": whole, on two lines where one is too short. The key is never split. */
+function SongMeta({ artist, facts }: { artist: string | null; facts: string | null | undefined }) {
+  if (!artist && !facts) return null;
+  return (
+    <span data-testid="song-meta" style={{ minWidth: 0, maxWidth: '100%', overflowWrap: 'anywhere' }}>
+      {artist}
+      {artist && facts ? ' \u00b7 ' : null}
+      {facts ? <span style={{ whiteSpace: 'nowrap' }}>{facts}</span> : null}
+    </span>
+  );
+}
+
 function LiveRow({ s }: { s: ListedSong }) {
   const chip = stateChip(s.state);
+  const name = songName(s.label);
   return (
     <li>
       <a
@@ -327,21 +353,21 @@ function LiveRow({ s }: { s: ListedSong }) {
           fontSize: 13, gap: 12,
         }}
       >
-        {s.thumbUrl || s.state === 'failed' ? <SongThumb url={s.thumbUrl} failed={s.state === 'failed'} /> : null}
+        <SongThumb url={s.thumbUrl} failed={s.state === 'failed'} />
         {/* QA A-06: the title gets the row's width (two lines on a phone), with the status
             and BPM · key under it. No deletion countdown (Jon, 2026-11-30). */}
         <span style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, flex: '1 1 auto' }}>
           <span className="jp-row-id" data-testid="song-title" style={{ fontSize: s.source === 'browser' ? 13 : 16 }}>
-            {s.label}
+            {name.song}
           </span>
-          {chip || s.meta ? (
+          {chip || name.artist || s.meta ? (
             <span style={metaLine}>
+              <SongMeta artist={name.artist} facts={s.meta} />
               {chip ? (
                 <span className="jp-chip" data-testid="song-status" data-state={s.state}>
                   {chip}
                 </span>
               ) : null}
-              {s.meta ? <span data-testid="song-meta">{s.meta}</span> : null}
             </span>
           ) : null}
         </span>
@@ -365,6 +391,7 @@ function ExpiredRow({
   onRemake: () => void;
   onRemove: (el: HTMLElement) => void;
 }) {
+  const name = songName(s.label);
   return (
     <li data-testid="library-entry" data-entry={s.entryId ?? undefined}>
       <div
@@ -374,22 +401,22 @@ function ExpiredRow({
         style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '10px 14px' }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
-          {s.thumbUrl ? <SongThumb url={s.thumbUrl} failed={false} dim /> : null}
+          <SongThumb url={s.thumbUrl} failed={false} dim />
           <span style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, flex: '1 1 auto' }}>
             <span className="jp-row-id" data-testid="song-title" style={{ fontSize: 16 }}>
-              {s.label}
+              {name.song}
             </span>
             <span style={metaLine}>
-              <span className="jp-chip" data-testid="song-status" data-state="expired">
-                {AUDIO_EXPIRED}
-              </span>
-              {s.meta ? <span data-testid="song-meta">{s.meta}</span> : null}
+              <SongMeta artist={name.artist} facts={s.meta} />
+            </span>
+            <span style={metaLine} data-testid="song-status" data-state="expired">
+              {AUDIO_EXPIRED}
             </span>
           </span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px 12px', flexWrap: 'wrap' }}>
           {s.isUpload ? (
-            <a href="/" style={secondary} data-testid="library-upload-again">
+            <a href="/" style={secondary} data-testid="library-upload-again" aria-label={`${UPLOAD_AGAIN_LABEL}: ${s.label}`}>
               {UPLOAD_AGAIN_LABEL}
             </a>
           ) : (
@@ -398,13 +425,20 @@ function ExpiredRow({
               onClick={onRemake}
               disabled={disabled}
               aria-busy={busy || undefined}
+              aria-label={`${busy ? REMAKE_BUSY_LABEL : REMAKE_LABEL}: ${s.label}`}
+              aria-describedby={`remake-cost-${s.entryId}`}
               data-testid="library-remake"
               style={{ ...secondary, opacity: disabled && !busy ? 0.6 : 1, cursor: disabled ? 'progress' : 'pointer' }}
             >
               {busy ? REMAKE_BUSY_LABEL : REMAKE_LABEL}
             </button>
           )}
-          <button type="button" onClick={(e) => onRemove(e.currentTarget)} style={textBtn} data-testid="library-remove">
+          {s.isUpload ? null : (
+            <span id={`remake-cost-${s.entryId}`} data-testid="library-remake-cost" style={{ color: 'var(--text-secondary)', fontSize: 14, lineHeight: 1.4 }}>
+              {REMAKE_COST}
+            </span>
+          )}
+          <button type="button" onClick={(e) => onRemove(e.currentTarget)} style={textBtn} data-testid="library-remove" aria-label={`Remove: ${s.label}`}>
             Remove
           </button>
         </div>

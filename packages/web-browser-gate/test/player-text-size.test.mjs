@@ -6,10 +6,8 @@
 //        text box, and the height of the INK actually painted (two screenshots,
 //        text paint on and off). At 1280 / 1024 / 390 px viewports, and for the
 //        longest chord name in the song (it must not be clipped either). It must
-//        name the chord the chart's playhead ring is on, at the default zoom and
-//        at the zoom ceiling of the "All chords" chart (the ⋯ menu's sheet).
-//        Upcoming chords (the chips after the current one) may be smaller but
-//        not below the A15 floor.
+//        name the chord marked in the "All chords" sheet (the ⋯ menu), and the
+//        sheet's own names may be smaller but not below the A15 floor.
 //   A15  No visible text in the player is below the floor: 11px for readable
 //        text, 12px for monospace labels and tags. The ONE exemption the brand
 //        book grants inside the player is the mixer's level readout ("80%"),
@@ -18,9 +16,6 @@
 //   A16  Song-section chips: at least 44px tall, the name not clipped inside the
 //        chip, and fully rounded pill corners (22px). A16 AMENDED, approved by
 //        Jon 2026-11-17: pills replace the row's original 4px corners.
-//   Kept  Chord-root hues on the chord chips (Jon: "I like the colour
-//        separations"): every chord root maps to ONE background, and different
-//        roots to different backgrounds.
 //   Kept  Mixer channel order drums, bass, guitar, keys, vocals, other (Story 2.1).
 //   1024  The page does not scroll sideways at 1024px or 1280px.
 //
@@ -35,7 +30,7 @@
 // HOW IT IS KEPT HONEST. It FAILS (does not skip) when Chromium or the page is
 // missing; it asserts it measured a non-trivial number of text nodes and every
 // section chip; it asserts the "Now" readout is visible and names the chord the
-// playhead ring is on. It is not a contrast check and not a layout review.
+// sheet marks. It is not a contrast check and not a layout review.
 //
 // ENVIRONMENT (optional)
 //   CHORD_GATE_SRC      path of an apps/web checkout to bundle (default: this one).
@@ -88,12 +83,12 @@ export const SECTION_MIN_HEIGHT_PX = 44;
 export const SECTION_RADIUS_PX = 22;
 /** Story 2.1. */
 export const STEM_ORDER = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
+/** How the mixer lists them: what people play first (lib/play/mix-parts.ts). */
+const MIX_ORDER = ['guitar', 'bass', 'keys', 'drums', 'vocals', 'other'];
 /** Layout-unit slack (1/64 px) for "inside" comparisons. */
 const EPS = 0.02;
 
 const VIEWPORTS = [1280, 1024, 390];
-// null = default zoom (what a user first sees); 1000 = the zoom ceiling.
-const SLIDER_STOPS = [null, 1000];
 
 // Same pinned face as chord-chip-fit.test.mjs, scoped to the chord overlay
 // only (that is where the chip measurer reads its font). The rest of the player
@@ -173,7 +168,7 @@ async function bundle() {
             snapshot: window.__gateSnapshot,
             sections: window.__gateSections,
             onPlay: noop, onPause: noop, onSeek: noop, onGain: noop,
-            onMute: noop, onSolo: noop,
+            onMute: noop, onSolo: noop, onSpeed: noop,
             onLoop: (r) => {
               (window.__loops = window.__loops || []).push(r);
               window.__gateSnapshot = { ...window.__gateSnapshot, loop: r };
@@ -265,34 +260,12 @@ async function openChart(page, width) {
     await page.click('[data-testid="player-more"]');
     await page.click('#player-menu button:has-text("See all chords")');
   }
-  await page.waitForSelector('[data-testid="chart-sheet"] [data-testid^="chord-chip-"]', { timeout: 30000 });
-  await page.waitForFunction(() => {
-    const s = document.querySelector('[data-testid="chart-sheet"] [data-testid="zoom-slider"]');
-    return s && !s.disabled;
-  }, null, { timeout: 30000 });
+  await page.waitForSelector('[data-testid="chart-sheet"] [data-testid^="sheet-bar-"]', { timeout: 30000 });
   await settle(page);
 }
 
 const settle = (page) =>
   page.evaluate(() => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res))));
-
-async function setSlider(page, thousandths) {
-  const before = await page.evaluate(() => document.querySelector('[data-testid="chart-sheet"] [data-testid="chord-timeline"]').dataset.pxPerSec);
-  const sliderBefore = await page.evaluate(() => document.querySelector('[data-testid="chart-sheet"] [data-testid="zoom-slider"]').value);
-  await page.evaluate((v) => {
-    const el = document.querySelector('[data-testid="chart-sheet"] [data-testid="zoom-slider"]');
-    // React 18 installs its own `value` setter; the prototype's fires onChange.
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, String(v));
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-  }, thousandths);
-  if (String(thousandths) !== sliderBefore)
-    await page.waitForFunction(
-      (b) => document.querySelector('[data-testid="chart-sheet"] [data-testid="chord-timeline"]').dataset.pxPerSec !== b,
-      before,
-      { timeout: 10000 },
-    );
-  await settle(page);
-}
 
 // ---------------------------------------------------------------------------
 // MEASURE, in the page.
@@ -300,7 +273,7 @@ async function setSlider(page, thousandths) {
 function measurePlayer() {
   const px = (v) => parseFloat(v) || 0;
   const root = document.querySelector('[data-testid="player"]');
-  const out = { texts: [], sections: [], current: null, upcoming: [], hues: [], stems: [], overflow: null };
+  const out = { texts: [], sections: [], current: null, sheetNames: [], stems: [], overflow: null };
 
   // Is this element's text actually on screen? Not display:none, not
   // visibility:hidden, not a 1px visually-hidden span, not clipped to nothing.
@@ -371,7 +344,7 @@ function measurePlayer() {
   const stage = root.querySelector('[data-testid="phone-chords"]') ?? root;
   const now = stage.querySelector('[data-testid="playhead-now"]');
   const name = stage.querySelector('[data-testid="playhead-now-name"]');
-  const ring = root.querySelector('[data-testid="chord-playhead-ring"]');
+  const marked = [...root.querySelectorAll('[data-testid="chart-sheet"] [data-testid^="sheet-bar-"][aria-current="true"]')];
   if (now) {
     const target = name ?? now;
     const cs = getComputedStyle(target);
@@ -405,27 +378,14 @@ function measurePlayer() {
       inViewport: t.left >= -0.02 && t.right <= innerWidth + 0.02,
       clippedBy,
       runIndex: now.dataset.runIndex,
-      ringRunIndex: ring ? ring.dataset.runIndex : null,
+      // The one amber chord (--chord-now) in the one marked bar.
+      markedBars: marked.length,
+      markedName: marked.flatMap((b) => [...b.children]).filter((c) => getComputedStyle(c).color === 'rgb(245, 158, 11)').map((c) => c.textContent).join(' + '),
     };
-    // Upcoming chords: the next few chips after the current run.
-    const idx = Number(now.dataset.runIndex);
-    for (let i = idx + 1; i <= idx + 4; i++) {
-      const c = root.querySelector(`[data-testid="chord-chip-${i}"]`);
-      if (!c) continue;
-      out.upcoming.push({ id: c.dataset.testid, density: c.dataset.density, text: c.textContent, fontPx: px(getComputedStyle(c).fontSize) });
-    }
   }
 
-  // Chord-root hues.
-  for (const c of root.querySelectorAll('[data-testid^="chord-chip-"][data-kind="chord"]')) {
-    // The chip's name is guitarist notation ("F♯m7", "B♭", "G7/D"), or Harte
-    // ("Bb:add9") where the formatter cannot spell a label exactly. The root is
-    // the leading letter and accidental either way; ♯ / ♭ are folded to # / b so
-    // "B♭" and "Bb:add9" count as the one root they are.
-    const label = c.getAttribute('title') || '';
-    const rootName = (/^[A-G](?:#|b|\u266f|\u266d)?/.exec(label)?.[0] ?? label).replace('\u266f', '#').replace('\u266d', 'b');
-    out.hues.push({ root: rootName, bg: getComputedStyle(c).backgroundColor });
-  }
+  // Every chord name in the sheet.
+  for (const c of root.querySelectorAll('[data-testid="chart-sheet"] [data-testid^="sheet-bar-"] > span')) out.sheetNames.push({ bar: c.parentElement.dataset.testid, text: c.textContent, fontPx: px(getComputedStyle(c).fontSize) });
 
   // Mixer order.
   out.stems = [...root.querySelectorAll('[role="group"][data-stem]')].map((g) => g.dataset.stem);
@@ -518,10 +478,8 @@ for (const chordMode of ['simple', 'detailed']) for (const width of VIEWPORTS) {
         // A11's ink is measured on the stage BEFORE the chart sheet covers it.
         const ink0 = await inkHeight(page, helper);
         await openChart(page, width);
-        for (const stop of SLIDER_STOPS) {
-          if (stop !== null) await setSlider(page, stop);
-          const zoom = stop === null ? 'default zoom' : `slider ${stop}/1000`;
-          const ctx = `${width}px, ${pos.name}, ${zoom}, ${chordMode}`;
+        {
+          const ctx = `${width}px, ${pos.name}, ${chordMode}`;
           const m = await page.evaluate(measurePlayer);
 
           // ---- A11: the current chord --------------------------------------
@@ -531,7 +489,7 @@ for (const chordMode of ['simple', 'detailed']) for (const width of VIEWPORTS) {
             if (!c.hasNameEl) findings.push(`A11 the "Now" readout has no separate name element (data-testid=playhead-now-name) @ ${ctx}`);
             if (c.visibility !== 'visible' || c.alpha < 0.4) findings.push(`A11 the current chord is not shown (visibility ${c.visibility}, alpha ${c.alpha}) @ ${ctx}`);
             if (!c.text || c.text === '—') findings.push(`A11 the current chord readout names no chord ("${c.text}") @ ${ctx}`);
-            if (c.runIndex !== c.ringRunIndex) findings.push(`A11 the readout is on run ${c.runIndex} but the playhead ring is on ${c.ringRunIndex} @ ${ctx}`);
+            if (c.markedBars !== 1 || c.markedName !== c.text) findings.push(`A11 the readout says "${c.text}" but the sheet marks "${c.markedName}" in ${c.markedBars} bar(s) @ ${ctx}`);
             if (c.fontPx < CURRENT_MIN_PX) findings.push(`A11 current chord "${c.text}" font-size ${c.fontPx}px < ${CURRENT_MIN_PX}px @ ${ctx}`);
             if (c.weight < CURRENT_MIN_WEIGHT) findings.push(`A11 current chord "${c.text}" weight ${c.weight} < ${CURRENT_MIN_WEIGHT} @ ${ctx}`);
             if (c.box.h < CURRENT_MIN_PX) findings.push(`A11 current chord "${c.text}" rendered text box ${c.box.h.toFixed(2)}px tall < ${CURRENT_MIN_PX}px @ ${ctx}`);
@@ -543,9 +501,10 @@ for (const chordMode of ['simple', 'detailed']) for (const width of VIEWPORTS) {
             else if (ink.height < CURRENT_MIN_INK_RATIO * CURRENT_MIN_PX)
               findings.push(`A11 current chord "${c.text}" ink is ${ink.height}px tall < ${CURRENT_MIN_INK_RATIO} x ${CURRENT_MIN_PX}px (renders smaller than it declares) @ ${ctx}`);
           }
-          // Upcoming chords: smaller is fine, below the A15 floor is not.
-          for (const u of m.upcoming)
-            if (u.text && u.fontPx < MIN_TEXT_PX) findings.push(`A11/A15 upcoming chord ${u.id} "${u.text}" [${u.density}] is ${u.fontPx}px < ${MIN_TEXT_PX}px @ ${ctx}`);
+          // The sheet's names: smaller is fine, below the A15 floor is not.
+          if (m.sheetNames.length < 40) findings.push(`A15 only ${m.sheetNames.length} chord names in the sheet @ ${ctx}`);
+          for (const u of m.sheetNames)
+            if (!u.text || u.fontPx < MIN_TEXT_PX) findings.push(`A15 "${u.text}" in ${u.bar} is ${u.fontPx}px < ${MIN_TEXT_PX}px @ ${ctx}`);
 
           // ---- A15: every visible text node --------------------------------
           if (m.texts.length < 40) findings.push(`A15 only ${m.texts.length} text nodes measured (the player renders far more): the gate looked at nothing @ ${ctx}`);
@@ -570,21 +529,8 @@ for (const chordMode of ['simple', 'detailed']) for (const width of VIEWPORTS) {
             if (s.nameFontPx < MIN_TEXT_PX) findings.push(`A16 section chip "${s.text}" label is ${s.nameFontPx}px @ ${ctx}`);
           }
 
-          // ---- kept: chord-root hues ---------------------------------------
-          const byRoot = new Map();
-          const byBg = new Map();
-          for (const h of m.hues) {
-            if (!byRoot.has(h.root)) byRoot.set(h.root, new Set());
-            byRoot.get(h.root).add(h.bg);
-            if (!byBg.has(h.bg)) byBg.set(h.bg, new Set());
-            byBg.get(h.bg).add(h.root);
-          }
-          if (byRoot.size < 2) findings.push(`hues: only ${byRoot.size} chord root(s) on the page @ ${ctx}`);
-          for (const [r, bgs] of byRoot) if (bgs.size !== 1) findings.push(`hues: root ${r} has ${bgs.size} backgrounds (${[...bgs].join(' | ')}) @ ${ctx}`);
-          for (const [bg, roots] of byBg) if (roots.size !== 1) findings.push(`hues: roots ${[...roots].join(', ')} share one background ${bg} (colour separation lost) @ ${ctx}`);
-
           // ---- kept: mixer order -------------------------------------------
-          if (m.stems.join(',') !== STEM_ORDER.join(',')) findings.push(`mixer order is ${m.stems.join(',')}, want ${STEM_ORDER.join(',')} @ ${ctx}`);
+          if (m.stems.join(',') !== MIX_ORDER.join(',')) findings.push(`mixer order is ${m.stems.join(',')}, want ${MIX_ORDER.join(',')} @ ${ctx}`);
 
           // ---- desktop widths: no sideways scroll --------------------------
           if (width >= 1024 && (m.overflow.scrollW > m.overflow.clientW || m.overflow.playerRight > m.overflow.innerW + EPS))
@@ -593,13 +539,12 @@ for (const chordMode of ['simple', 'detailed']) for (const width of VIEWPORTS) {
           summary.push(
             `${ctx}: current "${c?.text}" ${c?.fontPx}px/${c?.weight} box ${c?.box.h.toFixed(1)}px ink ${c?.ink?.height}px; ` +
               `texts ${m.texts.length} (min ${Math.min(...m.texts.filter((t) => !t.isReadout).map((t) => t.fontPx))}px excl. readout); ` +
-              `sections ${m.sections.length} min-h ${Math.min(...m.sections.map((s) => s.h)).toFixed(1)}px; roots ${byRoot.size}`,
+              `sections ${m.sections.length} min-h ${Math.min(...m.sections.map((s) => s.h)).toFixed(1)}px`,
           );
         }
         if (SHOTS && pos.name === 'ordinary') {
           mkdirSync(SHOTS, { recursive: true });
-          await setSlider(page, 0).catch(() => {});
-          // Back to the default zoom for the picture: reload is the honest reset.
+          // The picture is of the player without the sheet.
           const fresh = await openPlayer(browser, built, width, pos.sec);
           const png = await fresh.page.locator('[data-testid="player"]').screenshot();
           writeFileSync(join(SHOTS, `player-${width}.png`), png);
@@ -648,28 +593,26 @@ test('S1: no scroll at the sizes the screen fits', async () => {
 });
 
 // PR #331 review M1: the same, WITH the notice bar a degraded song always shows
-// (the engine sets `degraded` for a missing stem), and the part pills mounted.
-// Below 600px tall the pills row steps aside when a notice shows
-// (PartPills.module.css), so these phone sizes still fit one screen. Each case
-// also proves what it names: the notice is there, and whether the pills are.
-const FITS_WITH_NOTICE = [[320, 568, false], [360, 560, false], [375, 667, true], [390, 664, true], [390, 844, true], [360, 800, true]];
-test('S1 (M1): no scroll with the notice bar showing, pills shown where they fit', async () => {
+// (the engine sets `degraded` for a missing stem). The line that says who is playing never
+// steps aside for it. Each case also proves what it names: the notice is there, and the line is.
+const FITS_WITH_NOTICE = [[320, 568], [360, 560], [375, 667], [390, 664], [390, 844], [360, 800]];
+test('S1 (M1): no scroll with the notice bar showing, and the line that names the part in view', async () => {
   assert.ok(browser && built, 'setup test did not run or failed');
   const f = [];
-  for (const [w, h, pillsWanted] of FITS_WITH_NOTICE) {
+  for (const [w, h] of FITS_WITH_NOTICE) {
     const { page, pageErrors } = await openPlayer(browser, built, w, POSITIONS[0].sec, h, { notice: true, touch: true });
     try {
       const m = await page.evaluate(() => {
         const r = document.querySelector('[data-testid="player"]');
-        const pills = document.querySelector('[data-testid="part-pills"]');
+        const line = document.querySelector('[data-testid="part-change"]')?.getBoundingClientRect();
         return {
           sh: r.scrollHeight, ch: r.clientHeight, doc: document.scrollingElement.scrollHeight - innerHeight,
           notice: !!document.querySelector('[data-testid="player-notice"]'),
-          pills: !!pills && getComputedStyle(pills).display !== 'none',
+          line: !!line && line.height >= 44 && line.top >= 0 && line.bottom <= innerHeight,
         };
       });
       if (!m.notice) f.push(`${w}x${h}: no notice bar, so this case does not test what it names`);
-      if (m.pills !== pillsWanted) f.push(`${w}x${h}: pills ${m.pills ? 'shown' : 'hidden'}, want ${pillsWanted ? 'shown' : 'hidden'}`);
+      if (!m.line) f.push(`${w}x${h}: the line that names the part is not on the first screen`);
       if (m.sh > m.ch) f.push(`${w}x${h}: the player scrolls with a notice (${m.sh} > ${m.ch})`);
       if (m.doc > 0) f.push(`${w}x${h}: the page behind scrolls by ${m.doc}px`);
       assert.deepEqual(pageErrors, []);
@@ -839,23 +782,13 @@ test('R1: a 2-second long-press loops (here: extends the running loop), by mouse
 });
 
 // ---------------------------------------------------------------------------
-// 27C PR-3 (I3, fit): all SIX pills (Other present) fit a 320px phone with
-// nothing clipped or overlapping; the pills' first-use hint ("Tap a part:
-// quieter, then mute · hold to solo") takes no height, is not cut off and
-// covers no control; the transport is unchanged by a loop turning on. At the
-// longest chord name, with the longest mix label ("Vocals muted"), in the
-// machine's font AND in Inter (wider than CI's faces). 1280x800: desktop has
-// no pills; six mixer channels, no sideways scroll. Measurements print as
-// "# PR-3 ..." lines (they go in the PR body).
-// Review B1 (R1 on #918): every size runs again WITH a notice bar (Keys
-// missing, the C27 case). Landscape phones (h < 500) never show the hint: the
-// free space under the pills there is where the strip's hint, "+N more" and
-// the chips sit. Wherever a hint shows it covers no other text or control.
+// The controls by Play: the line that says who is playing, Mix, the restart arrow, Play, Loop and
+// Speed. At every phone size and on its side, with and without a notice, in the machine's font AND
+// in Inter (wider than CI's faces): each one >= 44px, on screen, apart, its words whole, clear of
+// the section strip, the notice and Now; and none of them moves when a loop turns on.
 // ---------------------------------------------------------------------------
-const PR3_SIZES = [[320, 568], [390, 844], [568, 320], [640, 360], [667, 375], [844, 390], [1280, 800]];
-// 568x320 (the landscape of a 320px phone): #922 part 2 (PR-21) fits all six
-// pills there, so every check runs at every size, 568x320 included (the
-// earlier skip of the pill "runs off" and clip checks under 640px is gone).
+const BY_PLAY = ['part-change', 'transport-mix', 'transport-restart', 'transport-play', 'transport-loop', 'transport-speed'];
+const BY_PLAY_SIZES = [[320, 568], [375, 667], [390, 844], [412, 915], [600, 500], [600, 800], [560, 320], [568, 320], [600, 340], [639, 360], [640, 360], [667, 375], [740, 360], [844, 390]];
 /** Chromium's own computed accessible name for the first match (CDP), not a DOM guess. */
 async function axName(page, sel) {
   const cdp = await page.context().newCDPSession(page);
@@ -869,209 +802,76 @@ async function axName(page, sel) {
     await cdp.detach().catch(() => {});
   }
 }
-const PR3_INTER = '[data-testid="transport"],[data-testid="transport"] *,[data-testid="part-pills"],[data-testid="part-pills"] *{font-family:GateInter,sans-serif !important}';
+const BY_PLAY_INTER = '[data-testid="transport"],[data-testid="transport"] *{font-family:GateInter,sans-serif !important}';
 const sixStems = (stems) => stems.map((x) => ({ ...x, availability: 'ready', gain: 1, muted: x.name === 'vocals' }));
 
-test('PR-3: six pills + the pills hint fit at 320x568, 390x844, 568x320, 640x360, 667x375, 844x390 and 1280x800, with and without a notice: >= 44px, in view, apart; the hint covers nothing and is off in landscape; Play never moves', async () => {
-  assert.ok(browser && built, 'setup test did not run or failed');
-  const f = [];
-  let measured = 0;
-  for (const notice of [false, true]) for (const inter of [false, true]) {
-    for (const [w, h] of PR3_SIZES) {
+for (const notice of [false, true])
+  test(`the controls by Play fit every phone, upright and on its side, ${notice ? 'with a notice' : 'without a notice'}: >= 44px, on screen, apart, words whole; none moves when Loop turns on`, async () => {
+    assert.ok(browser && built, 'setup test did not run or failed');
+    const f = [];
+    let measured = 0;
+    for (const inter of [false, true]) for (const [w, h] of BY_PLAY_SIZES) {
       const boxes = {};
       for (const looping of [false, true]) {
         const base = snapshotAt(POSITIONS[1].sec);
         const stems = sixStems(base.stems).map((x) => (notice && x.name === 'keys' ? { ...x, availability: 'unavailable' } : x));
         const patch = { loop: looping ? SECTIONS[2] : null, stems, degraded: notice ? { missing: ['keys'] } : null };
-        const { page, pageErrors } = await openPlayer(browser, built, w, POSITIONS[1].sec, h, { notice, touch: w < 1024, patch });
-        const tag = `${notice ? 'notice ' : ''}${inter ? 'Inter ' : ''}${w}x${h} loop ${looping ? 'on' : 'off'}`;
-        const landscape = h < 500;
-        // Portrait below 600px tall with a notice: the pills row steps aside (review M1 on #331);
-        // landscape under 352px tall with a notice too (#961, 28C PR-23: 568x320 here).
-        const pillsExpected = w < 1024 && !(notice && (landscape ? h < 352 : h < 600));
+        const { page, pageErrors } = await openPlayer(browser, built, w, POSITIONS[1].sec, h, { notice, touch: true, patch });
+        const tag = `${inter ? 'Inter ' : ''}${w}x${h} loop ${looping ? 'on' : 'off'}`;
         try {
           if (inter) {
-            await page.addStyleTag({ content: PR3_INTER });
+            await page.addStyleTag({ content: BY_PLAY_INTER });
             await settle(page);
           }
-          const m = await page.evaluate((sels) => {
+          const m = await page.evaluate((ids) => {
+            const q = (id) => document.querySelector(`[data-testid="${id}"]`);
             const box = (el) => { const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
-            const q = (s) => document.querySelector(s);
-            const hintEl = q('[data-testid="part-pills-hint"]');
-            const hint = hintEl && hintEl.getClientRects().length && getComputedStyle(hintEl).visibility !== 'hidden' ? hintEl : null;
-            const pills = q('[data-testid="part-pills"]');
-            const pillEls = pills ? [...pills.querySelectorAll('button')] : [];
-            const others = [...document.querySelectorAll('[data-testid="part-pills"] button, [data-testid="section-strip"] button, [data-testid="transport"] button, [data-testid="transport-seek"], [data-testid="section-more"], [data-testid="section-first-hint"], [data-testid="player-notice"], [data-testid="phone-chords"] [data-testid="playhead-now-name"]')];
-            const now = q('[data-testid="phone-chords"] [data-testid="playhead-now-name"]') ?? q('[data-testid="playhead-now-name"]');
+            const around = [...['player-notice', 'transport-seek', 'transport-time'].map(q), ...document.querySelectorAll('[data-testid="section-strip"] button, [data-testid="phone-chords"] [data-testid="playhead-now-name"]')].filter(Boolean);
             return {
-              vw: innerWidth, vh: innerHeight,
-              hscroll: document.documentElement.scrollWidth - innerWidth,
-              controls: sels.map((s) => (q(s) ? box(q(s)) : null)),
-              mix: q('[data-testid="transport-mix"] span:last-child')?.textContent ?? null,
-              pillsShown: !!pills && getComputedStyle(pills).display !== 'none',
-              pills: pillEls.map((el) => ({ ...box(el), stem: el.getAttribute('data-stem'), clipped: el.scrollWidth > el.clientWidth + 0.5 })),
-              pillsRoot: pills ? box(pills) : null,
-              hint: hint ? { text: hint.textContent, clipped: hint.scrollWidth > hint.clientWidth + 0.5, ...box(hint) } : null,
-              readout: q('[data-testid="transport-loop-text"]')?.textContent ?? null,
-              readoutBox: q('[data-testid="transport-loop-text"]') ? box(q('[data-testid="transport-loop-text"]')) : null,
-              notice: !!q('[data-testid="player-notice"]'),
-              now: now ? { text: now.textContent, ...box(now) } : null,
-              others: others.map((el) => {
-                const b = box(el);
-                const list = el.closest('[data-testid="section-strip"]') && el.tagName === 'BUTTON' ? el.parentElement.getBoundingClientRect() : null;
-                if (list) { b.t = Math.max(b.t, list.top); b.b = Math.min(b.b, list.bottom); }
-                return { ...b, name: el.getAttribute('data-testid') || el.getAttribute('aria-label') || el.textContent };
-              }).filter((b) => b.b > b.t),
+              vw: innerWidth, vh: innerHeight, hscroll: document.documentElement.scrollWidth - innerWidth,
+              notice: !!q('player-notice'),
+              controls: ids.map((id) => { const el = q(id); return el ? { id, ...box(el), cut: [el, ...el.querySelectorAll('*')].some((x) => x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).overflowX !== 'visible') } : { id, missing: true }; }),
+              around: around.map((el) => ({ id: el.dataset.testid ?? el.textContent, ...box(el) })),
+              loop: q('transport-loop')?.getAttribute('aria-pressed'),
             };
-          }, CONTROLS);
+          }, BY_PLAY);
           measured += 1;
-          const hit = (a, b) => a.l < b.r - 0.5 && b.l < a.r - 0.5 && a.t < b.b - 0.5 && b.t < a.b - 0.5;
-          const r1 = (x) => Math.round(x * 10) / 10;
+          if (m.notice !== notice) f.push(`${tag}: notice bar ${m.notice ? 'shown' : 'missing'}, so this case does not test what it names`);
+          if (m.loop !== String(looping)) f.push(`${tag}: Loop is ${m.loop}`);
           if (m.hscroll > 0) f.push(`${tag}: the page scrolls sideways by ${m.hscroll}px`);
-          if (notice !== m.notice) f.push(`${tag}: notice bar ${m.notice ? 'shown' : 'missing'}, so this case does not test what it names`);
-          if (w >= 1024) {
-            if (m.pillsShown) f.push(`${tag}: pills on desktop`);
-          } else if (!pillsExpected) {
-            if (m.pillsShown) f.push(`${tag}: the pills show with a notice below ${landscape ? 352 : 600}px tall`);
-            if (m.hint) f.push(`${tag}: the pills hint shows without its pills`);
-          } else {
-            if (m.mix !== 'Vocals muted') f.push(`${tag}: the mix label is "${m.mix}", the case needs "Vocals muted"`);
-            // #922 part 1: wherever the state line shows or is visually hidden, it stays in Mix's name.
-            const mixName = await axName(page, '[data-testid="transport-mix"]');
-            if (mixName !== 'Mix Vocals muted') f.push(`${tag}: Mix's accessible name is "${mixName}", want "Mix Vocals muted"`);
-            m.controls.forEach((c, i) => {
-              if (!c) return f.push(`${tag}: ${CONTROLS[i]} missing`);
-              if (c.w < 44 - EPS || c.h < 44 - EPS) f.push(`${tag}: ${CONTROLS[i]} is ${r1(c.w)}x${r1(c.h)}, under 44x44`);
-              if (c.l < -EPS || c.r > m.vw + EPS) f.push(`${tag}: ${CONTROLS[i]} runs off the screen (${r1(c.l)}..${r1(c.r)} of ${m.vw})`);
-              m.controls.forEach((d, j) => { if (j > i && d && hit(c, d)) f.push(`${tag}: ${CONTROLS[i]} overlaps ${CONTROLS[j]}`); });
-            });
-            boxes[looping] = m.controls;
-            if (!m.pillsShown) f.push(`${tag}: the pills are hidden`);
-            if (m.pills.length !== 6) f.push(`${tag}: ${m.pills.length} pills, want all six`);
-            m.pills.forEach((p, i) => {
-              if (p.w < 44 - EPS || p.h < 44 - EPS) f.push(`${tag}: pill ${p.stem} is ${r1(p.w)}x${r1(p.h)}, under 44x44`);
-              if (p.l < -EPS || p.r > m.vw + EPS || (m.pillsRoot && p.r > m.pillsRoot.r + EPS)) f.push(`${tag}: pill ${p.stem} runs off (${r1(p.l)}..${r1(p.r)} of ${m.vw})`);
-              if (p.clipped) f.push(`${tag}: pill ${p.stem}'s text is clipped`);
-              m.pills.forEach((o, j) => { if (j > i && hit(p, o)) f.push(`${tag}: pill ${p.stem} overlaps ${o.stem}`); });
-            });
-            if (looping && !/^Looping /.test(m.readout ?? '')) f.push(`${tag}: readout "${m.readout}" does not say Looping`);
-            if (m.hint) for (const o of m.others) if (hit(m.hint, o)) f.push(`${tag}: the hint (${r1(m.hint.l)}..${r1(m.hint.r)} x ${r1(m.hint.t)}..${r1(m.hint.b)}) covers "${o.name}" (${r1(o.l)}..${r1(o.r)} x ${r1(o.t)}..${r1(o.b)})`);
-            if (landscape) {
-              if (m.hint) f.push(`${tag}: the pills hint shows in landscape (the strip's hint and "+N more" sit under the pills there)`);
-            } else if (looping) {
-              if (m.hint) f.push(`${tag}: the pills hint shows while the readout reads "${m.readout}"`);
-            } else if (!m.hint) {
-              f.push(`${tag}: no pills hint on a first visit (readout "${m.readout}")`);
-            } else {
-              if (m.hint.text !== 'Tap a part: quieter, then mute · hold to solo') f.push(`${tag}: hint reads "${m.hint.text}"`);
-              if (m.hint.clipped) f.push(`${tag}: the hint is cut off (ellipsis)`);
-              if (m.hint.l < -EPS || m.hint.r > m.vw + EPS || m.hint.b > m.vh + EPS) f.push(`${tag}: the hint is off the screen`);
-              // Review N4: the hint starts where the readout line it sits on starts.
-              if (m.readoutBox && Math.abs(m.hint.l - m.readoutBox.l) > 0.5) f.push(`${tag}: the hint starts at x ${r1(m.hint.l)}, the readout at ${r1(m.readoutBox.l)}`);
-            }
-          }
-          if (!looping && !inter) {
-            const rb = m.readoutBox ? `; readout x ${r1(m.readoutBox.l)}` : '';
-            const ps = m.pills.length ? `pills ${m.pills.length} x ${r1(Math.min(...m.pills.map((p) => p.w)))}-${r1(Math.max(...m.pills.map((p) => p.w)))}x${r1(m.pills[0].h)}, row ${r1(m.pills[0].l)}..${r1(m.pills.at(-1).r)}` : 'no pills';
-            const hs = m.hint ? `hint ${r1(m.hint.l)}..${r1(m.hint.r)} x ${r1(m.hint.t)}..${r1(m.hint.b)} clipped=${m.hint.clipped}` : 'no hint';
-            const cs = m.controls.map((c) => (c ? `${r1(c.w)}x${r1(c.h)}@${r1(c.l)}` : '-')).join(' ');
-            console.log(`# PR-3 ${notice ? 'notice ' : ''}${w}x${h}: hscroll ${m.hscroll}; now "${m.now?.text}" ${m.now ? `${r1(m.now.w)}x${r1(m.now.h)}` : ''}; ${ps}; ${hs}; transport ${cs}${rb}`);
-          }
+          const mixName = await axName(page, '[data-testid="transport-mix"]');
+          if (mixName !== 'Mix') f.push(`${tag}: Mix is named "${mixName}"`);
+          const r1 = (x) => Math.round(x * 10) / 10;
+          m.controls.forEach((c, i) => {
+            if (c.missing) return f.push(`${tag}: ${c.id} is not there`);
+            if (c.w < 44 - EPS || c.h < 44 - EPS) f.push(`${tag}: ${c.id} is ${r1(c.w)}x${r1(c.h)}, under 44x44`);
+            // 600x500 with a notice is a short window that scrolls (R2/R3 above); everything else is one screen.
+            const scrolls = notice && w === 600 && h === 500;
+            if (c.l < -EPS || c.r > m.vw + EPS || (!scrolls && (c.t < -EPS || c.b > m.vh + EPS))) f.push(`${tag}: ${c.id} is off the screen (${r1(c.l)}..${r1(c.r)} x ${r1(c.t)}..${r1(c.b)})`);
+            if (c.cut) f.push(`${tag}: ${c.id}'s words are cut`);
+            for (const o of [...m.controls.slice(i + 1), ...m.around]) if (!o.missing && byPlayHit(c, o)) f.push(`${tag}: ${c.id} (${r1(c.l)}..${r1(c.r)} x ${r1(c.t)}..${r1(c.b)}) lies over ${o.id} (${r1(o.l)}..${r1(o.r)} x ${r1(o.t)}..${r1(o.b)})`);
+          });
+          boxes[looping] = m.controls;
           assert.deepEqual(pageErrors, []);
         } finally {
           await page.context().close().catch(() => {});
           await page.close().catch(() => {});
         }
       }
-      const [off, on] = [boxes[false], boxes[true]];
-      if (off && on) off.forEach((c, i) => { if (c && on[i] && (Math.abs(c.l - on[i].l) > 0.5 || Math.abs(c.t - on[i].t) > 0.5)) f.push(`${notice ? 'notice ' : ''}${inter ? 'Inter ' : ''}${w}x${h}: ${CONTROLS[i]} moved when Loop turned on`); });
-    }
-  }
-  assert.equal(measured, PR3_SIZES.length * 8, 'every size was measured, loop off and on, in both faces, with and without a notice');
-  if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
-});
-
-// ---------------------------------------------------------------------------
-// 28C PR-17 (#922 part 1), T6: the Mix state line is hidden ONLY in landscape
-// under 640px wide (max-height 499, min-width 560, max-width 639). Measured in
-// layout, so the rule still fails here if it is wrapped in another at-rule,
-// overridden later, or its bounds drift: 560x320, 568x320 and 639x360 hide it (1x1,
-// clipped, still in the name, Mix fully on screen); the edges just outside
-// (540x320 under min-width, 640x360 at max-width, 600x500 at max-height, 600x800
-// portrait) and the phone sizes keep it visible with Mix at its old width.
-// ---------------------------------------------------------------------------
-const PR17_ROWS = [
-  [560, 320, true], [568, 320, true], [639, 360, true],
-  [540, 320, false], [640, 360, false], [600, 500, false], [600, 800, false],
-  [667, 375, false], [740, 360, false], [844, 390, false],
-  [320, 568, false], [375, 667, false], [390, 844, false], [412, 915, false],
-];
-
-test('PR-17 (#922 part 1, T6): Mix\'s state line is visually hidden only in landscape under 640px; it stays in the accessible name; Mix fits at 568x320', async () => {
-  assert.ok(browser && built, 'setup test did not run or failed');
-  const f = [];
-  for (const [w, h, hidden] of PR17_ROWS) {
-    const base = snapshotAt(POSITIONS[1].sec);
-    const { page, pageErrors } = await openPlayer(browser, built, w, POSITIONS[1].sec, h, { notice: false, touch: true, patch: { stems: sixStems(base.stems) } });
-    const tag = `${w}x${h}`;
-    try {
-      const m = await page.evaluate(() => {
-        const mix = document.querySelector('[data-testid="transport-mix"]');
-        if (!mix) return null;
-        const st = mix.querySelector('span:last-child');
-        const r = mix.getBoundingClientRect();
-        const sr = st.getBoundingClientRect();
-        const cs = getComputedStyle(st);
-        return { vw: innerWidth, l: r.left, r: r.right, w: r.width, h: r.height, text: st.textContent, sw: sr.width, sh: sr.height, display: cs.display, position: cs.position, clipPath: cs.clipPath };
+      boxes[false].forEach((c, i) => {
+        const d = boxes[true][i];
+        if (!c.missing && !d.missing && (Math.abs(c.l - d.l) > 0.5 || Math.abs(c.t - d.t) > 0.5)) f.push(`${inter ? 'Inter ' : ''}${w}x${h}: ${c.id} moved when Loop turned on`);
       });
-      if (!m) { f.push(`${tag}: no Mix button`); continue; }
-      const name = await axName(page, '[data-testid="transport-mix"]');
-      if (name !== 'Mix Vocals muted') f.push(`${tag}: Mix's accessible name is "${name}", want "Mix Vocals muted"`);
-      if (m.text !== 'Vocals muted') f.push(`${tag}: state text "${m.text}"`);
-      if (m.w < 44 - EPS || m.h < 44 - EPS) f.push(`${tag}: Mix is ${m.w}x${m.h}, under 44x44`);
-      if (m.l < -EPS || m.r > m.vw + EPS) f.push(`${tag}: Mix runs off the screen (${m.l}..${m.r} of ${m.vw})`);
-      if (m.display === 'none') f.push(`${tag}: the state line is display:none`);
-      if (hidden) {
-        if (m.sw > 1 + EPS || m.sh > 1 + EPS || m.position !== 'absolute' || m.clipPath === 'none') f.push(`${tag}: the state line shows (${m.sw}x${m.sh}, ${m.position}, clip-path ${m.clipPath}); want it visually hidden`);
-      } else {
-        if (m.sw < 20 || m.sh < 13 || m.position === 'absolute') f.push(`${tag}: the state line is hidden (${m.sw}x${m.sh}, ${m.position}); the rule must not reach this size`);
-        // The state line makes Mix wider than its 64/76px min-width (CI's face: 96-104px; Inter: 101-109px).
-        if (m.w < 80) f.push(`${tag}: Mix is ${m.w}px wide; with its state line it is wider than 80px`);
-      }
-      console.log(`# PR-17 ${tag}: mix ${m.w.toFixed(1)}x${m.h.toFixed(1)} @ ${m.l.toFixed(1)}..${m.r.toFixed(1)}; state ${m.sw.toFixed(1)}x${m.sh.toFixed(1)} ${m.position}; name "${name}"`);
-      assert.deepEqual(pageErrors, []);
-    } finally {
-      await page.context().close().catch(() => {});
-      await page.close().catch(() => {});
     }
-  }
-  if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
-});
+    assert.equal(measured, BY_PLAY_SIZES.length * 4, 'every size, loop off and on, in both faces');
+    if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
+  });
+const byPlayHit = (a, b) => a.l < b.r - 0.5 && b.l < a.r - 0.5 && a.t < b.b - 0.5 && b.t < a.b - 0.5;
 
 // ---------------------------------------------------------------------------
-// 28C PR-21 (#922 part 2, Jon's option A'): landscape under 640px wide (max-height
-// 499, min-width 560, max-width 639). The right column is fixed at the six pills'
-// width (6 x 44 + 5 x 2 = 274px, no side gutter) and the chord area takes its width
-// back from its own side padding (16 -> 4px), so Now is never smaller than on
-// v3/main. Measured in layout, so each rule still fails here if it is wrapped in
-// another at-rule, overridden later, or its bounds drift.
-//   In scope (560x320, 568x320, 600x340, 639x360), with and without a notice: all
-//   six pills on screen, inside their row, unclipped, >= 44x44; the column is 274px;
-//   the chord area's side padding is 4px; no sideways scroll. The pills overlap
-//   nothing in the section strip (chips, hint, "+N more") or the transport.
-//   #961 (28C PR-23): WITH a notice under 352px tall (560x320, 568x320, 600x340)
-//   the pills row steps aside (PartPills.module.css) and the column is not
-//   measured from it; at 639x360 the six pills stay, under a one-line notice.
-//   Scope rows (640x360, 667x375 and the four portrait phones): v3/main's values.
-//   Now at 568x320, for short and long names: at least v3/main's size, and the
-//   name not clipped by the chord area.
+// 28C PR-21 (#922 part 2, Jon's option A'): landscape under 640px wide. Now at 568x320, for short
+// and long names: at least v3/main's size, and the name not clipped by the chord area.
 // ---------------------------------------------------------------------------
-const PR21_IN = [[560, 320], [568, 320], [600, 340], [639, 360]];
-// [w, h, chord area padding-left, pill row gap, pill row padding-left, pill column width (null: portrait, the full width)]
-const PR21_SCOPE = [
-  [640, 360, 16, 4, 4, 288], [667, 375, 16, 4, 4, 300.15],
-  [320, 568, 0, 4, 12, null], [375, 667, 0, 6, 16, null], [390, 844, 0, 6, 16, null], [412, 915, 0, 6, 16, null],
-];
 /** Harte label at the playhead -> the name the stage shows -> Now on v3/main bf469c0 at 568x320 (CSS px, this harness, CI's faces). */
 const PR21_NOW = [
   ['C:maj', 'C', 72], ['A:min', 'Am', 72], ['F#:min7', 'F♯m7', 72], ['G:7', 'G7', 72], ['D:maj/3', 'D/F♯', 72],
@@ -1083,107 +883,9 @@ const pr21Pos = mid(REAL.segments[PR21_SEG]);
 const pr21Measure = () => {
   const q = (s) => document.querySelector(s);
   const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 ? { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height } : null; };
-  const pills = q('[data-testid="part-pills"]');
-  const row = pills?.querySelector('button')?.parentElement ?? null;
-  const chords = q('[data-testid="player-harmony-track"]');
-  const strip = [...document.querySelectorAll('[data-testid="section-strip"] button')].map((el) => {
-    const b = box(el);
-    const list = el.parentElement.getBoundingClientRect();
-    if (b) { b.t = Math.max(b.t, list.top); b.b = Math.min(b.b, list.bottom); b.name = `chip "${el.textContent}"`; }
-    return b;
-  });
-  const extra = ['section-first-hint', 'section-more', 'transport-restart', 'transport-play', 'transport-loop', 'transport-mix', 'transport-seek', 'player-notice']
-    .map((id) => { const b = box(q(`[data-testid="${id}"]`)); if (b) b.name = id; return b; });
   const now = q('[data-testid="phone-chords"] [data-testid="playhead-now-name"]');
-  return {
-    vw: innerWidth, hscroll: document.documentElement.scrollWidth - innerWidth,
-    notice: !!q('[data-testid="player-notice"]'),
-    pillsShown: !!pills && getComputedStyle(pills).display !== 'none',
-    root: box(pills), rootPadL: pills ? parseFloat(getComputedStyle(pills).paddingLeft) : null,
-    gap: row ? parseFloat(getComputedStyle(row).columnGap) : null,
-    chordsPadL: chords ? parseFloat(getComputedStyle(chords).paddingLeft) : null, chordsPadR: chords ? parseFloat(getComputedStyle(chords).paddingRight) : null,
-    pills: pills ? [...pills.querySelectorAll('button')].map((el) => ({ ...box(el), stem: el.getAttribute('data-stem'), clipped: el.scrollWidth > el.clientWidth + 0.5 })) : [],
-    others: [...strip, ...extra].filter((b) => b && b.b > b.t),
-    nowText: now?.textContent ?? null, nowPx: now ? parseFloat(getComputedStyle(now).fontSize) : null,
-    nowBox: box(now), phone: box(q('[data-testid="phone-chords"]')),
-  };
+  return { nowText: now?.textContent ?? null, nowPx: now ? parseFloat(getComputedStyle(now).fontSize) : null, nowBox: box(now), phone: box(q('[data-testid="phone-chords"]')) };
 };
-const pr21Hit = (a, b) => a.l < b.r - 0.5 && b.l < a.r - 0.5 && a.t < b.b - 0.5 && b.t < a.b - 0.5;
-
-test('PR-21 (#922 part 2): all six part pills fit landscape under 640px (560x320, 568x320, 600x340, 639x360) with and without a notice (#961: with a notice under 352px tall the row steps aside); they overlap nothing in the section strip or transport', async () => {
-  assert.ok(browser && built, 'setup test did not run or failed');
-  const f = [];
-  let measured = 0;
-  for (const notice of [false, true]) for (const [w, h] of PR21_IN) {
-    const base = snapshotAt(POSITIONS[1].sec);
-    const stems = sixStems(base.stems).map((x) => (notice && x.name === 'keys' ? { ...x, availability: 'unavailable' } : x));
-    const { page, pageErrors } = await openPlayer(browser, built, w, POSITIONS[1].sec, h, { notice, touch: true, patch: { stems, degraded: notice ? { missing: ['keys'] } : null } });
-    const tag = `${notice ? 'notice ' : ''}${w}x${h}`;
-    try {
-      const m = await page.evaluate(pr21Measure);
-      measured += 1;
-      const r1 = (x) => Math.round(x * 10) / 10;
-      if (m.notice !== notice) f.push(`${tag}: notice bar ${m.notice ? 'shown' : 'missing'}`);
-      if (m.hscroll > 0) f.push(`${tag}: the page scrolls sideways by ${m.hscroll}px`);
-      // #961: with a notice under 352px tall the row steps aside; the rest of this row's checks need it shown.
-      if (notice && h < 352) {
-        if (m.pillsShown) f.push(`${tag}: the pills row shows with a notice under 352px tall (#961: it steps aside)`);
-        console.log(`# PR-21 ${tag}: pills ${m.pillsShown ? 'shown' : 'stepped aside'} (#961); chords pad ${m.chordsPadL}/${m.chordsPadR}; phone ${m.phone && r1(m.phone.w)}`);
-        if (m.chordsPadL !== 4 || m.chordsPadR !== 4) f.push(`${tag}: chord area side padding ${m.chordsPadL}/${m.chordsPadR}px, want 4/4`);
-        assert.deepEqual(pageErrors, []);
-        continue;
-      }
-      if (!m.pillsShown || m.pills.length !== 6) f.push(`${tag}: ${m.pillsShown ? m.pills.length : 0} pills shown, want all six`);
-      if (!m.root || Math.abs(m.root.w - 274) > 0.5) f.push(`${tag}: the pill column is ${m.root && r1(m.root.w)}px, want 274`);
-      if (m.root && Math.abs(m.root.r - m.vw) > 0.5) f.push(`${tag}: the pill column ends at ${r1(m.root.r)}, not the screen edge ${m.vw}`);
-      if (m.gap !== 2) f.push(`${tag}: pill gap ${m.gap}px, want 2`);
-      if (m.rootPadL !== 0) f.push(`${tag}: pill row side padding ${m.rootPadL}px, want 0`);
-      if (m.chordsPadL !== 4 || m.chordsPadR !== 4) f.push(`${tag}: chord area side padding ${m.chordsPadL}/${m.chordsPadR}px, want 4/4`);
-      m.pills.forEach((p, i) => {
-        if (!(p.w >= 44 - EPS && p.h >= 44 - EPS)) f.push(`${tag}: pill ${p.stem} is ${r1(p.w)}x${r1(p.h)}, under 44x44`);
-        if (p.l < -EPS || p.r > m.vw + EPS || (m.root && (p.r > m.root.r + EPS || p.l < m.root.l - EPS))) f.push(`${tag}: pill ${p.stem} runs off (${r1(p.l)}..${r1(p.r)} of ${m.vw})`);
-        if (p.clipped) f.push(`${tag}: pill ${p.stem}'s text is clipped`);
-        m.pills.forEach((o, j) => { if (j > i && pr21Hit(p, o)) f.push(`${tag}: pill ${p.stem} overlaps ${o.stem}`); });
-      });
-      const hits = [];
-      for (const p of m.pills) for (const o of m.others) if (pr21Hit(p, o)) hits.push(`pill ${p.stem} (${r1(p.t)}..${r1(p.b)}) over ${o.name} (${r1(o.t)}..${r1(o.b)})`);
-      // #961 (28C PR-23): with or without a notice, nothing may overlap.
-      for (const x of hits) f.push(`${tag}: ${x}`);
-      console.log(`# PR-21 ${tag}: column ${m.root && r1(m.root.l)}..${m.root && r1(m.root.r)}; pills ${m.pills.map((p) => r1(p.w)).join('/')} @ ${r1(m.pills[0]?.l)}..${r1(m.pills.at(-1)?.r)}; chords pad ${m.chordsPadL}/${m.chordsPadR}; phone ${m.phone && r1(m.phone.w)}; overlaps ${hits.length}`);
-      assert.deepEqual(pageErrors, []);
-    } finally {
-      await page.context().close().catch(() => {});
-      await page.close().catch(() => {});
-    }
-  }
-  assert.equal(measured, PR21_IN.length * 2);
-  if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
-});
-
-test('PR-21 (#922 part 2) scope: 640x360, 667x375 and portrait keep v3/main\'s pill row and chord area', async () => {
-  assert.ok(browser && built, 'setup test did not run or failed');
-  const f = [];
-  for (const [w, h, padL, gap, rootPadL, colW] of PR21_SCOPE) {
-    const base = snapshotAt(POSITIONS[1].sec);
-    const { page, pageErrors } = await openPlayer(browser, built, w, POSITIONS[1].sec, h, { notice: false, touch: true, patch: { stems: sixStems(base.stems), degraded: null } });
-    const tag = `${w}x${h}`;
-    try {
-      const m = await page.evaluate(pr21Measure);
-      if (!m.pillsShown || m.pills.length !== 6) f.push(`${tag}: ${m.pills.length} pills, want six`);
-      if (m.gap !== gap) f.push(`${tag}: pill gap ${m.gap}px, want ${gap} (v3/main)`);
-      if (m.rootPadL !== rootPadL) f.push(`${tag}: pill row side padding ${m.rootPadL}px, want ${rootPadL} (v3/main)`);
-      if (m.chordsPadL !== padL) f.push(`${tag}: chord area padding-left ${m.chordsPadL}px, want ${padL} (v3/main)`);
-      if (colW !== null && (!m.root || Math.abs(m.root.w - colW) > 0.5)) f.push(`${tag}: pill column ${m.root?.w}px, want ${colW} (v3/main, 45%)`);
-      if (m.chordsPadL === 4) f.push(`${tag}: the chord area has the <640 landscape 4px padding`);
-      console.log(`# PR-21 scope ${tag}: gap ${m.gap}; row pad ${m.rootPadL}; chords pad ${m.chordsPadL}/${m.chordsPadR}; column ${m.root && m.root.w}`);
-      assert.deepEqual(pageErrors, []);
-    } finally {
-      await page.context().close().catch(() => {});
-      await page.close().catch(() => {});
-    }
-  }
-  if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
-});
 
 test('PR-21 (#922 part 2, option A\'): at 568x320 Now is never smaller than on v3/main, for short and long chord names', async () => {
   assert.ok(browser && built, 'setup test did not run or failed');

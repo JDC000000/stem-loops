@@ -3,12 +3,11 @@
 // WHAT IT CHECKS, in real Chromium with the real PlayerView and the real CSS, on
 // the light-audio path (a phone) at a first visit (empty localStorage):
 //   * no notice bar: the old one-time "Phones get lighter audio" hint is gone;
-//   * the "my part" pills row is displayed and every pill is fully on screen at
-//     320x568 and 360x560 (heights 500-599, where a notice bar hid the row) and
-//     at 375x667 and 390x844;
+//   * the line that says who is playing, Mix and Play are fully on screen at
+//     320x568, 360x560, 375x667 and 390x844;
 //   * the page does not scroll (the S1 rule);
 //   * the notice slot still works for a real problem: a missing stem shows the
-//     notice bar (and, below 600px tall, the pills step aside as before);
+//     notice bar, and the same controls stay on screen under it;
 //   * Song info (design D14): two short paragraphs (the detected-facts caveat
 //     with the short phone clause, then the trim note), no title or BPM/key, no
 //     plan sentence, no "mono" or "kHz", each paragraph at most two rendered
@@ -116,20 +115,15 @@ async function open(browser, built, [width, height], { degraded = null } = {}) {
 }
 
 const measure = () => {
-  const pl = document.querySelector('[data-testid="part-pills"]');
-  const shown = !!pl && getComputedStyle(pl).display !== 'none';
-  const pills = shown
-    ? [...pl.querySelectorAll('button')].map((b) => {
-        const r = b.getBoundingClientRect();
-        return { text: b.textContent, onScreen: r.width > 0 && r.height > 0 && r.top >= -0.5 && r.bottom <= innerHeight + 0.5 && r.left >= -0.5 && r.right <= innerWidth + 0.5 };
-      })
-    : [];
+  const controls = ['part-change', 'transport-mix', 'transport-play', 'transport-loop'].map((id) => {
+    const r = document.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect();
+    return { id, onScreen: !!r && r.width > 0 && r.height > 0 && r.top >= -0.5 && r.bottom <= innerHeight + 0.5 && r.left >= -0.5 && r.right <= innerWidth + 0.5 };
+  });
   const p = document.querySelector('[data-testid="player"]');
   return {
     notice: document.querySelector('[data-testid="player-notice"]')?.textContent ?? null,
     lightHint: !!document.querySelector('[data-testid="player-light-audio"]'),
-    shown,
-    pills,
+    off: controls.filter((c) => !c.onScreen).map((c) => c.id),
     pageScroll: document.scrollingElement.scrollHeight - innerHeight,
     playerScroll: p.scrollHeight - p.clientHeight,
   };
@@ -143,16 +137,14 @@ test('setup: bundle PlayerView and launch Chromium', async () => {
 });
 
 for (const vp of [...SHORT, ...TALL]) {
-  test(`light audio @ ${vp[0]}x${vp[1]}, first visit: no notice bar, every part pill on screen, no page scroll`, async () => {
+  test(`light audio @ ${vp[0]}x${vp[1]}, first visit: no notice bar, the part line and the controls on screen, no page scroll`, async () => {
     assert.ok(browser && built, 'setup test did not run or failed');
     const { ctx, page, errors } = await open(browser, built, vp);
     try {
       const m = await page.evaluate(measure);
       const f = [];
       if (m.notice !== null || m.lightHint) f.push(`a notice bar shows: ${JSON.stringify(m.notice)}`);
-      if (!m.shown) f.push('the pills row is hidden');
-      if (m.pills.length < STEMS.length) f.push(`${m.pills.length} pills, want ${STEMS.length}`);
-      for (const x of m.pills) if (!x.onScreen) f.push(`pill "${x.text}" is off screen`);
+      if (m.off.length) f.push(`off screen: ${m.off.join(', ')}`);
       if (m.pageScroll > 0 || m.playerScroll > 0) f.push(`the screen scrolls (page ${m.pageScroll}px, player ${m.playerScroll}px)`);
       assert.deepEqual(errors, []);
       if (f.length) assert.fail(`GATE-FAIL @ ${vp.join('x')}:\n  ${f.join('\n  ')}`);
@@ -169,7 +161,7 @@ test('light audio @ 320x568 with a missing stem: the notice slot still shows the
     const m = await page.evaluate(measure);
     assert.match(m.notice ?? '', /Other is not available/);
     assert.equal(m.lightHint, false);
-    assert.equal(m.shown, false, 'below 600px tall a real notice still makes the pills step aside (unchanged rule)');
+    assert.deepEqual(m.off, [], 'off screen under the notice');
     assert.ok(m.pageScroll <= 0 && m.playerScroll <= 0, `scrolls: ${m.pageScroll}/${m.playerScroll}`);
     assert.deepEqual(errors, []);
   } finally {
@@ -177,7 +169,7 @@ test('light audio @ 320x568 with a missing stem: the notice slot still shows the
   }
 });
 
-test('Song info @ 320x568 (D14 + 27C PR-2 R6): the full song title, then two paragraphs of at most two rows each, the short phone clause, then the trim note; no BPM/key or plan sentence; all on screen', async () => {
+test('Song info @ 320x568 (D14 + 27C PR-2 R6): the full song title and artist, then two paragraphs of at most two rows each, the short phone clause, then the trim note; no BPM/key or plan sentence; all on screen', async () => {
   assert.ok(browser && built, 'setup test did not run or failed');
   const { ctx, page, errors } = await open(browser, built, [320, 568]);
   try {
@@ -204,7 +196,7 @@ test('Song info @ 320x568 (D14 + 27C PR-2 R6): the full song title, then two par
     // 27C PR-2 R6 (Jon 12-13): the one-line header cuts long titles, so Song info leads with the
     // full title (reachable on touch); D14's two short lines follow, unchanged.
     assert.deepEqual(s.paras.map((p) => p.text), [
-      'Lucky Ticket',
+      'Lucky Ticket · The Royal Sundowners', // the phone's header leaves the artist out
       'Tempo and key are detected automatically and can be off. Lower audio quality here.',
       TRIM,
     ]);

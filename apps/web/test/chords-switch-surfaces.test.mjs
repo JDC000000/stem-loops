@@ -25,7 +25,7 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { renderPage } from './helpers/render-landing-page.mjs';
 import { buildModuleGraph } from './helpers/module-graph.mjs';
-import { RETENTION_HOURS, PAID_RETENTION_GRACE_DAYS, JOB_RETAINED_UNTIL_SQL } from '../src/lib/retention.ts';
+import { RETENTION_HOURS, FREE_RETENTION_HOURS, PAID_RETENTION_GRACE_DAYS, JOB_RETAINED_UNTIL_SQL } from '../src/lib/retention.ts';
 import { MAX_TRACK_SEC } from '../src/lib/play/types.ts';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -90,11 +90,12 @@ function chordHits(r, strip = []) {
 // ── 1. /help ───────────────────────────────────────────────────────────────────────────────
 test('C-12 /help: the switch OFF leaves no chord claim in text, markup or metadata', () => {
   assert.ok(/chord/i.test(ON.help.textSpaced), 'sanity: with the switch on, /help talks about chords');
-  assert.match(ON.help.textSpaced, /a chord track running above them/);
+  assert.match(ON.help.textSpaced, /every part of the song on its own fader and the chords moving above them\./);
   assert.match(ON.help.textSpaced, /How good are the chords\?/);
+  assert.match(ON.help.textSpaced, /the audio goes to an outside service that splits it into stems\. We estimate the chords on our own server\./);
   assert.deepEqual(chordHits(OFF.help), []);
   // The rest of /help is intact.
-  assert.match(OFF.help.textSpaced, /What do I actually get\? A player, in your browser, with the song’s six stems on their own faders\. Mute the guitar/);
+  assert.match(OFF.help.textSpaced, /What do I actually get\? A player, in your browser, with every part of the song on its own fader\. Mute the guitar/);
   assert.match(OFF.help.textSpaced, /How long does it take\?/);
   assert.match(OFF.help.textSpaced, /What happens to my files\?/);
   assert.doesNotMatch(OFF.help.metaSpaced, /og-image-v4/);
@@ -122,7 +123,7 @@ const PRIVACY_DISCLOSURES = [
   'the reference numbers for the separation and chord-recognition runs — including the one held by Klangio',
   'Chord corrections you save, kept to improve the chord estimates',
   'Deleting your account removes your account details and your chord corrections.',
-  'Klangio (Klangio GmbH, Germany) estimates the chords. We send them one audio file made from the instrument stems of your song; the vocal and drum stems are never sent.', // the processor list (B-8w)
+  'We estimate the chords on our own server. Until 1 December 2026 Klangio (Klangio GmbH, Germany) did this: we sent them one audio file made from the instrument stems of a song, never the vocal or drum stems.', // the processor list (B-8w)
   'anyone with its link can see the set’s name, its song names, and their chords, keys and sections, with no account, until you turn the link off or delete the set.', // share links: who can see data that exists
   // Set sharing step 2: what a bandmate's saved copy holds, and when its chords go.
   'the chords, keys and sections, and the web address of each song that came from a link, so that they can make their own audio.',
@@ -134,8 +135,8 @@ const PRIVACY_DISCLOSURES = [
 ];
 
 test('C-12 /privacy: the switch OFF removes the promise of chord estimation', () => {
-  assert.match(ON.privacy.textSpaced, /one to estimate the chords/);
-  assert.match(ON.privacy.textSpaced, /some of those stems are then sent on to have the chords estimated\./);
+  assert.match(ON.privacy.textSpaced, /named below\. We estimate the chords on our own server\./);
+  assert.match(ON.privacy.textSpaced, /We then estimate the chords from some of those stems on our own server\./);
   assert.deepEqual(chordHits(OFF.privacy, PRIVACY_DISCLOSURES), []);
   assert.match(OFF.privacy.textSpaced, /Your audio goes to outside services to be processed, and every one of them is named below\./);
   assert.match(OFF.privacy.textSpaced, /sent to the processors named below to be separated into stems\./);
@@ -147,7 +148,7 @@ test('C-12 /privacy: every disclosure, Klangio first, is still there with the sw
   }
   // Klangio stays a named processor, as a list item, in the "Who else handles it" section.
   const who = OFF.privacy.html.match(/<h2>Who else handles it<\/h2>[\s\S]*?<\/ul>/)?.[0] ?? '';
-  assert.match(who, /<li><strong>Klangio<\/strong> \(Klangio GmbH, Germany\) estimates the chords\. We send them one audio file made\s+from the instrument stems of your song; the vocal and drum stems are never sent\.<\/li>/);
+  assert.match(who, /<li>We estimate the chords on our own server\. Until 1 December 2026 <strong>Klangio<\/strong> \(Klangio GmbH,\s+Germany\) did this: we sent them one audio file made from the instrument stems of a song, never the vocal or\s+drum stems\.<\/li>/);
 });
 
 // ── 4. the non-page surfaces: llms.txt, welcome email, shared metadata, JSON-LD ────────────
@@ -220,16 +221,21 @@ test('C-14: no "about 1–3 minutes" (or any measured-looking duration) on /help
     for (const d of durations) assert.match(d, new RegExp(`^${Math.floor(MAX_TRACK_SEC / 60)}\\s*minutes$`), `${where}: "${d}"`);
   }
   assert.match(ON.help.textSpaced, /How long does it take\? Usually a few minutes\. It depends on how long the song is and how busy the queue is\./);
+  // 29B walk 2026-12-24, row 5: the job page shows a percent, not stages or a timer.
+  for (const [where, t] of [['/help', ON.help.textSpaced], ['/help off', OFF.help.textSpaced], ['home', home.textSpaced]]) {
+    assert.match(t, /While you wait, the song’s page shows how far along it is as a percentage\./, where);
+    assert.doesNotMatch(t, /each stage as it runs|with a timer/i, where);
+  }
 });
 
-// ── QW-4: /help says where Speed and Capo / transpose are; Capo only with the switch ON ──────
-test('QW-4: /help answers the tempo question with the ⋯ menu; the Capo sentence leaves with the switch OFF', () => {
-  const speed = /Can I slow a song down, or change its key\? Slow it down, yes: in the player\u2019s \u22ef menu, Speed \(Beta\) plays the song at 90% or 75% without changing its pitch, in browsers that can do it\./;
+// ── QW-4: /help says where Speed (by Play) and Capo / transpose (the menu) are; Capo only with the switch ON ──────
+test('QW-4: /help answers the tempo question with the Speed button; the Capo sentence leaves with the switch OFF', () => {
+  const speed = /Can I slow a song down, or change its key\? Slow it down, yes: the Speed button \(Beta\), beside Play, plays the song at 90% or 75% without changing its pitch, in browsers that can do it\./;
   for (const r of [ON.help, OFF.help]) {
     assert.match(r.textSpaced, speed);
     assert.doesNotMatch(r.textSpaced, /Not yet\.|is next, and a capo/);
   }
-  assert.match(ON.help.textSpaced, /The same menu has Capo \/ transpose, which moves the chord names to a capo or another key; the audio itself stays in its own key\./);
+  assert.match(ON.help.textSpaced, /The player\u2019s \u22ef menu has Capo \/ transpose, which moves the chord names to a capo or another key; the audio itself stays in its own key\./);
   assert.doesNotMatch(OFF.help.textSpaced, /\bcapo\b|transpose/i);
   assert.match(OFF.help.textSpaced, /Changing the key is not offered: the song plays in its own key\./);
 });
@@ -329,18 +335,25 @@ test('numeric claims: every hour and day figure on /help, /terms, /privacy, llms
     '/help': ON.help.textSpaced, '/terms': ON.terms.textSpaced, '/privacy': ON.privacy.textSpaced,
     '/llms.txt': SURF_ON['/llms.txt'], welcome: SURF_ON['welcome email (subject + text)'].replace(/\u00a0/g, ' '),
   };
-  let hours = 0; let days = 0;
+  let hours = 0; let days = 0; let freeDays = 0;
   for (const [where, t] of Object.entries(texts)) {
     for (const m of t.matchAll(/(\d+)\s*hours?\b/g)) { hours++; assert.equal(Number(m[1]), RETENTION_HOURS, `${where}: "${m[0]}"`); }
     for (const m of t.matchAll(/(\d+)\s*days?\b/g)) {
       days++;
-      // "N days while a failed renewal …" is the past_due grace; every other day figure is the library grace.
+      // "N days while a failed renewal …" is the past_due grace; "… after N days" (deleted after,
+      // deletes files after, records after) is signed-in Free (FREE_RETENTION_HOURS, 2026-12-23);
+      // every other day figure is the library grace.
       const ctx = t.slice(m.index, m.index + m[0].length + 40);
-      const want = /^\d+\s*days? while a failed renewal/.test(ctx) ? pastDue : PAID_RETENTION_GRACE_DAYS;
+      const before = t.slice(Math.max(0, m.index - 20), m.index);
+      const free = /\bafter\s*$/.test(before);
+      if (free) freeDays++;
+      const want = /^\d+\s*days? while a failed renewal/.test(ctx) ? pastDue
+        : free ? FREE_RETENTION_HOURS / 24 : PAID_RETENTION_GRACE_DAYS;
       assert.equal(Number(m[1]), want, `${where}: "${ctx}"`);
     }
   }
-  assert.ok(hours >= 5 && days >= 4, `expected the retention figures to be present (hours ${hours}, days ${days})`);
+  assert.ok(hours >= 3 && days >= 4, `expected the retention figures to be present (hours ${hours}, days ${days})`);
+  assert.ok(freeDays >= 5, `expected the Free 7-day figure on /help, /terms, /privacy and llms.txt (${freeDays})`);
   // The welcome email's track cap is the player's cap.
   assert.match(texts.welcome, new RegExp(`Songs longer than ${Math.floor(MAX_TRACK_SEC / 60)} minutes use the first ${Math.floor(MAX_TRACK_SEC / 60)} minutes`));
 });
@@ -367,17 +380,19 @@ const ALLOW = {
   'src/app/admin/kpi/KpiView.tsx': [2, 'Jon-only /admin/kpi: "Chord edits" count labels, admin copy, no promise to a user'],
   'src/lib/admin/kpi.ts': [4, 'Jon-only /admin/kpi aggregates: the chord_edits table name in SQL and field names, no copy'],
   // the player and its chord track: render THE JOB'S OWN chord data, or "No chords for this song."
-  'src/components/ChordOverlay.tsx': [31, 'player chord track: testids, aria-labels, pickers and the "tap a chord" / "click a chord" hint for the job\'s own chords'],
-  'src/components/ChordOverlay.helpers.ts': [26, 'player chord track helpers: labels for the job\'s own chord runs ("No chord", "Unknown chord", kind === \'chord\'); +1 QW-9 not_attempted copy, shown only on a job with no chords'],
+  'src/components/ChordOverlay.tsx': [19, 'player chord track: testids, aria-labels, pickers, the kind "chord" of this job\'s own chords and the "tap a chord" / "click a chord" hint for the job\'s own chords'],
+  'src/components/ChordSheet.tsx': [2, 'the chord sheet of a song that has chords: a test id, and "Chord 3" as a cell\'s name when there are no bars'],
+  'src/components/ChordOverlay.helpers.ts': [25, 'player chord track helpers: labels for the job\'s own chord runs ("No chord", "Unknown chord", kind === \'chord\'); +1 QW-9 not_attempted copy, shown only on a job with no chords'],
   'src/components/ChordPhone.helpers.ts': [3, 'player chord track helpers (phone)'],
-  'src/lib/home-switch.ts': [0, 'comments only (the home switch\'s chord timeline data; the card that shows it reads the switch as a prop)'],
+  'src/components/landing/HomeDemo.tsx': [0, 'comments only (what the demo host does not carry)'],
   'src/components/now-fit.ts': [0, 'comments only (the phone stage\'s Now fit math, #993 PR-26)'],
   'src/components/tapTarget.ts': [0, 'comments only (the shared tap floor, QA-73)'],
+  'src/components/play/DemoEnd.tsx': [0, 'the end of a demo: "chord" is only in its comments; play-signup-card.test.mjs checks that its words promise none'],
   'src/components/play/PlayerScreen.tsx': [12, 'player: NO_CHORDS_LINE ("No chords for this song.") and no-chords testids; the ⋯ "Chords: Simple / Detailed" view toggle (Phase A, D6) over the job\'s own chords'],
   'src/components/play/ChordShapeSheet.tsx': [0, 'the shape sheet: how to hold one of this job\'s own chords'],
   'src/components/play/ChordShape.tsx': [0, 'comments only (the chord diagrams)'],
   'src/lib/play/chord-shapes.ts': [0, 'comments only (the shapes behind the shape sheet)'],
-  'src/components/play/StartCard.tsx': [1, 'the start card\'s close button ("Close and show the chords"): it uncovers this job\'s own chord stage, no promise about new songs'],
+  'src/components/play/StartCard.tsx': [3, 'the start card\'s close button ("Close and show the chords"): it uncovers this job\'s own chord stage, no promise about new songs; and two test ids of that stage\'s rows (STAGE_ROWS), not copy'],
   'src/components/play/TransposeMenuItem.tsx': [2, 'the ⋯ "Capo / transpose" stepper (Phase C, C4) and its "Easiest: Capo N" row with the chords it gives (#1113): a display shift of the job\'s own chords, no promise about new songs'],
   'src/lib/play/easiest-capo.ts': [0, 'comments only (the advice behind the easiest capo row, #1113)'],
   'src/lib/play/transpose.ts': [0, 'comments only (the Capo / transpose display layer, Phase C C4)'],
@@ -388,8 +403,7 @@ const ALLOW = {
   'src/lib/play/chord-mode.ts': [1, 'the stored Simple / Detailed chord-view choice (Phase A, D6): a storage key, no promise'],
   'src/components/play/MixSheet.tsx': [0, 'comments only'],
   'src/components/play/Player.tsx': [0, 'comments only'],
-  'src/components/play/Presets.tsx': [0, 'comments only'],
-  'src/components/play/Transport.tsx': [0, 'comments only'],
+  'src/components/play/EndCard.tsx': [0, 'comments only'],
   'src/lib/play/background-audio.ts': [0, 'comments only'],
   'src/lib/read-rate-limit.ts': [0, 'comments only (names the /play-chords route it limits)'],
   'src/lib/play/engine.ts': [0, 'comments only'],
@@ -428,7 +442,7 @@ const ALLOW = {
   'src/app/api/s/[token]/songs/[item]/chords/route.ts': [2, 'API: the log line and the "could not load these chords" error'],
   'src/app/s/[token]/page.tsx': [0, 'comments and the CHORDS_UNAVAILABLE import only'],
   'src/app/s/[token]/[item]/page.tsx': [0, 'comments and the CHORDS_UNAVAILABLE import only'],
-  'src/components/share/SharedChart.tsx': [5, 'the chart of a song that has chords: loading, error and view-toggle labels, test ids'],
+  'src/components/share/SharedChart.tsx': [7, 'the chart of a song that has chords: loading, error, "Chord options" and view-toggle labels, test ids'],
   'src/lib/set-share-server.ts': [0, 'comments and code names only'],
   'src/lib/set-share.ts': [5, 'the share DISCLOSURE (what a link shows, and for a copy which chords it does NOT pass on), "Chords aren’t available", and the API path'],
   // A copied set (step 2): chords the shared songs already have, no promise to a new song.
@@ -438,8 +452,8 @@ const ALLOW = {
   'src/lib/kept-chords-server.ts': [2, 'server log lines (a read, check or delete that failed); never shown'],
   'src/app/api/set-lists/[id]/route.ts': [0, 'code names only'],
   'src/app/api/set-lists/[id]/songs/route.ts': [0, 'code names only'],
-  'src/components/set-share/set-share-ui.ts': [11, 'a shared set is its chord charts: the three lines that say a set has none right now, the "No chords here right now" row, the join line, the lead above the button, the "Chords now" chip and the chart button notes (29C S3/S5)'],
-  'src/components/set-share/BandmateSet.tsx': [1, 'the member chords route for a copied chart (29C S5)'],
+  'src/components/set-share/set-share-ui.ts': [7, 'a shared set is its chord charts: the lines that say a set has none right now, the "No chords here right now" row, the "Tap a song to see its chords" line (shown only when a song has a chart), the "You can read the chords now" line on a copy (shown only when a chart was copied) and the chart view notes (29C S3/S5)'],
+  'src/components/set-share/BandmateSet.tsx': [3, 'the member chords route for a copied chart, and the two checks of the "chords" row kind that pick the line over a copy\'s songs (29C S5)'],
   'src/lib/demo-sets.ts': [3, 'deleting a demo set copy takes away the chords that came with it, and sharing it does not pass them on: warnings, not promises'],
   'src/lib/demo-sets-server.ts': [1, 'the SQL that reads the worker\'s chords marker: not copy'],
   'src/components/library/DemoSets.tsx': [2, 'the demo sets carry charts already made; a set with one missing is refused (NOT_READY), so this promises nothing about a new song'],
@@ -490,14 +504,9 @@ const SWITCHED = {
 };
 const IMPORT_RE = /import \{[^}]*\bchordsLineShown\b[^}]*\} from '(?:@\/lib\/chords-claim|\.\.\/chords-claim\.ts|\.\/chords-claim)'/;
 // Client components cannot read the server environment, so they take the switch as a prop. Each
-// is pinned at its exact copy count, and each has an OFF render elsewhere: HomeDemo in
-// test/p7-copy.test.mjs (the home page with CHORDS_CLAIMS=off), LoopsView in test/loops-page.test.mjs.
+// is pinned at its exact copy count, and each has an OFF render elsewhere: LoopsView in test/loops-page.test.mjs.
 const PROP_SWITCHED = {
-  'src/components/landing/HomeDemo.tsx': 1, // the demo note: "chords in time", ON branch only
-  // 29C home switch: the chord strip (its "Chords" list label), ON branch only; the OFF home render in
-  // test/home-switch.test.mjs proves no chord word or chord name is left.
-  'src/components/landing/HomeSwitch.tsx': 3,
-  'src/app/loops/LoopsView.tsx': 1, // "The stems and chords are still in the player.", ON branch only
+  'src/app/loops/LoopsView.tsx': 1, // "The parts and chords are still in the player.", ON branch only
   'src/components/landing/what-you-get.ts': 2, // the Chords proof point; whatYouGet(chordsShown) is called by the home page
 };
 const PROP_RE = /\bchordsShown\b/g;
@@ -641,7 +650,7 @@ test('CHORDS_CLAIMS_CHANGED_ON: the flip day moves "Last updated" (and lastModif
     assert.equal(lm, '2026-12-29', `${path}: lastModified follows the flip day`);
   }
   // Unset: the pages' own days.
-  assert.match(ON.terms.textSpaced, /Last updated 23 December 2026/);
-  assert.match(ON.privacy.textSpaced, /Last updated 23 December 2026/, 'privacy text changed with migration 053 (saved part names)');
+  assert.match(ON.terms.textSpaced, /Last updated 24 December 2026/);
+  assert.match(ON.privacy.textSpaced, /Last updated 24 December 2026/, 'privacy text changed with 29B Free 7 days');
   assert.doesNotMatch(ON.privacy.textSpaced, /Last updated 25 November 2026/);
 });

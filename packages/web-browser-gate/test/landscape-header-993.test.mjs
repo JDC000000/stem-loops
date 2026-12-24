@@ -13,7 +13,8 @@
 //   * the header is 44px tall (+-0.5) and the meta line, BPM . key and the capo badge sit
 //     inside it; BPM . key is never cut (no ellipsis), the badge is shown when set;
 //   * back and "more" are >= 44x44;
-//   * below 740px wide the artist is not shown; from 740px it is shown on the same row;
+//   * the artist is not shown on a phone on its side (it is in Song info), so the song's name and
+//     BPM . key keep their room;
 //   * with the demo title and artist and no badge, the title is not cut from 640px up;
 // and at 390x844 (portrait) the header keeps its 56px (this block does not apply).
 // It FAILS (does not skip) when Chromium or the page is missing.
@@ -140,8 +141,7 @@ async function measure(browser, built, vp, c) {
         factsCut: facts.scrollWidth > facts.clientWidth + 0.5,
         badge: box(q('[data-testid="capo-indicator"]')),
         artistShown: shown(artist),
-        artist: shown(artist) ? box(artist) : null,
-        artistCut: shown(artist) && artist.scrollWidth > artist.clientWidth + 0.5,
+        artistInPage: !!artist,
         titleCut: title.scrollWidth > title.clientWidth + 0.5,
         title: box(title),
         back: box(head.querySelector('a')),
@@ -183,13 +183,9 @@ for (const vp of LANDSCAPE) {
       assert.ok(inside(m.title, m.head), `${tag}: title outside the header`);
       if (c.semis) assert.ok(m.badge && m.badge.w > 0 && inside(m.badge, m.head) && m.badge.r <= m.meta.r + 0.5, `${tag}: capo badge missing or outside the header ${JSON.stringify(m.badge)}`);
       for (const [k, b] of [['back', m.back], ['more', m.more]]) assert.ok(b && b.w >= 43.99 && b.h >= 43.99, `${tag}: ${k} is ${b?.w}x${b?.h}, under 44x44`);
-      if (w < 740) assert.equal(m.artistShown, false, `${tag}: the artist is shown below 740px wide`);
-      else {
-        assert.equal(m.artistShown, true, `${tag}: the artist is hidden at ${w}px`);
-        assert.ok(inside(m.artist, m.meta), `${tag}: artist outside the meta line`);
-      }
+      assert.equal(m.artistInPage, true, `${tag}: no artist element to check, the next line is vacuous`);
+      assert.equal(m.artistShown, false, `${tag}: the artist takes room from the song's name`);
       if (w >= 640 && !c.semis && c.title === TITLE && c.artist === ARTIST) assert.equal(m.titleCut, false, `${tag}: the demo title is cut`);
-      if (w >= 740 && !c.semis && c.title === TITLE && c.artist === ARTIST) assert.equal(m.artistCut, false, `${tag}: the demo artist is cut`);
     }
   });
 }

@@ -262,69 +262,51 @@ const SECS = [
   { startSec: 66, endSec: 120, label: 'verse' },
 ];
 
-test('QA-09 restartTarget: ended -> 0:00; a loop still wins; not ended keeps the section rule; the default is "not ended"', () => {
-  assert.equal(S.restartTarget(SECS, null, 120, true), 0, 'at the end: the top of the song');
-  assert.equal(S.restartTarget(SECS, null, 70, true), 0, 'ended wherever the playhead reads');
-  assert.equal(S.restartTarget(SECS, { startSec: 9, endSec: 66 }, 120, true), 9, 'a loop on: its start, ended or not');
-  assert.equal(S.restartTarget(SECS, { startSec: 5, endSec: 5 }, 120, true), 0, 'an invalid loop is ignored');
-  assert.equal(S.restartTarget(SECS, null, 120, false), 66, 'not ended: the start of the last section, as before');
-  assert.equal(S.restartTarget(SECS, null, 120), 66, 'the parameter defaults to not ended');
-});
-
-test('QA-09 restartLabel: "the song" only when ended with no loop on', () => {
-  assert.equal(T.RESTART_SONG_LABEL, 'Back to the start of the song');
-  assert.equal(T.restartLabel('ended', false), 'Back to the start of the song');
-  assert.equal(T.restartLabel('ended', true), 'Back to the start of this section');
-  for (const st of ['idle', 'loading', 'ready', 'playing', 'error']) assert.equal(T.restartLabel(st, false), 'Back to the start of this section', st);
-});
-
 const tr = (p) =>
   renderToStaticMarkup(React.createElement(T.Transport, { status: 'ready', positionSec: 0, durationSec: 120, onPlay() {}, onPause() {}, onSeek() {}, onRestart() {}, ...p }));
 const restartOf = (h) => h.match(/<button[^>]*data-testid="transport-restart"[^>]*>/)[0];
 
-test('QA-09 Transport: ⟲ is named (aria-label and title) for the song once ended, for the section otherwise or while looping', () => {
-  const end = restartOf(tr({ status: 'ended', positionSec: 120 }));
-  assert.match(end, /aria-label="Back to the start of the song"/);
-  assert.match(end, /title="Back to the start of the song"/);
-  assert.match(restartOf(tr({ status: 'ended', positionSec: 120, loopBand: { startSec: 9, endSec: 66 } })), /aria-label="Back to the start of this section"/);
-  const endLoop = restartOf(tr({ status: 'ended', positionSec: 120, loopBand: { startSec: 9, endSec: 66 } }));
-  assert.match(endLoop, /title="Back to the start of this section"/, 'ended with a loop on: the tooltip names the section too');
-  assert.match(restartOf(tr({ status: 'playing', positionSec: 50 })), /aria-label="Back to the start of this section"[^>]*title="Back to the start of this section"|title="Back to the start of this section"[^>]*aria-label="Back to the start of this section"/);
+test('QA-09 Transport: once ended the green button says "Play again" and ⟲ is gone; before that ⟲ names the section', () => {
+  const end = tr({ status: 'ended', positionSec: 120 });
+  assert.doesNotMatch(end, /transport-restart/, 'one way to play again, not two');
+  assert.match(end, /<button[^>]*aria-label="Play again"[^>]*data-testid="transport-play"[^>]*>[\s\S]*?Play again<\/span>/);
+  for (const status of ['ready', 'playing']) {
+    const h = restartOf(tr({ status, positionSec: 50 }));
+    assert.match(h, /aria-label="Back to the start of this section"/);
+    assert.match(h, /title="Back to the start of this section"/);
+  }
 });
 
-test('QA-09 through the player: at the end, ⟲ seeks to 0 and says so; mid-song it still goes to the section start', async () => {
+test('QA-09 through the player: at the end the song starts again from 0:00 and plays; mid-song ⟲ goes to the section start', async () => {
   const STEMS = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
-  const props = (status, positionSec, seeks, loop = null) => ({
+  const props = (status, positionSec, seeks, loop = null, plays = []) => ({
     jobId: 'job-1', phase: { kind: 'ready' }, sections: SECS, title: 'Lucky Ticket', bpm: 100, musicalKey: 'A major',
     snapshot: {
       status, positionSec, durationSec: 120, loop, degraded: null, error: null,
       stems: STEMS.map((name) => ({ name, availability: 'ready', gain: 1, muted: false, soloed: false, effectivelySilent: false })),
     },
-    onPlay() {}, onPause() {}, onSeek: (t) => seeks.push(t), onGain() {}, onMute() {}, onSolo() {}, onLoop: (r) => loops.push(r),
+    onPlay: () => plays.push(1), onPause() {}, onSeek: (t) => seeks.push(t), onGain() {}, onMute() {}, onSolo() {}, onLoop: (r) => loops.push(r),
   });
   const loops = [];
   globalThis.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   try {
     await withDom(async (dom) => {
       const seeks = [];
-      await dom.mount(React.createElement(Player.PlayerView, props('ended', 120, seeks)));
-      const restart = dom.find('[data-testid="transport-restart"]');
-      assert.equal(restart.getAttribute('aria-label'), 'Back to the start of the song');
-      await dom.act(() => restart.click());
+      const plays = [];
+      await dom.mount(React.createElement(Player.PlayerView, props('ended', 120, seeks, null, plays)));
+      assert.equal(dom.find('[data-testid="transport-restart"]'), null);
+      await dom.act(() => dom.find('[data-testid="transport-play"]').click());
       assert.deepEqual(seeks, [0], 'ended: the top of the song, not the last section (66)');
+      assert.equal(plays.length, 1);
       await dom.unmountAll();
       await dom.mount(React.createElement(Player.PlayerView, props('ready', 120, seeks)));
       await dom.act(() => dom.find('[data-testid="transport-restart"]').click());
       assert.deepEqual(seeks, [0, 66], 'paused at the end but not ended: the section rule');
       await dom.unmountAll();
-      // Ended with a loop on (the screen's run matches the engine's loop, Part 2 → Part 3):
-      // the loop wins — ⟲ goes to its start and is named for the section.
-      await dom.mount(React.createElement(Player.PlayerView, props('ended', 120, seeks, { startSec: 9, endSec: 66 })));
-      const r = dom.find('[data-testid="transport-restart"]');
-      assert.equal(r.getAttribute('aria-label'), 'Back to the start of this section');
-      assert.equal(r.getAttribute('title'), 'Back to the start of this section');
-      await dom.act(() => r.click());
-      assert.deepEqual(seeks, [0, 66, 9], 'ended inside a loop: the loop start, not 0:00');
+      // A loop on: ⟲ goes to its start, not to the section's.
+      await dom.mount(React.createElement(Player.PlayerView, props('ready', 60, seeks, { startSec: 9, endSec: 66 })));
+      await dom.act(() => dom.find('[data-testid="transport-restart"]').click());
+      assert.deepEqual(seeks, [0, 66, 9]);
       await dom.unmountAll();
     });
   } finally {

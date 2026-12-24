@@ -5,6 +5,7 @@
 // Free, Pro and Studio alike (US AC 1.9, 5.6, 5.7): nothing here, and no set-list route,
 // looks at the plan (test/set-lists-routes.test.mjs greps for it).
 import { DEMO_SONGS } from './demo-catalog.ts';
+import { DID_NOT_FINISH } from './song-state.ts';
 
 /** At most this many lists per account (#322). */
 export const MAX_SET_LISTS = 50;
@@ -34,7 +35,7 @@ export const DEMO_SET = Object.freeze(
 );
 
 /** The one sentence the list page and the delete confirm both say (AC 3). */
-export const DELETE_LIST_NOTE = 'Deleting a list never deletes songs.';
+export const DELETE_LIST_NOTE = 'Deleting a set never deletes songs.';
 
 /** The same place, for a copy made from a bandmate's link: its chords are only here. */
 export const DELETE_COPY_NOTE = 'This is your copy. Deleting it also takes away the chords that came with it. Songs in your own song library stay there, and your bandmate’s set does not change.';
@@ -44,7 +45,7 @@ export const DELETE_SHARED_NOTE = 'Its link stops working. People who already jo
 export const DELETE_MAYBE_SHARED_NOTE = 'If you shared it, its link stops working. People who already joined keep their copy.';
 
 /** Where an item stands right now (resolved at read time, never stored). */
-export type SetListItemState = 'ready' | 'processing' | 'expired' | 'unavailable';
+export type SetListItemState = 'ready' | 'processing' | 'failed' | 'expired' | 'unavailable';
 export type SetListItemSource = 'link' | 'upload' | 'demo';
 
 /** One item as GET /api/set-lists/:id and /demo return it. */
@@ -57,6 +58,8 @@ export type SetListItem = {
   state: SetListItemState;
   /** The job that plays now (null unless state is ready or processing). */
   job_id: string | null;
+  /** Only when state is failed: the song's own page, which says what went wrong and what to do. */
+  failed_job_id?: string;
   /**
    * Only on a song copied from a shared set (or a demo set) that has no finished job of its own (none, or
    * one still being made): its chords can be read now at itemChordsApi (lib/set-share-join.ts). Absent otherwise; `state` is unchanged.
@@ -102,6 +105,8 @@ export function itemStateLabel(state: SetListItemState): string | null {
       return null;
     case 'processing':
       return 'Processing';
+    case 'failed':
+      return DID_NOT_FINISH;
     case 'expired':
       return 'Audio expired';
     case 'unavailable':
@@ -194,6 +199,9 @@ export function skippedNotice(skipped: number): string {
 export function playHref(jobId: string, setId: string): string {
   return `/jobs/${encodeURIComponent(jobId)}?set=${encodeURIComponent(setId)}`;
 }
+
+/** The page of a song that did not finish: why, and how to try again. */
+export const failedHref = (jobId: string): string => `/jobs/${encodeURIComponent(jobId)}`;
 
 /** The list page for a set id. */
 export function setHref(setId: string): string {

@@ -18,7 +18,7 @@ export default async function run() {
     await j.shot(page, 'account-fresh');
     j.check('shows the signed-in email', t.includes(user.email), user.email);
     j.check('plan section shows "0 of 5 monthly songs used · resets <date>" for a free user', /0 of 5 monthly songs used · resets [A-Z][a-z]{2} \d{1,2}, \d{4}/.test(t), (t.match(/Plan.{0,120}/) ?? [''])[0]);
-    j.check('credits section shows 0 remaining', /Credits 0 remaining/.test(t), (t.match(/Credits.{0,60}/) ?? [''])[0]);
+    j.check('no Credits card with nothing to say (0 credits, no purchase)', !/Credits \d+ remaining|No purchases yet/.test(t), (t.match(/Credits.{0,60}/) ?? ['absent'])[0]);
 
     // the beta credit path: credit_adjustments manual_grant
     sql(`INSERT INTO credit_adjustments (user_id, credits_delta, reason, provider, provider_event_id) VALUES ('${user.user_id}', 50, 'manual_grant', 'beta', 'w4-j5-${user.user_id}')`);

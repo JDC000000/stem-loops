@@ -2,10 +2,10 @@
 //
 // WHAT THIS IS FOR
 // ----------------
-// apps/web/test/chord-default-zoom.test.mjs runs in Node, which has no layout
-// engine and no canvas, so it serves PINNED Chromium widths to the production
-// measurer (makeCanvasMeasurer). ChordOverlay.helpers.ts's headless fallback
-// table (ADVANCE_16PX, ESTIMATE_PAD_PX) is pinned the same way. Those numbers
+// apps/web/test/chord-name-widths.test.mjs runs in Node, which has no layout
+// engine and no canvas, so it holds the width table the chord views fit names by
+// (ChordOverlay.helpers.ts: ADVANCE_16PX, ESTIMATE_PAD_PX) to PINNED Chromium
+// widths. Those numbers
 // used to come from a one-off box ("Inter 4.000 on the box that measured
 // them"): a machine with Inter installed system-wide, which nobody else had and
 // nothing re-checked.
@@ -15,7 +15,7 @@
 // new reference"). That is the `Chord chip fit (real Chromium)` job in
 // .github/workflows/ci.yml: ubuntu-latest, the Playwright version pinned in
 // pnpm-lock.yaml and its Chromium, `playwright install --with-deps chromium`,
-// and the chips' font pinned the same way chord-chip-fit.test.mjs pins it:
+// and the names' font pinned the same way chord-chip-fit.test.mjs pins it:
 // @fontsource/inter's inter-latin-400-normal.woff2 as `GateInter`, on a
 // container whose family is `GateInter, sans-serif`.
 //
@@ -73,7 +73,7 @@ const FONT_FILE = join(dirname(FONT_PKG), 'files', 'inter-latin-400-normal.woff2
  * The labels whose canvas AND DOM widths are pinned, as HARTE (the data), so
  * the pinned strings are whatever the formatter paints for them and a formatter
  * change re-keys the fixture instead of leaving stale keys. Each earned its
- * place in an earlier round (see chord-default-zoom.test.mjs); the ones added
+ * place in an earlier round (see chord-name-widths.test.mjs); the ones added
  * with the notation switch put ♯, ♭, '(' and ')' in pinned labels, so every
  * table entry is defended by at least one pin.
  */
@@ -109,7 +109,7 @@ export function paintedFor(helpers, harte) {
 
 /**
  * Every Harte label of the grammar: 21 roots x (no quality + 24) x (no bass +
- * b/#/natural x 1..13), the same construction as chord-default-zoom's glyph
+ * b/#/natural x 1..13), the same construction as chord-name-widths' glyph
  * test, plus N and X. Returns the distinct painted strings.
  */
 export function paintedAlphabet(helpers, harte) {

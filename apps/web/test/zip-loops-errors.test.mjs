@@ -297,7 +297,8 @@ async function loadLoopResults() {
   const cardFile = join(outDir, 'card.mjs');
   writeFileSync(
     cardFile,
-    `import { jsx } from 'react/jsx-runtime'; export const LoopCard = () => jsx('div', {});`,
+    `import { jsx } from 'react/jsx-runtime'; export const LoopCard = () => jsx('div', {});
+     export const loopTitles = (rows) => rows.map((r) => r.section_label || 'Loop');`,
   );
   const zipFile = join(outDir, 'zipLoops.mjs');
   writeFileSync(zipFile, compile(readFileSync(join(WEB, 'src/lib/zipLoops.ts'), 'utf8')));
@@ -345,10 +346,11 @@ test('onZip failure shows the alert, re-enables the button, and clears on the ne
       const err = dom.find('[data-testid="zip-error"]');
       assert.ok(err, 'message shown');
       assert.equal(err.getAttribute('role'), 'alert');
-      assert.equal(err.textContent, 'Could not build the ZIP. Try again.');
+      assert.equal(err.textContent, 'We could not build the ZIP. Try again.');
       const btn = dom.find('[data-testid="zip-loops"]');
-      assert.equal(btn.disabled, false, 'button re-enabled');
-      assert.equal(btn.textContent, 'Download all (ZIP)');
+      assert.equal(btn.getAttribute('aria-disabled'), null, 'button re-enabled');
+      // 29C: the label counts the chosen loops.
+      assert.equal(btn.textContent, 'Download 1 drum loop');
 
       fail = false;
       await dom.act(() => btn.click());
@@ -369,7 +371,7 @@ test('default seam (no deps injected): a 403 loop fetch surfaces the message and
       await dom.mount(React.createElement(mod.LoopResults, { job }));
       await dom.act(() => dom.find('[data-testid="zip-loops"]').click());
       assert.deepEqual(seen.fetched, ['https://signed/a']);
-      assert.equal(dom.find('[data-testid="zip-error"]')?.textContent, 'Could not build the ZIP. Try again.');
+      assert.equal(dom.find('[data-testid="zip-error"]')?.textContent, 'We could not build the ZIP. Try again.');
       assert.equal(seen.blobs.length, 0);
       await dom.unmountAll();
     });

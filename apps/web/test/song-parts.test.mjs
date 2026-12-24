@@ -75,10 +75,10 @@ test('a joined part is scored by the time-weighted mean, so a sliver cannot chan
   assert.ok(Math.abs(r.confidence - 0.82) < 1e-9);
 });
 
-test('every part gets a name: unsure ones keep their number and a "?", an unknown label is "Part N"', () => {
+test('every part gets a name: unsure ones keep their number and a "?", an unknown label is "Section N"', () => {
   const song = [part(0, 10, 'intro', 0.6), part(10, 30, 'chorus', 0.9), part(30, 50, 'verse', 0.59),
     part(50, 70, 'chorus', 0.1), part(70, 80, 'mystery'), part(80, 90, 'outro', 0.2)];
-  const names = ['Intro', 'Chorus 1', 'Verse?', 'Chorus 2?', 'Part 5', 'Outro?'];
+  const names = ['Intro', 'Chorus 1', 'Verse?', 'Chorus 2?', 'Section 5', 'Outro?'];
   const regions = songPartRegions(song, 90);
   assert.deepEqual(nameRegions(regions).map((r) => r.name), names);
   assert.deepEqual(phoneSections(regions, 90).map((r) => r.name), names, 'the phone chord view shows the same names');

@@ -30,6 +30,8 @@ import {
   JOIN_LEAD_SIGNED_IN_DEMO,
   JOIN_LEAD_SIGNED_IN_NO_CHORDS,
   JOIN_SIGNIN,
+  JOIN_SIGNED_OUT,
+  JOIN_SIGNIN_AGAIN,
   JOINING,
   MAKE_OWN_SET,
   OPEN_COPY,
@@ -72,10 +74,6 @@ export interface JoinSetProps {
 }
 
 const navigate = (href: string) => window.location.assign(href);
-
-/** QA R8: the session ended between opening the page and the tap. */
-export const JOIN_SIGNED_OUT = 'You were signed out. Sign in to add this set to your set lists.';
-export const JOIN_SIGNIN_AGAIN = 'Sign in';
 
 export function JoinSet({ token, signedIn, chords = true, demo = false, mine = null, missing = [], full = false, autoJoin = false, go = navigate }: JoinSetProps) {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
@@ -143,12 +141,13 @@ export function JoinSet({ token, signedIn, chords = true, demo = false, mine = n
     else if (!full) void join();
   }, [autoJoin, signedIn, mineId, full, go, join, token]);
 
-  // Signed in when the page came, but the session is over (401): the way in is sign-up, with focus on it.
+  // Signed in when the page came, but the session is over (401; join() runs only signed in): the way
+  // back is Sign in, with focus on it (QA R8).
   const signup = phase.kind === 'signup';
-  const out = !signedIn || signup;
-  const signupLink = useRef<HTMLAnchorElement | null>(null);
+  const out = !signedIn;
+  const signinAgain = useRef<HTMLAnchorElement | null>(null);
   useEffect(() => {
-    if (signup) signupLink.current?.focus({ preventScroll: true });
+    if (signup) signinAgain.current?.focus({ preventScroll: true });
   }, [signup]);
 
   const joining = phase.kind === 'joining';
@@ -209,13 +208,13 @@ export function JoinSet({ token, signedIn, chords = true, demo = false, mine = n
   }
 
   // QA R8 (12-24): they had an account and the session ended. Say so, and lead with Sign in, not sign-up.
-  if (signup && signedIn) {
+  if (signup) {
     return (
       <div className={styles.bar} data-testid="join-bar">
         <p className={styles.lead} role="alert" data-testid="join-signed-out">
           {JOIN_SIGNED_OUT}
         </p>
-        <a ref={signupLink} className={styles.primary} href={signinWithJoin(token)} onClick={() => markJoin(token)} data-testid="join-signin-again">
+        <a ref={signinAgain} className={styles.primary} href={signinWithJoin(token)} onClick={() => markJoin(token)} data-testid="join-signin-again">
           {JOIN_SIGNIN_AGAIN}
         </a>
       </div>
@@ -231,7 +230,7 @@ export function JoinSet({ token, signedIn, chords = true, demo = false, mine = n
       )}
       {out ? (
         <>
-          <a ref={signupLink} className={styles.primary} href={signupWithJoin(token)} onClick={() => markJoin(token)} data-testid="join-cta">
+          <a className={styles.primary} href={signupWithJoin(token)} onClick={() => markJoin(token)} data-testid="join-cta">
             {JOIN_CTA}
           </a>
           <a className={`${setStyles.textLink} ${styles.quietLink}`} href={signinWithJoin(token)} onClick={() => markJoin(token)} data-testid="join-signin-link">

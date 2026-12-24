@@ -579,6 +579,29 @@ test('QA R7: renaming after the session ended (401) shows the Sign in line in th
   });
 });
 
+test('QA R7: once a change is saved again (signed in in another tab), "wasn’t saved" goes', async () => {
+  await withDom(async (dom) => {
+    let status = 401;
+    const f = stubFetch((url, init) => (init.method === 'PATCH'
+      ? (status === 401 ? [401, { error_code: 'AUTH_REQUIRED', message: 'Sign in to change your set lists.' }] : [200, { list: { id: LIST, name: 'Saturday gig' } }])
+      : listGet()));
+    try {
+      await dom.mount(React.createElement(SetListView, { id: LIST }));
+      await dom.act();
+      await dom.act(() => dom.find('[data-testid="set-edit"]').click());
+      await dom.act(() => [...dom.findAll('button')].find((b) => b.textContent === 'Rename').click());
+      const form = dom.find('#rename-set-name').closest('form');
+      await dom.act(() => form.requestSubmit());
+      await dom.act();
+      assert.ok(dom.find('[data-testid="set-signed-out"]'));
+      status = 200;
+      await dom.act(() => form.requestSubmit());
+      await dom.act();
+      assert.equal(dom.findAll('[data-testid="set-signed-out"]').length, 0, 'no "that change wasn’t saved" after a change that was saved');
+    } finally { f.restore(); await dom.unmountAll(); }
+  });
+});
+
 test('QA R13: a move refused as STALE_ORDER says the set already shows the saved order (no "Reload it")', async () => {
   await withDom(async (dom) => {
     const f = stubFetch((url, init) => (init.method === 'PUT'
@@ -614,6 +637,14 @@ test('QA R7: turning a share link on or off after the session ended says so, wit
       const said = dom.find('[data-testid="set-share-message"]');
       assert.match(said.textContent, /^You were signed out, so the link wasn’t changed\. Sign in$/);
       assert.equal(said.querySelector('a').getAttribute('href'), `/login?return_to=/sets/${LIST}`);
+      // Round 1 review: the link goes with its sentence. Close and open again: the line is empty, no lone "Sign in".
+      await dom.act(() => dom.find('[data-testid="share-close"]').click());
+      await dom.act();
+      await dom.act(() => dom.find('[data-testid="set-share-top"]').click());
+      await dom.act();
+      const again = dom.find('[data-testid="set-share-message"]');
+      assert.equal(again.textContent, '');
+      assert.equal(again.querySelector('a'), null);
     } finally { f.restore(); await dom.unmountAll(); }
   });
 });

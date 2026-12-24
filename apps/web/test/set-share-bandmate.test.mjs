@@ -217,7 +217,7 @@ test('S4 "Decide later" saves nothing; a remembered part or their own set skips 
   });
 });
 
-test('S3 refusals: the route’s plain sentence shows; 401 opens sign-up; a double tap joins once', async () => {
+test('S3 refusals: the route’s plain sentence shows; 401 leads with Sign in; a double tap joins once', async () => {
   await withDom(async (dom) => {
     let answer = [409, { error_code: 'SHARE_FULL', message: 'This set already has 6 bandmates, so no one else can join. You can still look at it here.' }];
     const f = stubFetch({ [`POST /api/s/${TOKEN}/join`]: () => answer });
@@ -235,6 +235,11 @@ test('S3 refusals: the route’s plain sentence shows; 401 opens sign-up; a doub
       assert.equal(q(dom, 'join-error'), null);
       assert.equal(q(dom, 'join-cta'), null, 'no sign-up button for someone who has an account');
       assert.equal(dom.window.document.activeElement, q(dom, 'join-signin-again'), 'focus is on the way in');
+      assert.equal(q(dom, 'join-signed-out').getAttribute('role'), 'alert');
+      ui.takeJoinMark(TOKEN);
+      q(dom, 'join-signin-again').addEventListener('click', (e) => e.preventDefault());
+      await tap(dom, q(dom, 'join-signin-again'));
+      assert.equal(ui.takeJoinMark(TOKEN), true, 'the tap leaves the mark that joins the set on the way back from sign-in');
     } finally { f.restore(); await dom.unmountAll(); }
   });
 });
@@ -1177,17 +1182,30 @@ catchUpTest('catch-up: a failed add after an earlier add drops the earlier "Adde
 
 
 // ── QA R3 (29C, 2026-12-24): the line under the name promises audio only where a song can get it ──
-test('QA R3: copyHint names audio only for link songs; uploads are read-only', () => {
+test('QA R3: copyHint promises audio only when every readable song can get it, by the song view\'s own rule', () => {
   const song = (i, source, extra) => ({ item_id: `i${i}`, position: i, source, title: `S${i}`, job_id: null, state: 'unavailable', ...extra });
   const chordsLink = (i) => song(i, 'link', { state: 'expired', chart: true });
   const chordsUpload = (i) => song(i, 'upload', { chart: true });
   const ready = (i) => song(i, 'link', { state: 'ready', job_id: `j${i}` });
+  const SOME_NOT = 'You can read the chords now. Open a song to see if you can get its audio.';
+  const MIXED_SOME_NOT = 'Songs marked ▶ play now. Open another to see if you can get its audio.';
   assert.equal(ui.copyHint([chordsLink(0), chordsLink(1)]), 'You can read the chords now. Open a song to get its audio.');
   assert.equal(ui.copyHint([ready(0), chordsLink(1)]), 'Songs marked ▶ play now. Open another to get its audio.');
-  assert.equal(ui.copyHint([chordsUpload(0), chordsUpload(1)]), 'You can read the chords now. These songs were uploaded, so their audio stays with the owner.');
-  assert.equal(ui.copyHint([ready(0), chordsUpload(1)]), 'Songs marked ▶ play now. You can read the chords of the others.');
-  assert.equal(ui.copyHint([chordsLink(0), chordsUpload(1)]), 'You can read the chords now. Open a song from a link to get its audio.');
-  assert.equal(ui.copyHint([ready(0), chordsLink(1), chordsUpload(2)]), 'Songs marked ▶ play now. Open a song from a link to get its audio.');
+  assert.equal(ui.copyHint([chordsUpload(0), chordsUpload(1)]), SOME_NOT);
+  assert.equal(ui.copyHint([chordsUpload(0)]), SOME_NOT);
+  assert.equal(ui.copyHint([ready(0), chordsUpload(1)]), MIXED_SOME_NOT);
+  assert.equal(ui.copyHint([chordsLink(0), chordsUpload(1)]), SOME_NOT);
+  assert.equal(ui.copyHint([ready(0), chordsLink(1), chordsUpload(2)]), MIXED_SOME_NOT);
+  // Round 1 review cases: the line and each song's view use one rule (cannotPlay), so they never disagree.
+  const noChartLink = song(3, 'link', { state: 'expired', chart: false });
+  assert.equal(ui.copyHint([noChartLink, chordsUpload(1)]), SOME_NOT, 'never says the set\'s songs were all uploaded');
+  const demoChart = song(4, 'demo', { chart: true });
+  assert.equal(ui.cannotPlay(demoChart), ui.DEMO_GONE);
+  assert.equal(ui.copyHint([demoChart]), SOME_NOT, 'a demo song is not called an upload');
+  const uploadWithJob = song(5, 'upload', { state: 'expired', job_id: 'j5', chart: true });
+  assert.equal(ui.cannotPlay(uploadWithJob), null, 'an upload that still has its song can get its audio');
+  assert.equal(ui.copyHint([uploadWithJob]), 'You can read the chords now. Open a song to get its audio.');
+  for (const s of [ui.copyHint([chordsUpload(0)]), ui.copyHint([ready(0), chordsUpload(1)])]) assert.doesNotMatch(s, /uploaded|owner|from a link|the others/);
   assert.equal(ui.copyHint([ready(0), ready(1)]), null, 'nothing to say when every song plays');
   assert.equal(ui.copyHint([]), null);
 });
@@ -1199,8 +1217,8 @@ test('QA R3: a copy of an all-upload set never says "Open a song to get its audi
       { item_id: 'u2', position: 1, source: 'upload', title: 'Take 2', job_id: null, state: 'unavailable', chart: true },
     ] };
     await dom.mount(React.createElement(BandmateSet, { list, part: null, go: () => {} }));
-    assert.equal(q(dom, 'bandmate-hint').textContent, 'You can read the chords now. These songs were uploaded, so their audio stays with the owner.');
-    assert.doesNotMatch(q(dom, 'bandmate-set').textContent, /get its audio/);
+    assert.equal(q(dom, 'bandmate-hint').textContent, 'You can read the chords now. Open a song to see if you can get its audio.');
+    assert.doesNotMatch(q(dom, 'bandmate-set').textContent, /Open a song to get its audio/);
     await dom.unmountAll();
   });
 });

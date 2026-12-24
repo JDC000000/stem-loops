@@ -508,12 +508,15 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
 
   const write = async (url: string, method: string, body?: unknown, keepalive = false): Promise<Response | null> => {
     try {
-      return await fetch(url, {
+      const res = await fetch(url, {
         method,
         headers: { 'content-type': 'application/json' },
         body: body === undefined ? undefined : JSON.stringify(body),
         ...(keepalive ? { keepalive: true } : {}),
       });
+      // QA R7 (12-24): any answer but 401 means they are signed in again, so "wasn't saved" goes.
+      if (res.status !== 401) setSignedOut(false);
+      return res;
     } catch {
       setNotice(NO_ANSWER);
       return null;
@@ -529,9 +532,9 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     setSongOps((n) => n - 1);
     if (!res?.ok) {
       const b = (await res?.json().catch(() => ({}))) as { message?: string; error_code?: string } | undefined;
-      // QA R13 (12-24): the list is reloaded right below, so don't ask them to reload it.
-      if (res?.status === 401) setSignedOut(true);
-      else if (res) setNotice(b?.error_code === 'STALE_ORDER' ? STALE_ORDER_LINE : (b?.message ?? 'We could not move that song. Please try again.'));
+      // QA R13 (12-24): the list is reloaded right below, so don't ask them to reload it. (A 401 needs
+      // no line of its own: that reload answers 401 too, and the page becomes its signed-out state.)
+      if (res) setNotice(b?.error_code === 'STALE_ORDER' ? STALE_ORDER_LINE : (b?.message ?? 'We could not move that song. Please try again.'));
       await reload();
     } else {
       setNotice(done);

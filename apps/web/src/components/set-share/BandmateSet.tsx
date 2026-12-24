@@ -39,10 +39,10 @@ import {
   CHART_BACK,
   CHART_GONE,
   CHART_PLAY,
+  cannotPlay,
   copyHint,
   UPLOAD_OWN,
   UPLOAD_OWN_HREF,
-  DEMO_GONE,
   EDIT_SET,
   firstGettingReady,
   GET_AUDIO,
@@ -96,14 +96,6 @@ const cameBack = (): boolean =>
 
 /** Its own audio is on its way and its chart can be read meanwhile: a tap reads, it does not wait. */
 const readsWhileMaking = (song: SetSong): boolean => songStatus(song).kind === 'getting-ready' && song.chart === true;
-
-/** Why a song with no audio can't get any here, or null when it can be made. */
-function cannotPlay(song: SetSong): string | null {
-  if (song.job_id) return null;
-  if (song.source === 'upload') return NO_LINK_MSG;
-  if (song.source === 'demo') return DEMO_GONE;
-  return null;
-}
 
 export function BandmateSet({ list, part, go = navigate, swap = replacePage, startSet = playSetFrom, onEdit, focusTitle = false, onReload, news, onShare, shareRef }: BandmateSetProps) {
   // The open song by id: looked up in the list on every render, so the parent's reloads show

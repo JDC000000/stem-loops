@@ -116,6 +116,27 @@ test('AC 9: an expired link row shows title (16 px), BPM · key (13 px), "Audio 
   });
 });
 
+test('every library row has a tile, with a picture or without: live, expired, upload', async () => {
+  await withDom(async (dom) => {
+    // The live song is an upload too: no link, so no picture.
+    const live = { ...LIBRARY.songs[0], youtube_url: null, original_filename: 'take-5.mp3' };
+    const f = stubFetch(() => [200, { ...LIBRARY, songs: [live] }]);
+    try {
+      await mountPage(dom);
+      const tile = (row) => [...row.querySelectorAll('[data-testid="song-thumb"], [data-testid="song-thumb-placeholder"]')].map((t) => [t.dataset.testid, t.style.width, t.style.height]);
+      const none = [['song-thumb-placeholder', '64px', '36px']];
+      assert.deepEqual(tile(dom.find(`a[href="/jobs/${LIVE}"]`)), none, 'a live song without a picture');
+      assert.deepEqual(tile(entryRow(dom, UPLOAD)), none, 'an expired upload');
+      assert.deepEqual(tile(entryRow(dom, LINK)), [['song-thumb', '64px', '36px']], 'control: an expired song with its picture');
+      const rows = dom.findAll('li').filter((li) => li.querySelector('[data-testid="song-title"]'));
+      assert.ok(rows.length >= 3);
+      for (const li of rows) assert.equal(tile(li).length, 1, li.textContent);
+    } finally {
+      f.restore();
+    }
+  });
+});
+
 test('AC 9: Re-make is ONE tap to the job page (POST /api/library/remake with the entry id)', async () => {
   await withDom(async (dom) => {
     const f = stubFetch((url, init) => (url === '/api/library/remake' ? [201, { id: NEWJOB, status: 'queued' }] : [200, LIBRARY]));

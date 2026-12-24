@@ -566,9 +566,9 @@ for (const chordsOff of [false, true]) {
       assert.match(text, /We found no steady beat in this song, so there are no bar-length loops to make\./);
       if (chordsOff) {
         assert.doesNotMatch(text, /chord/i, 'the switch is off but the note still claims chords');
-        assert.match(text, /The stems are still in the player\./);
+        assert.match(text, /The parts are still in the player\./);
       } else {
-        assert.match(text, /The stems and chords are still in the player\./);
+        assert.match(text, /The parts and chords are still in the player\./);
       }
     });
   });

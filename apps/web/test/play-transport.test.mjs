@@ -314,6 +314,21 @@ test('transport order (D4): ⟲, Play/Pause, Loop, Speed; the seek line first on
   assert.doesNotMatch(render({}), /transport-restart/, 'no handler, no button');
 });
 
+// A round arrow says "Play again". The section-start button must not wear it, or two buttons look the same.
+test('back to the start of the section has its own glyph, a bar and a triangle, and says its name', () => {
+  const button = (html, id) => html.match(new RegExp(`<button(?=[^>]*data-testid="${id}")[^>]*>[\\s\\S]*?</button>`))[0];
+  const back = button(render({ onRestart: noop }), 'transport-restart');
+  const again = button(render({ status: 'ended', onRestart: noop }), 'transport-play');
+  assert.equal(attr(back, 'aria-label'), 'Back to the start of this section');
+  assert.match(again, /Play again/);
+  // The widest arc a glyph draws: a round arrow has a big one, rounded corners only small ones.
+  const widestArc = (html) => Math.max(0, ...[...html.matchAll(/ d="([^"]*)"/g)].flatMap((d) => [...d[1].matchAll(/a\s*([\d.]+)/gi)].map((m) => Number(m[1]))));
+  assert.ok(widestArc(again) >= 5, 'control: Play again is the round arrow');
+  assert.ok(widestArc(back) <= 2, 'the section-start button wears a round arrow, like Play again');
+  assert.equal((back.match(/<rect /g) ?? []).length, 1, 'the bar');
+  assert.equal((back.match(/<path /g) ?? []).length, 1, 'the triangle');
+});
+
 test('transport CSS (D4): ⟲ is 44px, Play stays 64px', () => {
   const css = readFileSync(join(WEB, 'src/components/play/Transport.module.css'), 'utf8');
   const rule = (sel) => css.match(new RegExp(`${sel.replace('.', '\\.')}\\s*\\{([^}]*)\\}`))[1];

@@ -976,7 +976,7 @@ export default function LoopsView({
               <p className="lp-quiet" role="status" data-testid="lp-no-loops">
                 We found no steady beat in this song, so there are no bar-length loops to make.{' '}
                 {/* DB-17 (lib/chords-claim.ts): no chord claim when the switch is off. */}
-                {chordsShown ? 'The stems and chords are still in the player.' : 'The stems are still in the player.'}
+                {chordsShown ? 'The parts and chords are still in the player.' : 'The parts are still in the player.'}
               </p>
             ) : (
               <LoopResults

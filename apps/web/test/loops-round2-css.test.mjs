@@ -35,6 +35,22 @@ test('focus is visible on every new control', () => {
   }
 });
 
+test('the part choices are square toggles at every width, not pills', () => {
+  const css = read('src/styles/loops-page.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const tokens = read('src/styles/design-tokens.css');
+  const px = (v) => Number((/^var\((--[\w-]+)\)$/.test(v) ? tokens.match(new RegExp(`${v.slice(4, -1)}:\\s*([\\d.]+)px`))[1] : v.match(/^([\d.]+)px$/)[1]));
+  // Every rule for the button or its mark, inside a media query too: none may round it.
+  const radii = [...css.matchAll(/([^{}]*\.lp-chip(?![\w-]|s)[^{}]*|[^{}]*\.lp-chip-mark[^{}]*)\{([^{}]*)\}/g)]
+    .flatMap((m) => [...m[2].matchAll(/border-radius:\s*([^;]+);/g)].map((r) => [m[1].trim(), px(r[1].trim())]));
+  assert.deepEqual(radii.map((r) => r[0]), ['.lp-chip', '.lp-chip-mark'], 'the button and its mark each state their corner once');
+  for (const [sel, r] of radii) assert.ok(r <= 6, `${sel} has ${r}px corners`);
+  const mark = rule(css, '.lp-chip-mark');
+  assert.equal(mark.match(/width: (\d+px)/)[1], mark.match(/height: (\d+px)/)[1], 'the mark is a square');
+  // Toggles: on and off are said (aria-pressed) and seen (the mark is filled).
+  assert.match(read('src/components/LoopResults.tsx'), /className="lp-chip"[\s\S]{0,120}aria-pressed=\{chosenStems\.includes\(s\)\}/);
+  assert.match(css, /\.lp-chip\[aria-pressed='true'\] \.lp-chip-mark \{ background: var\(--stem\); \}/);
+});
+
 test('the new text buttons are 44px targets', () => {
   const css = read('src/styles/loops-page.css');
   for (const sel of ['.lp-allnone', '.lp-dock-summary', '.lp-chip']) {

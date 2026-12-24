@@ -506,7 +506,7 @@ const IMPORT_RE = /import \{[^}]*\bchordsLineShown\b[^}]*\} from '(?:@\/lib\/cho
 // Client components cannot read the server environment, so they take the switch as a prop. Each
 // is pinned at its exact copy count, and each has an OFF render elsewhere: LoopsView in test/loops-page.test.mjs.
 const PROP_SWITCHED = {
-  'src/app/loops/LoopsView.tsx': 1, // "The stems and chords are still in the player.", ON branch only
+  'src/app/loops/LoopsView.tsx': 1, // "The parts and chords are still in the player.", ON branch only
   'src/components/landing/what-you-get.ts': 2, // the Chords proof point; whatYouGet(chordsShown) is called by the home page
 };
 const PROP_RE = /\bchordsShown\b/g;

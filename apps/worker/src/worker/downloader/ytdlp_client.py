@@ -73,11 +73,13 @@ DOWNLOAD_TIMEOUT_CAUSE = "download_timeout"
 # CUT LONG VIDEOS AT DOWNLOAD. On (the default), every video declared longer than the cap fetches
 # only the part we use (``--download-sections``), as #491 already does past ~36 min. ``0`` / ``off``
 # puts back the full fetch for videos up to ~36 min: read per fetch, so changing the setting is
-# enough, no new code needed.
+# enough, no new code needed. FETCH_SONG_BUDGET_SEC is separate: set both to 0 for the fetch as it
+# was before them.
 CUT_LONG_VIDEOS_ENV = "FETCH_CUT_LONG_VIDEOS"
-# Bound for a cut run of a video whose full fetch would also fit. A cut run shows no progress, so a
-# dead exit cannot be told from a slow one; 60 s is ample for ~5 MB and leaves time for another try.
-CUT_TIMEOUT_S = 60.0
+# Bound for every cut run. It shows no progress, so a dead exit cannot be told from a slow one and
+# costs this whole bound. The ceiling, so no working cut is stopped early, until the
+# ``ytdlp_media_run`` logs show how long a cut takes through the proxy.
+CUT_TIMEOUT_S = TIMEOUT_CEILING_S
 
 # ONE SONG'S FETCH TIME. Links are fetched one at a time (pipeline._DOWNLOAD_GATE), so everything
 # one song does in the downloader (length probe, every attempt) must end within this many seconds.
@@ -935,21 +937,16 @@ def fetch_audio_file(youtube_url: str) -> str:
     left = song_time_left()
     if deadline is not None and left is not None and left < deadline + MIN_ATTEMPT_S + 5:
         deadline = None  # no time for another attempt after a stall: let this one run
-    # #511: a cut run always gets the ceiling. For a known >36-min video attempt_timeout_s()
-    # already is the ceiling; for an unknown length it would be the flat TIMEOUT, too short
-    # for the extraction of a long video plus a section download that shows no progress.
-    # A cut run of a video whose full fetch would fit gets CUT_TIMEOUT_S.
-    if trim_sec is None:
-        full_bound = attempt_timeout_s()
-    else:
-        full_bound = max(float(TIMEOUT), CUT_TIMEOUT_S if bound_is_fit() else TIMEOUT_CEILING_S)
+    # #511: a cut run gets CUT_TIMEOUT_S, not attempt_timeout_s(): for an unknown length that would
+    # be the flat TIMEOUT, too short for the extraction of a long video plus a section download
+    # that shows no progress.
+    full_bound = attempt_timeout_s() if trim_sec is None else max(float(TIMEOUT), CUT_TIMEOUT_S)
     # Never past this song's fetch time (see SONG_BUDGET_ENV).
     keep_s = FINAL_ATTEMPT_RESERVE_S if stall_cut and trim_sec is not None else 0.0
     timeout_s = _bounded_by_song(full_bound, keep_s)
-    # Not ours: a cut run (it shows no progress, so nothing says media was flowing), and a video
-    # over the cap whose run was shortened by the song's fetch time (no refund for over length).
-    over_cap = _declared(None) > (getattr(_attempt, "max_sec", None) or math.inf)
-    ours_if_cut = bound_is_fit() and trim_sec is None and not (over_cap and timeout_s < full_bound)
+    # A cut run shows no progress, so nothing says media was flowing: DOWNLOAD_TIMEOUT. A full fetch
+    # that fits is ours also when the song's fetch time shortened it: that limit is ours too.
+    ours_if_cut = bound_is_fit() and trim_sec is None
     r = _run_download(cmd, timeout_s, deadline)
     log_structured(
         "INFO",

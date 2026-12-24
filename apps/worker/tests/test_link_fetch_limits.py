@@ -89,6 +89,8 @@ class Rig:
         if end == "ok":
             (self.tmp / "dQw4w9WgXcQ.wav").write_bytes(b"RIFF")
             return ytdlp_client.DownloadRun(ytdlp_client.EXITED, 0, "", self.now)
+        if end == "no_file":
+            return ytdlp_client.DownloadRun(ytdlp_client.EXITED, 0, "", None)
         err = {
             "blocked": "ERROR: [youtube] x: Sign in to confirm you're not a bot",
             "cut_error": "ERROR: ffmpeg exited with code 8",
@@ -155,7 +157,7 @@ def test_the_setting_puts_the_full_fetch_back(rig, monkeypatch):
 # ---------------------------------------------------------------- the full fetch as a fallback
 
 
-@pytest.mark.parametrize("failure", [(5, "cut_error"), (999, "ok")])
+@pytest.mark.parametrize("failure", [(5, "cut_error"), (5, "no_file"), (999, "ok")])
 def test_when_the_cut_itself_fails_the_song_is_fetched_in_full(rig, failure):
     rig.script = [failure, (25, "ok")]
     out, took = rig.fetch()
@@ -226,14 +228,69 @@ def test_a_stall_is_never_the_last_error_of_a_song(rig, monkeypatch):
 
 
 @pytest.mark.parametrize("cut_on", ["1", "0"])
-def test_a_long_video_that_ran_out_of_the_songs_time_is_not_our_fault(rig, monkeypatch, cut_on):
-    """No refund for over length: only a run that had its full bound can be ours."""
+@pytest.mark.parametrize("declared", [1200.0, 1800.0, 2160.0])
+def test_a_run_we_shortened_while_bytes_flowed_is_ours(rig, monkeypatch, declared, cut_on):
+    """The song's fetch time is our limit, so the song is given back."""
     monkeypatch.setenv(ytdlp_client.CUT_LONG_VIDEOS_ENV, cut_on)
-    rig.declared, rig.live_s = 2160.0, 15.0
+    rig.declared, rig.live_s = declared, 15.0
+    rig.script = [(9999, "ok")] * 4
+    out, _ = rig.fetch()
+    last = rig.runs[-1]
+    assert not last.cut and last.timeout_s < 30 + 2.5 * declared / 60
+    assert out.error_code == "FETCH_PROXY_FAILED"
+    assert out.error_code in job_failure.OUR_FAULT_CODES
+
+
+@pytest.mark.parametrize("declared", [2161.0, 6000.0, None])
+def test_a_video_no_full_fetch_was_sized_for_keeps_the_capped_give_back(rig, declared):
+    rig.declared, rig.live_s = declared, 15.0
     rig.script = [(9999, "ok")] * 4
     out, _ = rig.fetch()
     assert out.error_code == "DOWNLOAD_TIMEOUT"
     assert out.error_code not in job_failure.OUR_FAULT_CODES
+    assert out.error_code in job_failure.LINK_GIVEBACK_CODES
+
+
+def test_a_cut_run_that_times_out_is_a_timeout_not_a_proxy_failure(rig):
+    rig.declared = 600.0
+    rig.script = [(3, "blocked"), (3, "blocked"), (3, "blocked"), (999, "ok")]
+    out, _ = rig.fetch()
+    assert rig.runs[-1].cut and out.error_code == "DOWNLOAD_TIMEOUT"
+
+
+def test_a_slow_cut_that_works_is_not_stopped(rig):
+    rig.declared = 2100.0
+    rig.script = [(75, "ok")]
+    out, _ = rig.fetch()
+    assert out[1] == "ytdlp"
+    assert rig.runs[0].cut and rig.runs[0].timeout_s == ytdlp_client.TIMEOUT_CEILING_S
+
+
+def test_the_last_attempt_the_time_allows_gets_all_the_time_left(rig):
+    """Second of four attempts, but there is no room for a third: nothing is kept for one."""
+    rig.script = [(95, "blocked"), (30, "ok")]
+    out, _ = rig.fetch()
+    assert out[1] == "ytdlp"
+    assert rig.runs[1].cut and rig.runs[1].timeout_s == pytest.approx(180 - 5 - 4 - 95 - 2 - 4)
+
+
+def test_no_attempt_starts_without_time_for_one(rig):
+    rig.script = [(100, "blocked"), (35, "blocked"), (1, "ok")]  # 30 s left after the second
+    out, _ = rig.fetch()
+    assert isinstance(out, DownloadBlockedError) and len(rig.runs) == 2
+
+
+@pytest.mark.parametrize(("blocked_s", "tried"), [(10, True), (39, False)])
+def test_cobalt_is_tried_only_while_the_song_has_time_for_it(rig, monkeypatch, blocked_s, tried):
+    calls: list[str] = []
+    monkeypatch.setattr(fetch_gates, "cobalt_allowed", lambda: True)
+    monkeypatch.setattr(
+        downloader.cobalt_client, "fetch_audio_url", lambda u: calls.append(u) or "https://c/a"
+    )
+    rig.declared = 240.0
+    rig.script = [(blocked_s, "blocked")] * 4
+    rig.fetch()
+    assert len(calls) == tried
 
 
 def test_a_short_song_cut_while_bytes_flowed_is_still_ours(rig):
@@ -346,7 +403,9 @@ def test_one_alert_when_the_estimate_reaches_the_threshold(monkeypatch, alerts):
     assert proxy_data.check() == 300.0
     proxy_data.check()
     assert alerts == []
-    for _ in range(3):
+    assert proxy_data.check() == 200.0
+    assert len(alerts) == 1  # at the threshold, not only under it
+    for _ in range(2):
         proxy_data.check()
     assert len(alerts) == 1
 

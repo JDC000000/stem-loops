@@ -287,7 +287,7 @@ test('the landing states the account rule as it is now: a link and a file both s
   assert.doesNotMatch(faq, /on the sign-in page/i);
   // the tool's own note and the demo poster
   assert.match(ctaNote(), /Free account to play your own songs\./);
-  assert.match(RENDER.textSpaced, /Try it now · no account needed/);
+  assert.match(RENDER.textSpaced, /Play a full song · no account needed/);
   // the old unscoped claims must not come back
   for (const [where, text] of [['tool note', ctaNote()], ['FAQ', faq]]) {
     assert.doesNotMatch(text, /Starting a job needs no account|Not to start one\./, `${where} still says starting needs no account`);

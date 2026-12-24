@@ -68,7 +68,10 @@ type State =
   | { readonly kind: 'open'; readonly jobId: string }
   | { readonly kind: 'error' };
 
-export const DEMO_KICKER = 'Try it now · no account needed';
+// 29B walk row 6: this card used to say "Try it now", the same offer as the switch card above it
+// ("TRY IT · NO ACCOUNT", the same song), so the two read as a duplicate. This one is the WHOLE song
+// in the real player; the switch card's "Open the full song" link lands here, so the words match.
+export const DEMO_KICKER = 'Play a full song · no account needed';
 export const DEMO_ERROR = 'The demo song didn’t load. Check your connection and try again.';
 
 /**

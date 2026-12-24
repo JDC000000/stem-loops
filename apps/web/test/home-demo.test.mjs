@@ -27,7 +27,7 @@ test('A4: the paste box comes first, then the demo — both in the hero, after t
 });
 
 test('the poster says no account is needed and names the first demo song with its BPM and key', () => {
-  assert.match(page.textSpaced, /Try it now · no account needed/);
+  assert.match(page.textSpaced, /Play a full song · no account needed/);
   assert.match(html, /data-testid="home-demo-title"[^>]*>Lucky Ticket</);
   assert.match(page.textSpaced, /The Royal Sundowners · 102 BPM · A major/);
   for (const s of ['Lucky Ticket', 'I’m Asking You', 'Offline']) assert.ok(page.textSpaced.includes(s), s);

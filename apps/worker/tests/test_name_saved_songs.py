@@ -266,3 +266,296 @@ def test_a_tempo_that_drifts_keeps_its_own_bars():
     rows, moved = names.right_bars(loops, 120.0, curve, 80.0)
     assert moved == 0
     assert [rows[4 * i]["start_sec"] for i in range(9)] == pytest.approx(starts[:9])
+
+
+def _part(start, label, confidence):
+    return {"start_sec": start, "end_sec": start + 10, "label": label, "confidence": confidence}
+
+
+NAMED = [
+    _part(0, "intro", 0.9),
+    _part(10, "solo", 0.4),
+    _part(20, "solo", 0.6),
+    _part(30, "solo", 0.5),
+    _part(40, "verse", 0.3),
+]
+AGAIN = [
+    _part(0, "verse", 0.8),
+    _part(10, "instrumental", 0.35),
+    _part(20, "instrumental", 0.5),
+    _part(30, "solo", 0.45),
+    _part(40, "chorus", 0.7),
+]
+RENAMED = [NAMED[0], _part(10, "instrumental", 0.35), *NAMED[2:]]
+
+
+def test_only_a_weak_solo_that_is_no_longer_one_gets_the_new_name_and_score():
+    assert names.without_weak_solos(NAMED, AGAIN) == RENAMED
+
+
+def test_a_song_cut_differently_now_is_left_alone():
+    assert names.without_weak_solos(NAMED, AGAIN[:-1]) is None
+    assert names.without_weak_solos(NAMED, [{**AGAIN[0], "start_sec": 1}, *AGAIN[1:]]) is None
+    assert names.without_weak_solos(NAMED, [*AGAIN[:-1], _part(41, "chorus", 0.7)]) is None
+    assert names.without_weak_solos(NAMED, [*AGAIN[:-1], {**AGAIN[-1], "end_sec": 51}]) is None
+
+
+@pytest.mark.parametrize(("sung", "found"), [(0.2, PARTS), (0.25, []), (0.6, [])])
+def test_only_a_song_with_little_singing_is_named_when_asked(monkeypatch, sung, found):
+    power = {s: np.ones(160) for s in ("drums", "bass", "guitar", "keys", "other")}
+    power["vocals"] = np.where(np.arange(160) < 160 * sung, 1.0, 0.0)
+    heard = Heard([model.Part(0, 80.0, "verse", ())], _downbeats(0.5), power, 1.0)
+    monkeypatch.setattr(names, "download_object", lambda key, path: path)
+    monkeypatch.setattr(names, "_wait_until_idle", lambda: None)
+    monkeypatch.setattr(names, "listen", lambda job_id, paths: heard)
+    monkeypatch.setattr(names, "song_parts", lambda *a: PARTS)
+    assert names.name_song("j", 120.0, _loops(), unsung_only=True) == found
+    assert names.name_song("j", 120.0, _loops()) == PARTS
+
+
+@pytest.fixture
+def weak(songs, monkeypatch):
+    """The owner's ``named`` has a weak solo, ``with_detail`` only a sure one; the songs that must
+    not be read (hidden ones, ``plain`` of someone else) have a weak one too."""
+    ids, events, _ = songs
+    sure = [_part(0, "solo", 0.6), _part(10, "verse", 0.2)]
+    owner, other = str(uuid.uuid4()), str(uuid.uuid4())
+    with psycopg.connect(DB) as c:
+        for user in (owner, other):
+            c.execute(
+                "INSERT INTO auth.users (id, email, aud, role, encrypted_password, "
+                "email_confirmed_at, created_at, updated_at) "
+                "VALUES (%s, %s, 'authenticated', 'authenticated', 'x', now(), now(), now())",
+                (user, f"{user}@names-db.invalid"),
+            )
+            c.execute(
+                "INSERT INTO users (id, email) VALUES (%s, %s) ON CONFLICT (id) DO NOTHING",
+                (user, f"{user}@names-db.invalid"),
+            )
+        for tag, jid in ids.items():
+            c.execute(
+                "UPDATE jobs SET user_id = %s WHERE id = %s",
+                (other if tag == "plain" else owner, jid),
+            )
+        for tag, parts in {
+            **dict.fromkeys(("named", "plain", "demo", "failed", "expired", "purged"), NAMED),
+            "with_detail": sure,
+        }.items():
+            c.execute(
+                "UPDATE job_events SET detail = %s WHERE id = %s",
+                (json.dumps({"input_trim": 1, "song_parts": parts}), events[tag]),
+            )
+    asked = []
+
+    def name_song(job_id, bpm, loops, unsung_only=False):
+        asked.append((job_id, bpm, loops, unsung_only, os.environ["SONG_PARTS"]))
+        return AGAIN
+
+    monkeypatch.setattr(names, "name_song", name_song)
+    yield ids, events, asked, owner
+    with psycopg.connect(DB) as c:
+        c.execute("DELETE FROM jobs WHERE id = ANY(%s::uuid[])", (list(ids.values()),))
+        c.execute("DELETE FROM auth.users WHERE id = ANY(%s::uuid[])", ([owner, other],))
+
+
+def _counts(**some):
+    zero = {"songs": 1, "sung": 0, "same": 0, "renamed": 0, "saved": 0, "skipped": 0}
+    return {**zero, **some}
+
+
+def test_weak_solos_are_renamed_in_one_owners_kept_songs_only(weak, monkeypatch, capsys):
+    ids, events, asked, owner = weak
+    waits = []
+    monkeypatch.setattr(names, "_wait_until_idle", lambda: waits.append(1))
+    with psycopg.connect(DB) as c:
+        c.execute(
+            "INSERT INTO loops (id, job_id, stem, start_bar, bar_count, start_sec, end_sec, "
+            "r2_key, filename, section_label, energy_class) "
+            "VALUES (%s, %s, 'drums', 0, 4, 0.5, 8.5, %s, 'l.wav', 'verse', 'mid')",
+            (str(uuid.uuid4()), ids["named"], f"{ids['named']}/l.wav"),
+        )
+    before = _details(ids)
+    assert names.rename_weak_solos(owner, 1000, write=False) == _counts(renamed=1)
+    assert asked == [(ids["named"], 120.0, [{"start_bar": 0, "start_sec": 0.5}], True, "1")]
+    assert waits == [1], "songs people are waiting for come first"
+    assert _details(ids) == before, "without --write nothing is saved"
+    shown = capsys.readouterr()
+    assert shown.out == f"{ids['named'][:8]} 10s:solo(0.4)>instrumental\n"
+    assert "saved_song_renaming" not in shown.err
+
+    assert names.rename_weak_solos(owner, 1000, write=True) == _counts(renamed=1, saved=1)
+    after = _details(ids)
+    assert after.pop(events["named"]) == {"input_trim": 1, "song_parts": RENAMED}
+    assert after == {k: v for k, v in before.items() if k in after}, "nothing else changed"
+    log = capsys.readouterr().err
+    assert f'event_id\\": {events["named"]}, \\"solos\\": [[10, 0.4]]' in log, "all an undo needs"
+    assert "not_renamed" not in log
+
+    # 0:30 is still a weak solo: the song is read again and not changed.
+    assert names.rename_weak_solos(owner, 1000, write=True) == _counts(same=1)
+
+
+def test_the_newest_songs_come_first_up_to_the_limit(weak):
+    ids, events, asked, owner = weak
+    with psycopg.connect(DB) as c:
+        c.execute(
+            "UPDATE job_events SET detail = %s WHERE id = %s",
+            (json.dumps({"song_parts": NAMED}), events["with_detail"]),
+        )
+        c.execute(
+            "UPDATE jobs SET created_at = now() + interval '1 day' WHERE id = %s",
+            (ids["with_detail"],),
+        )
+    names.rename_weak_solos(owner, 1, write=False)
+    assert [a[0] for a in asked] == [ids["with_detail"]]
+    names.rename_weak_solos(owner, 2, write=False)
+    assert [a[0] for a in asked[1:]] == [ids["with_detail"], ids["named"]]
+
+
+def test_fractional_seconds_and_scores_are_matched_exactly(weak, monkeypatch, capsys):
+    ids, events, _, owner = weak
+
+    def part(start, end, label, confidence):
+        return {"start_sec": start, "end_sec": end, "label": label, "confidence": confidence}
+
+    saved = (
+        '[{"start_sec": 0.433, "end_sec": 12.345, "label": "solo", "confidence": 0.599},'
+        ' {"start_sec": 12.345, "end_sec": 200.010, "label": "solo", "confidence": 0.60}]'
+    )
+    with psycopg.connect(DB) as c:
+        c.execute(
+            "UPDATE job_events SET detail = jsonb_build_object('song_parts', %s::jsonb) "
+            "WHERE id = %s",
+            (saved, events["named"]),
+        )
+    again = [part(0.433, 12.345, "instrumental", 0.5), part(12.345, 200.01, "instrumental", 0.5)]
+    monkeypatch.setattr(names, "name_song", lambda *a, **k: again)
+    assert names.rename_weak_solos(owner, 1000, write=True)["saved"] == 1
+    assert _details(ids)[events["named"]] == {
+        "song_parts": [again[0], part(12.345, 200.01, "solo", 0.6)]
+    }
+    assert 'solos\\": [[0.433, 0.599]]' in capsys.readouterr().err
+
+
+def _name_a_part(job_id, owner):
+    with psycopg.connect(DB) as c:
+        c.execute(
+            "INSERT INTO song_part_fixes (job_id, user_id, start_ms, name) "
+            "VALUES (%s, %s, 20000, 'Main riff')",
+            (job_id, owner),
+        )
+
+
+def test_a_song_whose_owner_named_a_part_is_not_read(weak):
+    ids, _, asked, owner = weak
+    _name_a_part(ids["named"], owner)
+    assert names.rename_weak_solos(owner, 1000, write=True) == _counts(songs=0)
+    assert asked == []
+
+
+@pytest.mark.parametrize("change", ["purged", "named again", "cleared", "owner named a part"])
+def test_a_song_changed_while_it_was_read_keeps_the_change(weak, monkeypatch, capsys, change):
+    ids, events, _, owner = weak
+
+    def meanwhile(job_id, bpm, loops, unsung_only):
+        if change == "owner named a part":
+            _name_a_part(job_id, owner)
+            return AGAIN
+        with psycopg.connect(DB) as c:
+            if change == "purged":
+                c.execute("UPDATE jobs SET client_ip_hash = 'purged' WHERE id = %s", (job_id,))
+            else:
+                detail = json.dumps({"song_parts": PARTS}) if change == "named again" else None
+                c.execute(
+                    "UPDATE job_events SET detail = %s WHERE id = %s", (detail, events["named"])
+                )
+        return AGAIN
+
+    monkeypatch.setattr(names, "name_song", meanwhile)
+    kept = {"named again": {"song_parts": PARTS}, "cleared": None}
+    assert names.rename_weak_solos(owner, 1000, write=True) == _counts(renamed=1)
+    want = kept.get(change, {"input_trim": 1, "song_parts": NAMED})
+    assert _details(ids)[events["named"]] == want
+    assert "saved_song_not_renamed" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("found", "counted"),
+    [([], "sung"), (None, "skipped"), (AGAIN[:-1], "skipped"), (RuntimeError("gone"), "skipped")],
+)
+def test_a_song_that_is_sung_or_cannot_be_matched_is_only_counted(
+    weak, monkeypatch, found, counted
+):
+    ids, events, _, owner = weak
+
+    def name_song(*args, **kwargs):
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+    monkeypatch.setattr(names, "name_song", name_song)
+    assert names.rename_weak_solos(owner, 1000, write=True) == _counts(**{counted: 1})
+    assert _details(ids)[events["named"]]["song_parts"] == NAMED
+
+
+@pytest.mark.parametrize(
+    ("argv", "called"),
+    [
+        ([], ("run", 3, False, 0)),
+        (["--limit", "7", "--skip", "2", "--write"], ("run", 7, True, 2)),
+        (["--weak-solos", "--user", "u", "--limit", "7"], ("weak", "u", 7, False)),
+        (["--weak-solos", "--user", "u", "--write"], ("weak", "u", 3, True)),
+        (["--weak-solos"], None),
+        (["--user", "u", "--write"], None),
+        (["--weak-solos", "--user", "u", "--skip", "2"], None),
+    ],
+)
+def test_the_command_picks_the_right_job(monkeypatch, argv, called):
+    got = []
+    monkeypatch.setattr("sys.argv", ["name_saved_songs", *argv])
+    monkeypatch.setattr(names, "_step_aside", lambda: None)
+    monkeypatch.setattr(names, "run", lambda *a: got.append(("run", *a)))
+    monkeypatch.setattr(names, "rename_weak_solos", lambda *a: got.append(("weak", *a)))
+    if called is None:
+        with pytest.raises(SystemExit):
+            names.main()
+        assert got == []
+    else:
+        names.main()
+        assert got == [called]
+
+
+def test_the_first_naming_gives_the_model_the_songs_own_bars(songs, monkeypatch):
+    ids, _, _ = songs
+    with psycopg.connect(DB) as c:
+        c.execute(
+            "INSERT INTO loops (id, job_id, stem, start_bar, bar_count, start_sec, end_sec, "
+            "r2_key, filename, section_label, energy_class) "
+            "VALUES (%s, %s, 'drums', 0, 4, 1.5, 9.5, %s, 'l.wav', 'verse', 'mid')",
+            (str(uuid.uuid4()), ids["plain"], f"{ids['plain']}/l.wav"),
+        )
+    got = {}
+    monkeypatch.setattr(names, "name_song", lambda job_id, bpm, loops: got.update({job_id: loops}))
+    names.run(1000, write=False)
+    assert got[ids["plain"]] == [{"start_bar": 0, "start_sec": 1.5}]
+
+
+def test_the_old_scores_are_logged_before_the_save(weak, monkeypatch):
+    ids, events, _, owner = weak
+    seen = []
+    log = names.log_structured
+
+    def logged(level, event, **fields):
+        if event == "saved_song_renaming":
+            seen.append(_details(ids)[events["named"]]["song_parts"])
+        log(level, event, **fields)
+
+    monkeypatch.setattr(names, "log_structured", logged)
+    assert names.rename_weak_solos(owner, 1000, write=True)["saved"] == 1
+    assert seen == [NAMED], "a run that dies in the save must not lose the old scores"
+
+
+def test_a_renamed_part_keeps_everything_but_its_name_and_score():
+    saved = [{**NAMED[0]}, {**NAMED[1], "kept": 1}, *NAMED[2:]]
+    found = [AGAIN[0], {**AGAIN[1], "new": 2}, *AGAIN[2:]]
+    assert names.without_weak_solos(saved, found)[1] == {**RENAMED[1], "kept": 1}

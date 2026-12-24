@@ -179,6 +179,8 @@ export const UNDO_REPEAT_GUARD_MS = 500;
 
 const NO_ANSWER = 'We could not reach stem-loops. Check your connection and try again.';
 const STILL_SAVING = 'Still saving. Try again.';
+/** QA R13: another tab changed the order first; the page now shows the order as saved. */
+export const STALE_ORDER_LINE = 'This set changed in another tab. It now shows the saved order, so move the song again.';
 /** `unknown`: no answer, or only part of one, so the server may have it. */
 type AddErrors = Readonly<Record<string, { title: string; message: string; unknown?: true }>>;
 /** The page's one line for adds that failed: refused ones, then unknown ones; which songs, or how many, and the latest reason. */
@@ -221,6 +223,8 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const [editCopy, setEditCopy] = useState(false);
   const [backFromEdit, setBackFromEdit] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  /** QA R5/R7 (12-24): a change came back 401, so the session ended: say so, with the way back in. */
+  const [signedOut, setSignedOut] = useState(false);
   const [confirm, setConfirm] = useState(false);
   /** Is this list's share link on? Null until ShareSet knows (or when it could not find out). */
   const [linkOn, setLinkOn] = useState<boolean | null>(null);
@@ -504,12 +508,15 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
 
   const write = async (url: string, method: string, body?: unknown, keepalive = false): Promise<Response | null> => {
     try {
-      return await fetch(url, {
+      const res = await fetch(url, {
         method,
         headers: { 'content-type': 'application/json' },
         body: body === undefined ? undefined : JSON.stringify(body),
         ...(keepalive ? { keepalive: true } : {}),
       });
+      // QA R7 (12-24): any answer but 401 means they are signed in again, so "wasn't saved" goes.
+      if (res.status !== 401) setSignedOut(false);
+      return res;
     } catch {
       setNotice(NO_ANSWER);
       return null;
@@ -524,8 +531,10 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
     const res = await write(`${api}/songs`, 'PUT', { order: order.map((it) => it.item_id) });
     setSongOps((n) => n - 1);
     if (!res?.ok) {
-      const b = (await res?.json().catch(() => ({}))) as { message?: string } | undefined;
-      if (res) setNotice(b?.message ?? 'We could not move that song. Please try again.');
+      const b = (await res?.json().catch(() => ({}))) as { message?: string; error_code?: string } | undefined;
+      // QA R13 (12-24): the list is reloaded right below, so don't ask them to reload it. (A 401 needs
+      // no line of its own: that reload answers 401 too, and the page becomes its signed-out state.)
+      if (res) setNotice(b?.error_code === 'STALE_ORDER' ? STALE_ORDER_LINE : (b?.message ?? 'We could not move that song. Please try again.'));
       await reload();
     } else {
       setNotice(done);
@@ -800,6 +809,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const sendAdd = async ({ job_id, state: songState, source, title }: AddableSong): Promise<AddResult> => {
     try {
       const res = await fetch(`${api}/songs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ job_id }), keepalive: true });
+      if (res.status !== 401) setSignedOut(false); // QA R7: signed in again
       const b = (await res.json().catch(() => null)) as { item_id?: string; message?: string } | null;
       if (!res.ok || !b?.item_id) {
         // The route's own refusals come with words. Without them (a gateway's 504, a body cut off) the song may be in.
@@ -913,6 +923,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const sendMakeAgain = async (it: SetListItem): Promise<string | null> => {
     try {
       const res = await fetch(itemAudioApi(id, it.item_id), { method: 'POST', cache: 'no-store' });
+      if (res.status !== 401) setSignedOut(false); // QA R7: signed in again
       const b = (await res.json().catch(() => null)) as (Partial<MakeAudioResponse> & { error_code?: string; message?: string }) | null;
       if (!res.ok || !b?.id) return b?.error_code === NO_LINK ? NO_LINK_MSG : b?.message || 'We could not make this song again. Please try again.';
       let now: Partial<SetListItem> = { state: 'processing', job_id: b.id };
@@ -954,7 +965,17 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       globalThis.location?.assign('/sets');
       return;
     }
+    // QA R5: already deleted (another tab, another device) is what they asked for: go to the list.
+    if (res?.status === 404) {
+      globalThis.location?.assign('/sets');
+      return;
+    }
     setConfirm(false);
+    if (res?.status === 401) {
+      setNotice(null);
+      setSignedOut(true);
+      return;
+    }
     if (res) setNotice('We could not delete that set. Please try again.');
   };
 
@@ -970,6 +991,11 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       // PATCH was in flight must stay out (review R2 of #611).
       setState((s) => (s.kind === 'ok' ? { kind: 'ok', list: { ...s.list, name: checked.name } } : s));
       setRename(false);
+      return;
+    }
+    if (res?.status === 401) {
+      setFormError(null);
+      setSignedOut(true);
       return;
     }
     const b = (await res?.json().catch(() => ({}))) as { message?: string } | undefined;
@@ -1104,6 +1130,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
               onClick={() => {
                 setName(list.name);
                 setFormError(null);
+                setSignedOut(false); // a new try: the sheet starts clean
                 setRename(true);
               }}
             >
@@ -1125,6 +1152,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
       <p className={styles.status} role="status" aria-live="polite" data-testid="set-notice">
         {addingLine && !addOpen && notice !== STILL_SAVING ? addingLine : (notice ?? '')}
       </p>
+      {signedOut && !rename ? <SignedOutLine id={id} /> : null}
 
       {list.items.length === 0 ? (
         <>
@@ -1394,6 +1422,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
               {formError}
             </p>
           ) : null}
+          {signedOut ? <SignedOutLine id={id} /> : null}
           <button type="submit" disabled={renaming} style={{ ...buttonBase, ...primaryButton }}>
             Save
           </button>
@@ -1404,3 +1433,16 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
 }
 
 export default SetListView;
+
+/** QA R5/R7 (12-24): the session ended while the set was open. The change was not made; this is the way back. */
+export const SIGNED_OUT_LINE = 'You were signed out, so that change wasn’t saved.';
+function SignedOutLine({ id }: { id: string }) {
+  return (
+    <p className={styles.error} role="alert" data-testid="set-signed-out">
+      {SIGNED_OUT_LINE}
+      <a className={`${styles.textLink} ${styles.ownLine}`} href={`/login?return_to=/sets/${encodeURIComponent(id)}`}>
+        Sign in
+      </a>
+    </p>
+  );
+}

@@ -23,6 +23,10 @@ import styles from './SetLists.module.css';
 export const SHARE_REPEAT_GUARD_MS = 500;
 
 const FAILED = 'We could not reach stem-loops. Check your connection and try again.';
+/** QA R7: the link was not changed because the session ended. */
+export const SIGNED_OUT_SHARE = 'You were signed out, so the link wasn’t changed.';
+/** The same, for a turn-off answered after the sheet was closed: the link is still on. */
+export const SIGNED_OUT_SHARE_ON = 'You were signed out, so your link is still on.';
 
 export interface ShareSetProps {
   readonly open: boolean;
@@ -47,6 +51,9 @@ export function ShareSet({ open, onClose, onReopen, returnFocus, listId, name, h
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [message, setMessage] = useState('');
+  /** QA R7 (12-24): a 401 means the session ended, so the line carries the way back in. Read from the
+      line itself, so the link can never stay behind without its sentence. */
+  const signedOut = message === SIGNED_OUT_SHARE || message === SIGNED_OUT_SHARE_ON;
   const field = useRef<HTMLInputElement | null>(null);
   const root = useRef<HTMLElement | null>(null);
   /** What to focus after the next render (a button, or 'said': the message line), so focus never falls to <body>. */
@@ -100,7 +107,7 @@ export function ShareSet({ open, onClose, onReopen, returnFocus, listId, name, h
       const res = await fetch(api, { method });
       const b = (await res.json().catch(() => null)) as (ShareResponse & { message?: string }) | null;
       if (!res.ok) {
-        setMessage(b?.message ?? FAILED);
+        setMessage(res.status === 401 ? SIGNED_OUT_SHARE : (b?.message ?? FAILED));
         return false;
       }
       setUrl(linkOf(b));
@@ -130,7 +137,7 @@ export function ShareSet({ open, onClose, onReopen, returnFocus, listId, name, h
       setConfirming(false);
       setMessage('Link turned off. It no longer opens this set.');
     } else if (!openNow.current) {
-      setMessage('We could not turn off your link. It may still be on. Please try again.');
+      setMessage((m) => (m === SIGNED_OUT_SHARE ? SIGNED_OUT_SHARE_ON : 'We could not turn off your link. It may still be on. Please try again.'));
       focusNext.current = 'said'; // words written while the sheet was hidden are not read out
       onReopen();
     }
@@ -252,6 +259,13 @@ export function ShareSet({ open, onClose, onReopen, returnFocus, listId, name, h
         ) : null}
         <p className={`${styles.shareSaid} ${styles.focusTarget}`} role="status" tabIndex={-1} data-share="said" data-testid="set-share-message">
           {message}
+          {signedOut ? (
+            <>
+              <a className={`${styles.textLink} ${styles.ownLine}`} href={`/login?return_to=/sets/${encodeURIComponent(listId)}`}>
+                Sign in
+              </a>
+            </>
+          ) : null}
         </p>
       </section>
     </Sheet>

@@ -102,49 +102,58 @@ export function StartCard({ part, pending, stems, canCount, progress, missing, m
   // A passive effect: the chord area comes later in the tree, so its ref is set only by then.
   useEffect(() => {
     const area = areaRef.current;
-    // On a computer: the card's top is the big-chord block's top, and the block is as tall as the
-    // part of the card above the current bar line.
+    // On a computer the card lies over the big-chord block, which is made as tall as the part of
+    // the card above the current bar line (`onCover`), so the bars start below the card.
     let coverPx = -1;
-    const place = (card: HTMLElement, a: HTMLElement) => {
-      const hero = a.querySelector<HTMLElement>('[data-testid="phone-hero"]');
-      const anchor = card.offsetParent;
-      if (!hero || !anchor) {
-        // No big chord (yet): the CSS place, which is where it was before 29C. While the chords
-        // are still on their way the card waits unseen, so it does not show there and then move.
-        card.style.removeProperty('top');
-        return !a.querySelector('[data-testid="completed-job-message"][data-state="loading"]');
-      }
-      // Set here, not through React: the room below (maxHeight) is read from it straight after.
-      // React never writes `top` (it is not in the style prop), so it stays. A block not yet
-      // covered still has its own 6px above it: the card goes where it will be once covered.
-      const top = hero.getBoundingClientRect().top - (hero.dataset.covered ? 0 : COVER_PULL_PX);
-      card.style.top = `${Math.round(top - anchor.getBoundingClientRect().top)}px`;
-      return true;
-    };
     const fit = () => {
       const card = cardRef.current;
       if (!card || !area) return;
-      const shown = desktop ? place(card, area) : true;
-      const full = Math.floor(area.getBoundingClientRect().bottom - card.getBoundingClientRect().top);
-      // On a computer the bars start below the card when there is room for them: the card keeps
-      // the current bar line clear (the stage says how much: the line at its least and the gap
-      // above it), but only if all of the card still fits above it. If not (large text, a short
-      // window) it takes the whole room, as before 29C, and lies over the line: a choice is
-      // never hidden to keep a line of bars in view.
-      const line = desktop ? Number(area.querySelector<HTMLElement>('[data-testid="phone-bar-lines"]')?.dataset.lineMin) || 0 : 0;
+      const box = area.getBoundingClientRect();
       const b = bodyRef.current;
+      // All of the card, with what it scrolls out of view.
       const natural = Math.ceil(card.getBoundingClientRect().height + (b ? b.scrollHeight - b.clientHeight : 0));
-      const keep = line > 0 && natural + line <= full;
-      if (full > 0) setMaxHeight(keep ? full - line : full);
+      let block: number | null = null;
+      let line = 0;
       if (desktop) {
-        // The block: the card's height, or (lying over the line) what is left above the line.
-        const h = Math.max(0, Math.min(natural, full - line));
+        const hero = area.querySelector<HTMLElement>('[data-testid="phone-hero"]');
+        const anchor = card.offsetParent;
+        // Set here, not through React: the room below (maxHeight) is read from it straight after.
+        // React never writes `top` (it is not in the style prop), so it stays. Without it the card
+        // is at its CSS place, where it was before 29C.
+        card.style.removeProperty('top');
+        if (hero && anchor) {
+          // Where the block's top is once covered (until then it still has its own 6px above it).
+          block = hero.getBoundingClientRect().top - (hero.dataset.covered ? 0 : COVER_PULL_PX);
+          // The current bar line at its least and the gap above it (the stage says).
+          line = Number(area.querySelector<HTMLElement>('[data-testid="phone-bar-lines"]')?.dataset.lineMin) || 0;
+          // The card's top is the block's, so the position line above the block stays in view.
+          // With large text the block starts below the CSS place (the position line and the
+          // transport grow): there the card keeps the CSS place, as before 29C, and lies over the
+          // position line rather than lose its own room. Neither place depends on the area's
+          // height, which changes as the song becomes ready, so the card does not move then.
+          const top = Math.min(block, card.getBoundingClientRect().top);
+          card.style.top = `${Math.round(top - anchor.getBoundingClientRect().top)}px`;
+        } else if (area.querySelector('[data-testid="completed-job-message"][data-state="loading"]')) {
+          // The chords are on their way: the card waits unseen, so it never shows here and then moves.
+          return;
+        }
+      }
+      const top = card.getBoundingClientRect().top;
+      const full = Math.floor(box.bottom - top);
+      // The bars start below the card when all of the card and the current bar line fit. If not
+      // (large text, a short window) the card takes the whole room to the area's end, as before
+      // 29C, and lies over the line: a choice is never hidden to keep a line of bars in view.
+      const keep = block !== null && line > 0 && natural + line <= full;
+      if (full > 0) setMaxHeight(keep ? full - line : full);
+      if (block !== null) {
+        // The block ends where the card does, or (the card lying over the bar line) above the line.
+        const h = Math.max(0, Math.floor(Math.min(top + Math.min(natural, full), box.bottom - line) - block));
         if (h !== coverPx) {
           coverPx = h;
           cover.current?.(h);
         }
-        if (shown) setPlaced(true);
       }
+      if (desktop) setPlaced(true);
       skipCovered();
       readMore();
     };

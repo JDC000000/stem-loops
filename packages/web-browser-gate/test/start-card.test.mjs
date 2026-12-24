@@ -8,7 +8,10 @@
 //   * it does not move when the song becomes ready and the transport appears (on a computer the
 //     transport's room is held while the song loads, 29C), nor when a part turns out missing;
 //   * on a computer (29C) it lies over exactly the big chord: its top is the big chord's top, the
-//     chord grid starts below its bottom edge, and no line of the big chord shows past that edge;
+//     block is there but not drawn (transparent, no pointer, aria-hidden), the current bar line is
+//     drawn; when all of the card and that line fit, the block is the card's height and the chord
+//     grid starts below the card, and when not (1024x500) the card has its whole room and the block
+//     ends where the line's room starts; no line of the big chord shows past the card's edge;
 //   * neither the page nor the player scrolls; every target is >= 44x44;
 //   * an open sheet (Song info) covers the card;
 //   * text at twice the size (320 wide): the card scrolls inside itself and still covers no control.
@@ -32,7 +35,7 @@ const SHOTS = process.env.START_SHOTS;
 const CHORDS = JSON.parse(readFileSync(join(WEB, 'test/fixtures/play-chords-3m33s.json'), 'utf8'));
 const STEMS = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
 // 1024x625 and 1024x768: the narrowest computer card, where five natural-width parts are tightest.
-const SIZES = [[320, 568], [375, 812], [844, 390], [1024, 625], [1024, 768], [1280, 800], [1366, 625]];
+const SIZES = [[320, 568], [375, 812], [844, 390], [1024, 500], [1024, 625], [1024, 768], [1280, 800], [1366, 625]];
 const SECTIONS = Array.from({ length: 6 }, (_, i) => ({ startSec: i * 35, endSec: (i + 1) * 35, label: 'x' }));
 const IDLE = { status: 'idle', positionSec: 0, durationSec: 0, stems: [], loop: null, degraded: null, error: null };
 const LOADING = { kind: 'loading', loaded: 3, total: 6 };
@@ -146,7 +149,18 @@ const measure = () => {
       const r = g && g.getBoundingClientRect();
       return r && r.height >= 1 ? r.top : null;
     })(),
-    hero: document.querySelector('[data-testid="phone-hero"]')?.getBoundingClientRect().top ?? null,
+    // The big-chord block, how it is hidden, and what decides its height (29C).
+    hero: (() => {
+      const h = document.querySelector('[data-testid="phone-hero"]');
+      if (!h) return null;
+      const r = h.getBoundingClientRect();
+      const s = getComputedStyle(h);
+      return { top: r.top, bottom: r.bottom, covered: h.dataset.covered ?? null, opacity: s.opacity, visibility: s.visibility, pointer: s.pointerEvents, hidden: h.getAttribute('aria-hidden') };
+    })(),
+    area: document.querySelector('[data-testid="player-harmony-track"]').getBoundingClientRect().bottom,
+    lineMin: Number(document.querySelector('[data-testid="phone-bar-lines"]')?.dataset.lineMin ?? NaN),
+    shownLine: document.querySelector('[data-testid="phone-bar-lines"]')?.dataset.shown === 'true' ? document.querySelector('[data-testid="phone-line-current"]')?.getBoundingClientRect().bottom ?? null : null,
+    natural: c.height + Math.max(0, ...[...card.querySelectorAll('div')].map((e) => e.scrollHeight - e.clientHeight)),
     cutLines: (() => {
       const out = [];
       const st = document.querySelector('[data-testid="phone-chords"]');
@@ -183,11 +197,26 @@ async function check(page, tag, want = {}) {
     assert.ok(m.pageScroll <= 0 && m.playerScroll <= 0, `${tag}: scrolls (${m.pageScroll}/${m.playerScroll})`);
   }
   if (want.transport !== undefined) assert.equal(m.transport, want.transport, `${tag}: transport`);
-  // A computer (29C): the card lies over exactly the big chord. The grid starts below its bottom
-  // edge, and no line of the big-chord block shows past that edge.
+  // A computer (29C): the card lies over exactly the big chord, which is there, covered and not
+  // drawn (transparent, no pointer, out of the accessibility tree). The current bar line is drawn
+  // and inside the chord area. When all of the card and that line fit below the block's top, the
+  // block is the card's height and the grid starts below the card; when not, the card takes the
+  // room to the area's end and the block ends where the line's room begins. No line of the
+  // big-chord block shows past the card's edge.
   if (m.vw >= 1024 && m.vh >= 500) {
-    if (m.hero !== null) assert.ok(Math.abs(t - m.hero) <= 1, `${tag}: the card's top (${t}) is not the big chord's top (${m.hero})`);
-    if (m.grid !== null) assert.ok(b <= m.grid + 0.5, `${tag}: the card (bottom ${b}) runs over the chord grid (top ${m.grid})`);
+    const h = m.hero;
+    assert.ok(h, `${tag}: no big-chord block`);
+    assert.deepEqual([h.covered, h.opacity, h.visibility, h.pointer, h.hidden], ['true', '0', 'visible', 'none', 'true'], `${tag}: the covered block is not hidden as it should be`);
+    assert.ok(Math.abs(t - h.top) <= 1, `${tag}: the card's top (${t}) is not the big chord's top (${h.top})`);
+    assert.ok(m.lineMin > 0 && m.grid !== null, `${tag}: no chord grid`);
+    assert.ok(m.shownLine !== null && m.shownLine <= m.area + 0.5, `${tag}: the current bar line is not drawn inside the chord area (${m.shownLine} / ${m.area})`);
+    if (m.natural + m.lineMin <= Math.floor(m.area - t)) {
+      assert.ok(Math.abs(h.bottom - b) <= 1, `${tag}: the block (bottom ${h.bottom}) is not the card's height (bottom ${b})`);
+      assert.ok(b <= m.grid + 0.5, `${tag}: the card (bottom ${b}) runs over the chord grid (top ${m.grid})`);
+    } else {
+      assert.ok(Math.abs(b - Math.min(t + m.natural, Math.floor(m.area))) <= 1, `${tag}: the card (bottom ${b}) does not take the room it needs (${t} + ${m.natural}, area ${m.area})`);
+      assert.ok(Math.abs(h.bottom - Math.min(b, m.area - m.lineMin)) <= 1, `${tag}: the block (bottom ${h.bottom}) does not end above the bar line's room (${m.area} - ${m.lineMin})`);
+    }
     assert.deepEqual(m.cutLines, [], `${tag}: the card cuts a line of the big chord`);
   }
   return m;

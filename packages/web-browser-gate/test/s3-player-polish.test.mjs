@@ -5,14 +5,15 @@
 // 3m33s chord fixture. Layout cannot be checked in happy-dom (no layout engine), so these live here.
 //
 //   QA-03  320x568: the ⋯ menu fits the screen (every item inside the viewport, the menu does not
-//          scroll), with every item a song can have (design D6, audit #2: all chords, speed,
+//          scroll), with every item a song can have (design D6, audit #2: all chords,
 //          capo, count-in, add to set list, song info, feedback); and Play is fully on screen with no scroll in
-//          the states a first visit has (pills, the first-run hint; no light-audio notice since
+//          the states a first visit has (the line that names the part; no light-audio notice since
 //          #616, design audit #4) and with a real notice bar (a missing stem).
-//   QA-05  320 / 360 / 390 wide: the header shows the artist in full (not "T…" / "The R…").
-//   QA-06  the "Tap to jump · hold to loop" pill and the "+N more" cue never cover the chord
-//          area (phones and desktop, tall and short).
-//   QA-08  desktop chips read "Part 1 · 0:00": the space before the "·" is drawn.
+//   QA-05  phones: the header leaves the artist out (never "T…" / "The R…"), and Song info names
+//          it whole; a computer shows it, cut only when the line is full.
+//   QA-06  nothing lies over the chord area: the section strip, the line that names the part and
+//          the transport stay clear of it (phones and desktop, tall and short).
+//   QA-08  desktop chips read "Section 1 · 0:00": the space before the "·" is drawn.
 //
 // It FAILS (does not skip) when Chromium or the page is missing, and asserts that what it
 // measured exists (an empty selector cannot pass a "nothing overlaps" check).
@@ -88,18 +89,17 @@ async function bundle() {
 
 /**
  * Open the player. `light`: the phone's light-audio path (since #616 it shows no notice bar);
- * `missing`: stems that failed to load, so the notice bar shows a real problem; `hintSeen`: the first-run strip hint already dismissed; `signedIn`: a session cookie and a
+ * `missing`: stems that failed to load, so the notice bar shows a real problem; `signedIn`: a session cookie and a
  * set list, so the ⋯ menu also has "Add to <last list>".
  */
-async function open(browser, built, [width, height], { light = false, missing = [], hintSeen = false, signedIn = false, touch = width < 1024, artist = ARTIST, bpm = 102, chords = true, loop = null, title = TITLE, transpose = 0, loading = false, counts = null, pos = 10, key = 'A major', chordSegments = null } = {}) {
+async function open(browser, built, [width, height], { light = false, missing = [], signedIn = false, touch = width < 1024, artist = ARTIST, bpm = 102, chords = true, loop = null, title = TITLE, transpose = 0, loading = false, counts = null, pos = 10, key = 'A major', chordSegments = null } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height }, isMobile: touch, hasTouch: touch });
-  await ctx.addInitScript(([seenHint, semis]) => {
+  await ctx.addInitScript((semis) => {
     try {
-      if (seenHint) localStorage.setItem('sl.play.sectionHintSeen.v1', '1');
       // lib/play/transpose.ts TRANSPOSE_KEY_PREFIX + the gate's job id: -2 shows "Capo 2".
       if (semis) localStorage.setItem('sl.play.transpose.v1.polish-gate', String(semis));
     } catch { /* none */ }
-  }, [hintSeen, transpose]);
+  }, transpose);
   if (signedIn) await ctx.addCookies([{ name: 'sb-gate-auth-token', value: 'x', url: 'http://gate.test/' }]);
   const page = await ctx.newPage();
   const errors = [];
@@ -163,10 +163,10 @@ const SCREEN = () => {
     play: box(q('[data-testid="transport-play"]')),
     chords: box(q('[data-testid="player-harmony-track"]')),
     slots: [...document.querySelectorAll('[data-testid="player-harmony-track"] [data-testid^="phone-slot-"]')].map(box).filter(Boolean),
-    hint: box(q('[data-testid="section-first-hint"]')),
-    more: box(q('[data-testid="section-more"]')),
+    strip: box(q('[data-testid="section-strip"]')),
+    transport: box(q('[data-testid="transport"]')),
     notice: box(q('[data-testid="player-notice"]')),
-    pills: box(q('[data-testid="part-pills"]')),
+    part: box(q('[data-testid="part-line-text"]')),
     artist: artist
       ? { box: box(artist), clientW: artist.clientWidth, scrollW: artist.scrollWidth, text: artist.textContent }
       : null,
@@ -239,13 +239,15 @@ test('#596 overlapPairs: finds sibling targets that cover each other, and nothin
 export function menuFindings(tag, st, m) {
   const f = [];
   const names = m.items.map((i) => i.name);
-  const want = ['Count-in', 'Add to set list…', 'Song info', 'Send feedback'];
-  if (st.chords !== false) want.push('See all chords', '100%', 'Lower by one semitone');
+  const want = ['Count in every time', 'Add to set list…', 'Song info', 'Send feedback'];
+  if (st.chords !== false) want.push('See all chords', 'Lower by one semitone');
   for (const x of want) if (!names.some((n) => n.startsWith(x))) f.push(`${tag}: no "${x}" item, so this case does not test what it names`);
   // Design D6 (audit #2): the chord view is in the All chords sheet, Rename parts in Song info,
   // and the set lists are ONE item ("Add to set list…", the quick add is in its sheet).
   for (const x of ['Simple', 'Detailed', 'Rename parts']) if (names.some((n) => n.startsWith(x))) f.push(`${tag}: "${x}" is in the ⋯ menu (D6 moved it out)`);
   if (names.some((n) => n.startsWith('Add to ') && n !== 'Add to set list…')) f.push(`${tag}: a quick "Add to <list>" is in the ⋯ menu (D6: one set-list item)`);
+  // Speed has its own button by Play.
+  for (const n of names) if (/^\d+%/.test(n)) f.push(`${tag}: the speed "${n}" is in the ⋯ menu`);
   if (st.chords === false && names.some((n) => n.startsWith('See all chords'))) f.push(`${tag}: chord items shown with no chords`);
   if (Boolean(st.easiest) !== names.some((n) => n.startsWith('Easiest: Capo '))) f.push(`${tag}: the easiest capo pill ${st.easiest ? 'is missing' : 'shows'}`);
   if (m.scroll > 0) f.push(`${tag}: the menu scrolls by ${m.scroll}px`);
@@ -269,10 +271,13 @@ export function menuFindings(tag, st, m) {
       if (!m.value || m.value.stepperOver > 0.5) f.push(`${tag}: the transpose value "${m.value?.text}" does not fit: the stepper overflows its box by ${m.value?.stepperOver}px`);
     }
   }
-  // D6: Count-in is the toggle alone. With no tempo the disabled toggle keeps its reason for
-  // screen readers (aria-describedby, 1px sr-only), never a visible line.
-  if (st.bpm === null && !m.note) f.push(`${tag}: the count-in toggle is disabled but has no screen-reader reason ("why")`);
-  if (m.note && m.note.h > 2) f.push(`${tag}: a count-in note line shows (${m.note.h.toFixed(1)}px); D6 keeps the toggle only`);
+  // One line under the toggle says what it does, or why it cannot be turned on; it is read out too.
+  if (!m.note) f.push(`${tag}: no line under the count-in toggle`);
+  else {
+    if (!(m.note.h > 10)) f.push(`${tag}: the count-in line is not visible (${m.note.h.toFixed(1)}px)`);
+    if (!inside(m.note, m.w, m.h)) f.push(`${tag}: the count-in line is outside the screen (${Math.round(m.note.top)}-${Math.round(m.note.bottom)})`);
+    if (/tempo|BPM/i.test(m.note.text) !== (st.bpm === null)) f.push(`${tag}: the count-in line reads "${m.note.text}"`);
+  }
   if (st.name === 'count-in on' && m.countIn !== 'true') f.push(`${tag}: count-in did not turn on`);
   return f;
 }
@@ -305,11 +310,11 @@ export function fullFindings(m) {
 // and stepper-overflow check must fire, so removing any of them fails here (#593 R5).
 test('#596 finding-builders: overlaps (incl. the value text) and stepper overflow are reported', () => {
   const box = (name, top, left = 10, right = 290, h = 44) => ({ name, top, bottom: top + h, left, right, h, w: right - left });
-  const names = ['Song info', 'See all chords', '100%', 'Lower by one semitone', 'Raise by one semitone', 'Reset to original chords', 'Count-in', 'Add to set list…', 'Send feedback'];
+  const names = ['Song info', 'See all chords', 'Easiest: none', 'Lower by one semitone', 'Raise by one semitone', 'Reset to original chords', 'Count in every time', 'Add to set list…', 'Send feedback'];
   const items = () => names.map((n, i) => box(n, 10 + i * 46));
   const st = { name: 'Capo 6', act: ['transpose-down'] };
   const menu = (over = {}) => ({
-    top: 0, bottom: 560, items: items(), w: 318, h: 568, scroll: 0, note: null, countIn: 'false',
+    top: 0, bottom: 560, items: items(), w: 318, h: 568, scroll: 0, note: { ...box('note', 480, 10, 290, 20), text: 'One bar of clicks first.' }, countIn: 'false',
     reset: { ...box('Reset', 286, 240, 299), name: 'Reset to original chords', text: 'Reset' }, downTop: 286,
     value: { text: 'Capo 6', stepperOver: 0 },
     valText: { name: 'transpose value', top: 600, bottom: 620, left: 130, right: 190 },
@@ -319,14 +324,14 @@ test('#596 finding-builders: overlaps (incl. the value text) and stepper overflo
   // The value text over the LAST item (so the valText argument and every pair are needed).
   assert.deepEqual(menuFindings('t', st, menu({ valText: { name: 'transpose value', top: 390, bottom: 410, left: 130, right: 190 } })), ['t: "Send feedback" and "transpose value" overlap by 60.0x20.0px']);
   const two = items();
-  two[2] = box('100%', two[1].top + 20);
-  assert.deepEqual(menuFindings('t', st, menu({ items: two })), ['t: "See all chords" and "100%" overlap by 280.0x24.0px']);
+  two[2] = box('Easiest: none', two[1].top + 20);
+  assert.deepEqual(menuFindings('t', st, menu({ items: two })), ['t: "See all chords" and "Easiest: none" overlap by 280.0x24.0px']);
   assert.deepEqual(menuFindings('t', st, menu({ value: { text: 'Capo 6', stepperOver: 9 } })), ['t: the transpose value "Capo 6" does not fit: the stepper overflows its box by 9px']);
   assert.deepEqual(menuFindings('t', st, menu({ valText: null })), ['t: no transpose value text measured']);
-  assert.deepEqual(menuFindings('t', { name: 'no chords', chords: false }, menu({ valText: null, items: items().filter((i) => !['See all chords', '100%', 'Lower by one semitone'].includes(i.name)) })), [], 'no chords: no value text is expected');
+  assert.deepEqual(menuFindings('t', { name: 'no chords', chords: false }, menu({ valText: null, items: items().filter((i) => !['See all chords', 'Lower by one semitone'].includes(i.name)) })), [], 'no chords: no value text is expected');
   // #593 R6: every other check, one broken field at a time -> exactly its line.
   const noChords = { name: 'no chords', chords: false };
-  const chordless = () => items().filter((i) => !['See all chords', '100%', 'Lower by one semitone'].includes(i.name));
+  const chordless = () => items().filter((i) => !['See all chords', 'Lower by one semitone'].includes(i.name));
   assert.deepEqual(menuFindings('t', st, menu({ items: items().filter((i) => i.name !== 'Add to set list…') })), ['t: no "Add to set list…" item, so this case does not test what it names']);
   // 26B (fable R7 survivor): a chord state must list the chord items too.
   assert.deepEqual(menuFindings('t', st, menu({ items: items().filter((i) => i.name !== 'Lower by one semitone') })), ['t: no "Lower by one semitone" item, so this case does not test what it names']);
@@ -335,6 +340,7 @@ test('#596 finding-builders: overlaps (incl. the value text) and stepper overflo
     assert.deepEqual(menuFindings('t', st, menu({ items: [...items(), box(x, 700)] })).filter((l) => !l.includes('outside')), [`t: "${x}" is in the ⋯ menu (D6 moved it out)`]);
   }
   assert.deepEqual(menuFindings('t', st, menu({ items: [...items(), box('Add to Friday gig', 700)] })).filter((l) => !l.includes('outside')), ['t: a quick "Add to <list>" is in the ⋯ menu (D6: one set-list item)']);
+  assert.deepEqual(menuFindings('t', st, menu({ items: [...items(), box('75%', 424 + 46)] })), ['t: the speed "75%" is in the ⋯ menu']);
   assert.deepEqual(menuFindings('t', noChords, menu({ valText: null })), ['t: chord items shown with no chords']);
   assert.deepEqual(menuFindings('t', noChords, menu({ valText: null, items: chordless() })), []);
   assert.deepEqual(menuFindings('t', st, menu({ scroll: 5 })), ['t: the menu scrolls by 5px']);
@@ -352,13 +358,13 @@ test('#596 finding-builders: overlaps (incl. the value text) and stepper overflo
   assert.deepEqual(menuFindings('t', st, menu({ reset: { ...menu().reset, w: 40 } })), ['t: the reset is 40.0px wide']);
   assert.deepEqual(menuFindings('t', st, menu({ value: null })), ['t: the transpose value "undefined" does not fit: the stepper overflows its box by undefinedpx']);
   const noTempo = { name: 'no tempo', bpm: null };
-  const note = { ...box('note', 100, 10, 290, 1) };
-  assert.deepEqual(menuFindings('t', noTempo, menu({ note })), [], 'no tempo: a 1px screen-reader-only reason');
-  assert.deepEqual(menuFindings('t', noTempo, menu({ note: null })), ['t: the count-in toggle is disabled but has no screen-reader reason ("why")']);
-  assert.deepEqual(menuFindings('t', noTempo, menu({ note: { ...note, h: 16 } })), ['t: a count-in note line shows (16.0px); D6 keeps the toggle only']);
-  assert.deepEqual(menuFindings('t', { name: 'all items' }, menu({ note: { ...note, h: 3 } })), ['t: a count-in note line shows (3.0px); D6 keeps the toggle only']);
-  assert.deepEqual(menuFindings('t', { name: 'all items' }, menu({ note: { ...note, h: 2 } })), [], 'a 2px box is not a line');
-  assert.deepEqual(menuFindings('t', { name: 'all items' }, menu({ note: null })), [], 'with a tempo there is no reason at all');
+  const why = { ...box('note', 480, 10, 290, 20), text: 'Needs the song\'s tempo.' };
+  assert.deepEqual(menuFindings('t', noTempo, menu({ note: why })), [], 'no tempo: the line says why');
+  assert.deepEqual(menuFindings('t', noTempo, menu()), ['t: the count-in line reads "One bar of clicks first."']);
+  assert.deepEqual(menuFindings('t', { name: 'all items' }, menu({ note: why })), ['t: the count-in line reads "Needs the song\'s tempo."']);
+  assert.deepEqual(menuFindings('t', noTempo, menu({ note: null })), ['t: no line under the count-in toggle']);
+  assert.deepEqual(menuFindings('t', noTempo, menu({ note: { ...why, h: 1 } })), ['t: the count-in line is not visible (1.0px)']);
+  assert.deepEqual(menuFindings('t', noTempo, menu({ note: { ...why, bottom: 590 } })), ['t: the count-in line is outside the screen (480-590)']);
   assert.deepEqual(menuFindings('t', { name: 'count-in on' }, menu()), ['t: count-in did not turn on']);
   assert.deepEqual(menuFindings('t', { name: 'count-in on' }, menu({ countIn: 'true' })), []);
 
@@ -400,8 +406,8 @@ test('setup: bundle PlayerView and launch Chromium', async () => {
 
 // ── QA-03: the ⋯ menu at 320x568 ─────────────────────────────────────────────────────────
 // Every state that changes what the menu holds: all items (signed in, a last-used list, chords,
-// speed, capo, count-in; D6: one "Add to set list…"); transposed (+ "Reset to original chords"), at the widest value
-// ("Capo 6"); count-in on; no tempo (count-in disabled, its sr-only reason, no BPM chip) while
+// capo, count-in; D6: one "Add to set list…"); transposed (+ "Reset to original chords"), at the widest value
+// ("Capo 6"); count-in on; no tempo (count-in disabled, its line says why) while
 // transposed; no chords (no chord items); a loop on. Every item inside the screen, no scroll
 // inside the menu, every target >= 44px tall.
 const UP = { A: 'A#', B: 'C', C: 'C#', D: 'D#', E: 'F', F: 'F#', G: 'G#', 'A#': 'B', 'C#': 'D', 'D#': 'E', 'F#': 'G', 'G#': 'A' };
@@ -438,7 +444,7 @@ for (const vp of [[318, 568], [320, 568], [375, 667], [360, 740]]) {
           const menu = document.getElementById('player-menu');
           const box = (el) => { const b = el.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, left: b.left, right: b.right, h: b.height, w: b.width }; };
           const items = [...menu.querySelectorAll('button, a[href]')].map((el) => ({ name: (el.getAttribute('aria-label') || el.textContent).trim().slice(0, 24), ...box(el) }));
-          const note = document.getElementById('player-count-in-why') ?? document.getElementById('player-count-in-note');
+          const note = document.getElementById('player-count-in-note');
           const reset = document.querySelector('[data-testid="transpose-reset"]');
           const down = document.querySelector('[data-testid="transpose-down"]');
           const val = document.querySelector('[data-testid="transpose-value"]');
@@ -552,9 +558,9 @@ for (const vp of [[360, 760], [390, 844], [1280, 800]]) {
 const STATES = [
   // #616 (design audit #4): a phone's first visit has no light-audio notice bar; the notice
   // slot is for real problems only, so a missing stem stands in for "a notice is showing".
-  { name: 'first visit on a phone (light audio, first-run hint, no notice bar)', light: true, notice: false },
-  { name: 'a missing stem (notice bar + first-run hint)', light: true, missing: ['other'], notice: true },
-  { name: 'returning (pills, no hint)', light: true, hintSeen: true, notice: false },
+  { name: 'light audio (no notice bar)', light: true, notice: false },
+  { name: 'a missing stem (notice bar)', light: true, missing: ['other'], notice: true },
+  { name: 'transposed (Capo 2 in the header)', light: true, transpose: -2, notice: false },
 ];
 const PHONES = [[320, 568], [360, 800], [390, 844]];
 const DESKTOPS = [[1280, 800], [1280, 720], [1280, 600]];
@@ -562,7 +568,7 @@ const DESKTOPS = [[1280, 800], [1280, 720], [1280, 600]];
 const TABLETS = [[768, 1024], [820, 1180], [1023, 768], [1000, 600]];
 
 for (const vp of PHONES) {
-  test(`QA-03 + QA-05 @ ${vp[0]}x${vp[1]}: Play fully on screen with no scroll, and the artist shown in full, in every first-visit state`, async () => {
+  test(`QA-03 + QA-05 @ ${vp[0]}x${vp[1]}: Play fully on screen with no scroll, and the artist left to Song info, in every first-visit state`, async () => {
     assert.ok(browser && built, 'setup test did not run or failed');
     const f = [];
     const log = [];
@@ -571,16 +577,17 @@ for (const vp of PHONES) {
       try {
         const m = await page.evaluate(SCREEN);
         const tag = `${s.name} @ ${vp.join('x')}`;
-        log.push(`${tag}: play ${fmt(m.play)}, notice ${fmt(m.notice)}, pills ${fmt(m.pills)}, artist ${m.artist ? `${m.artist.clientW}/${m.artist.scrollW}px` : 'none'}`);
+        log.push(`${tag}: play ${fmt(m.play)}, notice ${fmt(m.notice)}, part ${fmt(m.part)}`);
         if (s.notice && !m.notice) f.push(`${tag}: no notice, so this state does not test what it names`);
         if (!s.notice && m.notice) f.push(`${tag}: a notice bar shows (${fmt(m.notice)}) with no problem to report`);
         if (m.playerScroll > 0) f.push(`${tag}: the player screen scrolls by ${m.playerScroll}px`);
         if (!inside(m.play, m.innerW, m.innerH)) f.push(`${tag}: Play is cut off (${fmt(m.play)} of ${m.innerH})`);
-        if (!m.artist) f.push(`${tag}: the artist is not in the header`);
-        else {
-          if (m.artist.scrollW > m.artist.clientW + 0.5 || m.artist.clientW < 1) f.push(`${tag}: the artist is truncated (${m.artist.clientW}px shown of ${m.artist.scrollW}px)`);
-          if (!inside(m.artist.box, m.innerW, m.innerH)) f.push(`${tag}: the artist is off screen`);
-        }
+        if (!inside(m.part, m.innerW, m.innerH)) f.push(`${tag}: the line that names the part is cut off (${fmt(m.part)})`);
+        if (m.artist?.box) f.push(`${tag}: the artist shows in the header (${fmt(m.artist.box)})`);
+        await page.click('[data-testid="player-more"]');
+        await page.getByRole('button', { name: 'Song info', exact: true }).click();
+        const named = await page.textContent('[data-testid="info-sheet"] [data-testid="song-info-title"]');
+        if (named !== `${TITLE} · ${ARTIST}`) f.push(`${tag}: Song info reads "${named}"`);
         if (errors.length) f.push(`${tag}: page errors ${errors.join(' | ')}`);
       } finally {
         await ctx.close();
@@ -592,7 +599,7 @@ for (const vp of PHONES) {
 }
 
 for (const vp of [...PHONES, ...TABLETS, ...DESKTOPS]) {
-  test(`QA-06 @ ${vp[0]}x${vp[1]}: the first-run hint and the "+N more" cue never cover the chord area`, async () => {
+  test(`QA-06 @ ${vp[0]}x${vp[1]}: nothing round the chord area lies over it`, async () => {
     assert.ok(browser && built, 'setup test did not run or failed');
     const f = [];
     const log = [];
@@ -601,12 +608,10 @@ for (const vp of [...PHONES, ...TABLETS, ...DESKTOPS]) {
       try {
         const m = await page.evaluate(SCREEN);
         const tag = `${s.name} @ ${vp.join('x')}`;
-        log.push(`${tag}: chords ${fmt(m.chords)}, hint ${fmt(m.hint)}, cue ${fmt(m.more)}, ${m.slots.length} slots, last slot ${fmt(m.slots[m.slots.length - 1])}`);
-        if (!s.hintSeen && !m.hint) f.push(`${tag}: no first-run hint, so this case does not test what it names`);
-        if (s.hintSeen && m.hint) f.push(`${tag}: the first-run hint shows although it was seen`);
+        log.push(`${tag}: chords ${fmt(m.chords)}, strip ${fmt(m.strip)}, part ${fmt(m.part)}, transport ${fmt(m.transport)}, ${m.slots.length} slots, last slot ${fmt(m.slots[m.slots.length - 1])}`);
         if (!m.chords || m.slots.length === 0) f.push(`${tag}: no chord cells measured`);
-        for (const [what, b] of [['first-run hint', m.hint], ['"+N more" cue', m.more]]) {
-          if (!b) continue;
+        for (const [what, b] of [['section strip', m.strip], ['part line', m.part], ['transport', m.transport], ...(s.notice ? [['notice', m.notice]] : [])]) {
+          if (!b) { f.push(`${tag}: no ${what} measured`); continue; }
           if (overlaps(b, m.chords)) f.push(`${tag}: the ${what} (${fmt(b)}) covers the chord area (${fmt(m.chords)})`);
           const hit = m.slots.filter((x) => overlaps(b, x)).length;
           if (hit) f.push(`${tag}: the ${what} covers ${hit} chord cell(s)`);
@@ -622,12 +627,9 @@ for (const vp of [...PHONES, ...TABLETS, ...DESKTOPS]) {
   });
 }
 
-// ── 27C PR-2: the header's one meta line (R1 B1/B2) ─────────────────────────────────────
-// The meta line (.sub) starts 10px left of its text (margin -10px), every item keeps 10px on
-// its left, and clip-path hides .sub's leftmost 10px. Measured here: BPM · key line up with the
-// title and are not cut ("102 BPM", never ".02 BPM"); the "·" before the artist is painted when
-// the artist follows BPM · key on the same line and NOT painted when the artist starts a line
-// (phone, and desktop where .sub sits beside the h1).
+// ── 27C PR-2: the header's one meta line ────────────────────────────────────────────────
+// A phone: the title, and under it BPM · key alone (the artist is in Song info). A computer: the
+// artist, a "·" that is drawn and not read aloud, BPM · key, all on the title's one row.
 const META = () => {
   const q = (s) => document.querySelector(s);
   const r = (el) => { const b = el.getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom }; };
@@ -645,40 +647,41 @@ const META = () => {
     const rs = [...facts.childNodes].filter((n) => n.nodeType === 3 && n.textContent.trim()).flatMap((n) => { const rg = document.createRange(); rg.selectNodeContents(n); return [...rg.getClientRects()]; });
     if (rs.length) factsText = { left: Math.min(...rs.map((x) => x.left)), right: Math.max(...rs.map((x) => x.right)) };
   }
-  const dot = artist ? getComputedStyle(artist, '::before') : null;
+  const dot = facts ? getComputedStyle(facts, '::before') : null;
   return {
     headH: head.getBoundingClientRect().height,
     h1: r(h1), sub: sub ? r(sub) : null, clipInset: inset,
     facts: facts ? { ...r(facts), scrollW: facts.scrollWidth, clientW: facts.clientWidth } : null,
     factsText,
-    artist: artist ? r(artist) : null,
-    dot: dot ? { content: dot.content, width: Number.parseFloat(dot.width) || 0, position: dot.position, left: dot.left, opacity: dot.opacity, visibility: dot.visibility, display: dot.display, color: dot.color, fontSize: Number.parseFloat(dot.fontSize) || 0, transform: dot.transform, translate: dot.translate, marginLeft: dot.marginLeft } : null,
+    artist: artist && artist.getClientRects().length ? r(artist) : null,
+    artistCut: artist ? artist.scrollWidth - artist.clientWidth : 0,
+    dot: dot ? { content: dot.content, opacity: dot.opacity, visibility: dot.visibility, display: dot.display, color: dot.color, fontSize: Number.parseFloat(dot.fontSize) || 0, transform: dot.transform, translate: dot.translate } : null,
     badge: badge ? r(badge) : null,
     hscroll: q('[data-testid="player"]').scrollWidth - innerWidth,
   };
 };
-/** Findings for the "·" before the artist (pure: built from one META measurement). */
+/** Findings for the "·" between the artist and BPM · key (pure: built from one META measurement). */
 const dotFindings = (tag, m) => {
   const f = [];
   if (!m.artist || !m.facts || !m.sub || !m.dot) return [`${tag}: no artist / facts / meta line / dot measured`];
   if (!/·/.test(m.dot.content)) f.push(`${tag}: the separator dot is not drawn (content ${m.dot.content})`);
-  // R2 B5: the dot is out of flow at the artist's left edge, fully opaque, visible, displayed.
-  const { position, left, opacity, visibility, display, color } = m.dot;
-  if (position !== 'absolute' || left !== '0px') f.push(`${tag}: the dot is not at the artist's left edge (position ${position}, left ${left})`);
+  const { opacity, visibility, display, color, fontSize, transform, translate } = m.dot;
   if (opacity !== '1' || visibility !== 'visible' || display === 'none' || /rgba\([^)]*,\s*0\)|transparent/.test(color)) f.push(`${tag}: the dot is hidden (opacity ${opacity}, visibility ${visibility}, display ${display}, color ${color})`);
-  const visLeft = m.sub.left + m.clipInset; // left edge of what .sub paints
-  const dotL = m.artist.left;
-  const dotR = m.artist.left + m.dot.width;
-  const wrapped = m.artist.top >= m.facts.bottom - 1;
-  if (wrapped && dotR > visLeft + 0.5) f.push(`${tag}: the artist starts a line and its "·" is painted (dot ${dotL.toFixed(1)}-${dotR.toFixed(1)}, painted from ${visLeft.toFixed(1)})`);
-  if (!wrapped && dotL < visLeft - 0.5) f.push(`${tag}: the "·" between BPM · key and the artist is clipped (dot at ${dotL.toFixed(1)}, painted from ${visLeft.toFixed(1)})`);
-  return { f, wrapped };
+  // An inline box: its width is the room before the first letter of BPM · key.
+  const room = m.factsText ? m.factsText.left - m.facts.left : 0;
+  if (!(fontSize > 0) || !(room > 4)) f.push(`${tag}: the dot has no size (font ${fontSize}px, ${room.toFixed(1)}px wide)`);
+  if (transform !== 'none' || (translate && translate !== 'none')) f.push(`${tag}: the dot is moved (transform ${transform}, translate ${translate})`);
+  if (Math.abs(m.artist.top - m.facts.top) > 6) f.push(`${tag}: BPM · key are not on the artist's line (${m.facts.top.toFixed(1)} vs ${m.artist.top.toFixed(1)})`);
+  if (m.artist.right > m.facts.left + 0.5) f.push(`${tag}: the artist runs into BPM · key (${m.artist.right.toFixed(1)} > ${m.facts.left.toFixed(1)})`);
+  if (m.facts.right > m.sub.right + 0.5) f.push(`${tag}: BPM · key run past the line (${m.facts.right.toFixed(1)} > ${m.sub.right.toFixed(1)})`);
+  if (m.sub.left < m.h1.right - 0.5) f.push(`${tag}: the line starts under the title (${m.sub.left.toFixed(1)} < ${m.h1.right.toFixed(1)})`);
+  return f;
 };
 
 for (const vp of PHONES) {
-  test(`27C PR-2 meta line @ ${vp[0]}x${vp[1]}: BPM · key line up with the title and are not cut; the wrapped artist's "·" is not painted`, async () => {
+  test(`27C PR-2 meta line @ ${vp[0]}x${vp[1]}: BPM · key line up with the title and are not cut, with no artist and no stray "·"`, async () => {
     assert.ok(browser && built, 'setup test did not run or failed');
-    const { ctx, page, errors } = await open(browser, built, vp, { hintSeen: true });
+    const { ctx, page, errors } = await open(browser, built, vp, {});
     try {
       const m = await page.evaluate(META);
       const tag = vp.join('x');
@@ -689,11 +692,11 @@ for (const vp of PHONES) {
         if (m.facts.scrollW > m.facts.clientW) f.push(`${tag}: BPM · key are cut (${m.facts.clientW}/${m.facts.scrollW}px)`);
         if (m.factsText.left < m.sub.left + m.clipInset - 0.5) f.push(`${tag}: BPM · key text starts at ${m.factsText.left.toFixed(1)}, left of the painted line (${(m.sub.left + m.clipInset).toFixed(1)}): ".02 BPM"`);
       }
-      const d = dotFindings(tag, m);
-      f.push(...(Array.isArray(d) ? d : d.f));
+      if (m.artist) f.push(`${tag}: the artist shows in a phone's header`);
+      if (m.dot && /·/.test(m.dot.content)) f.push(`${tag}: a "·" is drawn before BPM · key with nothing before it`);
       if (m.hscroll > 0) f.push(`${tag}: the player scrolls sideways by ${m.hscroll}px`);
       if (errors.length) f.push(`${tag}: page errors ${errors.join(' | ')}`);
-      if (LOG) console.log(`# meta @ ${tag}: header ${m.headH}px, artist ${d.wrapped ? 'on its own line' : 'inline'}, clip ${m.clipInset}px`);
+      if (LOG) console.log(`# meta @ ${tag}: header ${m.headH}px, clip ${m.clipInset}px`);
       if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
     } finally {
       await ctx.close();
@@ -701,21 +704,21 @@ for (const vp of PHONES) {
   });
 }
 
-// "Capo 2" at 320 with the demo artist: the badge shares the artist's line (the 8px badge
-// padding; 10px pushes it to a 4th line, header 90.5px) and the header stays <= 75px.
-test('27C PR-2 capo badge @ 320x568: "Capo 2" shares the artist\'s line, header <= 75px', async () => {
+// "Capo 2" at 320: the badge shares BPM · key's line and the header stays <= 75px.
+test('27C PR-2 capo badge @ 320x568: "Capo 2" shares the line of BPM · key, header <= 75px', async () => {
   assert.ok(browser && built, 'setup test did not run or failed');
-  const { ctx, page, errors } = await open(browser, built, [320, 568], { hintSeen: true, transpose: -2 });
+  const { ctx, page, errors } = await open(browser, built, [320, 568], { transpose: -2 });
   try {
     await page.waitForSelector('[data-testid="capo-indicator"]', { timeout: 10000 });
     await settle(page);
     const m = await page.evaluate(META);
     const f = [];
-    if (!m.badge || !m.artist) f.push(`no badge / artist measured (${JSON.stringify({ badge: m.badge, artist: m.artist })})`);
+    if (!m.badge || !m.facts) f.push(`no badge / BPM · key measured (${JSON.stringify({ badge: m.badge, facts: m.facts })})`);
     else {
       const mid = (b) => (b.top + b.bottom) / 2;
-      if (Math.abs(mid(m.badge) - mid(m.artist)) > 6) f.push(`"Capo 2" (${m.badge.top.toFixed(1)}-${m.badge.bottom.toFixed(1)}) is not on the artist's line (${m.artist.top.toFixed(1)}-${m.artist.bottom.toFixed(1)})`);
-      if (m.badge.left < m.artist.right - 0.5) f.push('the badge overlaps the artist');
+      if (Math.abs(mid(m.badge) - mid(m.facts)) > 6) f.push(`"Capo 2" (${m.badge.top.toFixed(1)}-${m.badge.bottom.toFixed(1)}) is not on the line of BPM · key (${m.facts.top.toFixed(1)}-${m.facts.bottom.toFixed(1)})`);
+      if (m.badge.left < m.facts.right - 0.5) f.push('the badge overlaps BPM · key');
+      if (m.facts.scrollW > m.facts.clientW) f.push(`BPM · key are cut (${m.facts.clientW}/${m.facts.scrollW}px)`);
       if (m.badge.right > 320.5) f.push(`the badge runs off the screen (right ${m.badge.right})`);
     }
     if (m.headH > 75) f.push(`the header is ${m.headH}px tall (> 75)`);
@@ -727,19 +730,17 @@ test('27C PR-2 capo badge @ 320x568: "Capo 2" shares the artist\'s line, header 
   }
 });
 
-// R1 B1: on desktop .sub sits BESIDE the h1, so a long title pushes the artist to a line of its
-// own under BPM · key. Its "·" must not be painted there (it was: "· The Royal Sundowners").
+// A long title and the line beside it share one row: the title is cut first, BPM · key never.
 const LONG_TITLE = 'An Extremely Long YouTube Title (Official Live Video) Remastered 2026'; // 69 chars
 for (const vp of [[1280, 800], [1024, 768]]) {
-  test(`27C PR-2 meta line @ ${vp[0]}x${vp[1]}, a 69-char title: the artist wraps and its "·" is not painted`, async () => {
+  test(`27C PR-2 meta line @ ${vp[0]}x${vp[1]}, a 69-char title: one row, the artist, a drawn "·" and BPM · key whole beside it`, async () => {
     assert.ok(browser && built, 'setup test did not run or failed');
-    const { ctx, page, errors } = await open(browser, built, vp, { hintSeen: true, title: LONG_TITLE });
+    const { ctx, page, errors } = await open(browser, built, vp, { title: LONG_TITLE });
     try {
       const m = await page.evaluate(META);
       const tag = `${vp.join('x')} long title`;
-      const d = dotFindings(tag, m);
-      const f = Array.isArray(d) ? d : d.f;
-      if (!Array.isArray(d) && !d.wrapped) f.push(`${tag}: the artist did not wrap, so this case does not test what it names`);
+      const f = dotFindings(tag, m);
+      if (m.facts && m.facts.scrollW > m.facts.clientW) f.push(`${tag}: BPM · key are cut (${m.facts.clientW}/${m.facts.scrollW}px)`);
       if (m.hscroll > 0) f.push(`${tag}: the player scrolls sideways by ${m.hscroll}px`);
       if (errors.length) f.push(`${tag}: page errors ${errors.join(' | ')}`);
       if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
@@ -749,38 +750,19 @@ for (const vp of [[1280, 800], [1024, 768]]) {
   });
 }
 
-// R2 B5: the other branch. At 1280x800 with the default title ("Lucky Ticket") the artist follows
-// BPM · key on the SAME line, so the "·" between them must be painted: inside the visible part of
-// .sub, opaque, visible, at the artist's left edge, and on the artist's line. (Every phone case
-// above wraps the demo artist, and both long-title cases wrap it too.)
-test('27C PR-2 meta line @ 1280x800, the default title: the artist is inline and its "·" is painted and visible', async () => {
+// The usual title: nothing is cut, and the "·" really paints (its pixels change when it is taken away).
+test('27C PR-2 meta line @ 1280x800, the default title: the artist whole, then a "·" that is painted, then BPM · key', async () => {
   assert.ok(browser && built, 'setup test did not run or failed');
-  const { ctx, page, errors } = await open(browser, built, [1280, 800], { hintSeen: true });
+  const { ctx, page, errors } = await open(browser, built, [1280, 800], {});
   try {
     const m = await page.evaluate(META);
     const tag = '1280x800 default title';
-    const d = dotFindings(tag, m);
-    const f = Array.isArray(d) ? d : d.f;
-    if (!Array.isArray(d)) {
-      if (d.wrapped !== false) f.push(`${tag}: the artist wrapped, so this case does not test the inline "·"`);
-      const visLeft = m.sub.left + m.clipInset;
-      if (m.artist.left < visLeft - 0.5 || m.artist.left + m.dot.width > m.sub.right + 0.5) f.push(`${tag}: the dot (${m.artist.left.toFixed(1)}-${(m.artist.left + m.dot.width).toFixed(1)}) is outside the painted line (${visLeft.toFixed(1)}-${m.sub.right.toFixed(1)})`);
-      if (m.artist.left < m.facts.right - 0.5) f.push(`${tag}: the dot overlaps BPM · key (dot at ${m.artist.left.toFixed(1)}, facts end ${m.facts.right.toFixed(1)})`);
-    }
-    // R4 (Fable R3 X4/X5/X6): the dot's own box and its INK. Computed values first (a moved or
-    // zero-size glyph), then two screenshots of the artist's 10px left strip, with the dot and
-    // with it removed (content: none; it is out of flow, so nothing else moves): the dot must
-    // paint pixels there. margin-left: -12px, font-size: 0 or transform: translateX(-100px) on
-    // the dot rule each leave that strip empty.
-    if (!Array.isArray(d)) {
-      const { fontSize, transform, translate, marginLeft } = m.dot;
-      if (!(fontSize > 0)) f.push(`${tag}: the dot's font-size is ${fontSize}px`);
-      if (transform !== 'none' || (translate && translate !== 'none')) f.push(`${tag}: the dot is transformed (transform ${transform}, translate ${translate})`);
-      if (marginLeft !== '0px') f.push(`${tag}: the dot has margin-left ${marginLeft}`);
-      if (!(m.dot.width > 0)) f.push(`${tag}: the dot is ${m.dot.width}px wide`);
+    const f = dotFindings(tag, m);
+    if (m.artistCut > 0) f.push(`${tag}: the artist is cut by ${m.artistCut}px with room to spare`);
+    if (f.length === 0) {
       const ink = await dotInk(page, m);
       if (ink.error) f.push(`${tag}: dot ink: ${ink.error}`);
-      else if (ink.n < 1) f.push(`${tag}: the "·" paints no ink in the artist's 10px left strip (${ink.n} px differ)`);
+      else if (ink.n < 1) f.push(`${tag}: the "·" paints no ink (${ink.n} px differ)`);
       if (LOG) console.log(`# ${tag}: dot ink ${ink.n ?? ink.error} px`);
     }
     if (m.hscroll > 0) f.push(`${tag}: the player scrolls sideways by ${m.hscroll}px`);
@@ -839,19 +821,19 @@ async function textInk(page, m, b, sel, isArtist) {
   }, { a, c });
 }
 
-/** Pixels that change in the artist's 10px left strip (inside .sub's painted box) when the "·" is removed. */
+/** Pixels that change in the strip before BPM · key when the "·" goes transparent (it keeps its room). */
 async function dotInk(page, m) {
-  const x0 = Math.max(m.artist.left, m.sub.left + m.clipInset);
-  const x1 = Math.min(m.artist.left + 10, m.sub.right);
-  const y0 = Math.max(m.artist.top, m.sub.top);
-  const y1 = Math.min(m.artist.bottom, m.sub.bottom);
+  const x0 = m.facts.left;
+  const x1 = Math.min(m.factsText.left, m.sub.right);
+  const y0 = Math.max(m.facts.top, m.sub.top);
+  const y1 = Math.min(m.facts.bottom, m.sub.bottom);
   if (!(x1 - x0 >= 1 && y1 - y0 >= 1)) return { error: `no strip inside the meta line (${x0.toFixed(1)}-${x1.toFixed(1)} x ${y0.toFixed(1)}-${y1.toFixed(1)})` };
   const clip = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
   const a = (await page.screenshot({ clip, animations: 'disabled', caret: 'hide' })).toString('base64');
   await page.evaluate(() => {
     const s = document.createElement('style');
     s.id = '__gate_hide_dot';
-    s.textContent = '[data-testid="player-meta"] > *::before{content:none !important}';
+    s.textContent = '[data-testid="player-facts"]::before{color:transparent !important}';
     document.head.appendChild(s);
     return document.body.offsetHeight;
   });
@@ -885,11 +867,13 @@ const AMBER = 'rgb(245, 158, 11)';
 const LIME = 'rgb(163, 230, 53)';
 // Now's "—" while loading on base 28043c1 and at 9f717fa (R1, fable measured 120 / 128): no PR
 // may make Now smaller than it is today (brand addendum v2.4 B3), whatever the notice slot does.
-const NOW_TODAY = { '320x568': 120, '390x844': 120, '1280x800': 128 };
+// 320x568 is 72px: the row of named buttons stands there while the song loads (so Play does not move
+// when it is ready), and one more line of chords shows.
+const NOW_TODAY = { '320x568': 72, '390x844': 120, '1280x800': 128 };
 for (const vp of [[320, 568], [390, 844], [1280, 800]]) {
   test(`27C PR-2 loading notice @ ${vp[0]}x${vp[1]}: "Chords ready · loading audio…", one line, neutral, Now not smaller than with "Loading the stems…"`, async () => {
     assert.ok(browser && built, 'setup test did not run or failed');
-    const { ctx, page, errors } = await open(browser, built, vp, { hintSeen: true, loading: true });
+    const { ctx, page, errors } = await open(browser, built, vp, { loading: true });
     const tag = vp.join('x');
     try {
       await page.waitForFunction(() => document.querySelector('[data-testid="player-loading"]')?.textContent?.startsWith('Chords ready'), null, { timeout: 15000 });
@@ -946,7 +930,7 @@ for (const vp of [[320, 568], [390, 844], [1280, 800]]) {
 // never changes per stem. 320x568 is the tightest width; the widest count is "(6 of 6)".
 test('27C PR-2 R3/R5 loading notice @ 320x568 with "(6 of 6)": the count is on the same one line, outside the live node, a non-live progressbar, neutral', async () => {
   assert.ok(browser && built, 'setup test did not run or failed');
-  const { ctx, page, errors } = await open(browser, built, [320, 568], { hintSeen: true, loading: true, counts: { loaded: 6, total: 6 } });
+  const { ctx, page, errors } = await open(browser, built, [320, 568], { loading: true, counts: { loaded: 6, total: 6 } });
   try {
     await page.waitForFunction(() => document.querySelector('[data-testid="player-loading"]')?.textContent?.startsWith('Chords ready'), null, { timeout: 15000 });
     await settle(page);
@@ -1010,7 +994,7 @@ test('R03.2 P2-07 @ 390x664: "Chords ready" only while chord names are drawn on 
     { name: 'only N', opts: { chordSegments: [{ start_sec: 0, end_sec: 30, label: 'N', confidence: 1 }] }, ready: false },
   ];
   for (const c of cases) {
-    const { ctx, page, errors } = await open(browser, built, [390, 664], { hintSeen: true, loading: true, counts: { loaded: 1, total: 6 }, ...c.opts });
+    const { ctx, page, errors } = await open(browser, built, [390, 664], { loading: true, counts: { loaded: 1, total: 6 }, ...c.opts });
     try {
       await page.waitForSelector('[data-testid="player-loading"]', { timeout: 15000 });
       if (c.ready) await page.waitForFunction(() => document.querySelector('[data-testid="player-loading"]')?.textContent?.startsWith('Chords ready'), null, { timeout: 15000 });
@@ -1051,7 +1035,8 @@ const STAIRWAY = 'Led Zeppelin - Stairway to Heaven (Remastered)';
 // 12-16, option A: the chord type is set smaller and raised when the whole name does not fit)
 // raises it to 72px. Every other cell is still e387e32's.
 const NOW_E387 = {
-  '320x568': { 'F♯m7': 72, C: 96, loading: 120 },
+  // The one phone under its old size (C 96, loading 120): the named buttons take their row from it.
+  '320x568': { 'F♯m7': 72, C: 72, loading: 72 },
   '375x667': { 'F♯m7': 72, C: 120, loading: 120 },
   '390x844': { 'F♯m7': 96, C: 120, loading: 120 },
   '390x664': { 'F♯m7': 72, C: 120, loading: 120 },
@@ -1077,6 +1062,7 @@ const TITLE_M = () => {
     headH: document.querySelector('header').getBoundingClientRect().height,
     transport: box(document.querySelector('[data-testid="transport"]')),
     play: box(document.querySelector('[data-testid="transport-play"]')),
+    playOff: document.querySelector('[data-testid="transport-play"]')?.disabled,
     innerW: innerWidth, innerH: innerHeight,
     vscroll: document.querySelector('[data-testid="player"]').scrollHeight - document.querySelector('[data-testid="player"]').clientHeight,
     hscroll: document.querySelector('[data-testid="player"]').scrollWidth - innerWidth,
@@ -1096,12 +1082,13 @@ const R6_STATES = [
   { name: 'loading', now: '—', opts: { loading: true, counts: { loaded: 2, total: 6 } } },
 ];
 for (const vp of R6_PHONES) {
-  test(`27C PR-2 R6 title @ ${vp[0]}x${vp[1]}: one line, cut with an ellipsis, for every title; Now EQUAL to e387e32; transport on screen`, async () => {
+  test(`27C PR-2 R6 title @ ${vp[0]}x${vp[1]}: one line, cut with an ellipsis, for every title; Now EQUAL to the recorded size; transport on screen`, async () => {
     assert.ok(browser && built, 'setup test did not run or failed');
     const tag = vp.join('x');
     const f = [];
+    const plays = new Set();
     for (const title of [DREAMS, STAIRWAY, LONG_TITLE]) for (const st of R6_STATES) {
-      const { ctx, page, errors } = await open(browser, built, vp, { hintSeen: true, title, ...st.opts });
+      const { ctx, page, errors } = await open(browser, built, vp, { title, ...st.opts });
       try {
         await page.waitForSelector('[data-testid="playhead-now-name"]', { timeout: 15000 });
         if (st.opts.loading) await page.waitForFunction(() => document.querySelector('[data-testid="player-loading"]'), null, { timeout: 15000 });
@@ -1119,15 +1106,15 @@ for (const vp of R6_PHONES) {
         if (!(was > 0)) f.push(`${t}: no e387e32 Now size recorded (measured ${m.nowPx}px)`);
         else if (m.nowPx !== was) f.push(`${t}: Now is ${m.nowPx}px, not ${was}px as at e387e32`);
         // The transport (seek, times, restart, Play, Loop) is wholly on screen, with no scroll.
-        // While the stems load nothing is playable, so there is no transport (at e387e32 too):
-        // there only the no-scroll check applies.
-        if (st.opts.loading) {
-          if (m.transport) f.push(`${t}: a transport is drawn while loading`);
-        } else if (!m.transport || !m.play) f.push(`${t}: no transport / Play measured`);
+        // While the stems load it stands there already, Play not yet to be pressed: nothing moves
+        // when the song is ready.
+        if (!m.transport || !m.play) f.push(`${t}: no transport / Play measured`);
         else {
+          if (m.playOff !== Boolean(st.opts.loading)) f.push(`${t}: Play is ${m.playOff ? 'off' : 'on'}`);
           for (const [n, b] of [['transport', m.transport], ['Play', m.play]]) {
             if (!(b.w > 0 && b.h > 0) || b.top < -0.5 || b.left < -0.5 || b.bottom > m.innerH + 0.5 || b.right > m.innerW + 0.5) f.push(`${t}: ${n} is not fully on screen (${b.top.toFixed(1)}-${b.bottom.toFixed(1)} of ${m.innerH})`);
           }
+          plays.add(m.play.top);
         }
         if (m.vscroll > 0) f.push(`${t}: the player scrolls by ${m.vscroll}px`);
         if (m.hscroll > 0) f.push(`${t}: the player scrolls sideways by ${m.hscroll}px`);
@@ -1137,6 +1124,7 @@ for (const vp of R6_PHONES) {
         await ctx.close();
       }
     }
+    if (plays.size !== 1) f.push(`${tag}: Play moves between loading and ready (${[...plays].join(', ')})`);
     if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
   });
 }
@@ -1145,7 +1133,7 @@ for (const vp of R6_PHONES) {
 for (const vp of [[1280, 800], [1024, 768]]) {
   test(`27C PR-2 R6 title @ ${vp[0]}x${vp[1]}: desktop is one line, cut with an ellipsis`, async () => {
     assert.ok(browser && built, 'setup test did not run or failed');
-    const { ctx, page, errors } = await open(browser, built, vp, { hintSeen: true, title: LONG_TITLE });
+    const { ctx, page, errors } = await open(browser, built, vp, { title: LONG_TITLE });
     try {
       const m = await page.evaluate(TITLE_M);
       const tag = `${vp.join('x')} long title`;
@@ -1161,14 +1149,14 @@ for (const vp of [[1280, 800], [1024, 768]]) {
   });
 }
 
-// Jon 12-13 (2): a cut title is reachable on touch. ⋯ -> Song info shows the WHOLE title, wrapped,
+// Jon 12-13 (2): a cut title is reachable on touch. ⋯ -> Song info shows the WHOLE title and the artist, wrapped,
 // never cut, inside the screen, at 320 and 390 (the header cuts it on one line at both).
 for (const vp of [[320, 568], [390, 664]]) {
   test(`27C PR-2 R6 Song info @ ${vp[0]}x${vp[1]}: a cut header title is shown whole in Song info`, async () => {
     assert.ok(browser && built, 'setup test did not run or failed');
     const f = [];
     for (const title of [STAIRWAY, LONG_TITLE]) {
-      const { ctx, page, errors } = await open(browser, built, vp, { hintSeen: true, title });
+      const { ctx, page, errors } = await open(browser, built, vp, { title });
       try {
         const t = `${vp.join('x')} "${title}"`;
         const cut = await page.evaluate(() => { const h = document.querySelector('[data-testid="player-title"]'); return h.scrollWidth > h.clientWidth || h.scrollHeight > h.clientHeight; });
@@ -1183,7 +1171,8 @@ for (const vp of [[320, 568], [390, 664]]) {
           const c = getComputedStyle(el);
           return { text: el.textContent, innerText: el.innerText, sw: el.scrollWidth, cw: el.clientWidth, sh: el.scrollHeight, ch: el.clientHeight, left: r.left, right: r.right, top: r.top, bottom: r.bottom, w: innerWidth, h: innerHeight, vis: c.visibility, disp: c.display, op: c.opacity, ov: c.textOverflow, clamp: c.webkitLineClamp };
         });
-        if (m.text !== title || m.innerText.replace(/\s+/g, ' ').trim() !== title) f.push(`${t}: Song info reads "${m.innerText}"`);
+        const want = `${title} · ${ARTIST}`;
+        if (m.text !== want || m.innerText.replace(/\s+/g, ' ').trim() !== want) f.push(`${t}: Song info reads "${m.innerText}"`);
         if (m.sw > m.cw || m.sh > m.ch) f.push(`${t}: Song info cuts the title (${m.cw}/${m.sw} x ${m.ch}/${m.sh})`);
         if (m.ov === 'ellipsis' || m.clamp !== 'none') f.push(`${t}: Song info title is clamped (${m.ov}, ${m.clamp})`);
         if (m.left < -0.5 || m.right > m.w + 0.5 || m.top < -0.5 || m.bottom > m.h + 0.5) f.push(`${t}: Song info title is off screen`);
@@ -1244,7 +1233,7 @@ const SUB_M = () => {
     h1: r(q('[data-testid="player-title"]')),
     sub: sub ? r(sub) : null, inset,
     facts: facts ? { ...r(facts), text: facts.textContent, ink: textBox(facts), paint: paint(facts) } : null,
-    artist: artist ? { ...r(artist), ink: textBox(artist), paint: paint(artist), ov: getComputedStyle(artist).textOverflow, lineW: sub.getBoundingClientRect().width } : null,
+    artist: artist && artist.getClientRects().length ? { ...r(artist), ink: textBox(artist), paint: paint(artist), ov: getComputedStyle(artist).textOverflow, lineW: sub.getBoundingClientRect().width } : null,
     badge: badge ? { ...r(badge), ink: textBox(badge), paint: paint(badge) } : null,
     w: innerWidth,
     hscroll: q('[data-testid="player"]').scrollWidth - innerWidth,
@@ -1255,18 +1244,20 @@ for (const vp of [[320, 568], [375, 667], [390, 664], [412, 915], [1280, 800]]) 
     assert.ok(browser && built, 'setup test did not run or failed');
     const f = [];
     for (const c of P104) {
-      const { ctx, page, errors } = await open(browser, built, vp, { hintSeen: true, ...c.opts });
+      const { ctx, page, errors } = await open(browser, built, vp, { ...c.opts });
       try {
         if (c.badge) await page.waitForSelector('[data-testid="capo-indicator"]', { timeout: 10000 });
         await settle(page);
         const m = await page.evaluate(SUB_M);
         const t = `${vp.join('x')} ${c.name}`;
-        if (!m.sub || !m.facts || !m.artist) { f.push(`${t}: no meta line / facts / artist measured`); continue; }
+        const phone = vp[0] < 1024;
+        if (!m.sub || !m.facts || (!phone && !m.artist)) { f.push(`${t}: no meta line / facts / artist measured`); continue; }
+        if (phone && m.artist) f.push(`${t}: the artist shows in a phone's header`);
         if (c.badge && !m.badge) f.push(`${t}: no capo badge`);
         if (c.noKey && /major|minor/.test(m.facts.text)) f.push(`${t}: a key is shown ("${m.facts.text}")`);
         if (c.noKey && !/BPM/.test(m.facts.text)) f.push(`${t}: BPM is missing ("${m.facts.text}")`);
         const visL = m.sub.left + m.inset;
-        const items = [['BPM · key', m.facts], ['artist', m.artist], ...(m.badge ? [['badge', m.badge]] : [])];
+        const items = [['BPM · key', m.facts], ...(m.artist ? [['artist', m.artist]] : []), ...(m.badge ? [['badge', m.badge]] : [])];
         const sels = { 'BPM · key': '[data-testid="player-facts"]', badge: '[data-testid="capo-indicator"]', artist: null };
         for (const [n, b] of items) {
           if (!b.ink) { f.push(`${t}: ${n} paints no text`); continue; }
@@ -1289,15 +1280,12 @@ for (const vp of [[320, 568], [375, 667], [390, 664], [412, 915], [1280, 800]]) 
           if (n !== 'artist' && b.sw > b.cw + 0.5) f.push(`${t}: ${n} is cut (${b.cw}/${b.sw}px)`);
           if (b.top < m.h1.bottom - 0.5 && b.left < m.h1.right - 0.5 && b.right > m.h1.left + 0.5) f.push(`${t}: ${n} overlaps the title`);
         }
-        // QA-05: the artist is never squeezed to "T…". If its full width fits the line it is
-        // whole; only a name wider than the whole line is cut, with an ellipsis, at the line's
-        // full width (at 320 "The Extraordinarily Long Named Band" is 244px on a 226px line).
-        // (Widths include the artist's 10px left space, so they compare with .sub's whole box.)
-        if (m.artist.sw <= m.artist.lineW + 0.5) {
-          if (m.artist.sw > m.artist.cw + 0.5) f.push(`${t}: the artist fits the ${m.artist.lineW.toFixed(1)}px line but is cut (${m.artist.cw}/${m.artist.sw}px)`);
-        } else {
-          if (m.artist.ov !== 'ellipsis') f.push(`${t}: an artist wider than the line is cut without an ellipsis`);
-          if (m.artist.w < m.artist.lineW - 0.5) f.push(`${t}: an artist wider than the line is squeezed to ${m.artist.w.toFixed(1)}px of a ${m.artist.lineW.toFixed(1)}px line`);
+        // QA-05: the artist is never squeezed to "T…", and cut (with an ellipsis) only when the row is full.
+        if (m.artist && m.artist.sw > m.artist.cw + 0.5) {
+          const end = (m.badge ?? m.facts).right;
+          if (m.artist.ov !== 'ellipsis') f.push(`${t}: the artist is cut without an ellipsis`);
+          if (end < m.sub.right - 1) f.push(`${t}: the artist is cut with ${(m.sub.right - end).toFixed(1)}px to spare`);
+          if (m.artist.w < 60) f.push(`${t}: the artist is squeezed to ${m.artist.w.toFixed(1)}px`);
         }
         for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) {
           const [na, a] = items[i];
@@ -1316,28 +1304,36 @@ for (const vp of [[320, 568], [375, 667], [390, 664], [412, 915], [1280, 800]]) 
   });
 }
 
-// QA-05, the other side: a name longer than the whole line is cut with an ellipsis INSIDE the
-// screen (it never pushes the header wider than the phone), and the screen still fits.
-test('QA-05 @ 320x568: an artist longer than the line is ellipsised on its own line, inside the screen', async () => {
+// QA-05, the other side: a very long name never pushes a phone's header wider than the phone, and
+// Song info names it whole; a computer cuts it with an ellipsis, inside the screen, BPM · key whole.
+test('QA-05 @ 320x568 and 1024x768: a very long artist stays inside the screen, and Song info has it whole', async () => {
   assert.ok(browser && built, 'setup test did not run or failed');
   const long = 'The Extraordinarily Long Named Orchestra of Somewhere';
-  const { ctx, page, errors } = await open(browser, built, [320, 568], { artist: long, hintSeen: true });
-  try {
-    const m = await page.evaluate(SCREEN);
-    const hscroll = await page.evaluate(() => document.querySelector('[data-testid="player"]').scrollWidth - innerWidth);
-    const f = [];
-    if (!m.artist) f.push('the artist is not in the header');
-    else {
-      if (!(m.artist.scrollW > m.artist.clientW)) f.push(`the long name is not cut (${m.artist.clientW}/${m.artist.scrollW}px), so this case does not test what it names`);
-      if (!inside(m.artist.box, m.innerW, m.innerH)) f.push(`the artist box runs off the screen (right ${Math.round(m.artist.box?.right)} of ${m.innerW})`);
+  const f = [];
+  for (const vp of [[320, 568], [1024, 768]]) {
+    const tag = vp.join('x');
+    const { ctx, page, errors } = await open(browser, built, vp, { artist: long, title: STAIRWAY });
+    try {
+      const m = await page.evaluate(SCREEN);
+      const meta = await page.evaluate(META);
+      if (vp[0] < 1024) { if (m.artist?.box) f.push(`${tag}: the artist shows in the header`); }
+      else {
+        if (!(m.artist.scrollW > m.artist.clientW)) f.push(`${tag}: the long name is not cut (${m.artist.clientW}/${m.artist.scrollW}px), so this case does not test what it names`);
+        if (!inside(m.artist.box, m.innerW, m.innerH)) f.push(`${tag}: the artist runs off the screen (right ${Math.round(m.artist.box?.right)} of ${m.innerW})`);
+      }
+      if (meta.facts.scrollW > meta.facts.clientW || meta.facts.right > m.innerW) f.push(`${tag}: BPM · key are cut`);
+      if (meta.hscroll > 0) f.push(`${tag}: the player scrolls sideways by ${meta.hscroll}px`);
+      if (m.playerScroll > 0) f.push(`${tag}: the player screen scrolls by ${m.playerScroll}px`);
+      await page.click('[data-testid="player-more"]');
+      await page.getByRole('button', { name: 'Song info', exact: true }).click();
+      const info = await page.$eval('[data-testid="info-sheet"] [data-testid="song-info-title"]', (e) => [e.textContent, e.scrollWidth - e.clientWidth]);
+      if (info[0] !== `${STAIRWAY} · ${long}` || info[1] > 0) f.push(`${tag}: Song info reads "${info[0]}" (cut by ${info[1]}px)`);
+      if (errors.length) f.push(`${tag}: page errors ${errors.join(' | ')}`);
+    } finally {
+      await ctx.close();
     }
-    if (hscroll > 0) f.push(`the player scrolls sideways by ${hscroll}px`);
-    if (m.playerScroll > 0) f.push(`the player screen scrolls by ${m.playerScroll}px`);
-    if (errors.length) f.push(`page errors ${errors.join(' | ')}`);
-    if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
-  } finally {
-    await ctx.close();
   }
+  if (f.length) assert.fail(`GATE-FAIL ${f.length}:\n  ${f.join('\n  ')}`);
 });
 
 // QA-03 backstop: on a screen too short even for the compact menu (a phone with the keyboard
@@ -1375,9 +1371,9 @@ test(`QA-03 ⋯ menu @ ${SHORT.join('x')}: it ends inside the screen and scrolls
   }
 });
 
-// ── QA-08: "Part 1 · 0:00" on desktop ────────────────────────────────────────────────────
+// ── QA-08: "Section 1 · 0:00" on desktop ────────────────────────────────────────────────────
 for (const vp of DESKTOPS.slice(0, 1)) {
-  test(`QA-08 @ ${vp[0]}x${vp[1]}: every section chip draws a space on BOTH sides of the "·" (not "Part 1· 0:00")`, async () => {
+  test(`QA-08 @ ${vp[0]}x${vp[1]}: every section chip draws a space on BOTH sides of the "·" (not "Section 1· 0:00")`, async () => {
     assert.ok(browser && built, 'setup test did not run or failed');
     const { ctx, page, errors } = await open(browser, built, vp);
     try {

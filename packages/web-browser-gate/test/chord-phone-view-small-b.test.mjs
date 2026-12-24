@@ -1,10 +1,10 @@
-// REAL-BROWSER GATE: the phone chord view (Stories 3 and 4.8 on phones), with the stem pills, the 1-row strip and the first-run hint.
+// REAL-BROWSER GATE: the phone chord view (Stories 3 and 4.8 on phones), with the part line and the 1-row strip.
 // It FAILS (never skips) when Chromium or the page is missing.
 //
 // SPLIT (s29a CI speed): this file is one of six chord-phone-view*.test.mjs
 // files cut from the single file along its loop groups, so that node --test
 // runs them in parallel. Shared code: chord-phone-view.harness.mjs (moved
-// verbatim). This file runs: the pills/strip/hint cases at [[375, 667], [390, 664]] (the loop over [[390, 844], [360, 800], [375, 667], [390, 664]] is cut in two).
+// verbatim). This file runs: the part line/strip cases at [[375, 667], [390, 664]] (the loop over [[390, 844], [360, 800], [375, 667], [390, 664]] is cut in two).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -30,13 +30,12 @@ test('Chromium launches and the real PlayerView bundles', async () => {
 // Review of #333 round 2 (B-1r) and Jon (18:35 PT: "hold until it's
 // perfect"): the four target phones, 390x844, 360x800 and the small 375x667 /
 // 390x664, with #331 on screen
-// (the stem pills, the 1-row section strip with its "+N more" cue, the
-// first-run "Tap to jump · hold to loop" line), no CSS override. Every 0.37 s
+// (the part line with Mix, the 1-row section strip that slides), no CSS override. Every 0.37 s
 // of each demo, both views: Now >= 72px at EVERY position, nothing clipped,
 // no overlap, no bar line outside the chord area. If the NEXT line cannot fit
 // with Now at 72 it is hidden, never the other way round.
 for (const vp of [[375, 667], [390, 664]]) for (const mode of ['simple', 'detailed']) for (const slug of DEMO_SLUGS) {
-  test(`phone chords @ ${vp[0]}x${vp[1]} (pills, 1-row strip, first-run hint): ${slug}, ${mode}: Now >= 72 everywhere`, async () => {
+  test(`phone chords @ ${vp[0]}x${vp[1]} (part line, 1-row strip): ${slug}, ${mode}: Now >= 72 everywhere`, async () => {
     const D = JSON.parse(readFileSync(join(WEB, 'test/fixtures/demo-chords', `${slug}.json`), 'utf8'));
     const grid = { beatSec: 60 / D.bpm, anchorSec: D.sections[0].start_sec, measured: true };
     const sections = D.sections.map((s) => ({ startSec: s.start_sec, endSec: s.end_sec, label: s.label }));
@@ -45,13 +44,13 @@ for (const vp of [[375, 667], [390, 664]]) for (const mode of ['simple', 'detail
     try {
       const f = [];
       const setup = await page.evaluate(() => ({
-        pills: !!document.querySelector('[data-testid="part-pills"]'),
-        hint: !!document.querySelector('[data-testid="section-first-hint"]'),
+        line: !!document.querySelector('[data-testid="part-change"]') && !!document.querySelector('[data-testid="transport-mix"]'),
+        strip: new Set([...document.querySelectorAll('[data-testid="section-strip"] button')].map((b) => Math.round(b.getBoundingClientRect().top))).size,
         area: Math.round(document.querySelector('[data-testid="player-harmony-track"]').getBoundingClientRect().height),
         scroll: document.documentElement.scrollHeight - innerHeight,
       }));
-      if (!setup.pills) f.push('the stem pills are not on screen: this case does not test the small-phone layout');
-      if (!setup.hint) f.push('the first-run hint is not on screen');
+      if (!setup.line) f.push('the part line is not on screen: this case does not test the small-phone layout');
+      if (setup.strip !== 1) f.push(`the section strip has ${setup.strip} rows, want 1`);
       const now = [];
       const small = [];
       let nextHidden = 0;

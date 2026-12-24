@@ -57,7 +57,7 @@ const GRID = { beatSec: BEAT, anchorSec: F.anchor_sec, measured: true };
 // The planted sections are intro, verse, chorus, verse, chorus, bridge, chorus,
 // outro. D2 (Jon 2026-11-21): the player names them neutrally by position and
 // never shows the worker's labels, so these are the names the gate expects.
-const NAMES = ['Part 1', 'Part 2', 'Part 3', 'Part 4', 'Part 5', 'Part 6', 'Part 7', 'Part 8'];
+const NAMES = ['Section 1', 'Section 2', 'Section 3', 'Section 4', 'Section 5', 'Section 6', 'Section 7', 'Section 8'];
 const CHORUS_2 = 4; // the planted second chorus
 const BRIDGE = 5;
 // Section i's true first bar: its worker start is one beat before the downbeat (intro: the first downbeat).

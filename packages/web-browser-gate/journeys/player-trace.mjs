@@ -2,7 +2,7 @@
 // player misbehaves. The journey only RECORDS snapshots; every pass/fail is decided here.
 //
 // A snapshot (taken in the page by jw1's probe) is:
-//   label         the transport button's aria-label: Play | Pause | Replay | Tap to resume sound
+//   label         the transport button's aria-label: Play | Pause | Play again | Tap to resume sound
 //   pos, dur      the seek bar's value and max (seconds)
 //   ctxState      state of the newest AudioContext the page created
 //   ctxTime       its currentTime (seconds) — the audio clock itself, not the UI
@@ -149,7 +149,7 @@ export function judgePlayerTrace(t = {}) {
     t.seek?.label === 'Pause' && remaining >= SEEK_LEAD_MIN_SEC && ranFor >= remaining - RUNOUT_SLACK_SEC,
     `remaining ${remaining.toFixed(2)} s after the seek, AudioContext ran ${ranFor.toFixed(2)} s; ${fmt(t.seek)}`);
   check('Play to the end: the transport offers Replay, at the end, with no voice left',
-    !!t.ended && t.ended.label === 'Replay' && n(t.ended.pos) >= n(t.ended.dur) - 0.5 && n(t.ended.active) === 0,
+    !!t.ended && t.ended.label === 'Play again' && n(t.ended.pos) >= n(t.ended.dur) - 0.5 && n(t.ended.active) === 0,
     `${fmt(t.ended)} dur=${n(t.ended?.dur).toFixed(2)}`);
 
   check('Replay after the end restarts from the top with new voices (#545)',

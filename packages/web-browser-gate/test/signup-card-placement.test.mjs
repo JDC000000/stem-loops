@@ -9,8 +9,8 @@
 // phone's first screen. This gate mounts the real PlayerView with the card showing (status
 // 'ended') at phone portrait, landscape phone and desktop sizes and asserts, at every size:
 //   * the card is inside the viewport and below the header (no overlap with it);
-//   * it intersects no visible control outside itself and outside the chord stage (part pills,
-//     section strip, seek line, transport, presets, mixer, header buttons);
+//   * it intersects no visible control outside itself and outside the chord stage (part line,
+//     section strip, seek line, transport, mixer, header buttons), by the part of it that shows;
 //   * its "Start free" and close buttons are >= 44x44;
 // and on the small phones (320x568, 360x560, 390x844, 568x320): neither the page nor the player
 // scrolls, and Play is whole on the first screen. Review R2 of #1109: the same on phones 640 to
@@ -139,13 +139,21 @@ async function measure(browser, built, vp, c) {
       const head = document.querySelector('[data-testid="player-title"]').closest('header').getBoundingClientRect();
       const hits = [];
       // Every control outside the card and outside the chord stage (the card may cover chords
-      // while paused or ended, never a control the visitor needs: pills, transport, presets, mixer).
+      // while paused or ended, never a control the visitor needs: part line, sections, transport, mixer).
       for (const e of document.querySelectorAll('button, a, input, select, [role="slider"], [role="button"], [role="radio"], [role="checkbox"], [role="switch"]')) {
         if (e.closest('[data-testid="player-signup"]') || e.closest('[data-testid="player-harmony-track"]')) continue;
         const s = getComputedStyle(e);
         if (s.visibility === 'hidden' || s.display === 'none') continue;
-        const r = e.getBoundingClientRect();
-        if (r.width < 1 || r.height < 1) continue;
+        const full = e.getBoundingClientRect();
+        const r = { left: full.left, top: full.top, right: full.right, bottom: full.bottom };
+        // Only what shows: a section slid out of its row is cut off by the row, not under the card.
+        for (let p = e.parentElement; p; p = p.parentElement) {
+          const ps = getComputedStyle(p);
+          if (ps.overflowX === 'visible' && ps.overflowY === 'visible') continue;
+          const b = p.getBoundingClientRect();
+          Object.assign(r, { left: Math.max(r.left, b.left), top: Math.max(r.top, b.top), right: Math.min(r.right, b.right), bottom: Math.min(r.bottom, b.bottom) });
+        }
+        if (r.right - r.left < 1 || r.bottom - r.top < 1) continue;
         if (r.left < c.right - 0.5 && c.left < r.right - 0.5 && r.top < c.bottom - 0.5 && c.top < r.bottom - 0.5)
           hits.push(`${e.getAttribute('data-testid') || e.getAttribute('aria-label') || e.textContent.trim().slice(0, 20)} [${[r.left, r.top, r.right, r.bottom].map(Math.round)}]`);
       }

@@ -8,7 +8,7 @@
 //  SWEEP (every bar of the 4:12 fixture is the current bar once, so every bar
 //  is drawn in a current or next line at least once), at each position:
 //   * Now: the chord heard, lead-sheet spelling, >= 24px / 600, on screen, unclipped.
-//   * the position line "Part 5 · bar 3/16" and the lit beat dot;
+//   * the position line "Section 5 · bar 3/16" and the lit beat dot;
 //   * Next: the next different chord and "in N beats";
 //   * exactly ONE current bar (aria-current) and ONE current chord
 //     (aria-current), in the current line, the chord heard;
@@ -369,6 +369,8 @@ for (const vp of [[390, 844], [360, 800]]) {
           if (!box) continue;
           const tag = await el.evaluate((e) => `${e.tagName}/${e.getAttribute('role')}`);
           if (tag !== 'BUTTON/null') f.push(`${id} is ${tag}, want a BUTTON that opens the shape @ ${vp.join('x')} t=${t.toFixed(2)}`);
+          // Read before the tap: the sheet takes the room of the third and fourth lines while it is open.
+          const cell = (await el.textContent()).trim();
           await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
           await settle(page);
           if (await page.locator('[data-testid="chord-popover"]').count()) {
@@ -378,7 +380,6 @@ for (const vp of [[390, 844], [360, 800]]) {
             f.push(`tap on ${id} showed no shape @ ${vp.join('x')} t=${t.toFixed(2)}`);
           } else {
             const shown = await page.locator('[data-testid="shape-name"]').textContent();
-            const cell = (await el.textContent()).trim();
             if (!shown || cell !== shown) f.push(`tap on ${id} (${cell}) showed ${shown} @ ${vp.join('x')} t=${t.toFixed(2)}`);
             await page.locator('[data-testid="shape-close"]').click();
             tapped++;

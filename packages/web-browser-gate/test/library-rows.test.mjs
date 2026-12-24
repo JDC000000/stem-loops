@@ -33,6 +33,9 @@ const esbuild = require('esbuild');
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB = resolve(process.env.CHORD_GATE_SRC ?? join(HERE, '../../../apps/web'));
 const LONG_TITLE = 'The Royal Sundowners — Lucky Ticket (Official Audio, Remastered 2026 Extended Version)';
+// The row shows the song first and the artist on the line below (lib/song-title.ts).
+const LONG_SONG = 'Lucky Ticket (Official Audio, Remastered 2026 Extended Version)';
+const LONG_ARTIST = 'The Royal Sundowners';
 
 function rows() {
   const now = Date.now();
@@ -122,6 +125,7 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
           out.push({
             state: WANT[a.getAttribute('href').slice(-2)],
             title: t.textContent,
+            text: a.textContent,
             titleW: t.getBoundingClientRect().width,
             titleLines: Math.round(t.getBoundingClientRect().height / lh),
             titleClipped: t.scrollHeight > t.clientHeight + 1,
@@ -142,11 +146,12 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
       const tag = `${w}x${h}`;
       if (m.rows.length !== 4) f.push(`${tag}: ${m.rows.length} rows rendered, want 4`);
       if (thumbs === 0) f.push(`${tag}: no thumbnail was requested, so the broken-image case tested nothing`);
-      const long = m.rows.find((r) => r.title === LONG_TITLE);
+      const long = m.rows.find((r) => r.title === LONG_SONG);
       if (!long) f.push(`${tag}: the long title is not listed`);
       else {
         if (long.titleW < long.rowW * 0.6) f.push(`${tag}: the title gets ${long.titleW.toFixed(0)}px of a ${long.rowW.toFixed(0)}px row`);
         if (long.titleLines < 2) f.push(`${tag}: the long title is on ${long.titleLines} line(s), want 2`);
+        if (!long.text.includes(LONG_ARTIST)) f.push(`${tag}: the artist is not on the row`);
         if (long.titleLines > 2) f.push(`${tag}: the long title runs to ${long.titleLines} lines, want at most 2`);
       }
       for (const r of m.rows) {

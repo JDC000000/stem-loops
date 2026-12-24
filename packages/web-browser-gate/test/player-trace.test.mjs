@@ -33,7 +33,7 @@ const GOOD = () => ({
   resume0: S({ at: 8700, pos: 2.25, ctxTime: 11.33, started: 12, elTime: 2.35 }),
   resume1: S({ at: 10200, pos: 3.75, ctxTime: 12.84, started: 12, elTime: 3.86 }),
   seek: S({ at: 10210, pos: 37, ctxTime: 12.85, started: 12, elTime: 3.87 }),
-  ended: S({ at: 14100, label: 'Replay', pos: 40, ctxTime: 16.66, active: 0, started: 18, elPaused: true, elTime: 7.06 }),
+  ended: S({ at: 14100, label: 'Play again', pos: 40, ctxTime: 16.66, active: 0, started: 18, elPaused: true, elTime: 7.06 }),
   replay0: S({ at: 14600, pos: 0.24, ctxTime: 17.14, started: 24, elTime: 7.37 }),
   replay1: S({ at: 16100, pos: 1.76, ctxTime: 18.65, started: 24, elTime: 8.88 }),
 });
@@ -87,7 +87,7 @@ test('playingBetween: Pause on both, running context, voices on, advancing, phon
   const b = S({ pos: 1.5, ctxTime: 1.5, elTime: 1.5 });
   assert.equal(playingBetween(a, b), true);
   assert.equal(playingBetween(S({ ...a, label: 'Play' }), b), false);
-  assert.equal(playingBetween(a, S({ ...b, label: 'Replay' })), false);
+  assert.equal(playingBetween(a, S({ ...b, label: 'Play again' })), false);
   assert.equal(playingBetween(a, S({ ...b, label: 'Tap to resume sound' })), false);
   assert.equal(playingBetween(a, S({ ...b, ctxState: 'interrupted' })), false);
   assert.equal(playingBetween(a, S({ ...b, ctxState: 'suspended' })), false);
@@ -222,7 +222,7 @@ test('run-out: a seek that lands at (or within 1.5 s of) the end, or an end reac
   jumped.ended = { ...jumped.ended, ctxTime: jumped.seek.ctxTime + 1 };
   only(jumped, /^Play to the end: the seek lands/);
   const replaySeek = GOOD();
-  replaySeek.seek = { ...replaySeek.seek, label: 'Replay' };
+  replaySeek.seek = { ...replaySeek.seek, label: 'Play again' };
   only(replaySeek, /^Play to the end: the seek lands/);
   const slack = GOOD();
   slack.ended = { ...slack.ended, ctxTime: slack.seek.ctxTime + 3 - 0.5 };

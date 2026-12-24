@@ -35,6 +35,9 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB = resolve(process.env.CHORD_GATE_SRC ?? join(HERE, '../../../apps/web'));
 const LIST = '3f2b8c1e-5a4d-4e6f-8a9b-0c1d2e3f4a5b';
 const RICK = 'Rick Astley - Never Gonna Give You Up';
+// The row shows the song first and the artist on the line below (lib/song-title.ts).
+const RICK_SONG = 'Never Gonna Give You Up';
+const RICK_ARTIST = 'Rick Astley';
 const ITEMS = [
   { item_id: 'a0000000-0000-4000-8000-000000000001', position: 0, source: 'link', title: RICK, state: 'ready', job_id: 'j1' },
   { item_id: 'a0000000-0000-4000-8000-000000000002', position: 1, source: 'link', title: 'Creep', state: 'expired', job_id: null },
@@ -90,6 +93,7 @@ const measure = () => {
     const box = (el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, r: r.right, b: r.bottom }; };
     return {
       title: t.textContent,
+      text: li.textContent,
       lines: Math.round(tr.height / lh),
       titleW: tr.width,
       row: box(li),
@@ -150,11 +154,12 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
       // Read mode.
       const r = await page.evaluate(measure);
       if (r.rows.length !== 3) f.push(`${tag}: ${r.rows.length} rows rendered, want 3`);
-      const rick = r.rows.find((x) => x.title === RICK);
+      const rick = r.rows.find((x) => x.title === RICK_SONG);
       if (!rick) f.push(`${tag}: the long title is not listed`);
       else {
+        if (!rick.text.includes(RICK_ARTIST)) f.push(`${tag}: read mode: the artist is not on the row`);
         if (rick.lines > 2) f.push(`${tag}: read mode: "${RICK}" runs to ${rick.lines} lines, want at most 2`);
-        if (rick.titleW < rick.row.w * 0.6) f.push(`${tag}: read mode: the title gets ${rick.titleW.toFixed(0)}px of a ${rick.row.w.toFixed(0)}px row`);
+        if (rick.lines > 1 && rick.titleW < rick.row.w * 0.6) f.push(`${tag}: read mode: the title gets ${rick.titleW.toFixed(0)}px of a ${rick.row.w.toFixed(0)}px row`);
       }
       for (const x of r.rows) {
         if (x.buttons.length) f.push(`${tag}: read mode: "${x.title}" has buttons ${JSON.stringify(x.buttons.map((b) => b.text))}`);
@@ -197,7 +202,7 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
         if (x.row.r > w + 0.5) f.push(`${tag}: edit mode: "${x.title}" row ends at ${x.row.r.toFixed(1)}px`);
       }
       if (e.docOver > 0) f.push(`${tag}: edit mode: the page scrolls sideways by ${e.docOver}px`);
-      const editLines = e.rows.find((x) => x.title === RICK)?.lines;
+      const editLines = e.rows.find((x) => x.title === RICK_SONG)?.lines;
       await page.screenshot({ path: process.env.SET_LIST_SHOTS ? join(process.env.SET_LIST_SHOTS, `${tag}-edit.png`) : undefined });
 
       // × then a second tap on the same spot: Undo now sits where × was and the list does not

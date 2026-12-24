@@ -2,7 +2,7 @@
 //
 // Row 6: two cards for the same song both said "try it": the switch card ("Try it · no account",
 // the chorus on repeat) and the demo card ("Try it now · no account needed"). The demo card now
-// says it is the FULL song, matching the switch card's "Open the full song" link that leads to it.
+// says it is the FULL song in its big heading (no second big "Lucky Ticket"), matching the switch card's "Open the full song" link that leads to it.
 //
 // Row 13: on a computer the product tag beside the wordmark ("Play along") was an outlined pill,
 // the same shape as the nav buttons beside it, so it read as a button. It is now a plain label.
@@ -21,7 +21,13 @@ test('row 6: the demo card says it is the full song, and no longer repeats the s
   const card = html.match(/<section\b[^>]*data-testid="home-demo"[\s\S]*?<\/section>/)?.[0] ?? '';
   assert.ok(card, 'the demo card renders');
   const kicker = card.match(/<p class="demo-kicker">([\s\S]*?)<\/p>/)?.[1];
-  assert.equal(kicker, 'Play a full song · no account needed');
+  assert.equal(kicker, 'No account needed');
+  // Jon 12-24 "Lucky Ticket twice": the big heading is no longer the song title, so the first
+  // screen shows ONE big "Lucky Ticket" (the switch card); this card names its songs on buttons.
+  const heading = card.match(/data-testid="home-demo-title"[^>]*>([\s\S]*?)<\/h2>/)?.[1];
+  assert.equal(heading, 'Play a full song');
+  const bigTitles = [...html.matchAll(/<h[1-3]\b[^>]*>([\s\S]*?)<\/h[1-3]>/g)].filter((m) => /Lucky Ticket/.test(m[1]));
+  assert.equal(bigTitles.length, 1, `big Lucky Ticket headings: ${bigTitles.length}`);
   assert.doesNotMatch(page.textSpaced, /Try it now/, 'the old "Try it now" kicker is back');
   // The link in the switch card that leads to this card uses the same words.
   assert.match(page.textSpaced, /Open the full song/);

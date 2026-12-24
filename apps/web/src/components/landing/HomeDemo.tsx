@@ -68,10 +68,13 @@ type State =
   | { readonly kind: 'open'; readonly jobId: string }
   | { readonly kind: 'error' };
 
-// 29B walk row 6: this card used to say "Try it now", the same offer as the switch card above it
-// ("TRY IT · NO ACCOUNT", the same song), so the two read as a duplicate. This one is the WHOLE song
-// in the real player; the switch card's "Open the full song" link lands here, so the words match.
-export const DEMO_KICKER = 'Play a full song · no account needed';
+// 29B walk row 6 (Jon 12-24: "Lucky Ticket twice"): this card used to say "Try it now" with a big
+// "Lucky Ticket" title, the same offer and the same big title as the switch card above it, so the
+// two read as a duplicate. This one is the WHOLE song in the real player, so its big heading says
+// that, and the chosen song is shown by its pressed button below (plus the facts line), not by a
+// second big "Lucky Ticket". The switch card's "Open the full song" link lands here.
+export const DEMO_KICKER = 'No account needed';
+export const DEMO_HEADING = 'Play a full song';
 export const DEMO_ERROR = 'The demo song didn’t load. Check your connection and try again.';
 
 /**
@@ -184,7 +187,7 @@ export function HomeDemo({ chordsShown = true }: { chordsShown?: boolean } = {})
     <section ref={cardRef} className="hero-demo" id="demo" aria-labelledby="demo-h" data-testid="home-demo" data-demo-state={state.kind}>
       <p className="demo-kicker">{DEMO_KICKER}</p>
       <h2 id="demo-h" className="demo-title" data-testid="home-demo-title">
-        {chosen.title}
+        {DEMO_HEADING}
       </h2>
       <p className="demo-facts mono" data-testid="home-demo-facts">
         {factsLine(chosen)}

@@ -282,8 +282,10 @@ test('the scroll bar: a scroll the sheet did not make itself lets go too; the sh
 
 // ── in the player: a tap on a bar goes there ────────────────────────────────
 
-async function withPlayer(snapshot, body, song = SONG, sections = SECTIONS) {
+/** `box`: the room the play screen's chords have, or none: happy-dom lays nothing out. */
+async function withPlayer(snapshot, body, song = SONG, sections = SECTIONS, box = null) {
   await withDom(async (dom) => {
+    if (box) dom.window.HTMLElement.prototype.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: box[0], bottom: box[1], width: box[0], height: box[1] });
     globalThis.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
     const had = Object.prototype.hasOwnProperty.call(globalThis, 'fetch');
     const real = globalThis.fetch;
@@ -305,6 +307,7 @@ async function withPlayer(snapshot, body, song = SONG, sections = SECTIONS) {
       await body(dom, log);
       await dom.unmountAll();
     } finally {
+      if (box) delete dom.window.HTMLElement.prototype.getBoundingClientRect;
       if (had) globalThis.fetch = real; else delete globalThis.fetch;
     }
   });
@@ -373,6 +376,24 @@ test('All chords while a part loops, bar lines half a bar after the sections: th
   }, late);
 });
 
+test('All chords while a part loops, a section a beat or two short of whole bars: its last bar still belongs to it', async () => {
+  // 0 to 11 and 11 to 24 s at 120 BPM: the first section is 22 beats long, and the chords change two beats after each line.
+  const at = [0, 1, 3, 5, 7, 9, 12, 14, 16, 18, 20, 22, 24];
+  const song = at.slice(0, -1).map((t, i) => obs(t, at[i + 1], NAMES[i % NAMES.length]));
+  const sections = [{ ...SECTIONS[0], endSec: 11 }, { ...SECTIONS[1], startSec: 11 }];
+  const last = (dom) => bars(dom)[bars(dom).findIndex((b) => /^Bar 1 of \d+, Section 2/.test(b.getAttribute('aria-label'))) - 1];
+  await withPlayer({ status: 'playing', positionSec: 1, loop: { startSec: 0, endSec: 11, label: 'verse' } }, async (dom, log) => {
+    assert.match(last(dom).getAttribute('aria-label'), /Section 1/);
+    await dom.act(() => last(dom).click());
+    assert.equal(log.length, 1, log.join());
+    assert.match(log[0], /^seek /, 'the loop on Section 1 stays');
+  }, song, sections);
+  await withPlayer({ status: 'playing', positionSec: 13, loop: { startSec: 11, endSec: 24, label: 'chorus' } }, async (dom, log) => {
+    await dom.act(() => last(dom).click());
+    assert.equal(log[0], 'loop off', 'it is outside the loop on Section 2');
+  }, song, sections);
+});
+
 test('All chords while a part loops, bar lines half a second before the sections: the section\u2019s own first bar keeps the loop', async () => {
   // Every chord changes one beat before the worker's section line, so bar 1 of the chorus starts at 11.5 s, the chorus at 12.
   const early = NAMES.map((n, i) => obs(Math.max(0, i * BAR - 0.5), i === 11 ? 24 : (i + 1) * BAR - 0.5, n));
@@ -407,4 +428,22 @@ test('the CSS keeps the sizes the sheet promises: bars 48 px, names never under 
   const css = readFileSync(join(WEB, 'src/components/ChordSheet.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.match(css.match(/\.bar \{[^}]*\}/)[0], /min-height: 48px;/);
   for (const [, px] of css.matchAll(/font-size: (\d+)px/g)) assert.ok(Number(px) >= 14, `${px}px`);
+});
+
+// ── the play screen while a section loops ───────────────────────────────────
+
+test('a short loop shows its bars once: the lines that repeat keep their height, dimmed, unnamed and out of reach', async () => {
+  const lines = (dom) => dom.findAll('[data-testid^="phone-line-"]').map((l) => ({ line: l.dataset.line, again: l.dataset.again === 'true', inert: l.hasAttribute('inert'), names: l.querySelectorAll('[data-testid="phone-section-start"], [data-testid="phone-bar-number"]').length }));
+  // Four bars: one line, so what comes next is the same line.
+  const four = [{ ...SECTIONS[0], endSec: 8 }, { ...SECTIONS[1], startSec: 8 }];
+  await withPlayer({ status: 'playing', positionSec: 1, loop: { startSec: 0, endSec: 8, label: 'verse' } }, async (dom) => {
+    const [now, ...rest] = lines(dom);
+    assert.ok(!now.again && !now.inert && now.names > 0);
+    assert.ok(rest.length > 0, 'the grid keeps its lines');
+    for (const l of rest) assert.deepEqual(l, { line: now.line, again: true, inert: true, names: 0 });
+  }, SONG, four, [350, 560]);
+  // Without the loop nothing is dimmed.
+  await withPlayer({ status: 'playing', positionSec: 1 }, async (dom) => {
+    assert.ok(lines(dom).length > 1 && lines(dom).every((l) => !l.again && !l.inert && l.names > 0));
+  }, SONG, four, [350, 560]);
 });

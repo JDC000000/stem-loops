@@ -30,7 +30,7 @@ export interface ChordSheetProps {
   readonly activeIdx: number;
   /** How the current bar and its sounding chord look: ChordOverlay's, so the song's "now" has one colour. */
   readonly mark: { readonly bar: (isCurrent: boolean) => CSSProperties; readonly chord: (isCurrent: boolean) => CSSProperties };
-  /** Go to second `sec`. `midSec`, the bar's middle, says which section or loop the bar is in: a bar line can fall a little before its section's start. */
+  /** Go to second `sec`. `midSec`, the middle of the section the bar is listed under, says which loop the bar is in: bar lines and section lines need not meet. */
   readonly onJump?: (sec: number, midSec: number) => void;
 }
 
@@ -58,6 +58,8 @@ interface BarProps extends Omit<ChordSheetProps, 'current'> {
 
 const Bar = memo(function Bar({ model, runs, cell, current, activeIdx, mark, onJump }: BarProps) {
   const c = model.cells[cell];
+  // A section can be a beat or two short of whole bars, so its last bar's own middle can lie past its end.
+  const home = c.section >= 0 ? model.sections[c.section] : c;
   const names = c.slots.map((s) => leadSheetSymbol(runs[s.runIndex]));
   // Round a bar line the sounding chord can be one this bar does not show: the bar before's (a chord starts a
   // hair late: then the first here), or already the next bar's (it starts a hair early: then the last here).
@@ -78,7 +80,7 @@ const Bar = memo(function Bar({ model, runs, cell, current, activeIdx, mark, onJ
     </span>
   ));
   return onJump ? (
-    <button type="button" {...common} onClick={() => onJump(barJumpSec(model, runs, cell), (c.startSec + c.endSec) / 2)}>
+    <button type="button" {...common} onClick={() => onJump(barJumpSec(model, runs, cell), (home.startSec + home.endSec) / 2)}>
       {chords}
     </button>
   ) : (

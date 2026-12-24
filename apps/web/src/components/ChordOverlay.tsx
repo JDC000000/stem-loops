@@ -895,6 +895,8 @@ interface PhoneLineViewProps {
   /** Vertical growth into spare stage height (1 = the laid-out size). Widths and fonts are untouched. */
   scale?: number;
   textScale?: number;
+  /** A loop's line that is on screen already: it keeps the grid's height, dimmed, unnamed and out of reach. */
+  again?: boolean;
 }
 
 /** The top of a bar: its number, or the section's name where one starts (its number would be 1). Takes no
@@ -916,7 +918,7 @@ const CellHead: FC<{ number: number; section: string | null; widthPx: number; te
   );
 };
 
-const PhoneLineView: FC<PhoneLineViewProps> = memo(function PhoneLineView({ model, runs, box, lineIndex, role, currentCell, activeIdx, positionSec, onOpen, onShape, scale = 1, textScale = 1 }) {
+const PhoneLineView: FC<PhoneLineViewProps> = memo(function PhoneLineView({ model, runs, box, lineIndex, role, currentCell, activeIdx, positionSec, onOpen, onShape, scale = 1, textScale = 1, again = false }) {
   const bars = model.mode === 'bars';
   const k = Number.isFinite(scale) && scale > 0 ? Math.max(MIN_LINE_SCALE, scale) : 1;
   return (
@@ -925,7 +927,9 @@ const PhoneLineView: FC<PhoneLineViewProps> = memo(function PhoneLineView({ mode
       data-line={lineIndex}
       data-rows={box.rows}
       data-scale={k.toFixed(3)}
-      style={{ position: 'relative', height: box.h * k }}
+      data-again={again ? 'true' : undefined}
+      {...(again ? { inert: true } : null)}
+      style={{ position: 'relative', height: box.h * k, opacity: again ? 0.35 : undefined }}
     >
       {box.cells.map((cb) => {
         const cell = model.cells[cb.cell];
@@ -961,7 +965,7 @@ const PhoneLineView: FC<PhoneLineViewProps> = memo(function PhoneLineView({ mode
               outlineOffset: -2,
             }}
           >
-            {bars ? (
+            {bars && !again ? (
               <CellHead number={cell.numberInSection} section={model.sections[cell.section]?.name ?? null} widthPx={cb.w} textScale={textScale} />
             ) : null}
             {cb.slots.map((sb, i) => {
@@ -1142,6 +1146,8 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
     }
     return out;
   }, [model, runs, next, loop, widthPx]);
+  // A short loop comes round again on the same screen: its bars are said once.
+  const nextAgain = !!loop && next === line;
   const nowRun = activeIdx >= 0 ? runs[activeIdx] : null;
   const nx = nextChord(runs, positionSec, activeIdx, loop);
   const nextRun = nx ? runs[nx.runIndex] : null;
@@ -1500,10 +1506,10 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
           <PhoneLineView model={model} runs={runs} box={curBox} lineIndex={line} role="current" currentCell={cur} activeIdx={activeIdx} positionSec={positionSec} onOpen={onOpen} onShape={onShape} scale={sq ? sq[0] : lineScale} textScale={textScale} />
         ) : null}
         {nextBox && showNext ? (
-          <PhoneLineView model={model} runs={runs} box={nextBox} lineIndex={next} role="next" currentCell={-1} activeIdx={-1} positionSec={null} onOpen={onOpen} onShape={onShape} scale={sq ? sq[1] : lineScale} textScale={textScale} />
+          <PhoneLineView model={model} runs={runs} box={nextBox} lineIndex={next} role="next" currentCell={-1} activeIdx={-1} positionSec={null} onOpen={onOpen} onShape={onShape} scale={sq ? sq[1] : lineScale} textScale={textScale} again={nextAgain} />
         ) : null}
         {later.map((l, i) => (
-          <PhoneLineView key={i} model={model} runs={runs} box={l.box} lineIndex={l.line} role="later" currentCell={-1} activeIdx={-1} positionSec={null} onOpen={onOpen} onShape={onShape} scale={lineScale} textScale={textScale} />
+          <PhoneLineView key={i} model={model} runs={runs} box={l.box} lineIndex={l.line} role="later" currentCell={-1} activeIdx={-1} positionSec={null} onOpen={onOpen} onShape={onShape} scale={lineScale} textScale={textScale} again={!!loop && [line, next, ...later.slice(0, i).map((x) => x.line)].includes(l.line)} />
         ))}
       </div>
     </div>

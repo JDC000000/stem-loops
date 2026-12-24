@@ -38,6 +38,7 @@ const supabaseStub = dataUrl(`
 const CLIENT_IP = dataUrl(`export const clientIp = (r) => r.headers.get('x-forwarded-for') ?? '0.0.0.0';`);
 async function loadRoute() {
   const js = toJs(read('src/app/api/auth/signup/route.ts'))
+    .replace(/from ['"]@\/lib\/auth\/captcha['"]/g, `from '${dataUrl(toJs(read('src/lib/auth/captcha.ts')))}'`)
     .replace(SAME_ORIGIN_IMPORT_RE, `from '${SAME_ORIGIN_URL}'`)
     .replace(/from ['"]@\/lib\/client-ip['"]/g, `from '${CLIENT_IP}'`)
     .replace(/from ['"]next\/server['"]/g, `from '${nextStub}'`)

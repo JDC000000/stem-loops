@@ -2,8 +2,9 @@
 //
 // Body: { email, password, hcaptcha_token, return_to? }
 // Same-origin browser requests only (lib/same-origin.ts) -> 403 { code: 'BAD_ORIGIN' } otherwise.
-// The bot challenge is verified server-side BEFORE Supabase signUp is called.
-// Missing/invalid token -> 400 { code: 'BOT_CHALLENGE_FAILED' }.
+// The bot challenge is verified server-side BEFORE Supabase signUp is called, or, with
+// AUTH_CAPTCHA_MODE=supabase, handed to signUp for Supabase to verify (lib/auth/captcha.ts).
+// Missing/invalid token -> 400 { code: 'BOT_CHALLENGE_FAILED' } either way.
 //
 // Success: { ok: true, needs_confirmation: boolean }. Errors carry
 // { ok: false, code, error } — `error` is always this app's own one-line copy, never the
@@ -14,6 +15,7 @@ import * as Sentry from '@sentry/nextjs';
 import { createServerClient } from '@/lib/auth/supabase';
 import { validateSignupEmail, validatePassword } from '@/lib/auth/password-rules';
 import { AFTER_SIGN_IN, sanitizeReturnTo } from '@/lib/auth/return-to';
+import { authCaptchaMode, captchaRefusalReport, isCaptchaFailed } from '@/lib/auth/captcha';
 import { verifyHcaptchaToken } from '@/lib/hcaptcha';
 import { BAD_ORIGIN, crossOriginRefusal } from '@/lib/same-origin';
 import { clientIp } from '@/lib/client-ip';
@@ -42,13 +44,16 @@ export async function POST(request: NextRequest) {
       { status: 400, headers: NO_STORE },
     );
   }
-  const ip = clientIp(request);
-  const verdict = await verifyHcaptchaToken(token, ip === '0.0.0.0' ? undefined : ip);
-  if (!verdict.success) {
-    return NextResponse.json(
+  const botCheckFailed = () =>
+    NextResponse.json(
       { ok: false, code: 'BOT_CHALLENGE_FAILED', error: 'Bot check failed. Please try again.' },
       { status: 400, headers: NO_STORE },
     );
+  const handOver = authCaptchaMode() === 'supabase';
+  if (!handOver) {
+    const ip = clientIp(request);
+    const verdict = await verifyHcaptchaToken(token, ip === '0.0.0.0' ? undefined : ip);
+    if (!verdict.success) return botCheckFailed();
   }
 
   // Sign-up only: also refuses local-part characters most providers bounce (Slice 1b).
@@ -81,8 +86,12 @@ export async function POST(request: NextRequest) {
     const { data, error } = await supabase.auth.signUp({
       email,
       password: body.password,
-      options: { emailRedirectTo },
+      options: { emailRedirectTo, ...(handOver ? { captchaToken: token } : {}) },
     });
+    if (error && isCaptchaFailed(error)) {
+      Sentry.captureMessage('auth: bot check refused', captchaRefusalReport('api/auth/signup', error));
+      return botCheckFailed();
+    }
     if (error) {
       // Never the provider's text (Slice 1b): one plain line per case, lib/auth/signup-errors.ts.
       const reply = signupErrorReply(error);

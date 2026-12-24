@@ -1,6 +1,6 @@
 // POST /api/auth/reset-password-request — kicks off the password reset flow.
 //
-// Body: { email: string }
+// Body: { email: string, hcaptcha_token?: string }
 //
 // Order (mirrors /api/auth/resend-confirmation, issue #662):
 //   1. same-origin guard -> 403 BAD_ORIGIN;
@@ -8,7 +8,10 @@
 //      before the body is parsed;
 //   3. email shape -> 400 RESET_INVALID_EMAIL (structural only; does not use the address window);
 //   4. per-address window: inside it Supabase is NOT called and the reply is the same 200 as a send;
-//   5. the Supabase call, always answered 200.
+//   5. the Supabase call, always answered 200, except a refused bot check -> 400
+//      BOT_CHALLENGE_FAILED. The token goes to Supabase, which alone decides if one is needed
+//      (lib/auth/captcha.ts), and decides it before it looks at the address: the same address-free
+//      answer for everyone. The refusal is reported and the address window reopened.
 //
 // Response: always `{ ok: true }` on anything that looks valid, so an
 // attacker can't use this endpoint to enumerate registered addresses.
@@ -26,12 +29,14 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import * as Sentry from '@sentry/nextjs';
 import { createServerClient } from '@/lib/auth/supabase';
+import { captchaRefusalReport, isCaptchaFailed } from '@/lib/auth/captcha';
 import { validateEmail } from '@/lib/auth/password-rules';
 import { BAD_ORIGIN, crossOriginRefusal } from '@/lib/same-origin';
 import { clientIp } from '@/lib/client-ip';
 import {
   admitResetEmail,
   admitResetIp,
+  releaseResetEmail,
   resetIpRetryAfterSec,
 } from '@/lib/auth/reset-request-limit';
 
@@ -87,11 +92,21 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: true }, { status: 200, headers: NO_STORE });
   }
 
+  const token = typeof body?.hcaptcha_token === 'string' ? body.hcaptcha_token : '';
   try {
     const supabase = await createServerClient();
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
       redirectTo: buildRedirectTo(request),
+      ...(token ? { captchaToken: token } : {}),
     });
+    if (error && isCaptchaFailed(error)) {
+      releaseResetEmail(email); // nothing was sent, so the next try must not be skipped
+      Sentry.captureMessage('auth: bot check refused', captchaRefusalReport('api/auth/reset-password-request', error));
+      return NextResponse.json(
+        { ok: false, error_code: 'BOT_CHALLENGE_FAILED', message: 'Bot check failed. Please try again.' },
+        { status: 400, headers: NO_STORE },
+      );
+    }
     if (error) {
       // Supabase can return rate-limit / config errors here. Report to
       // Sentry (so a spike is visible) but STILL return ok:true to the

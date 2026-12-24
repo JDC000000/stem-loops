@@ -187,7 +187,8 @@ export default function PrivacyPage() {
                 address.
               </li>
               <li>
-                <strong>hCaptcha</strong> checks that a new sign-up is a person rather than a bot.
+                <strong>hCaptcha</strong> checks that sign-ups, email sign-ins, email links and purchases come
+                from a person rather than a bot.
               </li>
               <li>
                 <strong>Stripe</strong> handles payment if you ever buy a plan or a credit pack. They receive your email

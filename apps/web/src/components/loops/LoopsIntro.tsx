@@ -12,6 +12,24 @@
 // Server component, no client JS. Styled by styles/loops-page.css (`lp-` classes).
 
 import LoopPackPreview from "./LoopPackPreview";
+import { FREE_RETENTION_HOURS } from "@/lib/retention";
+
+/** "24 hours", "7 days": whole days when the hours divide into them. */
+export function retentionWords(hours: number): string {
+  if (hours % 24 === 0) {
+    const d = hours / 24;
+    return `${d} ${d === 1 ? "day" : "days"}`;
+  }
+  return `${hours} ${hours === 1 ? "hour" : "hours"}`;
+}
+
+/** 29C round 3 (reviews R2 major 1 / M3): the retention line, built from lib/retention.ts so it
+ *  cannot drift. Only the signed-in Free rule is stated: a song added under a free account (on or
+ *  after FREE_7D_CUTOVER, i.e. from today) keeps FREE_RETENTION_HOURS. The 24 h rule
+ *  (RETENTION_HOURS) covers songs added WITHOUT an account, which this page cannot offer: uploads
+ *  need sign-in (#836) and links are paused, so naming it would describe a path that does not exist. */
+export const LOOPS_INTRO_RETENTION =
+  `With a free account, songs you add are kept ${retentionWords(FREE_RETENTION_HOURS)}. Download what you want to keep.`;
 
 export const LOOPS_SIGN_IN_HREF = `/login?return_to=${encodeURIComponent("/loops")}`;
 
@@ -41,8 +59,7 @@ export default function LoopsIntro() {
         </header>
         <LoopPackPreview />
         <p className="lp-window" data-testid="loops-intro-retention">
-          On Free, songs are kept 24 hours after you split them. Download what
-          you want to keep.
+          {LOOPS_INTRO_RETENTION}
         </p>
       </main>
       {/* The marketing footer's links, in this page's own styles (landing.css does not load here). */}

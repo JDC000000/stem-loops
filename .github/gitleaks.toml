@@ -1,0 +1,54 @@
+# Secret scan of the Lint job (scripts/check_known_holes.py secrets): the gitleaks default rules plus this list of made-up test values.
+# A value is skipped only when BOTH its file is under one of the paths AND the whole value matches. Never list a whole folder, a rule, or a
+# value that ever worked anywhere. Keep targetRules: without it gitleaks 8.30.1 skips every file under `paths` whole, whatever its values.
+# (Stripe-like values are written with a [bracket] so that this file does not look like it holds a key.)
+title = "stem-loops"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "made-up values in the web unit tests"
+targetRules = ["generic-api-key", "stripe-access-token"]
+condition = "AND"
+paths = ['''^apps/web/test/[^/]+\.test\.mjs$''']
+regexes = [
+  '''^sk_[l]ive_FakePastedValue0000$''',
+  '''^digest-4821937$''',
+  '''^aB3_dE6-gH9jK2mN5pQ8rS1tU4vW7xYz$''',
+  '''^qa72-(refund-inpay_[1r]|void-in_orphan_1)$''',
+]
+
+[[allowlists]]
+description = "made-up values in the worker tests"
+targetRules = ["generic-api-key", "stripe-access-token"]
+condition = "AND"
+paths = ['''^apps/worker/tests/test_(chord_source|klangio_security|check_credit_pack_prices)\.py$''']
+regexes = [
+  '''^test-key-abc123$''',
+  '''^sk_[t]est_FakeKey123$''',
+  '''^sk_[l]ive_ABCDEF12345$''',
+  '''^sk_[t]est_SECRETVALUE$''',
+]
+
+[[allowlists]]
+description = "made-up sign-up passwords in the browser journeys"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^packages/web-browser-gate/journeys/(j15-sign-up|account-forms)\.mjs$''']
+regexes = [
+  '''^journey-Pass-4821$''',
+  '''^journey-Second-7390$''',
+]
+
+[[allowlists]]
+description = "made-up values in the queue test's own tests"
+targetRules = ["generic-api-key", "stripe-access-token"]
+condition = "AND"
+paths = ['''^scripts/queue_test_staging\.test\.mjs$''']
+regexes = [
+  '''^service-key-0123456789$''',
+  '''^bypass-0123456789$''',
+  '''^sk_[t]est_0123456789$''',
+  '''^sk_[l]ive_0123456789$''',
+]

@@ -8,7 +8,7 @@ import { buttonBase, primaryButton } from '@/lib/ui/form-styles';
 const DOUBLE_PRESS_MS = 3000;
 
 /** The one button on /auth/confirm: a plain form POST, so it works before hydration. */
-export default function ConfirmEmailForm({ token, next }: { token: ConfirmToken; next: string }) {
+export default function ConfirmEmailForm({ token, next, label }: { token: ConfirmToken; next: string; label: string }) {
   // The token works once: a double press would send it twice, and the second answer ("that link
   // could not be completed") would replace the first, successful one.
   const sentAt = useRef(-Infinity);
@@ -21,7 +21,7 @@ export default function ConfirmEmailForm({ token, next }: { token: ConfirmToken;
       <input type="hidden" name="token_hash" value={token.token_hash} />
       <input type="hidden" name="type" value={token.type} />
       <input type="hidden" name="next" value={next} />
-      <button type="submit" style={{ ...buttonBase, ...primaryButton }}>Confirm and sign in</button>
+      <button type="submit" style={{ ...buttonBase, ...primaryButton }}>{label}</button>
     </form>
   );
 }

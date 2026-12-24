@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
-import { SAME_ORIGIN_URL, SAME_ORIGIN_IMPORT_RE, sameOriginHeaders } from './helpers/same-origin.mjs';
+import { SAME_ORIGIN_HEADERS, SAME_ORIGIN_URL, SAME_ORIGIN_IMPORT_RE, sameOriginHeaders } from './helpers/same-origin.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const toJs = (src) =>
@@ -107,6 +107,7 @@ const nextStub = dataUrl(`
   }`);
 const sentryStub = dataUrl(`export function captureException() {} export function captureMessage() {}`);
 
+const CLIENT_IP = dataUrl(`export const clientIp = (r) => r.headers.get('x-forwarded-for') ?? '0.0.0.0';`);
 async function loadSignup() {
   const sb = dataUrl(`
     export async function createServerClient() {
@@ -116,6 +117,9 @@ async function loadSignup() {
       } } };
     }`);
   const js = toJs(read('src/app/api/auth/signup/route.ts'))
+    .replace(/from ['"]@\/lib\/auth\/captcha['"]/g, `from '${dataUrl(toJs(read('src/lib/auth/captcha.ts')))}'`)
+    .replace(SAME_ORIGIN_IMPORT_RE, `from '${SAME_ORIGIN_URL}'`)
+    .replace(/from ['"]@\/lib\/client-ip['"]/g, `from '${CLIENT_IP}'`)
     .replace(/from ['"]next\/server['"]/g, `from '${nextStub}'`)
     .replace(/from ['"]@sentry\/nextjs['"]/g, `from '${sentryStub}'`)
     .replace(/from ['"]@\/lib\/auth\/supabase['"]/g, `from '${sb}'`)
@@ -127,7 +131,7 @@ async function loadSignup() {
 }
 const signupReq = (password) => ({
   nextUrl: new URL('https://stem-loops.com/api/auth/signup'),
-  headers: new Headers({ 'x-forwarded-for': '203.0.113.9' }),
+  headers: new Headers({ ...SAME_ORIGIN_HEADERS, 'x-forwarded-for': '203.0.113.9' }),
   json: async () => ({ email: 'alice@example.com', password, hcaptcha_token: 'tok' }),
 });
 

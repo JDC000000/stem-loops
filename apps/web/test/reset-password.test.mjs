@@ -140,6 +140,7 @@ async function loadRoute(src, opts) {
     .replace(/from ['"]@\/lib\/auth\/supabase['"]/g, `from '${supaUrl}'`)
     .replace(/from ['"]@\/lib\/auth\/password-rules['"]/g, `from '${rulesUrl}'`)
     .replace(/from ['"]@\/lib\/client-ip['"]/g, `from '${clientIpStub}'`)
+    .replace(/from ['"]@\/lib\/auth\/captcha['"]/g, `from '${dataUrl(toJs(readFileSync(join(WEB, 'src/lib/auth/captcha.ts'), 'utf8')))}'`)
     .replace(/from ['"]@\/lib\/auth\/reset-request-limit['"]/g, `from '${limitUrl}'`);
   limit._resetResetRequestLimits();
   globalThis.__supabaseCalls = { resetPasswordForEmail: [], updateUser: [], signOut: [], getUser: 0 };

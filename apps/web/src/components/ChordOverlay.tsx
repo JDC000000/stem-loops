@@ -156,6 +156,8 @@ export interface ChordOverlayProps extends Partial<ChordPlayheadProps> {
    * null) to get the default live-capture mode.
    */
   jobId?: string | null;
+  /** QA R10 (12-24): a change fetches chords that failed to load again ("Try again"); loaded chords stay. */
+  retryKey?: number;
   /**
    * Completed-job mode with the chords handed in instead of loaded by job id: a shared set's
    * page (/s/<token>), whose visitor may not know the job id. Nothing is fetched. Keep the
@@ -275,6 +277,7 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
   onChordLabelEdit,
   modelUrl,
   jobId,
+  retryKey = 0,
   chords = null,
   // Story 3. `null`/absent = not playing: no marker, no auto-scroll, and the
   // chords render exactly as they did before this prop existed.
@@ -316,7 +319,7 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
   // Completed-job mode: load the worker-written chords from R2 instead
   // of running tab capture. A truthy jobId makes the component ignore the
   // feature-detect path below and swap the start/stop controls out of the UI.
-  const loadedChords = usePlayChords(chords ? null : (jobId ?? null));
+  const loadedChords = usePlayChords(chords ? null : (jobId ?? null), retryKey);
   const completedJobChords = chords ?? loadedChords;
   const isCompletedJobMode = Boolean(jobId) || chords !== null;
 

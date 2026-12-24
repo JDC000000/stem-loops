@@ -38,7 +38,7 @@ function stubSsrModule(userResult, claimsResult, userThrows = false) {
     ? `async () => { throw new Error(${JSON.stringify(userThrows)}); }`
     : `async () => (${JSON.stringify(userResult)})`;
   return dataUrl(`
-    export function createBrowserClient() { return { __browser: true }; }
+    export function createBrowserClient(_url, _key, _opts) { globalThis.__ssrBrowserOpts = _opts; return { __browser: true }; }
     export function createServerClient(_url, _key, _opts) {
       globalThis.__ssrOpts = _opts;
       return {
@@ -195,6 +195,22 @@ test('createServerClient({ fetch }) hands that fetch to supabase-js as global.fe
   assert.equal(typeof globalThis.__ssrOpts.cookies.getAll, 'function', 'the cookie adapter is kept');
   await mod.createServerClient();
   assert.equal(globalThis.__ssrOpts.global, undefined);
+});
+
+test('session cookies are Secure in production only, in the server and the browser client', async () => {
+  const mod = await loadAuthModule({ userResult: { data: { user: null }, error: null } });
+  const env = process.env.NODE_ENV;
+  try {
+    for (const [value, secure] of [['production', true], ['development', false]]) {
+      process.env.NODE_ENV = value;
+      await mod.createServerClient();
+      assert.deepEqual(globalThis.__ssrOpts.cookieOptions, { secure }, value);
+      mod.createBrowserClient();
+      assert.deepEqual(globalThis.__ssrBrowserOpts.cookieOptions, { secure }, value);
+    }
+  } finally {
+    if (env === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = env;
+  }
 });
 
 test('AuthenticatedUser type keeps the exported shape stable', async () => {

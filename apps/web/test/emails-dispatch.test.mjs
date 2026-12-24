@@ -343,3 +343,103 @@ test('sendSubscriptionChanged: passes switch, resume and quota to the template',
   assert.equal(v.resumed, false);
   assert.equal(v.monthly_job_quota, 150);
 });
+
+// ── #816: a database that does not answer ───────────────────────────────
+
+const PRO = { plan_code: 'pro', period_end: new Date('2027-01-20T00:00:00Z'), provider_subscription_id: 'sub_1' };
+const PAID = { amount_cad_cents: 499, plan_or_pack_label: 'Pro plan', invoice_url: null, receipt_source: { kind: 'subscription', invoice_id: 'in_1' } };
+const DISPATCHERS = {
+  sendWelcomeIfFirstTime: { plan_code: 'pro' },
+  sendSubscriptionChanged: { ...PRO, status: 'active' },
+  sendPlanEnding: PRO,
+  sendPlanEnded: { ...PRO, on_free: true },
+  sendPaymentFailed: { plan_code: 'pro', period_start: new Date('2026-12-20T00:00:00Z'), next_attempt: null, provider_invoice_id: 'in_1', attempt_count: 1 },
+  sendReceipt: PAID,
+};
+
+/** Statements matching `re` never answer. Runs `call` on a mocked clock and returns the clock's
+ *  time when it was done, or fails after a minute of it. */
+async function withSilentDb(t, re, call, cfg = {}) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { db } = await import(dbStub(cfg)); // the module that loadDispatch({ db: cfg }) loaded
+  const real = db.query;
+  const asked = [];
+  t.mock.method(db, 'query', (text, params) => {
+    asked.push(text);
+    return re.test(text) ? new Promise(() => {}) : real(text, params);
+  });
+  let done = false; let value;
+  const running = call().then((v) => { done = true; value = v; });
+  for (let ms = 0; ms <= 60_000; ms += 100) {
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
+    await new Promise((r) => setImmediate(r));
+    if (done) { await running; return { ms, value, asked }; }
+    t.mock.timers.tick(100);
+  }
+  assert.fail(`still waiting for the database after a minute (${asked.at(-1)})`);
+}
+
+for (const [fn, vars] of Object.entries(DISPATCHERS)) {
+  test(`#816 ${fn}: an address read that never answers ends it after 2 s, with no email`, async (t) => {
+    const mod = await loadDispatch();
+    const r = await withSilentDb(t, /SELECT email FROM users/, () => mod[fn](USER, vars));
+    assert.equal(r.ms, 2000);
+    assert.equal(r.asked.length, 1, 'nothing more is asked of a database that does not answer');
+    assert.equal(globalThis.__sent.length, 0);
+  });
+}
+
+test('#816 plan quota that never answers: the email still goes, without the number', async (t) => {
+  const mod = await loadDispatch();
+  const r = await withSilentDb(t, /monthly_job_quota/, () => mod.sendSubscriptionChanged(USER, DISPATCHERS.sendSubscriptionChanged));
+  assert.equal(r.ms, 2000);
+  assert.equal(globalThis.__sent.length, 1);
+  assert.equal(globalThis.__rendered.at(-1).vars.monthly_job_quota, null);
+});
+
+test('#816 welcomed_at that never answers: no welcome, so nobody is greeted twice', async (t) => {
+  const cfg = { initialWelcomedAt: '2026-01-01T00:00:00Z' };
+  const mod = await loadDispatch({ db: cfg });
+  const r = await withSilentDb(t, /SELECT welcomed_at/, () => mod.sendWelcomeIfFirstTime(USER, { plan_code: 'pro' }), cfg);
+  assert.deepEqual([r.ms, r.value, globalThis.__sent.length], [2000, false, 0]);
+});
+
+test('#816 a welcome that cannot be marked: it was sent, and the caller is told so', async (t) => {
+  const mod = await loadDispatch();
+  const r = await withSilentDb(t, /UPDATE users SET welcomed_at/, () => mod.sendWelcomeIfFirstTime(USER, { plan_code: 'pro' }));
+  assert.deepEqual([r.ms, r.value, globalThis.__sent.length], [2000, true, 1]);
+});
+
+test('#816 a database that answers leaves no timer behind, and one that fails late is not an unhandled rejection', async (t) => {
+  const mod = await loadDispatch();
+  const set = t.mock.method(globalThis, 'setTimeout'); const clear = t.mock.method(globalThis, 'clearTimeout');
+  await mod.sendSubscriptionChanged(USER, DISPATCHERS.sendSubscriptionChanged);
+  assert.equal(globalThis.__sent.length, 1);
+  assert.deepEqual(clear.mock.calls.map((c) => c.arguments[0]), set.mock.calls.map((c) => c.result));
+  assert.equal(set.mock.callCount(), 2);
+  set.mock.restore(); clear.mock.restore();
+
+  const unhandled = []; const on = (e) => unhandled.push(e);
+  process.on('unhandledRejection', on);
+  try {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { db } = await import(dbStub({}));
+    let fail; t.mock.method(db, 'query', () => new Promise((_, reject) => { fail = reject; }));
+    const running = mod.sendReceipt(USER, PAID);
+    await new Promise((r) => setImmediate(r));
+    t.mock.timers.tick(2000);
+    await running;
+    fail(new Error('late'));
+    await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r));
+    assert.deepEqual(unhandled, []);
+  } finally { process.off('unhandledRejection', on); }
+});
+
+test('#816 a welcomed_at read that fails (not a timeout) still sends the welcome', async (t) => {
+  const mod = await loadDispatch();
+  const { db } = await import(dbStub({}));
+  const real = db.query;
+  t.mock.method(db, 'query', (text, params) => (/SELECT welcomed_at/.test(text) ? Promise.reject(new Error('column "welcomed_at" does not exist')) : real(text, params)));
+  assert.equal(await mod.sendWelcomeIfFirstTime(USER, { plan_code: 'pro' }), true);
+  assert.equal(globalThis.__sent.length, 1);
+});

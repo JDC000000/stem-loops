@@ -3,11 +3,13 @@
 // Fans billing events out to the right template + sendEmail call. Every
 // public function is best-effort: it logs + returns on failure and never
 // throws, so the billing webhook response is never blocked by Resend's
-// availability.
+// availability. Nor by a slow database (#816): each statement here is waited
+// for at most DB_WAIT_MS, and a send is bounded by SEND_BUDGET_MS (resend.ts).
 //
 // Why this lives next to templates/: keeps the webhook route thin — the
 // route describes WHEN we send, this file describes WHAT we send.
 
+import type { QueryResult, QueryResultRow } from 'pg';
 import { db } from '@/lib/db';
 import type { PlanCode } from '@/lib/billing/types';
 import { PAST_DUE_GRACE_MS } from '@/lib/billing/entitlements';
@@ -22,6 +24,30 @@ import { renderPlanEnding } from './templates/plan-ending';
 import { renderPlanEnded } from './templates/plan-ended';
 import { renderPaymentFailed } from './templates/payment-failed';
 
+/** The longest any one statement in this file holds up the caller, including
+ *  the wait for a pool connection. Normally each takes milliseconds. */
+const DB_WAIT_MS = 2000;
+
+class DbWaitExpired extends Error {}
+
+/** db.query, given up on after DB_WAIT_MS. Only the WAIT ends: the statement
+ *  itself is not cancelled, so a late one still finishes (markWelcomed). */
+async function query<R extends QueryResultRow>(text: string, params: unknown[]): Promise<QueryResult<R>> {
+  const running = db.query<R>(text, params);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new DbWaitExpired(`database did not answer within ${DB_WAIT_MS} ms`)),
+      DB_WAIT_MS,
+    );
+  });
+  try {
+    return await Promise.race([running, expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Look up the primary email for a user. Returns null if the row is missing,
  * the account is deleted or being deleted (E7: `deleted_at` is stamped before
@@ -31,7 +57,7 @@ import { renderPaymentFailed } from './templates/payment-failed';
  */
 async function emailForUser(userId: string): Promise<string | null> {
   try {
-    const res = await db.query<{ email: string | null }>(
+    const res = await query<{ email: string | null }>(
       'SELECT email FROM users WHERE id = $1 AND deleted_at IS NULL',
       [userId],
     );
@@ -48,7 +74,7 @@ async function emailForUser(userId: string): Promise<string | null> {
 /** plans.monthly_job_quota for a plan code, or null (the copy then omits it). */
 async function planQuota(code: string): Promise<number | null> {
   try {
-    const res = await db.query<{ monthly_job_quota: number | string | null }>(
+    const res = await query<{ monthly_job_quota: number | string | null }>(
       'SELECT monthly_job_quota FROM plans WHERE code = $1',
       [code],
     );
@@ -69,13 +95,19 @@ async function planQuota(code: string): Promise<number | null> {
  */
 async function shouldSendWelcome(userId: string): Promise<boolean> {
   try {
-    const res = await db.query<{ welcomed_at: Date | null }>(
+    const res = await query<{ welcomed_at: Date | null }>(
       'SELECT welcomed_at FROM users WHERE id = $1',
       [userId],
     );
     if (res.rowCount === 0) return true;
     return !res.rows[0]?.welcomed_at;
-  } catch {
+  } catch (err) {
+    // No answer in time: we do not know, so do not greet a subscriber again.
+    // welcomed_at stays NULL: a later event can still send the welcome.
+    if (err instanceof DbWaitExpired) {
+      console.warn('[emails] shouldSendWelcome:', err.message);
+      return false;
+    }
     // Column likely absent (pre-019 DB) — degrade to "send it".
     return true;
   }
@@ -83,7 +115,7 @@ async function shouldSendWelcome(userId: string): Promise<boolean> {
 
 async function markWelcomed(userId: string): Promise<void> {
   try {
-    await db.query('UPDATE users SET welcomed_at = now() WHERE id = $1', [userId]);
+    await query('UPDATE users SET welcomed_at = now() WHERE id = $1', [userId]);
   } catch {
     // Column absent (pre-019 DB) / write refused; non-fatal.
   }

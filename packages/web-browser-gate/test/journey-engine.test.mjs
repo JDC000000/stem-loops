@@ -48,13 +48,13 @@ test('suite defaults: chromium → main, webkit → ios; JOURNEY_SUITE overrides
   assert.throws(() => resolveSuite({ JOURNEY_SUITE: 'toString' }), /JOURNEY_SUITE must be one of/);
 });
 
-test('the main suite is exactly the pre-T1a list plus j14, in order; jw1 is only in the ios suite', () => {
+test('the main suite is exactly the pre-T1a list plus j14 to j17, in order; the jw journeys are only in the ios suite', () => {
   assert.deepEqual([...MAIN_JOURNEYS], [
     'j1-first-run', 'j2-anonymous', 'j3-job-states', 'j4-capacity', 'j5-account', 'j6-pricing',
     'j7-mobile', 'j8-a11y', 'j9-demo-signed-out', 'j10-link-signin-first', 'j11-library',
-    'j12-set-lists', 'j13-retry', 'j14-admin-404',
+    'j12-set-lists', 'j13-retry', 'j14-admin-404', 'j15-sign-up', 'j16-buy-and-cancel', 'j17-share-set',
   ]);
-  assert.deepEqual([...IOS_JOURNEYS], ['jw1-player-ios', 'jw2-practice-events-ios']);
+  assert.deepEqual([...IOS_JOURNEYS], ['jw1-player-ios', 'jw2-practice-events-ios', 'jw3-loops-ios']);
 });
 
 test('selectJourneys: whole suite is not partial; a prefix subset is; unknown suite throws', () => {
@@ -62,13 +62,13 @@ test('selectJourneys: whole suite is not partial; a prefix subset is; unknown su
   assert.equal(all.partial, false);
   assert.deepEqual(all.selected, [...MAIN_JOURNEYS]);
   const sub = selectJourneys('main', ['j1', 'j5']);
-  assert.deepEqual(sub.selected, ['j1-first-run', 'j5-account', 'j10-link-signin-first', 'j11-library', 'j12-set-lists', 'j13-retry', 'j14-admin-404']);
+  assert.deepEqual(sub.selected, ['j1-first-run', 'j5-account', 'j10-link-signin-first', 'j11-library', 'j12-set-lists', 'j13-retry', 'j14-admin-404', 'j15-sign-up', 'j16-buy-and-cancel', 'j17-share-set']);
   assert.equal(sub.partial, true);
   const ios = selectJourneys('ios');
-  assert.deepEqual(ios.selected, ['jw1-player-ios', 'jw2-practice-events-ios']);
+  assert.deepEqual(ios.selected, ['jw1-player-ios', 'jw2-practice-events-ios', 'jw3-loops-ios']);
   assert.equal(ios.partial, false);
   assert.equal(selectJourneys('ios', ['jw1']).partial, true);
-  assert.equal(selectJourneys('ios', ['jw1', 'jw2']).partial, false);
+  assert.equal(selectJourneys('ios', ['jw1', 'jw2', 'jw3']).partial, false);
   assert.throws(() => selectJourneys('nope'), /unknown suite/);
 });
 

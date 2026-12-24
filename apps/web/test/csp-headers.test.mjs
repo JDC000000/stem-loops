@@ -57,7 +57,8 @@ function nextServerStub() {
 
 function ssrStub({ shouldThrow = false } = {}) {
   return dataUrl(`
-    export function createServerClient(_url, _key, { cookies }) {
+    export function createServerClient(_url, _key, { cookies, cookieOptions }) {
+      globalThis.__mwCookieOptions = cookieOptions;
       // Call setAll to simulate a refresh touching the response cookie jar.
       cookies.setAll?.([{ name: 'sb-access-token', value: 'refreshed', options: {} }]);
       return {
@@ -104,6 +105,19 @@ beforeEach(() => {
   delete process.env.R2_PUBLIC_HOST;
   delete process.env.NEXT_PUBLIC_SENTRY_DSN;
   delete process.env.NEXT_PUBLIC_DEMO_ASSET_BASE;
+});
+
+test('the refreshed session cookie is Secure in production only', async () => {
+  const env = process.env.NODE_ENV;
+  try {
+    for (const [value, secure] of [['production', true], ['development', false]]) {
+      process.env.NODE_ENV = value;
+      await (await loadMiddleware()).middleware(makeReq('/'));
+      assert.deepEqual(globalThis.__mwCookieOptions, { secure }, value);
+    }
+  } finally {
+    if (env === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = env;
+  }
 });
 
 test('buildCsp includes the required default-src and frame-ancestors tokens', async () => {

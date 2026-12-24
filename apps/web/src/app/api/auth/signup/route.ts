@@ -1,8 +1,10 @@
 // POST /api/auth/signup — hCaptcha-gated email+password signup (V3-C1).
 //
 // Body: { email, password, hcaptcha_token, return_to? }
-// The bot challenge is verified server-side BEFORE Supabase signUp is called.
-// Missing/invalid token -> 400 { code: 'BOT_CHALLENGE_FAILED' }.
+// Same-origin browser requests only (lib/same-origin.ts) -> 403 { code: 'BAD_ORIGIN' } otherwise.
+// The bot challenge is verified server-side BEFORE Supabase signUp is called, or, with
+// AUTH_CAPTCHA_MODE=supabase, handed to signUp for Supabase to verify (lib/auth/captcha.ts).
+// Missing/invalid token -> 400 { code: 'BOT_CHALLENGE_FAILED' } either way.
 //
 // Success: { ok: true, needs_confirmation: boolean }. Errors carry
 // { ok: false, code, error } — `error` is always this app's own one-line copy, never the
@@ -13,7 +15,10 @@ import * as Sentry from '@sentry/nextjs';
 import { createServerClient } from '@/lib/auth/supabase';
 import { validateSignupEmail, validatePassword } from '@/lib/auth/password-rules';
 import { AFTER_SIGN_IN, sanitizeReturnTo } from '@/lib/auth/return-to';
+import { authCaptchaMode, captchaRefusalReport, isCaptchaFailed } from '@/lib/auth/captcha';
 import { verifyHcaptchaToken } from '@/lib/hcaptcha';
+import { BAD_ORIGIN, crossOriginRefusal } from '@/lib/same-origin';
+import { clientIp } from '@/lib/client-ip';
 import { SIGNUP_GENERIC, safeAuthCode, signupErrorReply } from '@/lib/auth/signup-errors';
 
 export const dynamic = 'force-dynamic';
@@ -21,12 +26,15 @@ export const runtime = 'nodejs';
 
 const NO_STORE = { 'Cache-Control': 'no-store' };
 
-function clientIp(req: NextRequest): string | undefined {
-  const xff = req.headers?.get?.('x-forwarded-for');
-  return xff ? xff.split(',')[0].trim() || undefined : undefined;
-}
-
 export async function POST(request: NextRequest) {
+  const originRefusal = crossOriginRefusal(request);
+  if (originRefusal) {
+    return NextResponse.json(
+      { ok: false, code: BAD_ORIGIN, error: originRefusal },
+      { status: 403, headers: NO_STORE },
+    );
+  }
+
   const body = await request.json().catch(() => null);
 
   const token = typeof body?.hcaptcha_token === 'string' ? body.hcaptcha_token : '';
@@ -36,12 +44,16 @@ export async function POST(request: NextRequest) {
       { status: 400, headers: NO_STORE },
     );
   }
-  const verdict = await verifyHcaptchaToken(token, clientIp(request));
-  if (!verdict.success) {
-    return NextResponse.json(
+  const botCheckFailed = () =>
+    NextResponse.json(
       { ok: false, code: 'BOT_CHALLENGE_FAILED', error: 'Bot check failed. Please try again.' },
       { status: 400, headers: NO_STORE },
     );
+  const handOver = authCaptchaMode() === 'supabase';
+  if (!handOver) {
+    const ip = clientIp(request);
+    const verdict = await verifyHcaptchaToken(token, ip === '0.0.0.0' ? undefined : ip);
+    if (!verdict.success) return botCheckFailed();
   }
 
   // Sign-up only: also refuses local-part characters most providers bounce (Slice 1b).
@@ -74,8 +86,12 @@ export async function POST(request: NextRequest) {
     const { data, error } = await supabase.auth.signUp({
       email,
       password: body.password,
-      options: { emailRedirectTo },
+      options: { emailRedirectTo, ...(handOver ? { captchaToken: token } : {}) },
     });
+    if (error && isCaptchaFailed(error)) {
+      Sentry.captureMessage('auth: bot check refused', captchaRefusalReport('api/auth/signup', error));
+      return botCheckFailed();
+    }
     if (error) {
       // Never the provider's text (Slice 1b): one plain line per case, lib/auth/signup-errors.ts.
       const reply = signupErrorReply(error);

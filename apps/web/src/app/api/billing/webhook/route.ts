@@ -80,6 +80,13 @@ const IDLE_IN_TX_TIMEOUT = '20s';
 // 2 x 6 s). Running out is a 500: Stripe redelivers and the cleanup, which
 // re-reads Stripe at every step, carries on from where it stopped.
 const ORPHAN_CLEANUP_DEADLINE_MS = 50_000;
+// #816: the emails run last, after every write, and must never turn a handled
+// event into a retry. One email step is waited for at most EMAIL_STEP_MS (more
+// than the most a dispatcher takes: 4 statements of 2 s and one 5 s send), and
+// none past EMAILS_DEADLINE_MS after the request began. Then Stripe gets its
+// 200 without that email.
+const EMAIL_STEP_MS = 15_000;
+const EMAILS_DEADLINE_MS = 55_000;
 
 // PR #29 aligned BillingProvider's PlanCode with plans.code ('free' | 'pro' |
 // 'studio'), so no translation is needed anymore. We just narrow 'free' out,
@@ -233,16 +240,26 @@ async function ensureUserRow(
  * Email sends are best-effort (TSD §M: "delivery is best-effort"). A Resend
  * outage or a template-side bug must NEVER cause Stripe to retry — that would
  * desync entitlements. Every email call goes through this swallow-and-log
- * helper so the webhook's existing DB error path is untouched.
+ * helper so the webhook's existing DB error path is untouched. It also stops
+ * WAITING at `endMs` (or after EMAIL_STEP_MS): work that hangs is left behind.
  */
-async function emailBestEffort(label: string, work: () => Promise<void>): Promise<void> {
+async function emailWithin(endMs: number, label: string, work: () => Promise<void>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await work();
+    const waitMs = Math.min(EMAIL_STEP_MS, endMs - Date.now());
+    if (waitMs <= 0) throw new Error('no time left in this request');
+    const running = work();
+    const expired = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`not finished within ${waitMs} ms`)), waitMs);
+    });
+    await Promise.race([running, expired]);
   } catch (err) {
     console.error(
       `[webhook] email dispatch failed (${label}):`,
       err instanceof Error ? err.message : err,
     );
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -774,6 +791,8 @@ async function handleBillingEvent(
   providerName: 'stripe' | 'paddle',
   deadlineMs: number = Date.now() + ORPHAN_CLEANUP_DEADLINE_MS,
 ): Promise<void> {
+  const emailsEndMs = deadlineMs - ORPHAN_CLEANUP_DEADLINE_MS + EMAILS_DEADLINE_MS;
+  const emailBestEffort = (label: string, work: () => Promise<void>) => emailWithin(emailsEndMs, label, work);
   switch (evt.type) {
     case 'credit_purchase_completed': {
       // Money has been taken. NEVER drop this with a 200: resolve the payer
@@ -1001,12 +1020,12 @@ async function handleBillingEvent(
         welcomeSent,
       );
       if (!change) return;
-      if (
-        change.kind === 'active' &&
-        !change.resumed &&
-        (await welcomedForSubscription(subUserId, sub.createdAt))
-      ) {
-        return;
+      if (change.kind === 'active' && !change.resumed) {
+        let welcomed = true; // also when there is no answer in time
+        await emailBestEffort('welcomed_at', async () => {
+          welcomed = await welcomedForSubscription(subUserId, sub.createdAt);
+        });
+        if (welcomed) return;
       }
       if (change.kind === 'ending') {
         await emailBestEffort('plan_ending', () =>

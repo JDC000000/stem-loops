@@ -55,6 +55,7 @@ async function loadRoute() {
     .replace(/from ['"]@\/lib\/auth\/password-rules['"]/g, `from '${rulesUrl}'`)
     .replace(/from ['"]@\/lib\/auth\/return-to['"]/g, `from '${returnToUrl}'`)
     .replace(/from ['"]@\/lib\/hcaptcha['"]/g, `from '${hcaptchaUrl}'`)
+    .replace(/from ['"]@\/lib\/auth\/captcha['"]/g, `from '${dataUrl(toJs(read('src/lib/auth/captcha.ts')))}'`)
     .replace(/from ['"]@\/lib\/client-ip['"]/g, `from '${clientIpStub}'`)
     .replace(/from ['"]@\/lib\/auth\/resend-limit['"]/g, `from '${limitUrl}'`)
     .replace(SAME_ORIGIN_IMPORT_RE, `from '${SAME_ORIGIN_URL}'`);

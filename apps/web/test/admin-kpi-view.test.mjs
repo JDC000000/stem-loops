@@ -214,7 +214,7 @@ test('the "(UTC)" stamp and the 7 d lower-bound note are shown', () => {
   assert.ok(html.includes('As of 2026-11-30T12:34:56.000Z (UTC). Counts only.'), 'the UTC stamp');
   assert.match(
     html,
-    /24 h is complete\. 7 d is a lower bound: the retention sweep deletes a Free song after 24 h,\s+and a swept failed song leaves no trace\. Swept done songs of signed-in users count as expired\./,
+    /24 h is complete\. 7 d is a lower bound: the retention sweep deletes a song started without an account\s+after 24 h, and a swept failed song leaves no trace\. Swept done songs of signed-in users count as expired\./,
     'the lower-bound note',
   );
   for (const h of ['Users', 'Songs', 'Activation', 'Weekly practising users', 'Usage', 'Cost and quota', 'Errors']) {

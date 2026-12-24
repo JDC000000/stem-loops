@@ -101,8 +101,10 @@ export function faqEntries(chords: boolean = chordsLineShown()): Record<string, 
             measurement of the current pipeline is in the repo. So no figure is promised here. The
             only later timings on record are three YouTube jobs on 2026-11-17 (2m19s, 2m42s, 2m26s;
             Project doc LEDGER-17, 17:37Z), which supports "a few minutes" and nothing tighter. */}
-        Usually a few minutes. It depends on how long the song is and how busy the queue is. The job page shows each
-        stage as it runs, with a timer.
+        {/* Row 5 (29B walk 2026-12-24): the job page shows one line and a percent
+            ("Getting your song ready · 15%"), no stages and no timer. */}
+        Usually a few minutes. It depends on how long the song is and how busy the queue is. While you wait, the song’s
+        page shows how far along it is as a percentage.
       </p>
     ),
   },
@@ -126,9 +128,9 @@ export function faqEntries(chords: boolean = chordsLineShown()): Record<string, 
         {chords
           ? 'Your link or file goes to our storage, and the audio goes to two outside services: one splits it into stems, one estimates the chords.'
           : 'Your link or file goes to our storage, and the audio goes to the outside services named in the privacy notice for processing.'}{' '}
-        {/* Source of truth: 24 hours = RETENTION_HOURS, 30 days = PAID_RETENTION_GRACE_DAYS
+        {/* Source of truth: 7 days = FREE_RETENTION_HOURS / 24, 30 days = PAID_RETENTION_GRACE_DAYS
             (lib/retention.ts; migration 007). Pinned by test/chords-switch-surfaces.test.mjs. */}
-        Sources, stems and loops are deleted after 24 hours. With a subscription, the songs in your
+        Sources, stems and loops are deleted after 7 days. With a subscription, the songs in your
         account are kept as a library while you subscribe, and for 30 days after it ends. When a song’s audio is
         deleted, your library keeps its title, BPM and key (never the audio) so you can make it again. You start a song from your
         account, and it opens only for your account. More in the <a href="/privacy">privacy notice</a>.

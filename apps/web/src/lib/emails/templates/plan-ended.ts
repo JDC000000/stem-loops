@@ -75,11 +75,11 @@ export function renderPlanEnded(vars: PlanEndedVars): RenderedEmail {
       ? `The Free plan covers ${vars.free_quota} songs a month. Any credits you hold stay on your account.`
       : 'Any credits you hold stay on your account.';
   // Paid-plan retention (lib/retention.ts): the library's audio gets 30 days' grace from the
-  // end of the plan; new songs on Free lose their audio after 24 hours. Since Phase B B1
+  // end of the plan; new songs on Free lose their audio after 7 days (FREE_RETENTION_HOURS). Since Phase B B1
   // (#344) the library row (title, BPM, key) outlives the audio. No "until": the ended email
   // states no date it cannot vouch for (see the test).
   const libraryLine =
-    'Songs already in your library keep their audio for 30 more days. Then the audio, stems, loops and other files made from it are deleted, but each song stays in your library with its title, and its BPM and key where we found them. On the Free plan, a new song’s audio is deleted after 24 hours.';
+    'Songs already in your library keep their audio for 30 more days. Then the audio, stems, loops and other files made from it are deleted, but each song stays in your library with its title, and its BPM and key where we found them. On the Free plan, a new song’s audio is deleted after 7 days.';
   const paragraphs = onFree ? [lead, detailText(rows), freeLine, libraryLine] : [lead, detailText(rows)];
 
   const cta = { label: 'Go to your account', url: `${base}/account` };

@@ -342,7 +342,7 @@ test('audit #1 #11: one-line retention note; search box named "Search your songs
     try {
       await mountPage(dom);
       const note = dom.find('[data-testid="history-retention-note"]');
-      assert.equal(note.textContent, 'On Free, audio is deleted after 24 hours. Download what you want to keep.');
+      assert.equal(note.textContent, 'On Free, audio is deleted after 7 days. Download what you want to keep.');
       assertShown(note, 'signed-in /history note');
       assertNoteUnderList(dom);
       const tools = dom.find('[data-testid="library-tools"]');
@@ -421,7 +421,7 @@ test('R2 #609 / PR-20: while the library read is pending there is no note (never
       await dom.act(() => new Promise((r) => setTimeout(r, 0)));
       await dom.act();
       // Both reads got LIBRARY: the plan read has no plan_code (failed) -> the Free note.
-      assert.equal(note().textContent, 'On Free, audio is deleted after 24 hours. Download what you want to keep.');
+      assert.equal(note().textContent, 'On Free, audio is deleted after 7 days. Download what you want to keep.');
     } finally {
       globalThis.fetch = real;
     }
@@ -431,7 +431,7 @@ test('R2 #609 / PR-20: while the library read is pending there is no note (never
 // 27C S3 (Jon 2026-12-13): the REAL page reads GET /api/entitlements. Free keeps today's note
 // exactly; Pro and Studio see no retention note at all; an unknown plan (failed or odd read)
 // keeps the Free note. The signed-out note is untouched.
-const FREE_NOTE = 'On Free, audio is deleted after 24 hours. Download what you want to keep.';
+const FREE_NOTE = 'On Free, audio is deleted after 7 days. Download what you want to keep.';
 const byUrl = (ent) => (url) => (url === '/api/entitlements' ? (typeof ent === 'function' ? ent() : ent) : [200, LIBRARY]);
 for (const [name, ent, want] of [
   ['free', [200, { plan_code: 'free' }], FREE_NOTE],
@@ -453,7 +453,7 @@ for (const [name, ent, want] of [
         const note = dom.find('[data-testid="history-retention-note"]');
         if (want === null) {
           assert.equal(note, null, 'a paid viewer gets no retention note element');
-          assert.doesNotMatch(dom.window.document.body.textContent, /deleted after 24 hours/);
+          assert.doesNotMatch(dom.window.document.body.textContent, /deleted after (24 hours|7 days)/);
         } else {
           assert.equal(note.textContent, want);
           assertShown(note, 'signed-in Free /history note');

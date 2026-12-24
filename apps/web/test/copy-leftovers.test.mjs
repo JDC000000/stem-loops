@@ -266,7 +266,7 @@ const SAYS_561 = [
   ['components/play/Player.tsx', "'This song’s audio files arrived empty or incomplete, so play along cannot start. '", 'This track’s audio files'],
   ['components/play/Player.tsx', "'We could not load the audio for this song. Reload the page to try again.'", 'audio for this track'],
   ['components/play/Player.tsx', "'Our server could not start play along for this song. This is on our end, not your connection. '", 'start play along for this track'],
-  ['components/play/Player.tsx', "NOT_FOUND: 'This song is no longer available. On Free, files are deleted after 24 hours.'", 'This track is no longer'],
+  ['components/play/Player.tsx', "NOT_FOUND: 'This song is no longer available. On Free, files are deleted after 7 days.'", 'This track is no longer'],
   ['components/play/Player.tsx', '${list} ${verb} not available for this song. Every other part still plays.', 'not available for this track. Every'],
   ['components/play/Player.tsx', "MEDIA_FALLBACK_TITLE = 'Your song';", "'Your track'"],
   ['app/jobs/[id]/JobView.tsx', "so we don't know where your song is. \"", 'know where your track is'],
@@ -360,7 +360,7 @@ for (const [name, text] of Object.entries(PLAYER_MESSAGES_561)) {
 
 test('#561: Player.tsx NOT_FOUND and the degraded-stem line are whole sentences', () => {
   const src = read('components/play/Player.tsx');
-  assert.ok(src.includes("NOT_FOUND: 'This song is no longer available. On Free, files are deleted after 24 hours.',"));
+  assert.ok(src.includes("NOT_FOUND: 'This song is no longer available. On Free, files are deleted after 7 days.',"));
   assert.ok(src.includes('return `${list} ${verb} not available for this song. Every other part still plays.`;'));
   assert.ok(src.includes(`: \`\${pretty.slice(0, -1).join(', ')} and \${pretty[pretty.length - 1]}\`;`), 'the plural joiner');
   assert.ok(src.includes('"You\'re sending requests too fast. Wait a minute and reload.",'));

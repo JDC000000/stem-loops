@@ -656,6 +656,7 @@ test('a signed-OUT page (demo) stops at the first 404 and says the job is gone',
     () => ({ status: 404, body: { error_code: 'NOT_FOUND' } }),
     async (p) => {
       assert.match(p.text(), /We couldn't find that song\./);
+      assert.match(p.text(), /On Free, files are deleted after 7 days, so it may have expired\./, 'the missing-song line names Free\'s 7 days');
       assert.doesNotMatch(p.text(), /\bjob\b/i, 'a missing song still says job');
       assert.equal(p.has(UNREACHABLE), false, 'a 404 is "gone", not "unreachable"');
       assert.equal(p.has(LAPSED), false);

@@ -114,6 +114,10 @@ const withSet = (opts, body) => withDom(async (dom) => {
   }
 });
 const openSheet = (dom) => tap(dom, id(dom, 'set-add'));
+const visibility = async (dom, state) => {
+  Object.defineProperty(dom.window.document, 'visibilityState', { value: state, configurable: true });
+  await dom.act(async () => { dom.window.document.dispatchEvent(new dom.window.Event('visibilitychange')); });
+};
 
 // ── + Add songs ───────────────────────────────────────────────────────────────
 test('add: the last row opens the library; Add puts songs at the end, the sheet stays, focus stays, and the list is what the server has', async () => {
@@ -416,7 +420,7 @@ test('add: an add that fails after the sheet closed says so on the page; while a
     await escape(dom);
     post.open([409, { message: 'A set list holds up to 200 songs.' }]);
     await settle(dom);
-    assert.equal(id(dom, 'set-notice').textContent, '2 songs are not in this set. A set list holds up to 200 songs.');
+    assert.equal(id(dom, 'set-notice').textContent, 'Lola and my-take.wav are not in this set. A set list holds up to 200 songs.');
     assert.deepEqual(titles(dom), ['Wonderwall', 'Creep']);
   });
 });
@@ -445,16 +449,108 @@ test('add: hiding the page sends the waiting adds too (iPhone may never fire pag
     await openSheet(dom);
     await tap(dom, addBtn(dom, 3));
     await tap(dom, addBtn(dom, 4));
-    const visibility = async (state) => {
-      Object.defineProperty(dom.window.document, 'visibilityState', { value: state, configurable: true });
-      await dom.act(async () => { dom.window.document.dispatchEvent(new dom.window.Event('visibilitychange')); });
-    };
-    await visibility('visible');
+    await visibility(dom, 'visible');
     assert.equal(f.sent(POST).length, 1);
-    await visibility('hidden');
+    await visibility(dom, 'hidden');
     assert.deepEqual(f.sent(POST).map((c) => [c.body.job_id, c.keepalive]), [[JOB(3), true], [JOB(4), true]]);
     post.open(undefined);
     await settle(dom);
+  });
+});
+
+test('add: hidden while an order is being saved, the order goes first and is kept; the add follows it', async () => {
+  const put = gate();
+  await withSet({ on: { [PUT]: () => put.promise } }, async (dom, f) => {
+    await tap(dom, id(dom, 'set-edit'));
+    await dom.keydown('ArrowDown', { target: rows(dom)[0].querySelector('[data-move-toggle]') });
+    await openSheet(dom);
+    await tap(dom, addBtn(dom, 3));
+    await visibility(dom, 'hidden');
+    await visibility(dom, 'visible');
+    assert.equal(f.sent(POST).length, 0);
+    put.open(undefined);
+    await settle(dom);
+    assert.deepEqual(titles(dom), ['Creep', 'Wonderwall', 'Lola']);
+    assert.deepEqual(f.items.map((it) => it.title), titles(dom));
+  });
+});
+
+test('add: adds a hidden page sent land in the server’s order, and the page that comes back shows that order, or stays as it is when it can’t be read', async () => {
+  for (const readable of [true, false]) {
+    const first = gate();
+    let reads = 0;
+    let posts = 0;
+    await withSet({ on: { [POST]: () => (posts++ === 0 ? first.promise : undefined), [GET]: () => (reads++ === 0 || readable ? undefined : OFFLINE) } }, async (dom, f) => {
+      await openSheet(dom);
+      await tap(dom, addBtn(dom, 3)); // held
+      await tap(dom, addBtn(dom, 4));
+      await visibility(dom, 'hidden'); // my-take.wav overtakes Lola
+      await visibility(dom, 'visible');
+      assert.equal(f.sent(GET).length, 1, 'not read over an add on its way');
+      first.open(undefined);
+      await settle(dom);
+      assert.equal(f.sent(GET).length, 2);
+      assert.deepEqual(f.items.map((it) => it.title), ['Wonderwall', 'Creep', 'my-take.wav', 'Lola']);
+      assert.deepEqual(titles(dom), readable ? ['Wonderwall', 'Creep', 'my-take.wav', 'Lola'] : ['Wonderwall', 'Creep', 'Lola', 'my-take.wav']);
+      await visibility(dom, 'hidden');
+      await visibility(dom, 'visible');
+      await settle(dom);
+      assert.equal(f.sent(GET).length, 2, 'nothing sent, nothing read');
+    });
+  }
+});
+
+test('add: a song that was sent by a hidden page and then failed is sent by the next one too', async () => {
+  let held = gate();
+  await withSet({ on: { [POST]: () => held.promise } }, async (dom, f) => {
+    await openSheet(dom);
+    await tap(dom, addBtn(dom, 3));
+    await tap(dom, addBtn(dom, 4));
+    await visibility(dom, 'hidden');
+    assert.equal(f.sent(POST).length, 2);
+    held.open([409, { message: 'No.' }]);
+    await settle(dom);
+    await visibility(dom, 'visible');
+    await settle(dom);
+    held = gate();
+    const before = f.sent(POST).length;
+    await tap(dom, addBtn(dom, 3));
+    await tap(dom, addBtn(dom, 4));
+    assert.equal(f.sent(POST).length, before + 1);
+    await visibility(dom, 'hidden');
+    assert.deepEqual(f.sent(POST).slice(before).map((c) => c.body.job_id), [JOB(3), JOB(4)]);
+    held.open(undefined);
+    await settle(dom);
+  });
+});
+
+test('add: no answer is not a refusal: the page says it does not know, and stops once the list has the song', async () => {
+  await withSet({}, async (dom, f) => {
+    const notice = () => id(dom, 'set-notice').textContent;
+    const row = { item_id: ITEM(9), position: 2, source: 'link', title: 'Lola', state: 'ready', job_id: JOB(3) };
+    f.on[POST] = (body) => {
+      if (body.job_id === JOB(3)) f.items = [...f.items, row]; // it got there; the answer did not come back
+      return OFFLINE;
+    };
+    await openSheet(dom);
+    await tap(dom, addBtn(dom, 3));
+    await tap(dom, addBtn(dom, 4));
+    await escape(dom);
+    assert.equal(notice(), `We don’t know if Lola and my-take.wav got into this set. ${NO_ANSWER}`);
+    await dom.act(async () => { dom.window.dispatchEvent(Object.assign(new dom.window.Event('pageshow'), { persisted: true })); });
+    await settle(dom);
+    assert.deepEqual(titles(dom), ['Wonderwall', 'Creep', 'Lola']);
+    assert.equal(notice(), `We don’t know if my-take.wav got into this set. ${NO_ANSWER}`);
+  });
+});
+
+test('add: three failures are counted, with the latest reason', async () => {
+  let n = 0;
+  await withSet({ songs: [...LIBRARY(), song(5, 'Angie')], on: { [POST]: () => [409, { message: `Reason ${n += 1}.` }] } }, async (dom) => {
+    await openSheet(dom);
+    for (const k of [3, 4, 5]) await tap(dom, addBtn(dom, k));
+    await escape(dom);
+    assert.equal(id(dom, 'set-notice').textContent, '3 songs are not in this set. Reason 3.');
   });
 });
 
@@ -510,8 +606,10 @@ test('add: a move that has to wait for an add says so over "Adding…"; then the
 
 test('add on a bandmate’s copy: back in its own view the page still says what is on its way and what failed; "Add 1 song" there reads the set only after it', async () => {
   const post = gate();
+  const slow = gate();
+  let hold = false;
   const copy = { from_share: true, new_from_owner: { count: 1, titles: ['Late'], latest: '2026-12-23T10:00:00.000Z' } };
-  await withSet({ list: copy, on: { [POST]: () => post.promise, [`POST /api/set-lists/${LIST}/catch-up`]: () => [200, { added: [] }] } }, async (dom, f) => {
+  await withSet({ list: copy, on: { [GET]: () => (hold ? slow.promise : undefined), [POST]: () => post.promise, [`POST /api/set-lists/${LIST}/catch-up`]: () => [200, { added: [] }] } }, async (dom, f) => {
     await tap(dom, id(dom, 'bandmate-edit'));
     await openSheet(dom);
     await tap(dom, addBtn(dom, 3));
@@ -526,12 +624,27 @@ test('add on a bandmate’s copy: back in its own view the page still says what 
     post.open([409, { message: 'No.' }]);
     await settle(dom);
     assert.equal(f.sent(GET).length, read + 1);
-    assert.equal(news(), '2 songs are not in this set. No.');
+    assert.equal(news(), 'Lola and my-take.wav are not in this set. No.');
+    // The owner's new song is one of them: listed now, so no longer said to be missing.
+    f.items = [...f.items, { item_id: ITEM(3), position: 2, source: 'link', title: 'Lola', state: 'ready', job_id: JOB(3) }];
+    await tap(dom, id(dom, 'catch-up-add'));
+    assert.equal(news(), 'my-take.wav is not in this set. No.');
+    // And an add tapped while that read is out waits for it.
+    hold = true;
+    await tap(dom, id(dom, 'catch-up-add'));
+    await tap(dom, id(dom, 'bandmate-edit'));
+    await openSheet(dom);
+    const sent = f.sent(POST).length;
+    await tap(dom, addBtn(dom, 4));
+    assert.equal(f.sent(POST).length, sent);
+    slow.open(undefined);
+    await settle(dom);
+    assert.equal(f.sent(POST).length, sent + 1);
   });
 });
 
 test('add: the tail of a double tap on "+ Add songs" does not close a short sheet or follow its link; a held Enter does not open it again', async () => {
-  for (const [opts, link] of [[{ songs: [] }, 'set-add-new-song'], [{ on: { 'GET /api/library': () => [401, { message: 'Sign in.' }] } }, null]]) {
+  for (const [opts, link] of [[{ songs: [] }, 'set-add-new-song'], [{ songs: [], items: [] }, 'set-add-new-song'], [{ on: { 'GET /api/library': () => [401, { message: 'Sign in.' }] } }, null]]) {
     await withSet(opts, async (dom) => {
       const real = Date.now;
       let now = 1_000_000;

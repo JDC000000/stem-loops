@@ -76,10 +76,10 @@ DOWNLOAD_TIMEOUT_CAUSE = "download_timeout"
 # enough, no new code needed. FETCH_SONG_BUDGET_SEC is separate: set both to 0 for the fetch as it
 # was before them.
 CUT_LONG_VIDEOS_ENV = "FETCH_CUT_LONG_VIDEOS"
-# Bound for every cut run. It shows no progress, so a dead exit cannot be told from a slow one and
-# costs this whole bound. The ceiling, so no working cut is stopped early, until the
+# Bound for the cut run of a video whose full fetch fits under the ceiling. It shows no progress, so a dead exit cannot be told from a slow one and
+# costs this whole bound: 75 s leaves a 180 s song two more tries after one. Move it once the
 # ``ytdlp_media_run`` logs show how long a cut takes through the proxy.
-CUT_TIMEOUT_S = TIMEOUT_CEILING_S
+CUT_TIMEOUT_S = 75.0
 
 # ONE SONG'S FETCH TIME. Links are fetched one at a time (pipeline._DOWNLOAD_GATE), so everything
 # one song does in the downloader (length probe, every attempt) must end within this many seconds.
@@ -937,10 +937,11 @@ def fetch_audio_file(youtube_url: str) -> str:
     left = song_time_left()
     if deadline is not None and left is not None and left < deadline + MIN_ATTEMPT_S + 5:
         deadline = None  # no time for another attempt after a stall: let this one run
-    # #511: a cut run gets CUT_TIMEOUT_S, not attempt_timeout_s(): for an unknown length that would
-    # be the flat TIMEOUT, too short for the extraction of a long video plus a section download
-    # that shows no progress.
-    full_bound = attempt_timeout_s() if trim_sec is None else max(float(TIMEOUT), CUT_TIMEOUT_S)
+    # A cut run of a longer video, or of one with an unknown length, keeps the ceiling (#491, #511):
+    # attempt_timeout_s() would be the flat TIMEOUT there, too short for the extraction of a long
+    # video plus a section download that shows no progress.
+    cut_bound = CUT_TIMEOUT_S if bound_is_fit() else TIMEOUT_CEILING_S
+    full_bound = attempt_timeout_s() if trim_sec is None else max(float(TIMEOUT), cut_bound)
     # Never past this song's fetch time (see SONG_BUDGET_ENV).
     keep_s = FINAL_ATTEMPT_RESERVE_S if stall_cut and trim_sec is not None else 0.0
     timeout_s = _bounded_by_song(full_bound, keep_s)

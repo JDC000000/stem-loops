@@ -263,11 +263,31 @@ def test_a_slow_cut_that_works_is_not_stopped(rig):
     rig.script = [(75, "ok")]
     out, _ = rig.fetch()
     assert out[1] == "ytdlp"
-    assert rig.runs[0].cut and rig.runs[0].timeout_s == ytdlp_client.TIMEOUT_CEILING_S
+    assert rig.runs[0].cut and rig.runs[0].timeout_s == ytdlp_client.CUT_TIMEOUT_S
+
+
+@pytest.mark.parametrize("declared", [360.0, 600.0, 1200.0, 2100.0])
+@pytest.mark.parametrize(
+    "script",
+    [
+        [(0, "dead"), (40, "ok")],
+        [(0, "dead"), (0, "dead"), (40, "ok")],
+        [(0, "dead"), (16, "blocked"), (40, "ok")],
+        [(0, "dead"), (70, "ok")],
+    ],
+)
+def test_an_exit_that_gives_no_media_does_not_cost_the_song_its_other_tries(rig, declared, script):
+    if script[-1][0] == 70 and declared < 1200:
+        pytest.skip("a full fetch of so short a video is not given 70 s, before or now")
+    rig.declared, rig.script = declared, list(script)
+    out, _ = rig.fetch()
+    assert out[1] == "ytdlp"
 
 
 def test_the_last_attempt_the_time_allows_gets_all_the_time_left(rig):
-    """Second of four attempts, but there is no room for a third: nothing is kept for one."""
+    """Second of four attempts, but there is no room for a third: nothing is kept for one.
+    A video past ~36 min: its cut runs keep the ceiling."""
+    rig.declared = 2400.0
     rig.script = [(95, "blocked"), (30, "ok")]
     out, _ = rig.fetch()
     assert out[1] == "ytdlp"
@@ -275,6 +295,7 @@ def test_the_last_attempt_the_time_allows_gets_all_the_time_left(rig):
 
 
 def test_no_attempt_starts_without_time_for_one(rig):
+    rig.declared = 2400.0
     rig.script = [(100, "blocked"), (35, "blocked"), (1, "ok")]  # 30 s left after the second
     out, _ = rig.fetch()
     assert isinstance(out, DownloadBlockedError) and len(rig.runs) == 2
@@ -488,3 +509,44 @@ def test_the_estimate_is_read_from_the_attempts_already_logged(monkeypatch):
             )
             c.commit()
     assert used == pytest.approx(5 + 5 + 5 + 4 * 1.2 + 2 * 0.6 + 2 * 1.5)
+
+
+class _Conn:
+    def __init__(self, seen):
+        self.seen = seen
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def execute(self, sql, *a):
+        self.seen.append(sql)
+        return self
+
+    def fetchone(self):
+        return (0, 0, 0, 0)
+
+
+def test_the_estimate_counts_the_canary_and_bounds_its_query(monkeypatch):
+    seen: list[str] = []
+    monkeypatch.setattr(proxy_data.fetch_gates, "_connect", lambda: _Conn(seen))
+    since = datetime(2026, 12, 1, tzinfo=UTC)
+    assert proxy_data.used_mb(since, since + timedelta(days=2)) == 3.0
+    assert seen[0] == "SET LOCAL statement_timeout = '3s'"
+
+
+def test_a_time_with_no_zone_is_read_as_utc(monkeypatch):
+    monkeypatch.setenv(proxy_data.START_MB_ENV, "1000")
+    monkeypatch.setenv(proxy_data.START_AT_ENV, "2026-12-24T18:00:00")
+    assert proxy_data._start() == (1000.0, datetime(2026, 12, 24, 18, tzinfo=UTC))
+
+
+def test_without_a_proxy_no_estimate_is_read(rig, monkeypatch):
+    calls: list[int] = []
+    monkeypatch.setattr(proxy_data, "check", lambda: calls.append(1))
+    monkeypatch.setattr(ytdlp_client, "PROXY_URL", "")
+    rig.declared, rig.script = 200.0, [(5, "ok")]
+    rig.fetch()
+    assert calls == []

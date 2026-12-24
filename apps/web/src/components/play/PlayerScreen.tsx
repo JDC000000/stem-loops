@@ -76,6 +76,7 @@ import { SectionLoop } from './SectionLoop';
 import { SpeedSheet } from './SpeedSheet';
 import { SpeedUp } from './SpeedUp';
 import { StartCard, showStartCard, withoutLabel } from './StartCard';
+import { END_CARD_DELAY_MS, EndCard } from './EndCard';
 import { ChordShapeSheet } from './ChordShapeSheet';
 import { SHAPE_TAP_ATTR, type ShapeChord } from '@/lib/play/chord-shapes';
 import { RenameParts } from './RenameParts';
@@ -90,11 +91,13 @@ import styles from './Player.module.css';
 import { SetListMenuItem, SetListPicker } from '@/components/setlists/AddToSetList';
 import { trainerNote } from '@/lib/play/loop-trainer';
 import { useLoopTrainer } from './useLoopTrainer';
-import { SetListNext } from '@/components/setlists/SetListNext';
+import { SetListNext, type SetPlace } from '@/components/setlists/SetListNext';
 import { FEEDBACK_URL } from '@/components/landing/legal';
 import setStyles from '@/components/setlists/SetLists.module.css';
 import { isSetId, setHref } from '@/lib/set-lists';
-import { keepClicks, leavingForNext, takeClicks, takeStart } from '@/lib/play/auto-next';
+import { keepClicks, leavingForNext, openNext, takeClicks, takeStart, willStart } from '@/lib/play/auto-next';
+import { type ResumePoint, readResume, writeResume } from '@/lib/play/resume';
+import { songName } from '@/lib/song-title';
 import { practiceEvents } from '@/lib/practice-events';
 import { useTextScale } from '@/lib/play/text-scale';
 
@@ -118,6 +121,7 @@ export function showSignUpCard(o: { href: string | null; dismissed: boolean; pla
   return o.status === 'ready' && o.playedSec >= SIGN_UP_AFTER_SEC;
 }
 /** Song info (P1.5): the one honest caveat about the detected facts. */
+export const FROM_START = 'Start from the beginning';
 export const DETECTED_NOTE = 'Tempo and key are detected automatically and can be off.';
 export const NO_CHORDS_LINE = 'No chords for this song.';
 /** The one-time "Tap to jump · hold to loop" hint (D4) is remembered here once the strip is used. */
@@ -271,7 +275,7 @@ export function PlayerScreen(props: ScreenProps) {
     onBack,
     signUpHref = null,
     playable,
-    chordPosition,
+    chordPosition: enginePosition,
     banner,
   } = props;
 
@@ -746,6 +750,45 @@ export function PlayerScreen(props: ScreenProps) {
   const [nowNext, setNowNext] = useState<NowNext | null>(null);
   const onNowNext = useCallback((v: NowNext | null) => setNowNext(v), []);
 
+  // ── continue where you stopped (lib/play/resume.ts) ────────────────────────
+  // The song opens at the start of the section it was left in. `waiting` until the engine has been
+  // moved there. A visitor's demo and the next song of a set (it starts by itself) open at 0:00.
+  const remembers = !signUpHref && !onBack;
+  const [resume, setResume] = useState<(ResumePoint & { readonly jobId: string; readonly waiting: boolean }) | null>(null);
+  // Before the effect below that takes the set's request to start: it must still be there to see.
+  useLayoutEffect(() => {
+    const p = remembers && !willStart(jobId) ? readResume(jobId) : null;
+    setResume(p && { ...p, jobId, waiting: true });
+  }, [jobId, remembers]);
+  useEffect(() => {
+    if (!resume?.waiting || resume.jobId !== jobId || !playable || snapshot.durationSec <= 0) return;
+    // The sections as they are now: a corrected song may have moved the line it was saved at.
+    const at = sections[sectionAt(sections, resume.atSec)]?.startSec ?? 0;
+    if (at > 0 && at < snapshot.durationSec && snapshot.positionSec === 0 && snapshot.status === 'ready') {
+      onSeek(at);
+      setResume({ ...resume, atSec: at, waiting: false });
+    } else setResume(null);
+  }, [resume, jobId, playable, sections, snapshot.durationSec, snapshot.positionSec, snapshot.status, onSeek]);
+  const resuming = resume?.jobId === jobId ? resume : null;
+  // Shown there from the first paint, so nothing jumps when the sound is ready.
+  const chordPosition = resuming?.waiting ? resuming.atSec : enginePosition;
+  // Still where it opened: nothing played, nothing tapped.
+  const atResume = !!resuming && !resuming.waiting && snapshot.status === 'ready' && Math.abs(snapshot.positionSec - resuming.atSec) < 0.05;
+  const fromStart = () => {
+    setResume(null);
+    onSeek(0);
+    playButtonRef.current?.focus({ preventScroll: true });
+  };
+  // Written as each section starts, so it is already there on a pause, on leaving, or if the phone
+  // kills the page. Forgotten at the end.
+  const hereIdx = playable && remembers && !resuming?.waiting && snapshot.durationSec > 0 ? sectionAt(sections, snapshot.positionSec) : -1;
+  const hereName = hereIdx >= 0 ? names[hereIdx] : '';
+  const hereAt = hereIdx > 0 ? sections[hereIdx].startSec : 0;
+  useEffect(() => {
+    if (hereIdx < 0) return;
+    writeResume(jobId, snapshot.status === 'ended' ? null : { atSec: hereAt, name: hereName });
+  }, [jobId, hereIdx, hereAt, hereName, snapshot.status]);
+
   // ── the start card ("What do you play?", StartCard.tsx) ────────────────────
   const [started, setStarted] = useState(false);
   // It started by "Tap to resume sound", so its first real Play is still to come.
@@ -773,7 +816,7 @@ export function PlayerScreen(props: ScreenProps) {
   // The chord as it was tapped, and the capo / transpose it was tapped at.
   const [shape, setShape] = useState<{ readonly chord: ShapeChord; readonly semis: number } | null>(null);
   // The shape sheet and the card never show together: the card waits until the sheet closes.
-  const startShown = !shape && showStartCard({
+  const startShown = !shape && !resuming?.waiting && showStartCard({
     phaseKind,
     loaded: phase.kind === 'loading' ? phase.loaded : 0,
     playable,
@@ -1016,8 +1059,8 @@ export function PlayerScreen(props: ScreenProps) {
   // shows "Next song ›" under the header and points the back link at the set.
   const [setId, setSetId] = useState<string | null>(null);
   useEffect(() => setSetId(readSetParam(globalThis.location?.search)), []);
-  const [setInfo, setSetInfo] = useState<{ id: string; name: string } | null>(null);
-  const onSet = useCallback((s: { id: string; name: string }) => setSetInfo(s), []);
+  const [setInfo, setSetInfo] = useState<SetPlace | null>(null);
+  const onSet = useCallback((s: SetPlace) => setSetInfo(s), []);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [setToast, setSetToast] = useState<string | null>(null);
   useEffect(() => {
@@ -1077,9 +1120,34 @@ export function PlayerScreen(props: ScreenProps) {
   const backLink = setInfo ? { href: setHref(setInfo.id), label: `Back to ${setInfo.name}` } : back;
   const backClick = setInfo ? undefined : onBack;
 
+  // ── the end of the song (EndCard.tsx) ──────────────────────────────────────
+  const [endCard, setEndCard] = useState(false);
+  const atEnd = playable && snapshot.status === 'ended' && !nextComing;
+  useEffect(() => {
+    if (!atEnd) {
+      setEndCard(false);
+      return undefined;
+    }
+    const t = setTimeout(() => setEndCard(true), END_CARD_DELAY_MS);
+    return () => clearTimeout(t);
+  }, [atEnd]);
+  const endShown = endCard && atEnd && !signUpShown && !shape && !mixOpen;
+  const loopSection = (i: number) => {
+    const region = sections[i];
+    if (!region) return;
+    applyRun({ run: { lo: i, hi: i }, on: true });
+    counted(() => onSeek(region.startSec), onPlay);
+    playButtonRef.current?.focus({ preventScroll: true });
+  };
+  // The last song of a set is over: Play is for the set. From its first song, or this one when it is the only one.
+  const setFirst = setInfo?.last && atEnd ? setInfo.first : null;
+  const playSet = setFirst && setFirst.jobId !== jobId ? () => openNext(setFirst.jobId, setFirst.href) : null;
+
   // ── header facts ───────────────────────────────────────────────────────────
   const facts = songFacts(bpm, musicalKey);
   const songTitle = (title ?? '').trim() || 'Your song';
+  // Song first, artist small (lib/song-title.ts); a demo song comes with its artist already apart.
+  const shownName = artist ? { song: songTitle, artist } : songName(songTitle);
 
   // ── QA A-03: keep the current bar in view when the chord area scrolls ──────
   // In short landscape (844x390, 800x360) a line of stacked bars can be taller
@@ -1280,6 +1348,7 @@ export function PlayerScreen(props: ScreenProps) {
       playButtonRef={coming ? undefined : playButtonRef}
       playLabel={saidPart ? withoutLabel(saidPart) : null}
       quietPlay={startShown}
+      onPlaySet={playSet}
       speed={
         onSpeed
           ? { rate, pending: !!snapshot.speedPending, open: speedOpen, onOpen: () => setSpeedOpen(true), buttonRef: speedButton }
@@ -1377,13 +1446,13 @@ export function PlayerScreen(props: ScreenProps) {
               heaviest; a long one is cut with an ellipsis (CSS) and named in full by `title`
               (the h1's own text stays whole, so a screen reader hears all of it). */}
           <h1 className={styles.title} data-testid="player-title" title={songTitle}>
-            {songTitle}
+            {shownName.song}
           </h1>
-          {facts || artist || badge ? (
+          {facts || shownName.artist || badge ? (
             <span className={styles.sub} data-testid="player-meta">
               {/* ONE quiet line under the title: "<artist> · <BPM> BPM · <key>". A long artist is cut,
                   the facts never are. One source: jobs.bpm / jobs.musical_key. */}
-              {artist ? <span className={styles.artist}>{artist}</span> : null}
+              {shownName.artist ? <span className={styles.artist}>{shownName.artist}</span> : null}
               {facts ? (
                 <span className={styles.facts} data-testid="player-facts">
                   <span className={styles.sr}>Detected: </span>
@@ -1570,12 +1639,30 @@ export function PlayerScreen(props: ScreenProps) {
               className={styles.chords}
               ref={chordsRef}
               tabIndex={-1}
+              data-ended={endShown ? '' : undefined}
               data-testid="player-harmony-track"
               onWheel={onUserScroll}
               onTouchMove={onUserScroll}
               onPointerDown={onUserScroll}
               onKeyDown={onUserScroll}
             >
+              {endShown ? (
+                <EndCard
+                  key={`end-${jobId}`}
+                  song={shownName.song}
+                  artist={shownName.artist}
+                  setName={setInfo?.last ? setInfo.name : null}
+                  sections={names.map((name, i) => ({ name, time: times[i] }))}
+                  onLoop={loopSection}
+                  back={setInfo ? backLink : back.href === DEFAULT_BACK.href ? { href: back.href, label: 'Song library' } : back}
+                  onBack={backClick}
+                />
+              ) : null}
+              {atResume && !counting && !shapeOpen ? (
+                <button type="button" className={styles.fromStart} onClick={fromStart} data-testid="player-from-start">
+                  {FROM_START}
+                </button>
+              ) : null}
               <ChordOverlay
                 jobId={jobId}
                 view="stage"
@@ -1592,8 +1679,9 @@ export function PlayerScreen(props: ScreenProps) {
                 onEasiestCapo={setCapoAdvice}
                 playing={playing}
                 onShape={onShape}
-                shapeHint={shapeHintSeen || startShown ? null : mouse ? 'click' : 'tap'}
+                shapeHint={shapeHintSeen || startShown || atResume ? null : mouse ? 'click' : 'tap'}
                 textScale={textScale}
+                sectionOnly={atResume}
               />
             </div>
           </div>
@@ -1733,7 +1821,7 @@ export function PlayerScreen(props: ScreenProps) {
         {/* D6 (audit #2): the chord view lives here, not in the ⋯ menu. Simple is
             the default; the same stored choice drives the stage and this chart. */}
         <div className={styles.chartMode} role="group" aria-labelledby="player-chord-mode">
-          <span id="player-chord-mode" className={styles.menuLabel}>
+          <span id="player-chord-mode" className={styles.sr}>
             Chords
           </span>
           <div className={styles.segmented}>

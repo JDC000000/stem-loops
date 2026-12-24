@@ -266,6 +266,8 @@ export interface ChordOverlayProps extends Partial<ChordPlayheadProps> {
   onShape?: (chord: ShapeChord, from: HTMLElement, byPointer: boolean) => void;
   /** Stage view: show the "tap a chord" line, where it fits beside the position. */
   shapeHint?: 'tap' | 'click' | null;
+  /** Stage: only the section's name on the top line, clear of "Start from the beginning" (PlayerScreen). */
+  sectionOnly?: boolean;
   /** Stage view: how much larger than asked the browser draws text (lib/play/text-scale.ts). */
   textScale?: number;
 }
@@ -324,6 +326,7 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
   playing = false,
   onShape,
   shapeHint = null,
+  sectionOnly = false,
   textScale = 1,
 }) => {
   // The chord editor exists only when someone consumes its picks (see the
@@ -922,6 +925,7 @@ export const ChordOverlay: FC<ChordOverlayProps> = ({
             heightPx={heightPx}
             onShape={onShape}
             shapeHint={shapeHint}
+            sectionOnly={sectionOnly}
             textScale={textScale}
           />
         ) : (
@@ -1650,6 +1654,8 @@ interface PhoneChordsProps {
   onNowNext?: (v: NowNext | null) => void;
   onShape?: ChordOverlayProps['onShape'];
   shapeHint?: 'tap' | 'click' | null;
+  /** Stage: only the section's name on the top line, clear of "Start from the beginning" (PlayerScreen). */
+  sectionOnly?: boolean;
   /** The stage's height (stage view); 0 = unknown, nothing grows. */
   heightPx?: number;
   textScale?: number;
@@ -1915,7 +1921,7 @@ const Countdown: FC<{ cd: CountdownState; reduceMotion: boolean; textScale: numb
   );
 };
 
-const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx, widthPx, loop, onOpen, onNowNext, heightPx = 0, beatGrid = null, onShape, shapeHint = null, textScale = 1 }) => {
+const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx, widthPx, loop, onOpen, onNowNext, heightPx = 0, beatGrid = null, onShape, shapeHint = null, sectionOnly = false, textScale = 1 }) => {
   const reduceMotion = useReducedMotion();
   const shortPortrait = useShortPortrait();
   const bars = model.mode === 'bars';
@@ -2126,7 +2132,8 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
   const nowLabel = nowRun?.label ?? '';
   const nextLabel = nextRun?.label ?? '';
   const nowAt = nowRun?.startSec ?? 0;
-  const where = cur >= 0 ? positionLabel(model, cur, positionSec) : 'Now';
+  const place = cur >= 0 ? positionLabel(model, cur, positionSec) : 'Now';
+  const where = sectionOnly ? place.replace(/ · bar [\d/]+$/, '') : place;
   useEffect(() => {
     if (!onNowNext) return;
     onNowNext(nowRun ? { now: nowText, nowSpoken, next: nextText, nextSpoken, nowLabel, nextLabel, nowAt } : null);
@@ -2144,7 +2151,7 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
       style={{ display: 'flex', flexDirection: 'column', gap: STAGE_GAP_PX, flex: '1 1 auto', minHeight: 0 }}
     >
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 20 * textScale }}>
-        <span style={positionStyle} data-testid="phone-position">
+        <span style={sectionOnly ? { ...positionStyle, maxWidth: 'calc(100% - 172px)' } : positionStyle} data-testid="phone-position">
           {where}
         </span>
         {/* In the position row's empty half, so it takes no height; left out where it does not fit. */}

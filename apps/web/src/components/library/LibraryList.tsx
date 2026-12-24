@@ -12,6 +12,7 @@
 import { kit } from '@/components/ui/PageKit';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Sheet } from '@/components/play/Sheet';
+import { songName } from '@/lib/song-title';
 import { StarterSongs } from '@/components/library/StarterSongs';
 import { noteStemRetention } from '@/lib/play/stem-cache';
 import {
@@ -314,6 +315,8 @@ export function LibraryList({
 
 function LiveRow({ s }: { s: ListedSong }) {
   const chip = stateChip(s.state);
+  const name = songName(s.label);
+  const facts = [name.artist, s.meta].filter(Boolean).join(' \u00b7 ');
   return (
     <li>
       <a
@@ -332,16 +335,16 @@ function LiveRow({ s }: { s: ListedSong }) {
             and BPM · key under it. No deletion countdown (Jon, 2026-11-30). */}
         <span style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, flex: '1 1 auto' }}>
           <span className="jp-row-id" data-testid="song-title" style={{ fontSize: s.source === 'browser' ? 13 : 16 }}>
-            {s.label}
+            {name.song}
           </span>
-          {chip || s.meta ? (
+          {chip || facts ? (
             <span style={metaLine}>
               {chip ? (
                 <span className="jp-chip" data-testid="song-status" data-state={s.state}>
                   {chip}
                 </span>
               ) : null}
-              {s.meta ? <span data-testid="song-meta">{s.meta}</span> : null}
+              {facts ? <span data-testid="song-meta">{facts}</span> : null}
             </span>
           ) : null}
         </span>
@@ -365,6 +368,8 @@ function ExpiredRow({
   onRemake: () => void;
   onRemove: (el: HTMLElement) => void;
 }) {
+  const name = songName(s.label);
+  const facts = [name.artist, s.meta].filter(Boolean).join(' \u00b7 ');
   return (
     <li data-testid="library-entry" data-entry={s.entryId ?? undefined}>
       <div
@@ -377,13 +382,13 @@ function ExpiredRow({
           {s.thumbUrl ? <SongThumb url={s.thumbUrl} failed={false} dim /> : null}
           <span style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, flex: '1 1 auto' }}>
             <span className="jp-row-id" data-testid="song-title" style={{ fontSize: 16 }}>
-              {s.label}
+              {name.song}
             </span>
             <span style={metaLine}>
               <span className="jp-chip" data-testid="song-status" data-state="expired">
                 {AUDIO_EXPIRED}
               </span>
-              {s.meta ? <span data-testid="song-meta">{s.meta}</span> : null}
+              {facts ? <span data-testid="song-meta">{facts}</span> : null}
             </span>
           </span>
         </div>

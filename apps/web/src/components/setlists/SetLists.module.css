@@ -418,10 +418,16 @@
 .shareNav {
   margin-top: var(--space-4);
 }
-/* Kept narrow at every screen width: under the chart's 560px breakpoint it wraps into rows, so the
-   whole song reads down the page. Wider, it is one strip to scroll sideways. */
 .sharePage {
   max-width: 580px;
+}
+/* The artist under a song's own heading (lib/song-title.ts). */
+.songArtist { margin: 0 0 var(--space-3); color: var(--text-label); font-size: var(--text-md); }
+.title:has(+ .songArtist) { margin-bottom: 0; }
+/* The chord sheet on a shared song. On a computer it is wider than the page's text: eight bars across. */
+.chartSheet { margin-top: var(--space-4); }
+@media (min-width: 1024px) {
+  .chartSheet { margin-inline: calc(50% - min(540px, 50vw - 32px)); }
 }
 
 /* A heading that takes focus by script ("Edit this set" on a bandmate's copy): a ring for keyboard

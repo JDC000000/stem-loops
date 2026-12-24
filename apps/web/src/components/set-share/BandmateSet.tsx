@@ -19,6 +19,7 @@ import { useEffect, useRef, useState } from 'react';
 import { DEMO_PLAY_NOTE, isDemoSetSongTitle } from '@/lib/demo-sets';
 import { catchUpApi, itemAudioApi, itemChordsApi, NO_LINK, NO_LINK_MSG, type CatchUpResponse, type MakeAudioResponse } from '@/lib/set-share-join';
 import { playHref, readSongParam, type SetListDetail } from '@/lib/set-lists';
+import { songName } from '@/lib/song-title';
 import type { Part } from '@/lib/play/presets';
 import { useBackToClose } from '@/lib/ui/back-to-close';
 import { SetNextRow } from '@/components/setlists/SetListNext';
@@ -282,8 +283,9 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
           {CHART_BACK}
         </button>
         <h1 className={`${setStyles.title} ${styles.focusHead}`} ref={heading} tabIndex={-1}>
-          {song.title}
+          {songName(song.title).song}
         </h1>
+        {songName(song.title).artist ? <p className={setStyles.songArtist}>{songName(song.title).artist}</p> : null}
         {/* After the heading, which takes focus: a screen reader going on from there reads this row too. */}
         <SetNextRow list={list} at={list.items.indexOf(song)} />
         {/* UI audit 12-23: Play along sits above the chart, not under it. */}
@@ -408,6 +410,7 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
       <ol className={`${setStyles.list} ${setStyles.surface}`} ref={listRef}>
         {list.items.map((s, i) => {
           const st = songStatus(s);
+          const name = songName(s.title);
           return (
             <li key={s.item_id} className={setStyles.row} data-testid="bandmate-song" data-kind={st.kind} data-item={s.item_id}>
               <button type="button" className={`${setStyles.rowLink} ${styles.rowBtn}`} onClick={() => open(s)}>
@@ -416,9 +419,10 @@ export function BandmateSet({ list, part, go = navigate, swap = replacePage, onE
                 </span>
                 <span className={setStyles.rowText}>
                   <span className={`${setStyles.rowTitle} ${st.kind === 'none' ? setStyles.dim : ''}`}>
-                    {s.title}
+                    {name.song}
                     {added?.includes(s.item_id) ? <span className={styles.newLabel}> {NEW_LABEL}</span> : null}
                   </span>
+                  {name.artist ? <span className={setStyles.rowMeta}>{name.artist}</span> : null}
                   {st.kind === 'none' ? (
                     <span className={setStyles.rowMeta} data-testid="bandmate-gone">
                       {goneLine(s)}

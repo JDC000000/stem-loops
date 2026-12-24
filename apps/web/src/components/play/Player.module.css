@@ -380,6 +380,34 @@
   flex-direction: column;
   overflow: hidden;
 }
+/* "Start from the beginning", when the song opened where it was left (lib/play/resume.ts): on the
+   section's own line, at its right end. It takes no room, so nothing moves when it goes. */
+.chords { position: relative; }
+/* The song has ended and its card is up (EndCard.tsx): nothing half-shown behind it. */
+.chords[data-ended] { visibility: hidden; }
+.fromStart {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  right: 0;
+  height: var(--touch-min, 44px);
+  padding: 0 0 0 12px;
+  display: flex;
+  align-items: flex-start;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  text-decoration: underline;
+  text-decoration-color: var(--border-control);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+@media (hover: hover) { .fromStart:hover { color: var(--text-primary); } }
+.fromStart:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-md); }
 /* Focus rests here after a click on a chord (tabindex -1, never a Tab stop): nothing to outline. */
 .chords:focus,
 .chords:focus-visible {
@@ -773,6 +801,7 @@
     overflow-y: auto;
     overscroll-behavior: contain;
   }
+  .fromStart { top: 6px; right: 16px; }
   .notice,
   .error { grid-column: 2; grid-row: 1; margin: 6px 16px 0; }
   .main > fieldset { grid-column: 2; grid-row: 2; align-self: end; }
@@ -789,6 +818,7 @@
 @media (max-height: 499px) and (min-width: 560px) and (max-width: 639px) {
   .main { grid-template-columns: minmax(0, 1fr) 274px; }
   .chords { padding-left: 4px; padding-right: 4px; }
+  .fromStart { right: 4px; }
 }
 
 /* #961 (28C PR-23): landscape phones WHILE A NOTICE SHOWS. The notice sits at the
@@ -1037,3 +1067,4 @@
 .countInNote { padding: 0 12px; max-width: 240px; font-size: 13px; line-height: 1.35; color: var(--text-secondary); }
 .infoActions { display: flex; flex-wrap: wrap; gap: 8px; }
 .infoActions > .asideButton { flex: 1 1 140px; min-width: 0; padding: 0 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+

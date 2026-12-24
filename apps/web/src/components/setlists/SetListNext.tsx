@@ -21,10 +21,12 @@ import {
   chartOnly,
   nextAfter,
   nextHref,
+  playHref,
   skippedNotice,
   type SetListDetail,
 } from '@/lib/set-lists';
 import { NEXT_COUNT_SEC, REQUEST_MS, dropNext, openNext } from '@/lib/play/auto-next';
+import { songName } from '@/lib/song-title';
 import { leaveInApp } from '@/lib/ui/back-to-close';
 import styles from './SetLists.module.css';
 
@@ -39,11 +41,21 @@ export const SAME_WISH_MS = 5000;
 const SLEPT_MS = 2000;
 const SLEPT_HIDDEN_MS = 90_000;
 
+/** What the player needs to know about the set it is in. */
+export interface SetPlace {
+  readonly id: string;
+  readonly name: string;
+  /** Nothing follows this song, now or once it is made. */
+  readonly last: boolean;
+  /** The first song that plays, to play the set again. */
+  readonly first: { readonly jobId: string; readonly href: string } | null;
+}
+
 export interface SetListNextProps {
   readonly setId: string;
   readonly jobId: string;
   /** Called once the set is read, with its name (for "Back to <set name>"). */
-  readonly onSet?: (set: { id: string; name: string }) => void;
+  readonly onSet?: (set: SetPlace) => void;
   /** The song has played to its end. */
   readonly ended?: boolean;
   /** A menu or dialog is open over the player: no countdown behind it. */
@@ -64,7 +76,7 @@ async function readSet(setId: string, signal: AbortSignal): Promise<SetListDetai
 }
 
 export function SetListNext({ setId, jobId, onSet, ended = false, hold = false, onComing }: SetListNextProps) {
-  const [list, setList] = useState<SetListDetail | null>(null);
+  const [list, setList] = useState<SetListDetail | null | undefined>(undefined); // undefined: not read yet
   // What follows the song's end: 'read' the set again, then 'count', then 'open' until the next page is here; or 'stay'.
   const [after, setAfter] = useState<'read' | 'count' | 'open' | 'stay' | null>(null);
   const [left, setLeft] = useState(NEXT_COUNT_SEC);
@@ -82,16 +94,23 @@ export function SetListNext({ setId, jobId, onSet, ended = false, hold = false, 
   useEffect(() => {
     const ac = new AbortController();
     void readSet(setId, ac.signal).then((l) => {
-      if (l && !ac.signal.aborted) setList(l);
+      if (!ac.signal.aborted) setList(l);
     });
     return () => ac.abort();
   }, [setId]);
 
-  useEffect(() => {
-    if (list) onSet?.({ id: list.id, name: list.name });
-  }, [list, onSet]);
-
   const at = list ? list.items.findIndex((it) => it.job_id === jobId) : -1;
+  useEffect(() => {
+    if (!list) return;
+    const first = list.items.find((it) => it.job_id && it.state === 'ready');
+    onSet?.({
+      id: list.id,
+      name: list.name,
+      last: at >= 0 && !nextAfter(list.items, at).next && !beingMadeNext(list.items, at),
+      first: first?.job_id ? { jobId: first.job_id, href: playHref(first.job_id, list.id) } : null,
+    });
+  }, [list, at, onSet]);
+
   const next = list && at >= 0 ? nextAfter(list.items, at).next : null;
   const inSet = at >= 0;
 
@@ -204,6 +223,8 @@ export function SetListNext({ setId, jobId, onSet, ended = false, hold = false, 
     };
   }, [waiting, setId]);
 
+  // Room for the row from the start, so the chords do not move when the set has been read.
+  if (list === undefined) return <div className={styles.nextRow} aria-hidden="true" />;
   if (!list || !inSet) return null; // not in that list: show nothing rather than guess
   return (
     <SetNextRow
@@ -234,13 +255,15 @@ export function SetNextRow({
   const notice = skippedNotice(skipped);
   const where = `${at + 1} of ${list.items.length} · ${list.name}`;
   const link = useRef<HTMLAnchorElement | null>(null);
+  // The set is over: the end of the song says so (EndCard).
+  if (songEnded && !next && !making && !notice) return null;
 
   return (
     <div className={styles.nextRow} data-testid="set-next-row">
       <p className={countdown ? `${styles.nextText} ${styles.nextSoon}` : styles.nextText} role="status" data-testid="set-next-text">
         {countdown && next ? (
           <>
-            <span className={styles.nextNotice}>Next: {next.title}</span>
+            <span className={styles.nextNotice}>Next: {songName(next.title).song}</span>
             {/* Heard once, not every second. */}
             <span className={styles.srOnly}>{` starts in ${NEXT_COUNT_SEC} seconds. ${notice}`}</span>
             <span className={styles.nextCount} aria-hidden="true" data-testid="set-next-count">
@@ -251,14 +274,14 @@ export function SetNextRow({
           <>
             {notice ? <span className={styles.nextNotice}>{notice} </span> : null}
             <span className={styles.nextChart}>
-              <span className={styles.nextTitle}>Next: {next.title}</span>
+              <span className={styles.nextTitle}>Next: {songName(next.title).song}</span>
               <span> (chords only)</span>
             </span>
           </>
         ) : making ? (
-          `Still being made: ${making.title}`
+          `Still being made: ${songName(making.title).song}`
         ) : (
-          notice || (next ? where : `Last song in ${list.name}.`)
+          notice || where
         )}
       </p>
       {countdown ? (
@@ -270,10 +293,10 @@ export function SetNextRow({
             link.current?.focus({ preventScroll: true });
             countdown.onStop();
           }}
-          aria-label="Stop: do not start the next song"
+          aria-label="Stay here: do not start the next song"
           data-testid="set-next-stop"
         >
-          Stop
+          Stay here
         </button>
       ) : null}
       {next ? (

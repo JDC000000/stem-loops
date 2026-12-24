@@ -14,8 +14,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  WEB, loadStripeProvider, loadWebhookRoute, makeState, envelope, sign,
-  creditSessionFixture, subscriptionFixture,
+  WEB, dataUrl, deliver, loadStripeProvider, loadWebhookRoute, makeState, envelope, sign,
+  creditSessionFixture, invoiceFixture, subscriptionFixture,
 } from './helpers/billing-harness.mjs';
 
 const src = (f) => readFileSync(join(WEB, f), 'utf8');
@@ -106,4 +106,120 @@ test('time budget: every bounded wait on the webhook path adds up to less than m
   // A statement must never be cut short before the lock wait it contains.
   assert.ok(stmt >= lock, `statement_timeout ${stmt}s < lock_timeout ${lock}s`);
   assert.ok(connect < maxDuration);
+});
+
+// ── #816: the emails after the writes ───────────────────────────────────
+
+const USER = '11111111-1111-1111-1111-111111111111';
+const sub = (over = {}) => subscriptionFixture({ metadata: { user_id: USER }, ...over });
+const NAMES = ['sendWelcomeIfFirstTime', 'sendSubscriptionChanged', 'sendPlanEnding', 'sendPlanEnded', 'sendPaymentFailed', 'sendReceipt'];
+const SILENT = dataUrl(NAMES.map((n) => `export const ${n} = () => { globalThis.__asked.push('${n}'); return new Promise(() => {}); };`).join('\n'));
+
+/** The route on a mocked clock, with email dispatchers that never finish. `during` runs inside every Stripe
+ *  subscription read. post() gives the answer and the seconds it took, or fails after 70. */
+async function silentEmails(t, { during = () => {} } = {}) {
+  globalThis.__asked = [];
+  for (const k of ['error', 'warn', 'info']) t.mock.method(console, k, () => {});
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  const read = h.provider.getSubscription.bind(h.provider);
+  t.mock.method(h.provider, 'getSubscription', async (...a) => { const s = await read(...a); during(); return s; });
+  const state = makeState();
+  state.users.push({ id: USER, email: 'payer@example.com' });
+  state.customers_billing.push({ user_id: USER, provider: 'stripe', provider_customer_id: 'cus_test_1' });
+  const route = await loadWebhookRoute(h.provider, state, { transform: (s) => s.replace("'@/lib/emails/dispatch'", `'${SILENT}'`) });
+  const post = async (type, object) => {
+    const t0 = Date.now(); let answer = null;
+    deliver(route, envelope(type, object)).then((r) => { answer = r; });
+    for (let i = 0; i < 700; i += 1) {
+      for (let k = 0; k < 5; k += 1) await new Promise((r) => setImmediate(r));
+      if (answer) return { status: answer.status, seconds: (Date.now() - t0) / 1000 };
+      t.mock.timers.tick(100);
+    }
+    return assert.fail(`no answer to Stripe after 70 s (${type}, asked for ${globalThis.__asked})`);
+  };
+  return { state, post };
+}
+
+test('#816 an email step that hangs: Stripe still gets its 200, and the payment is recorded', async (t) => {
+  const { state, post } = await silentEmails(t);
+  assert.deepEqual(await post('customer.subscription.created', sub()), { status: 200, seconds: 30 }, 'welcome, then "active": 15 s each');
+  assert.deepEqual(globalThis.__asked, ['sendWelcomeIfFirstTime', 'sendSubscriptionChanged']);
+  assert.equal(state.subscriptions[0].status, 'active');
+  h.subs.sub_test_1 = sub();
+  assert.deepEqual(await post('invoice.paid', invoiceFixture()), { status: 200, seconds: 15 });
+  assert.equal(state.entitlements.length, 1);
+});
+
+test('#816 the read before the "plan ended" email hangs: 200, and the plan is ended', async (t) => {
+  const { state, post } = await silentEmails(t);
+  await post('customer.subscription.created', sub());
+  globalThis.__asked = [];
+  const { query } = globalThis.__routeDb;
+  let after = false;
+  t.mock.method(globalThis.__routeDb, 'query', (sql, p) => {
+    if (/SELECT 1 FROM subscriptions\s+WHERE user_id = \$1 AND status IN/.test(sql)) { after = true; return new Promise(() => {}); }
+    return query(sql, p);
+  });
+  assert.deepEqual(await post('customer.subscription.deleted', sub({ status: 'canceled' })), { status: 200, seconds: 15 });
+  assert.ok(after);
+  assert.deepEqual(globalThis.__asked, []);
+  assert.equal(state.subscriptions[0].status, 'canceled');
+});
+
+for (const [spent, seconds, asked] of [[45, 55, 1], [55, 55, 0], [56, 56, 0]]) {
+  test(`#816 ${spent} s already spent on the payment: the answer goes out at ${seconds} s`, async (t) => {
+    const { state, post } = await silentEmails(t, { during: () => t.mock.timers.tick(spent * 1000) });
+    h.subs.sub_test_1 = sub();
+    assert.deepEqual(await post('invoice.paid', invoiceFixture()), { status: 200, seconds });
+    assert.equal(globalThis.__asked.length, asked);
+    assert.equal(state.entitlements.length, 1);
+  });
+}
+
+test('#816 the email limits fit: a dispatcher in its step, and the last step in maxDuration', () => {
+  const route = src('src/app/api/billing/webhook/route.ts');
+  const ms = (re, text, what) => Number(text.match(re)?.[1].replace('_', '') ?? assert.fail(`no ${what}`));
+  const step = ms(/^const EMAIL_STEP_MS = ([\d_]+);/m, route, 'EMAIL_STEP_MS');
+  const last = ms(/^const EMAILS_DEADLINE_MS = ([\d_]+);/m, route, 'EMAILS_DEADLINE_MS');
+  const read = ms(/^const DB_WAIT_MS = (\d+);/m, src('src/lib/emails/dispatch.ts'), 'DB_WAIT_MS');
+  const send = ms(/^export const SEND_BUDGET_MS = (\d+);/m, src('src/lib/emails/resend.ts'), 'SEND_BUDGET_MS');
+  assert.ok(4 * read + send < step, 'a welcome is four statements and one send');
+  assert.ok(last + 4_000 <= num(/^export const maxDuration = (\d+);/m, route, 'maxDuration') * 1000);
+  assert.equal((src('src/lib/emails/dispatch.ts').match(/\bdb\.query\b/g) ?? []).length, 2, 'only the bounded query() (and its comment) may call db.query');
+});
+
+test('#816 an email step that ends in time leaves no timer behind', async (t) => {
+  const state = makeState(); state.users.push({ id: USER, email: 'payer@example.com' });
+  const route = await loadWebhookRoute(h.provider, state);
+  const set = t.mock.method(globalThis, 'setTimeout'); const clear = t.mock.method(globalThis, 'clearTimeout');
+  assert.equal((await deliver(route, envelope('customer.subscription.created', sub()))).status, 200);
+  const waits = set.mock.calls.filter((c) => c.arguments[1] > 14_000 && c.arguments[1] <= 15_000);
+  assert.equal(waits.length, 1);
+  assert.ok(clear.mock.calls.some((c) => c.arguments[0] === waits[0].result));
+});
+
+test('#816 the welcomed_at read before the "active" email hangs: 200, and the plan is recorded', async (t) => {
+  const { state, post } = await silentEmails(t);
+  const { query } = globalThis.__routeDb;
+  t.mock.method(globalThis.__routeDb, 'query', (sql, p) => (/SELECT welcomed_at FROM users/.test(sql) ? new Promise(() => {}) : query(sql, p)));
+  assert.deepEqual(await post('customer.subscription.created', sub()), { status: 200, seconds: 30 }, 'welcome, then the welcomed_at read: 15 s each');
+  assert.deepEqual(globalThis.__asked, ['sendWelcomeIfFirstTime']);
+  assert.equal(state.subscriptions[0].status, 'active');
+});
+
+test('#816 time spent before the handler (verifying the event) counts against the 55 s', async (t) => {
+  const { post } = await silentEmails(t);
+  const parse = h.provider.handleWebhook.bind(h.provider);
+  t.mock.method(h.provider, 'handleWebhook', async (...a) => { const e = await parse(...a); t.mock.timers.tick(45_000); return e; });
+  h.subs.sub_test_1 = sub();
+  assert.deepEqual(await post('invoice.paid', invoiceFixture()), { status: 200, seconds: 55 });
+});
+
+test('#816 an email step that fails is logged, and Stripe still gets its 200', async (t) => {
+  const log = t.mock.method(console, 'error', () => {});
+  const state = makeState(); state.users.push({ id: USER, email: 'payer@example.com' });
+  const boom = dataUrl(NAMES.map((n) => `export const ${n} = async () => { throw new Error('boom'); };`).join('\n'));
+  const route = await loadWebhookRoute(h.provider, state, { transform: (s) => s.replace("'@/lib/emails/dispatch'", `'${boom}'`) });
+  assert.equal((await deliver(route, envelope('customer.subscription.created', sub()))).status, 200);
+  assert.ok(log.mock.calls.some((c) => String(c.arguments[0]).includes('email dispatch failed (welcome:first_time)')));
 });

@@ -118,7 +118,10 @@ export function StartCard({ part, pending, stems, canCount, progress, missing, m
       const card = cardRef.current;
       place();
       if (!card || !area) return;
-      const room = Math.floor(area.getBoundingClientRect().bottom - card.getBoundingClientRect().top);
+      // On a computer the bars start below the card: it leaves room for the current bar line (the
+      // stage says how much: the line at its least, the gap above it and the stage's slack).
+      const line = desktop ? Number(area.querySelector<HTMLElement>('[data-testid="phone-bar-lines"]')?.dataset.lineMin) || 0 : 0;
+      const room = Math.floor(area.getBoundingClientRect().bottom - card.getBoundingClientRect().top - line);
       if (room > 0) setMaxHeight(room);
       skipCovered();
       readMore();
@@ -146,12 +149,10 @@ export function StartCard({ part, pending, stems, canCount, progress, missing, m
     };
     fit();
     // The chords can arrive after the card.
-    const changed = () => {
-      place();
-      skipCovered();
-    };
-    const mo = area && typeof MutationObserver === 'function' ? new MutationObserver(changed) : null;
-    if (area) mo?.observe(area, { childList: true, subtree: true });
+    // On a computer the room below the card depends on the bar lines, which can change with them,
+    // and the big-chord block moves up a little once it is covered (its style).
+    const mo = area && typeof MutationObserver === 'function' ? new MutationObserver(desktop ? fit : skipCovered) : null;
+    if (area) mo?.observe(area, desktop ? { childList: true, subtree: true, attributeFilter: ['data-line-min', 'style'] } : { childList: true, subtree: true });
     // The block moves without the card resizing (the transport appears, the window changes).
     if (desktop) globalThis.addEventListener?.('resize', fit);
     const off = () => {

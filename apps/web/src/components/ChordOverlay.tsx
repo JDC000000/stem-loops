@@ -2179,7 +2179,7 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
       <div
         data-testid="phone-hero"
         data-covered={cover > 0 ? 'true' : undefined}
-        style={cover > 0 ? { ...heroStyle, flex: 'none', height: cover, overflow: 'hidden', visibility: 'hidden' } : heroStyle}
+        style={cover > 0 ? { ...heroStyle, flex: 'none', height: cover, marginTop: -COVER_PULL_PX, overflow: 'hidden', visibility: 'hidden' } : heroStyle}
       >
       <div style={{ display: 'flex', flexWrap: fit.nextBelow ? 'wrap' : 'nowrap', alignItems: 'flex-end', justifyContent: 'space-between', columnGap: NOW_NEXT_GAP_PX, rowGap: NEXT_BELOW_GAP_PX }}>
         <span data-testid="playhead-now" data-run-index={activeIdx} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, position: 'relative' }}>
@@ -2273,7 +2273,7 @@ const PhoneChords: FC<PhoneChordsProps> = ({ runs, model, positionSec, activeIdx
         </div>
       ) : null}
       </div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: LINE_GAP_PX, marginTop: 'auto' }} data-testid="phone-bar-lines" data-shown={showCur ? 'true' : 'false'}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: LINE_GAP_PX, marginTop: 'auto' }} data-testid="phone-bar-lines" data-shown={showCur ? 'true' : 'false'} data-line-min={Math.ceil(curH * kC) + STAGE_GAP_PX}>
         {curBox && showCur ? (
           <PhoneLineView model={model} runs={runs} box={curBox} lineIndex={line} role="current" currentCell={cur} activeIdx={activeIdx} positionSec={positionSec} onOpen={onOpen} onShape={onShape} scale={sq ? sq[0] : lineScale} textScale={textScale} />
         ) : null}
@@ -2290,12 +2290,19 @@ const PHONE_SLOT_PAD_PX = SLOT_PAD_PX;
 const heroStyle: CSSProperties = { display: 'flex', flexDirection: 'column', gap: STAGE_GAP_PX };
 /**
  * The stage's height with the start card over the big-chord block (29C): the position row, the
- * card's height in place of Now / Next and the countdown, the gaps around it, and the same 10px
- * of room stageChromePx keeps. Larger text grows the position row (as `wordsH` does).
+ * card's height in place of Now / Next and the countdown, and the gaps around it. No room for
+ * the big name's glyphs (stageChromePx's last 10px): it is hidden. Larger text grows the
+ * position row (as `wordsH` does). StartCard leaves the current line room below it
+ * (`data-line-min` on the bar lines: the line at its least and the gap above it).
  */
 function coverChromePx(cover: number, textScale: number): number {
-  return 20 + 2 * STAGE_GAP_PX + cover + 10 + Math.ceil((textScale - 1) * 20);
+  return 20 + 2 * STAGE_GAP_PX - COVER_PULL_PX + cover + Math.ceil((textScale - 1) * 20);
 }
+/**
+ * The card sits 6px closer under the position row than Now does (4px, not the stage's 10): where
+ * it hung before (29C), and 6px more for the bars on a short laptop screen.
+ */
+const COVER_PULL_PX = 6;
 /** When Next sits below Now: room for the big name's glyphs, which overhang its 1.05 line box. */
 const NEXT_BELOW_GAP_PX = 12;
 const LINE_GAP_PX = 6;

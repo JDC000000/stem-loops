@@ -146,6 +146,17 @@ export function HomeSwitch() {
       // 29B R11: started from a tap made before the page was ready, a browser may still hold the
       // sound back (an iPhone wants a tap of its own). Then come up paused: the clips are loaded,
       // so the next tap plays at once, instead of a loop that says "playing" in silence.
+      // A new context stays 'suspended' until the audio device opens, even inside a real tap, and
+      // cached clips can arrive first: give the device up to 400 ms before deciding.
+      if (c.state !== 'running') {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          c.resume().catch(() => undefined),
+          new Promise<void>((r) => { timer = setTimeout(r, 400); }),
+        ]);
+        clearTimeout(timer);
+        if (disposed.current) return;
+      }
       if (c.state !== 'running') {
         await pause();
         return;

@@ -23,6 +23,7 @@ const GRAPH = buildModuleGraph({
     'lib/analytics.ts': 'export function trackEvent() {} export const navigationGrace = async () => {};',
     'lib/upload-client.ts': `export async function putToR2(first, refresh, file, hooks) {
       const p = globalThis.__qa29bPut;
+      p.hooks = hooks;
       hooks.onProgress(40);
       await new Promise((resolve) => { p.release = resolve; });
       return first;
@@ -49,6 +50,7 @@ function makeDeps(w, seen, uploads = 'ok') {
         return new w.Response(JSON.stringify({ jobId: JOB, key: `${JOB}/_input.mp3`, uploadUrl: `https://r2.test/${JOB}`, contentType: 'audio/mpeg' }), { status: 200 });
       }
       if (u === '/api/jobs' && init.method === 'POST') {
+        if (seen.jobGate) await seen.jobGate;
         const sent = JSON.parse(init.body);
         seen.jobs.push(sent);
         if (seen.jobReply) return new w.Response(JSON.stringify(seen.jobReply.body), { status: seen.jobReply.status });
@@ -130,6 +132,20 @@ test('R1: a file picked before the page is interactive is kept after hydration (
   }
 });
 
+test('R1: an early file and an early link together: the file wins and the box is cleared', async () => {
+  await hydrated(
+    async (dom) => {
+      dom.find('#source').value = LINK;
+      const f = new dom.window.File([new Uint8Array(2048)], 'early.mp3', { type: 'audio/mpeg' });
+      Object.defineProperty(dom.find('#file'), 'files', { configurable: true, value: [f] });
+    },
+    async (dom) => {
+      assert.equal(dom.find('#picked-name').textContent, 'early.mp3');
+      assert.equal(dom.find('#source').value, '', 'the link under the file is dropped');
+    },
+  );
+});
+
 test('R1: an empty form hydrates empty (nothing is invented)', async () => {
   await hydrated(async () => {}, async (dom) => {
     assert.equal(dom.find('#source').value, '');
@@ -168,10 +184,41 @@ test('R12: leaving asks first only while the file is being sent; not before, not
     await submit(dom);
     assert.match(dom.find('#cta').textContent, /Sending file/);
     assert.equal(leave(dom), true, 'while sending: the browser asks "leave this page?"');
+    seen.jobGate = new Promise((r) => { seen.openJob = r; });
     await dom.act(async () => { globalThis.__qa29bPut.release(); });
+    await settle(dom);
+    assert.match(dom.find('#cta').textContent, /Starting/);
+    assert.equal(leave(dom), false, 'file sent, job starting: no prompt');
+    seen.openJob();
     await settle(dom);
     assert.deepEqual(seen.assigned, [`/jobs/${JOB}`], 'the song started');
     assert.equal(leave(dom), false, 'on the way to the waiting page: no prompt');
+  });
+});
+
+test('R12: the prompt stays armed while the upload is retrying, and goes once it is through', async () => {
+  await mounted('ok', async (dom, seen) => {
+    await submit(dom);
+    await dom.act(async () => { globalThis.__qa29bPut.hooks.onRetrying(); });
+    assert.match(dom.find('#cta').textContent, /Trying again/);
+    assert.equal(leave(dom), true, 'retrying: the file is still on its way');
+    await dom.act(async () => { globalThis.__qa29bPut.release(); });
+    await settle(dom);
+    assert.deepEqual(seen.assigned, [`/jobs/${JOB}`]);
+    assert.equal(leave(dom), false);
+  });
+});
+
+test('R12: returnValue is set too (older Safari and Chrome ask only then)', async () => {
+  await mounted('ok', async (dom) => {
+    await submit(dom);
+    const e = new dom.window.Event('beforeunload', { cancelable: true });
+    let rv;
+    Object.defineProperty(e, 'returnValue', { configurable: true, get: () => rv, set: (v) => { rv = v; } });
+    dom.window.dispatchEvent(e);
+    assert.equal(rv, '');
+    await dom.act(async () => { globalThis.__qa29bPut.release(); });
+    await settle(dom);
   });
 });
 

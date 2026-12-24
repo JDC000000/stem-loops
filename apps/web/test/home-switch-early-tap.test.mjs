@@ -22,13 +22,20 @@ after(() => { rmSync(graph.dir, { recursive: true, force: true }); });
 const React = (await import('react')).default;
 const { HomeSwitch } = await import(graph.url('components/landing/HomeSwitch.tsx'));
 
-function fakeAudio(win, { unlocks = true } = {}) {
+function fakeAudio(win, { unlocks = true, startMs = 0, hangs = false } = {}) {
   const made = [];
   class Param { constructor() { this.value = 1; } cancelScheduledValues() {} setValueAtTime(v) { this.value = v; } linearRampToValueAtTime(v) { this.value = v; } }
   class Ctx {
     constructor() { this.state = 'suspended'; this.currentTime = 0; this.sources = []; this.closed = false; made.push(this); }
     // `unlocks: false` is a browser that keeps the sound back without a tap of its own.
-    resume() { if (!this.closed && (unlocks || win.__inTap)) this.state = 'running'; return Promise.resolve(); }
+    resume() {
+      // `startMs`: a real device that takes a moment to open; the context turns 'running' later.
+      // `hangs`: a browser whose resume() never settles while it keeps the sound back.
+      if (hangs) return new Promise(() => {});
+      if (startMs) return new Promise((r) => setTimeout(() => { if (!this.closed) this.state = 'running'; r(); }, startMs));
+      if (!this.closed && (unlocks || win.__inTap)) this.state = 'running';
+      return Promise.resolve();
+    }
     suspend() { this.state = 'suspended'; return Promise.resolve(); }
     close() { this.closed = true; this.state = 'closed'; return Promise.resolve(); }
     decodeAudioData() { return Promise.resolve({ duration: 19.32 }); }
@@ -134,6 +141,40 @@ test('an early tap the browser will not let sound: comes up paused with the clip
       assert.equal(f.waiting.length, 0, 'nothing is fetched again');
       assert.equal(ctxs[0].state, 'running');
       assert.equal(q(dom, 'home-switch-play').getAttribute('aria-label'), 'Pause');
+    } finally { f.restore(); await dom.unmountAll(); delete dom.window.AudioContext; }
+  });
+});
+
+test('a real tap on a device slow to start its sound (clips arrive first): it still plays, no second tap', async () => {
+  await withDom(async (dom) => {
+    const ctxs = fakeAudio(dom.window, { startMs: 30 });
+    const f = fakeFetch();
+    try {
+      await dom.mount(React.createElement(HomeSwitch));
+      await dom.act(() => { q(dom, 'home-switch-play').click(); });
+      assert.equal(ctxs.length, 1);
+      await f.settle(dom);
+      assert.equal(ctxs[0].state, 'suspended', 'the clips came before the device opened');
+      await dom.act(() => new Promise((r) => setTimeout(r, 80)));
+      await dom.act();
+      assert.equal(ctxs[0].state, 'running');
+      assert.equal(q(dom, 'home-switch-play').getAttribute('aria-label'), 'Pause');
+    } finally { f.restore(); await dom.unmountAll(); delete dom.window.AudioContext; }
+  });
+});
+
+test('an early tap where resume() never answers: after a short wait it comes up paused, not stuck loading', async () => {
+  await withDom(async (dom) => {
+    fakeAudio(dom.window, { hangs: true });
+    const f = fakeFetch();
+    try {
+      html(dom).add(SWITCH_EARLY_TAP_CLASS);
+      await dom.mount(React.createElement(HomeSwitch));
+      await f.settle(dom);
+      await dom.act(() => new Promise((r) => setTimeout(r, 450)));
+      await dom.act();
+      assert.equal(q(dom, 'home-switch-play').getAttribute('aria-busy'), null, 'no longer loading');
+      assert.equal(q(dom, 'home-switch-play').getAttribute('aria-label'), 'Play the chorus');
     } finally { f.restore(); await dom.unmountAll(); delete dom.window.AudioContext; }
   });
 });

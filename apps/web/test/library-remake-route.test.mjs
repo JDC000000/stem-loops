@@ -84,6 +84,7 @@ const OVERRIDES = {
     'lib/billing/entitlements.ts': `
       export class EntitlementError extends Error { constructor(code, message) { super(message ?? code); this.code = code; this.status = 402; } }
       export const FREE_QUOTA_EXHAUSTED_MESSAGE = 'free quota exhausted';
+      export const invalidateEntitlement = () => {};
       export async function getEntitlementSnapshot() { return { plan_code: 'free', jobs_quota: 5, jobs_used: 0, credits_remaining: 0, services: ['youtube'] }; }
       export async function enforceEntitlement() { return { allowed: true }; }`,
     'lib/trial.ts': 'export async function consumeTrialInTx() { globalThis.__rm.calls.push("consumeTrialInTx"); return { ok: false, reason: "no_grant" }; }',

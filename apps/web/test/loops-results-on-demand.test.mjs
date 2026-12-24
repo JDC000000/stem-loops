@@ -1164,3 +1164,16 @@ test('round 4 (design minor): "48 loops downloading" becomes "ZIP of 48 loops st
     await dom.unmountAll();
   });
 });
+
+test('round 4 (M3, real component): unmounting while making reports making=false, so the page row stops saying "Making loops…"', async () => {
+  const { LoopResults } = await loadLoopResults();
+  const said = [];
+  const deps = { requestCut: async () => {}, refresh: async () => {}, zip: async () => {} };
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopResults, { job: job([loop('a', 'drums', false)]), deps, onMakingChange: (on) => said.push(on) }));
+    await dom.act(() => dom.find('[data-testid="cut-loops"]').click());
+    assert.equal(said.at(-1), true, 'making was reported');
+    await dom.unmountAll();
+    assert.equal(said.at(-1), false, 'leaving the song while it makes reports making=false');
+  });
+});

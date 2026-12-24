@@ -32,7 +32,9 @@ import {
 import { hasSessionCookie } from '@/components/chrome/SignedInNav';
 import { MAX_TRACK_SEC, PLAYABLE_STEMS } from '@/lib/play/types';
 import { isFinalStartRefusal, startRefusalMessage } from '@/lib/error-copy';
-import { LINK_SIGN_IN_AGAIN, UPLOAD_SIGN_IN_HREF, UPLOAD_SIGN_IN_PROMPT, isUploadSignInRefusal } from '@/lib/upload-auth';
+import {
+  LINK_SIGN_IN_AGAIN, UPLOAD_SIGN_IN_HREF, UPLOAD_SIGN_IN_LEAD, UPLOAD_SIGN_IN_PROMPT, UPLOAD_SIGN_UP_HREF, isUploadSignInRefusal,
+} from '@/lib/upload-auth';
 import { signupHref } from '@/lib/auth/login-mode';
 import { readDeviceSignals } from '@/lib/play/device-support';
 import { Ic } from './Icons';
@@ -239,6 +241,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
   const firstStemRef = useRef<HTMLInputElement>(null);
   const jobLinkRef = useRef<HTMLAnchorElement>(null);
   const ctaRef = useRef<HTMLButtonElement>(null);
+  // The sign-in prompt's first link (29B walk row 1: "Create a free account"), focused when it shows.
   const signInRef = useRef<HTMLAnchorElement>(null);
   const focusNext = useRef<'source' | 'replace' | 'stem' | 'job' | 'cta' | 'signin' | null>(null);
 
@@ -974,7 +977,11 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
               <Ic name="alert" />
               <span>
                 <strong>{UPLOAD_SIGN_IN_PROMPT[0]}</strong> {UPLOAD_SIGN_IN_PROMPT[1]}{' '}
-                <a href={UPLOAD_SIGN_IN_HREF} id="upload-sign-in" ref={signInRef}>
+                <a href={UPLOAD_SIGN_UP_HREF} id="upload-sign-up" ref={signInRef}>
+                  Create a free account
+                </a>{' '}
+                {UPLOAD_SIGN_IN_LEAD}{' '}
+                <a href={UPLOAD_SIGN_IN_HREF} id="upload-sign-in">
                   Sign in
                 </a>
               </span>

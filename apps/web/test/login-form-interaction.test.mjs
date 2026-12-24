@@ -105,3 +105,56 @@ test('F57: while Google sign-in is in flight only its button changes label; the 
     delete globalThis.__loginStub;
   }
 });
+
+// 29B walk row 1 (Jon 29B-WALK3): the first screen of /login showed only Google and "Use email
+// instead"; "New here? Create account" sat inside the folded email options. Now a new visitor sees
+// "New here? Create a free account" straight away, and one tap opens the sign-up form.
+const FIRST_SIGNUP = 'New here? Create a free account';
+const visible = (el) => { for (let n = el; n; n = n.parentElement) if (n.hidden) return false; return true; };
+
+test('29B row 1: the first screen shows "New here? Create a free account", outside the folded email options', async () => {
+  await withDom(async (dom) => {
+    await mountForm(dom);
+    assert.equal(dom.find('#login-email').hidden, true, 'harness: the email options start folded');
+    const btn = buttonByText(dom, FIRST_SIGNUP);
+    assert.ok(btn, 'the first-screen create-account button is rendered');
+    assert.equal(visible(btn), true, 'and no hidden ancestor folds it away');
+    assert.equal(btn.disabled, false);
+    assert.equal(visible(buttonByText(dom, 'New here? Create account')), false, 'the inner one is still folded');
+  });
+});
+
+test('29B row 1: one tap on it opens the sign-up form, with the email options open and focus on the heading', async () => {
+  await withDom(async (dom) => {
+    await mountForm(dom);
+    await press(dom, buttonByText(dom, FIRST_SIGNUP), FIRST_SIGNUP);
+    assert.equal(heading(dom), 'Create account');
+    assert.equal(dom.find('#login-email').hidden, false, 'the sign-up fields are on screen, not folded');
+    assert.equal(dom.find('[data-testid="login-email-toggle"]').getAttribute('aria-expanded'), 'true');
+    assert.equal(dom.find('input[type="password"]').getAttribute('autocomplete'), 'new-password');
+    assert.ok(globalThis.document.activeElement === dom.find('h1'), 'focus is on the new heading');
+    assert.equal(buttonByText(dom, FIRST_SIGNUP), undefined, 'it leaves once used');
+    assert.ok(visible(buttonByText(dom, 'Already have an account? Sign in')), 'the way back is on screen');
+  });
+});
+
+test('29B row 1: returning visitors keep the same taps: Use email instead, then the Sign in form', async () => {
+  await withDom(async (dom) => {
+    await mountForm(dom);
+    await press(dom, dom.find('[data-testid="login-email-toggle"]'), 'Use email instead');
+    assert.equal(heading(dom), 'Sign in');
+    assert.equal(dom.find('button[type="submit"]').textContent, 'Sign in');
+    assert.equal(dom.find('input[type="password"]').getAttribute('autocomplete'), 'current-password');
+    assert.equal(buttonByText(dom, FIRST_SIGNUP), undefined, 'once the email options are open the inner button takes over');
+    assert.ok(visible(buttonByText(dom, 'New here? Create account')));
+  });
+});
+
+test('29B row 1: not offered in sign-up or reset mode, or when an error opened the email options', async () => {
+  for (const props of [{ initialMode: 'signup' }, { initialMode: 'reset' }, { initialError: 'auth_callback_failed' }]) {
+    await withDom(async (dom) => {
+      await mountForm(dom, props);
+      assert.equal(buttonByText(dom, FIRST_SIGNUP), undefined, JSON.stringify(props));
+    });
+  }
+});

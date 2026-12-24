@@ -104,6 +104,15 @@
 
 .sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
+/* The narrowest phones, with text a little larger than asked but below the large-text layout (up to
+   115 %): the capo pill goes under a long name when both do not fit one row. Close is out of the
+   flow, so it keeps its corner and never wraps; the diagram keeps its height when they do fit. */
+@media (max-width: 340px) {
+  .head:has(.nameSmall) { position: relative; flex-wrap: wrap; padding-right: 44px; }
+  .head:has(.nameSmall) .title { flex: 0 1 auto; max-width: 100%; }
+  .head:has(.nameSmall) .close { position: absolute; top: 0; right: 0; }
+}
+
 /* Desktop: a panel at the right edge of the chord stage: not over the mixer (440px), not over the transport
    (from 1200x720 the block at the end of this file moves it under the top transport row). */
 @media (min-width: 1024px) and (min-height: 500px) {

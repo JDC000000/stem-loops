@@ -36,8 +36,8 @@ env var:
 
 | Value | Status |
 |-------|--------|
-| `klangio` (default)  | `KlangioChordSource` — shipped in PR-Y1.1. |
-| `btc`                | `BtcChordSource` — self-hosted BTC model, opt-in backup (#509, #528). Free: no quota, never reads or writes the per-job ledger. |
+| `klangio`            | `KlangioChordSource` — shipped in PR-Y1.1. |
+| `btc` (default)      | `BtcChordSource` — self-hosted BTC model (#509, #528), the default since 2026-12-24. Free: no quota, never reads or writes the per-job ledger. |
 | `replicate`          | Reserved for a hosted model via Replicate. Deferred to PR-Y1.2+. |
 | `internal`           | Own-trained model. Deferred to PR-Y1.4+. |
 | *(empty string)*     | **Disables** chord recognition — the pipeline logs `chords_skipped_disabled` and continues. Use for Gate-2 fixture runs. |
@@ -303,7 +303,7 @@ See `.env.example` for the canonical list. The vars this module reads:
 
 | Var | Default | Purpose |
 |-----|---------|---------|
-| `CHORDS_PROVIDER` | `klangio` | Provider selector. Empty string disables the step. |
+| `CHORDS_PROVIDER` | `btc` | Provider selector. Empty string disables the step. |
 | `CHORDS_STEM` | `harmonic_mix` | Input fed to the provider: `harmonic_mix` (default), or a single stem `keys` / `guitar` / `other`. Legacy `instrumental` (no such stem exists) and unknown values resolve to `harmonic_mix`; `vocals` / `drums` are never used. A named stem that is missing falls back to the mix logic. |
 | `CHORDS_MAX_AUDIO_SEC` | `300` | Longest track sent to the provider. Over it, the job still completes (stems and loops are the product); chords are skipped before the harmonic mix and a `too_long` tombstone is written. Invalid/non-positive values fall back to 300. Raise together with `KLANGIO_MAX_AUDIO_SEC` if the Klangio tier changes. |
 | `KLANGIO_API_KEY` | *(unset)* | Server-side only. Sent as `kl-api-key`. Obtain at klang.io/account. |

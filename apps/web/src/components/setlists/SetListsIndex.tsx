@@ -131,7 +131,7 @@ export function SetListsIndex() {
         <li className={styles.row}>
           <a className={styles.rowLink} href={setHref(DEMO_SET_ID)} data-testid="sets-demo">
             <span className={styles.rowText}>
-              <span className={styles.rowTitle}>{DEMO_SET_NAME}<span className={styles.exampleTag}>Example</span></span>
+              <span className={styles.rowTitle}>{DEMO_SET_NAME}</span>
               <span className={styles.rowMeta}>{songs(DEMO_SET.length)} · read-only</span>
             </span>
             <span className={styles.rowCount} aria-hidden="true">›</span>

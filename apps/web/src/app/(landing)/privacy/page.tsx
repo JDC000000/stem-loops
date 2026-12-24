@@ -46,7 +46,7 @@ export default function PrivacyPage() {
                   test/chords-switch-surfaces.test.mjs. */}
               {/* Phase B, B1 (PB-1): the library entry (migration 043) outlives the audio. */}
               On the Free plan we delete your audio, stems, loops
-              and processing records after 7 days (24 hours for a song started without an account); for a song you started while signed in, your song library keeps its link
+              and processing records after 7 days (24 hours for a song started without an account, or before 24 December 2026); for a song you started while signed in, your song library keeps its link
               or file name, title, BPM and key until you remove it or delete your account. On Pro and Studio they stay in your library while you are subscribed, and for
               30 days after your plan ends. Account details stay until you delete the account.
             </p>
@@ -59,7 +59,7 @@ export default function PrivacyPage() {
                 {chords ? '. We then estimate the chords from some of those stems on our own server.' : '.'}
               </li>
               <li>
-                <strong>Song details.</strong> The link or file name, the song’s title (the video’s title on YouTube, or the file name without its extension), the stems and loop length you chose, and how far its processing has got.
+                <strong>Song details.</strong> The link or file name, the song’s title (the video’s title on YouTube, or the file name without its extension), which stems were asked for and the loop length (a new song asks for all six stems, with 4-bar loops), and how far its processing has got.
               </li>
               <li>
                 <strong>Your account.</strong> We store your email address. If you set a password, it is stored by Supabase as a
@@ -127,14 +127,15 @@ export default function PrivacyPage() {
               <li>
                 <strong>A shell of a song that charged a credit,</strong> kept so purchases and credits stay accounted for. It
                 holds its reference number, status, timestamps and expiry, which account it belonged to, whether it was an upload or
-                a link, the stems and loop length you chose, the progress trace, how many attempts it took and any error it
+                a link, which stems were asked for and the loop length, the progress trace, how many attempts it took and any error it
                 ended with, and the reference numbers for the separation and chord-recognition runs — including the one held
                 by Klangio. Your file names, song titles, links and audio are gone from it.
               </li>
               <li>
                 <strong>Chord corrections you save,</strong> kept to improve the chord estimates: the part of the song a
                 correction covers, what we estimated, what you changed it to, and a one-way fingerprint of the audio. These are
-                not on that clock — they stay until you delete your account. Nothing in the player sends them today.
+                not on that clock — they stay until you delete your account. The player has no way to save one yet; if that
+                changes, this notice will be updated first.
               </li>
               <li>
                 <strong>Counters and diagnostics,</strong> kept without a time limit: that a song was started, that a payment

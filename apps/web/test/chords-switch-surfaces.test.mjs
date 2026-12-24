@@ -221,6 +221,11 @@ test('C-14: no "about 1–3 minutes" (or any measured-looking duration) on /help
     for (const d of durations) assert.match(d, new RegExp(`^${Math.floor(MAX_TRACK_SEC / 60)}\\s*minutes$`), `${where}: "${d}"`);
   }
   assert.match(ON.help.textSpaced, /How long does it take\? Usually a few minutes\. It depends on how long the song is and how busy the queue is\./);
+  // 29B walk 2026-12-24, row 5: the job page shows a percent, not stages or a timer.
+  for (const [where, t] of [['/help', ON.help.textSpaced], ['/help off', OFF.help.textSpaced], ['home', home.textSpaced]]) {
+    assert.match(t, /While you wait, the song’s page shows how far along it is as a percentage\./, where);
+    assert.doesNotMatch(t, /each stage as it runs|with a timer/i, where);
+  }
 });
 
 // ── QW-4: /help says where Speed and Capo / transpose are; Capo only with the switch ON ──────

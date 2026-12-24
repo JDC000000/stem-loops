@@ -101,8 +101,10 @@ export function faqEntries(chords: boolean = chordsLineShown()): Record<string, 
             measurement of the current pipeline is in the repo. So no figure is promised here. The
             only later timings on record are three YouTube jobs on 2026-11-17 (2m19s, 2m42s, 2m26s;
             Project doc LEDGER-17, 17:37Z), which supports "a few minutes" and nothing tighter. */}
-        Usually a few minutes. It depends on how long the song is and how busy the queue is. The job page shows each
-        stage as it runs, with a timer.
+        {/* Row 5 (29B walk 2026-12-24): the job page shows one line and a percent
+            ("Getting your song ready · 15%"), no stages and no timer. */}
+        Usually a few minutes. It depends on how long the song is and how busy the queue is. While you wait, the song’s
+        page shows how far along it is as a percentage.
       </p>
     ),
   },

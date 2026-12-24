@@ -4,7 +4,7 @@
 // packages/web-browser-gate/journeys/j11-library.mjs measures them in real Chromium.
 //
 // AC 9:  an expired row: title 16 px, "BPM · key" 13 px, "Audio expired", Re-make with the copy
-//        "Re-make · uses 1 of your songs" (one tap -> the job page), no amber, no lime.
+//        "Make it again", its cost beside it (one tap -> the job page), no amber, no lime.
 // AC 10: search (title; artist for demo rows only), sort control (Recent / A–Z; design audit #11 dropped Newest).
 // AC 11: Remove asks first, then deletes the entry (DELETE /api/library/:entryId).
 // Q3:    an upload offers "Upload again", never Re-make.
@@ -99,7 +99,12 @@ test('AC 9: an expired link row shows title (16 px), BPM · key (13 px), "Audio 
       assert.equal(row.querySelector('[data-testid="song-status"]').textContent, 'Audio expired');
       assert.ok(meta.compareDocumentPosition(row.querySelector('[data-testid="song-status"]')) & 4, 'the same order as every row: artist, speed and key, then how it stands');
       const btn = row.querySelector('[data-testid="library-remake"]');
-      assert.equal(btn.textContent, 'Re-make · uses 1 of your songs');
+      assert.equal(btn.textContent, 'Make it again');
+      // The same words as an expired song in a set, the cost beside the button.
+      const cost = row.querySelector('[data-testid="library-remake-cost"]');
+      assert.equal(cost.textContent, 'Uses 1 of your monthly songs');
+      assert.equal(btn.getAttribute('aria-describedby'), cost.id);
+      assert.equal(row.querySelector('.jp-chip'), null, 'plain words, no pill');
       assert.equal(btn.style.minHeight, '44px');
       assert.equal(row.querySelector('a[href^="/jobs/"]') === null, true, 'an expired row does not link to a job (it has none)');
       // A live row next to it keeps its job link and shows BPM · key too.

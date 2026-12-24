@@ -242,8 +242,10 @@ export function recordLastOpened(store: KV | null | undefined, id: string, nowMs
 
 /** Copy (Phase B, B1). */
 export const AUDIO_EXPIRED = 'Audio expired';
-export const REMAKE_LABEL = 'Re-make · uses 1 of your songs';
-export const REMAKE_BUSY_LABEL = 'Re-making…';
+/** The same words in the library and in a set (SetListView): the button, and what it costs beside it. */
+export const REMAKE_LABEL = 'Make it again';
+export const REMAKE_COST = 'Uses 1 of your monthly songs';
+export const REMAKE_BUSY_LABEL = 'Starting…';
 export const UPLOAD_AGAIN_LABEL = 'Upload again';
 export const UPLOAD_AGAIN_MSG = 'This song was an upload. Upload the file again to play it.';
 export const REMOVE_NOTE = 'Its link, title, BPM and key are deleted. This can’t be undone.';

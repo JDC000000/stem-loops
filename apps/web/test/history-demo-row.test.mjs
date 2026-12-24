@@ -67,7 +67,7 @@ async function render(rows) {
       text: li.textContent,
       thumb: li.querySelector('img[data-testid="song-thumb"]'),
       // Empty, childless <span>s: the countdown's old meta line rendered with nothing in it.
-      emptySpans: [...li.querySelectorAll('span')].filter((x) => x.children.length === 0 && x.textContent === '').length,
+      emptySpans: [...li.querySelectorAll('span')].filter((x) => x.children.length === 0 && x.textContent === '' && x.dataset.testid !== 'song-thumb-placeholder').length,
     }));
   });
 }
@@ -133,7 +133,7 @@ test('/history signed out (GET /api/library 401): a browser-only entry shows no 
       return [...host.querySelectorAll('li')].map((li) => ({
         href: li.querySelector('a')?.getAttribute('href'),
         text: li.textContent,
-        emptySpans: [...li.querySelectorAll('span')].filter((x) => x.children.length === 0 && x.textContent === '').length,
+        emptySpans: [...li.querySelectorAll('span')].filter((x) => x.children.length === 0 && x.textContent === '' && x.dataset.testid !== 'song-thumb-placeholder').length,
       }));
     });
     const row = items.find((i) => i.href === `/jobs/${BROWSER}`);

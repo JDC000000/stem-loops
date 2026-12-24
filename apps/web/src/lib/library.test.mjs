@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   listedSongs, filterSongs, sortSongs, bpmKey, searchFold, readLastOpened, recordLastOpened, stateChip,
-  LIBRARY_NOTE_SIGNED_IN, LIBRARY_NOTE_SIGNED_OUT, libraryRetentionNote, historyRetentionNote, isPaidPlanCode, REMAKE_LABEL, AUDIO_EXPIRED, LAST_OPENED_KEY, SORT_LABELS,
+  LIBRARY_NOTE_SIGNED_IN, LIBRARY_NOTE_SIGNED_OUT, libraryRetentionNote, historyRetentionNote, isPaidPlanCode, REMAKE_COST, REMAKE_LABEL, AUDIO_EXPIRED, LAST_OPENED_KEY, SORT_LABELS,
 } from './library.ts';
 
 const NOW = Date.parse('2026-11-15T12:00:00Z');
@@ -162,7 +162,8 @@ test('an expired entry is listed with state expired, its BPM · key, Re-make for
   assert.equal(out[1].thumbUrl, 'https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg');
   assert.equal(stateChip('expired'), AUDIO_EXPIRED);
   assert.equal(AUDIO_EXPIRED, 'Audio expired');
-  assert.equal(REMAKE_LABEL, 'Re-make · uses 1 of your songs');
+  assert.equal(REMAKE_LABEL, 'Make it again');
+  assert.equal(REMAKE_COST, 'Uses 1 of your monthly songs');
 });
 
 test('bpmKey: either half, rounded, nothing for neither', () => {

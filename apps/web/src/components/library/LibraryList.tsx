@@ -2,7 +2,7 @@
 
 // The song library list (/history; Phase B, B1). Search, sort and the rows: live songs (a link
 // to the player), and EXPIRED songs (migration 043) whose audio is gone: title, "BPM · key",
-// "Audio expired", and one action: "Re-make · uses 1 of your songs" for a link (one tap ->
+// "Audio expired", and one action: "Make it again" (its cost beside it, as in a set) for a link (one tap ->
 // POST /api/library/remake -> the job page) or "Upload again" for an upload. "Remove" deletes
 // an expired row's entry after a confirm.
 //
@@ -18,6 +18,7 @@ import { noteStemRetention } from '@/lib/play/stem-cache';
 import {
   AUDIO_EXPIRED,
   REMAKE_BUSY_LABEL,
+  REMAKE_COST,
   REMAKE_LABEL,
   REMOVE_NOTE,
   SORT_LABELS,
@@ -47,7 +48,7 @@ export const browserLibraryDeps: LibraryListDeps = {
       });
       const body = (await res.json().catch(() => ({}))) as { id?: string; message?: string };
       if (res.ok && typeof body.id === 'string') return { ok: true, id: body.id };
-      return { ok: false, message: body.message ?? 'We could not re-make that song. Please try again.' };
+      return { ok: false, message: body.message ?? 'We could not make that song again. Please try again.' };
     } catch {
       return { ok: false, message: 'We couldn’t reach stem-loops. Check your connection and try again.' };
     }
@@ -324,13 +325,14 @@ export function LibraryList({
   );
 }
 
-/** "Creedence Clearw… · A major": one line. The artist gives way, the facts never do, and the dot stays with them. */
+/** "Creedence Clearwater Revival · A major": whole, on two lines where one is too short. The key is never split. */
 function SongMeta({ artist, facts }: { artist: string | null; facts: string | null | undefined }) {
   if (!artist && !facts) return null;
   return (
-    <span data-testid="song-meta" style={{ display: 'flex', minWidth: 0, maxWidth: '100%', whiteSpace: 'nowrap' }}>
-      {artist ? <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{artist}</span> : null}
-      {facts ? <span style={{ flex: 'none', whiteSpace: 'pre' }}>{artist ? ` \u00b7 ${facts}` : facts}</span> : null}
+    <span data-testid="song-meta" style={{ minWidth: 0, maxWidth: '100%', overflowWrap: 'anywhere' }}>
+      {artist}
+      {artist && facts ? ' \u00b7 ' : null}
+      {facts ? <span style={{ whiteSpace: 'nowrap' }}>{facts}</span> : null}
     </span>
   );
 }
@@ -351,7 +353,7 @@ function LiveRow({ s }: { s: ListedSong }) {
           fontSize: 13, gap: 12,
         }}
       >
-        {s.thumbUrl || s.state === 'failed' ? <SongThumb url={s.thumbUrl} failed={s.state === 'failed'} /> : null}
+        <SongThumb url={s.thumbUrl} failed={s.state === 'failed'} />
         {/* QA A-06: the title gets the row's width (two lines on a phone), with the status
             and BPM · key under it. No deletion countdown (Jon, 2026-11-30). */}
         <span style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, flex: '1 1 auto' }}>
@@ -399,20 +401,20 @@ function ExpiredRow({
         style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '10px 14px' }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
-          {s.thumbUrl ? <SongThumb url={s.thumbUrl} failed={false} dim /> : null}
+          <SongThumb url={s.thumbUrl} failed={false} dim />
           <span style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, flex: '1 1 auto' }}>
             <span className="jp-row-id" data-testid="song-title" style={{ fontSize: 16 }}>
               {name.song}
             </span>
             <span style={metaLine}>
               <SongMeta artist={name.artist} facts={s.meta} />
-              <span className="jp-chip" data-testid="song-status" data-state="expired">
-                {AUDIO_EXPIRED}
-              </span>
+            </span>
+            <span style={metaLine} data-testid="song-status" data-state="expired">
+              {AUDIO_EXPIRED}
             </span>
           </span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px 12px', flexWrap: 'wrap' }}>
           {s.isUpload ? (
             <a href="/" style={secondary} data-testid="library-upload-again">
               {UPLOAD_AGAIN_LABEL}
@@ -423,11 +425,17 @@ function ExpiredRow({
               onClick={onRemake}
               disabled={disabled}
               aria-busy={busy || undefined}
+              aria-describedby={`remake-cost-${s.entryId}`}
               data-testid="library-remake"
               style={{ ...secondary, opacity: disabled && !busy ? 0.6 : 1, cursor: disabled ? 'progress' : 'pointer' }}
             >
               {busy ? REMAKE_BUSY_LABEL : REMAKE_LABEL}
             </button>
+          )}
+          {s.isUpload ? null : (
+            <span id={`remake-cost-${s.entryId}`} data-testid="library-remake-cost" style={{ color: 'var(--text-secondary)', fontSize: 14, lineHeight: 1.4 }}>
+              {REMAKE_COST}
+            </span>
           )}
           <button type="button" onClick={(e) => onRemove(e.currentTarget)} style={textBtn} data-testid="library-remove">
             Remove

@@ -92,13 +92,18 @@ export function partsMade(requested: readonly string[] | null | undefined, loops
   return STEM_ORDER.filter((s) => (req ? req.has(s) || fromRows.has(s) : fromRows.has(s)));
 }
 
+/** Round 4 (code review Sonnet M4): "every part" is remembered as this word, never as a list, so
+ *  "Select all" on a two-part song does not narrow the next six-part song. */
+export const ALL_PARTS = 'all';
+export type RememberedParts = readonly string[] | typeof ALL_PARTS;
+
 /**
  * The parts chosen when a song opens: the remembered choice, in STEM_ORDER, when every remembered
- * part is in this song; otherwise (nothing remembered, an empty choice, or a part this song does not
- * have) every part it was made with.
+ * part is in this song; otherwise (nothing remembered, "all", an empty choice, or a part this song
+ * does not have) every part it was made with.
  */
-export function initialParts(remembered: readonly string[] | null | undefined, made: readonly string[]): string[] {
-  if (!Array.isArray(remembered) || remembered.length === 0) return [...made];
+export function initialParts(remembered: RememberedParts | null | undefined, made: readonly string[]): string[] {
+  if (remembered === ALL_PARTS || !Array.isArray(remembered) || remembered.length === 0) return [...made];
   if (remembered.some((s) => !made.includes(s))) return [...made];
   return STEM_ORDER.filter((s) => remembered.includes(s));
 }
@@ -173,8 +178,8 @@ export interface LoopResultsDeps {
   /** GET /api/jobs/:id/loops `request.status` (the latest request), or null. Optional: absent never resumes. */
   readRequest?: (jobId: string) => Promise<string | null>;
   /** The remembered choice of parts. Optional: absent remembers nothing. */
-  loadParts?: () => string[] | null;
-  saveParts?: (parts: readonly string[]) => void;
+  loadParts?: () => RememberedParts | null;
+  saveParts?: (parts: RememberedParts) => void;
 }
 
 export const defaultDeps: LoopResultsDeps = {
@@ -207,6 +212,7 @@ export const defaultDeps: LoopResultsDeps = {
   loadParts: () => {
     try {
       const v: unknown = JSON.parse(window.localStorage.getItem(PARTS_STORAGE_KEY) ?? 'null');
+      if (v === ALL_PARTS) return ALL_PARTS;
       return Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string') : null;
     } catch {
       return null;
@@ -285,6 +291,13 @@ export function LoopResults({
   useEffect(() => {
     onMakingChange?.(making);
   }, [making, onMakingChange]);
+  // Round 4 (code review M3): leaving the song (unmount, or a switch to another song) stops saying
+  // "Making loops…" for it. The latest callback is kept in a ref, so this runs once, at unmount.
+  const makingCb = useRef(onMakingChange);
+  useEffect(() => {
+    makingCb.current = onMakingChange;
+  }, [onMakingChange]);
+  useEffect(() => () => makingCb.current?.(false), []);
 
   // Jon, 2026-11-14: loops can be requested only while the song is kept.
   // Re-checked on a slow tick so a page left open across the line disables
@@ -415,7 +428,9 @@ export function LoopResults({
 
   const choose = (next: readonly string[]) => {
     setChosen(next);
-    if (next.length > 0) deps.saveParts?.(STEM_ORDER.filter((s) => next.includes(s)));
+    if (next.length === 0) return;
+    const list = STEM_ORDER.filter((s) => next.includes(s) && made.includes(s));
+    deps.saveParts?.(list.length === made.length ? ALL_PARTS : list);
   };
   const toggle = (stem: string) => choose(chosenStems.includes(stem) ? chosenStems.filter((s) => s !== stem) : [...chosenStems, stem]);
   const allChosen = chosenStems.length === made.length;

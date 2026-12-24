@@ -1151,3 +1151,219 @@ test('round 3: the signed-in empty state has no example loop pack', async () => 
     assert.equal(dom.find('[data-testid="lp-preview"]'), null);
   });
 });
+
+// ═══ Round 4 (code review M1, M2, M3, M5): polls survive a blip, rows follow the song, history ═══
+
+test('round 4 (M1): one failed library re-read keeps the list and the open song, and the poll backs off then recovers', async () => {
+  const { default: LoopsView, PROCESSING_POLL_MS, pollDelayMs } = await loadLoopsModule();
+  assert.deepEqual([0, 1, 2, 3, 9].map(pollDelayMs), [1, 2, 4, 8, 8].map((n) => n * PROCESSING_POLL_MS));
+  const jobs = { [OLD]: { kind: 'ok', job: doneJob(OLD, [loopRow('a', false)]) } };
+  const { calls, deps: base } = harness({ songs: [], jobs });
+  const songs = [
+    { id: FRESH, at: NOW - HOUR, expiresAtMs: NOW + 20 * HOUR, label: 'Splitting', processing: true },
+    { id: OLD, at: NOW - 2 * HOUR, expiresAtMs: NOW + 20 * HOUR, label: 'Open one' },
+  ];
+  const replies = [{ kind: 'ok', songs }, { kind: 'error' }, { kind: 'ok', songs }];
+  globalThis.__loopResultsMounts.length = 0;
+  const { deps, live } = timerDeps({ ...base, listLibrary: async () => replies.shift() ?? { kind: 'ok', songs } }, { ms: NOW });
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps, initialJobId: OLD }));
+    await settle(dom);
+    const mounts = globalThis.__loopResultsMounts.length;
+    assert.equal(dom.findAll('[data-testid="lp-song"]').length, 2);
+    await fire(dom, live().find((t) => t.ms === PROCESSING_POLL_MS));
+    assert.equal(dom.findAll('[data-testid="lp-song"]').length, 2, 'the list is kept');
+    assert.equal(dom.find('[data-testid="lp-no-songs"]'), null);
+    assert.equal(dom.find('[data-testid="lp-job"]').getAttribute('data-view'), 'ready', 'the open song is kept');
+    assert.deepEqual(calls.fetchJob, [OLD], 'no re-fetch of the open song');
+    assert.equal(globalThis.__loopResultsMounts.filter((p) => p.job.id === OLD).length >= 1 && dom.find('[data-testid="lp-loading"]'), null);
+    const next = live().find((t) => t.ms === 2 * PROCESSING_POLL_MS);
+    assert.ok(next, 'the poll goes on, backed off to 20 s');
+    await fire(dom, next);
+    assert.equal(dom.findAll('[data-testid="lp-song"]').length, 2);
+    assert.ok(live().find((t) => t.ms === PROCESSING_POLL_MS), 'a good read resets the poll to 10 s');
+    assert.ok(globalThis.__loopResultsMounts.length >= mounts);
+  });
+});
+
+test('round 4 (M2): a failed quiet re-read of a splitting song keeps its view and re-arms the poll', async () => {
+  const { default: LoopsView, PROCESSING_POLL_MS } = await loadLoopsModule();
+  const jobs = { [FRESH]: { kind: 'ok', job: { ...doneJob(FRESH, []), status: 'processing' } } };
+  const { calls, deps: base } = harness({ songs: SONGS, jobs });
+  const { deps, live } = timerDeps(base, { ms: NOW });
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps, initialJobId: FRESH }));
+    await settle(dom);
+    jobs[FRESH] = { kind: 'error' };
+    const poll = live().find((t) => t.ms === PROCESSING_POLL_MS);
+    // M5 (silent poll): straight after the tick, before the read answers, the song is NOT blanked.
+    poll.live = false;
+    await dom.act(() => poll.fn());
+    assert.equal(dom.find('[data-testid="lp-loading"]'), null, 'a quiet re-read never shows the skeleton');
+    await settle(dom);
+    assert.equal(calls.fetchJob.length, 2);
+    assert.equal(dom.find('[data-testid="lp-job"]').getAttribute('data-view'), 'processing', 'still the splitting view');
+    const again = live().find((t) => t.ms === 2 * PROCESSING_POLL_MS);
+    assert.ok(again, 'the poll is re-armed (backed off), so "updates by itself" stays true');
+    jobs[FRESH] = { kind: 'ok', job: doneJob(FRESH, [loopRow('a', false)]) };
+    await fire(dom, again);
+    assert.equal(dom.find('[data-testid="lp-job"]').getAttribute('data-view'), 'ready');
+  });
+});
+
+test('round 4 (M2): a pick of a known-closed song does not leave the next pick "quiet"', async () => {
+  const LoopsView = await loadLoopsView();
+  const jobs = { [FRESH]: { kind: 'ok', job: doneJob(FRESH, [loopRow('a', false)]) } };
+  const { deps } = harness({ songs: SONGS, jobs });
+  let release;
+  const slow = { ...deps, fetchJob: (id) => new Promise((r) => { release = () => r(jobs[id]); }) };
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps: slow }));
+    await settle(dom);
+    await dom.act(() => dom.findAll('[data-testid="lp-song"]')[1].click()); // OLD: closed, no request
+    await settle(dom);
+    await dom.act(() => dom.findAll('[data-testid="lp-song"]')[0].click());
+    assert.ok(dom.find('[data-testid="lp-loading"]'), 'a user pick shows Loading while it reads');
+    await dom.act(async () => release());
+    await settle(dom);
+  });
+});
+
+test('round 4 (M3): a switch away from a song while it makes loops clears its row; the server state wins', async () => {
+  const LoopsView = await loadLoopsView();
+  const songs = [
+    { id: FRESH, at: NOW - HOUR, expiresAtMs: NOW + 20 * HOUR, label: 'A' },
+    { id: SOON_ID, at: NOW - 2 * HOUR, expiresAtMs: NOW + 20 * HOUR, label: 'B' },
+  ];
+  const jobs = { [FRESH]: { kind: 'ok', job: doneJob(FRESH, [loopRow('a', false)]) }, [SOON_ID]: { kind: 'ok', job: doneJob(SOON_ID, [loopRow('b', false)]) } };
+  const { deps } = harness({ jobs });
+  globalThis.__loopResultsMounts.length = 0;
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps: libraryDeps(deps, { kind: 'ok', songs }), initialJobId: FRESH }));
+    await settle(dom);
+    const a = globalThis.__loopResultsMounts.filter((p) => p.job.id === FRESH).at(-1);
+    await dom.act(() => a.onMakingChange(true));
+    const row = (id) => dom.find(`[data-song-id="${id}"]`);
+    assert.equal(row(FRESH).getAttribute('data-state'), 'making');
+    await dom.act(() => row(SOON_ID).click());
+    await settle(dom);
+    const b = globalThis.__loopResultsMounts.filter((p) => p.job.id === SOON_ID).at(-1);
+    await dom.act(() => b.onMakingChange(true));
+    assert.equal(row(SOON_ID).getAttribute('data-state'), 'making', "B's view reports as B");
+    // A's view, as it unmounts, reports as A (bound to the song it shows, not the picked id).
+    await dom.act(() => a.onMakingChange(false));
+    assert.equal(row(FRESH).getAttribute('data-state'), 'make', 'row A no longer says "Making loops…"');
+    assert.equal(row(SOON_ID).getAttribute('data-state'), 'making');
+    // the server knows B is all cut: that wins over a stale "making"
+    await dom.act(() => b.onLoopsChange([{ cut_at: 'x' }]));
+    assert.equal(row(SOON_ID).getAttribute('data-state'), 'ready');
+  });
+});
+
+test('round 4 (M5): loops_cut is read off the wire and decides the auto-opened song', async () => {
+  const { songFromLibrary } = await loadLoopsModule();
+  const wire = { id: FRESH, created_at: new Date(NOW).toISOString(), expires_at: new Date(NOW + HOUR).toISOString(), status: 'done' };
+  assert.equal(songFromLibrary({ ...wire, loops_cut: true }).loopsCut, true);
+  assert.equal(songFromLibrary({ ...wire, loops_cut: false }).loopsCut, false);
+  assert.ok(!('loopsCut' in songFromLibrary(wire)), 'an older server: unknown');
+  // The SQL: true only when the song HAS loops and NONE is uncut, both correlated to this job.
+  const src = readFileSync(join(WEB, 'src/app/api/library/route.ts'), 'utf8').replace(/\s+/g, ' ');
+  assert.match(src, /\(EXISTS \(SELECT 1 FROM loops l WHERE l\.job_id = jobs\.id\) AND NOT EXISTS \(SELECT 1 FROM loops l WHERE l\.job_id = jobs\.id AND l\.cut_at IS NULL\)\) AS loops_cut/);
+});
+
+test('round 4 (M5): history - a pick pushes, "All songs" goes Back, popstate follows the address bar and returns focus', async () => {
+  const LoopsView = await loadLoopsView();
+  const jobs = { [FRESH]: { kind: 'ok', job: doneJob(FRESH, [loopRow('a', false)]) } };
+  const { calls, deps } = harness({ songs: SONGS, jobs });
+  let onUrl = null;
+  let backs = 0;
+  const d = { ...deps, back: () => { backs += 1; }, subscribeUrl: (fn) => { onUrl = fn; return () => { onUrl = null; }; } };
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps: d }));
+    await settle(dom);
+    assert.equal(typeof onUrl, 'function', 'popstate is followed');
+    await dom.act(() => dom.find(`[data-song-id="${FRESH}"]`).click());
+    await settle(dom);
+    assert.deepEqual(calls.setUrl, [FRESH], 'a pick pushes one entry');
+    await dom.act(() => dom.find('[data-testid="lp-back"]').click());
+    assert.equal(backs, 1, '"All songs" after a pushed pick is history.back()');
+    assert.deepEqual(calls.setUrl, [FRESH], 'and pushes nothing');
+    await dom.act(() => onUrl(null)); // the browser's popstate
+    await settle(dom);
+    assert.equal(dom.find('main').getAttribute('data-mode'), 'list');
+    assert.equal(dom.find('main').ownerDocument.activeElement?.getAttribute('data-song-id'), FRESH, 'focus returns to the row left');
+    await dom.act(() => onUrl(FRESH)); // Forward
+    await settle(dom);
+    assert.equal(dom.find('main').getAttribute('data-mode'), 'song');
+    assert.deepEqual(calls.setUrl, [FRESH], 'Forward pushes nothing');
+    await dom.act(() => dom.find('[data-testid="lp-back"]').click());
+    assert.equal(backs, 1, 'after a popstate the entry is not ours: no history.back()');
+    assert.deepEqual(calls.setUrl, [FRESH, null]);
+  });
+});
+
+test('round 4 (M5): production history and width deps use pushState, replaceState, popstate and the 1024px query', async () => {
+  const { productionDeps, WIDE_MIN_PX } = await loadLoopsModule();
+  await withDom(async (dom) => {
+    const win = dom.find('body').ownerDocument.defaultView;
+    const log = [];
+    const h = win.history;
+    const saved = { push: h.pushState, replace: h.replaceState, back: h.back, mm: win.matchMedia };
+    h.pushState = (st, _t, url) => log.push(['push', url, st]);
+    h.replaceState = (st, _t, url) => log.push(['replace', url, st]);
+    h.back = () => log.push(['back']);
+    try {
+      productionDeps.setUrl(FRESH);
+      productionDeps.setUrl(null);
+      productionDeps.replaceUrl(OLD);
+      productionDeps.back();
+      assert.deepEqual(log, [
+        ['push', `/loops?job=${FRESH}`, { lpJob: FRESH }],
+        ['push', '/loops', { lpJob: null }],
+        ['replace', `/loops?job=${OLD}`, { lpJob: OLD }],
+        ['back'],
+      ]);
+      const asked = [];
+      win.matchMedia = (q) => { asked.push(q); return { matches: false }; };
+      globalThis.window.matchMedia = win.matchMedia;
+      assert.equal(productionDeps.isWide(), false);
+      win.matchMedia = (q) => { asked.push(q); return { matches: true }; };
+      globalThis.window.matchMedia = win.matchMedia;
+      assert.equal(productionDeps.isWide(), true);
+      assert.deepEqual(asked, [`(min-width: ${WIDE_MIN_PX}px)`, `(min-width: ${WIDE_MIN_PX}px)`]);
+    } finally {
+      h.pushState = saved.push;
+      h.replaceState = saved.replace;
+      h.back = saved.back;
+      win.matchMedia = saved.mm;
+    }
+    const got = [];
+    const off = productionDeps.subscribeUrl((id) => got.push(id));
+    saved.push.call(h, null, '', `/loops?job=${FRESH.toUpperCase()}`);
+    win.dispatchEvent(new win.PopStateEvent('popstate'));
+    saved.push.call(h, null, '', '/loops');
+    win.dispatchEvent(new win.PopStateEvent('popstate'));
+    off();
+    win.dispatchEvent(new win.PopStateEvent('popstate'));
+    assert.deepEqual(got, [FRESH, null], 'popstate reads ?job=, and unsubscribes');
+  });
+});
+
+test('round 4 (M5): a ctrl, meta, shift or middle click on a row is left to the browser', async () => {
+  const LoopsView = await loadLoopsView();
+  const { calls, deps } = harness({ songs: SONGS });
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopsView, { deps }));
+    await settle(dom);
+    const row = dom.find(`[data-song-id="${FRESH}"]`);
+    const win = row.ownerDocument.defaultView;
+    for (const init of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { button: 1 }]) {
+      const ev = new win.MouseEvent('click', { bubbles: true, cancelable: true, ...init });
+      ev.preventDefault = (() => { const p = ev.preventDefault.bind(ev); return () => { ev.__prevented = true; p(); }; })();
+      await dom.act(() => row.dispatchEvent(ev));
+      assert.ok(!ev.__prevented, `${JSON.stringify(init)}: the browser opens the link`);
+    }
+    assert.deepEqual(calls.setUrl, [], 'no pick');
+    assert.equal(dom.find('main').getAttribute('data-mode'), 'list');
+  });
+});

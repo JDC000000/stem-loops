@@ -951,7 +951,7 @@ test('round 2: the last choice is remembered, and a remembered part the song lac
   assert.deepEqual(initialParts(null, ['drums']), ['drums']);
   let stored = null;
   const saved = [];
-  const deps = { ...counters().deps, loadParts: () => stored, saveParts: (p) => { saved.push([...p]); stored = [...p]; } };
+  const deps = { ...counters().deps, loadParts: () => stored, saveParts: (p) => { const v = p === 'all' ? p : [...p]; saved.push(v); stored = v; } };
   const loops = ['drums', 'bass', 'keys'].map((s, i) => loop(`l${i}`, s, true));
   await withDom(async (dom) => {
     await dom.mount(React.createElement(LoopResults, { job: job(loops), deps }));
@@ -1007,4 +1007,84 @@ test('round 3: the drag sentence shows only while a loop row is on screen (hidde
   });
   const css = readFileSync(join(WEB, 'src/styles/loops-page.css'), 'utf8');
   assert.match(css, /@media \(hover: none\), \(pointer: coarse\) \{\s*\.lp-drag-hint \{ display: none; \}/);
+});
+
+// ═══ Round 4 (code review): the "all" sentinel, unmount, double press, bad storage ═══
+
+test('round 4 (Sonnet M4): every part is remembered as "all", so a two-part song never narrows a six-part one', async () => {
+  const { LoopResults, initialParts, ALL_PARTS } = await loadLoopResults();
+  assert.equal(ALL_PARTS, 'all');
+  const six = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
+  assert.deepEqual(initialParts('all', six), six);
+  let stored = null;
+  const saved = [];
+  const deps = { ...counters().deps, loadParts: () => stored, saveParts: (p) => { saved.push(p); stored = p; } };
+  const two = ['drums', 'bass'].map((s, i) => loop(`t${i}`, s, true));
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopResults, { job: job(two), deps }));
+    await dom.act(() => dom.find('[data-testid="lp-allnone"]').click()); // Clear
+    await dom.act(() => dom.find('[data-testid="lp-allnone"]').click()); // Select all
+    assert.equal(saved.at(-1), 'all', 'Select all saves the word, not ["drums","bass"]');
+    const bass = dom.findAll('[data-testid="lp-chip"]').find((c) => c.getAttribute('data-stem') === 'bass');
+    await dom.act(() => bass.click());
+    assert.deepEqual([...saved.at(-1)], ['drums']);
+    await dom.act(() => bass.click());
+    assert.equal(saved.at(-1), 'all', 'toggling back to every part saves "all" too');
+    await dom.unmountAll();
+    const all6 = six.map((s, i) => loop(`s${i}`, s, true));
+    await dom.mount(React.createElement(LoopResults, { job: { ...job(all6), id: 'six' }, deps }));
+    assert.equal(dom.find('[data-testid="zip-loops"]').textContent, 'Download all 6 loops');
+  });
+});
+
+test('round 4 (M5): the default loadParts reads "all", a list, and survives bad JSON or a non-array', async () => {
+  const { defaultDeps, PARTS_STORAGE_KEY } = await loadLoopResults();
+  const store = new Map();
+  const prev = globalThis.window;
+  globalThis.window = { localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v) } };
+  try {
+    assert.equal(defaultDeps.loadParts(), null, 'nothing stored');
+    store.set(PARTS_STORAGE_KEY, '{not json');
+    assert.equal(defaultDeps.loadParts(), null, 'bad JSON is ignored, not thrown');
+    store.set(PARTS_STORAGE_KEY, '{"a":1}');
+    assert.equal(defaultDeps.loadParts(), null, 'a non-array is ignored');
+    store.set(PARTS_STORAGE_KEY, '["drums",3,"bass"]');
+    assert.deepEqual(defaultDeps.loadParts(), ['drums', 'bass'], 'non-strings dropped');
+    defaultDeps.saveParts('all');
+    assert.equal(store.get(PARTS_STORAGE_KEY), '"all"');
+    assert.equal(defaultDeps.loadParts(), 'all');
+  } finally {
+    globalThis.window = prev;
+  }
+});
+
+test('round 4 (M5): a second press while the ZIP is being prepared builds no second ZIP', async () => {
+  const { LoopResults } = await loadLoopResults();
+  let release;
+  let zips = 0;
+  const deps = { ...counters().deps, zip: () => { zips += 1; return new Promise((r) => { release = r; }); } };
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopResults, { job: job([loop('a', 'drums', true), loop('b', 'bass', true)]), deps }));
+    const btn = dom.find('[data-testid="zip-loops"]');
+    await dom.act(() => btn.click());
+    assert.equal(btn.getAttribute('aria-disabled'), 'true', 'preparing: aria-disabled, not disabled');
+    await dom.act(() => btn.click());
+    await dom.act(() => btn.click());
+    assert.equal(zips, 1, 'the guard is the only thing stopping a second ZIP (the button is not disabled)');
+    await dom.act(async () => release());
+    assert.equal(btn.textContent, 'Download again');
+  });
+});
+
+test('round 4 (M3): leaving a song while its loops are being made reports making=false', async () => {
+  const { LoopResults } = await loadLoopResults();
+  const told = [];
+  const deps = { ...counters().deps, refresh: async () => null };
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LoopResults, { job: job([loop('a', 'drums', false)]), deps, onMakingChange: (on) => told.push(on) }));
+    await dom.act(() => dom.find('[data-testid="cut-loops"]').click());
+    assert.equal(told.at(-1), true);
+    await dom.unmountAll();
+    assert.equal(told.at(-1), false, 'unmount says the song is no longer making');
+  });
 });

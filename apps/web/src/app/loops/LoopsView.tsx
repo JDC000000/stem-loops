@@ -149,6 +149,14 @@ export const WIDE_MIN_PX = 1024;
 /** How often a song that is still splitting is re-read, in ms (its row and its open view). */
 export const PROCESSING_POLL_MS = 10 * 1000;
 
+/** Round 4 (code review M1/M2): after a failed re-read the next one waits longer, up to this many doublings. */
+export const POLL_BACKOFF_MAX_STEPS = 3;
+
+/** The re-read delay after `fails` failed re-reads in a row: 10 s, 20 s, 40 s, then 80 s. */
+export function pollDelayMs(fails: number): number {
+  return PROCESSING_POLL_MS * 2 ** Math.min(Math.max(0, fails), POLL_BACKOFF_MAX_STEPS);
+}
+
 /** setTimeout's ceiling: a longer delay fires at once, so a later deadline is reached in steps. */
 export const MAX_TIMER_MS = 2 ** 31 - 1;
 
@@ -395,6 +403,10 @@ export default function LoopsView({
   const [cutKnown, setCutKnown] = useState<Readonly<Record<string, boolean>>>({});
   const [libraryKind, setLibraryKind] = useState<LibraryRead['kind']>('signed_out');
   const [listTick, setListTick] = useState(0);
+  // Failed list re-reads in a row (round 4, M1): the list is kept and the next read waits longer.
+  const [listFails, setListFails] = useState(0);
+  // Failed quiet re-reads of the open splitting song in a row (round 4, M2).
+  const [quietFails, setQuietFails] = useState(0);
   const [retryAction, setRetryAction] = useState<string | null>(null);
   const [announce, setAnnounce] = useState('');
   // Songs whose loops are being made right now (told by the open song's LoopResults).
@@ -410,8 +422,16 @@ export default function LoopsView({
     }
     const ac = new AbortController();
     let live = true;
+    const polling = listTick > 0;
     deps.listLibrary(ac.signal).then((lib) => {
       if (!live) return;
+      // Round 4 (code review M1): a failed RE-READ keeps the last good list, the open song and the
+      // library's authority, and the poll tries again later. Only the first read can say "error".
+      if (polling && lib.kind === 'error') {
+        setListFails((n) => n + 1);
+        return;
+      }
+      setListFails(0);
       setLibraryKind(lib.kind);
       setSongs(lib.kind === 'ok' ? mergeSongs(local, lib.songs) : local);
     });
@@ -425,8 +445,8 @@ export default function LoopsView({
   const anySplitting = (songs ?? []).some((s) => s.processing === true && !failedIds.includes(s.id));
   useEffect(() => {
     if (!anySplitting || !deps.listLibrary) return;
-    return (deps.setTimer ?? scheduleTimer)(() => setListTick((t) => t + 1), PROCESSING_POLL_MS);
-  }, [anySplitting, deps, songs]);
+    return (deps.setTimer ?? scheduleTimer)(() => setListTick((t) => t + 1), pollDelayMs(listFails));
+  }, [anySplitting, deps, songs, listFails]);
 
   // Bumped only by a user pick (a song row). The reveal effect
   // below keys on it alone (not on songs, library, view or job id), so first
@@ -513,6 +533,9 @@ export default function LoopsView({
     // Wait for the list: it is what tells an old song from a mistyped link.
     const songs = songsRef.current;
     if (songs === null) return;
+    // Read (and clear) the quiet flag before any early return, so it never leaks into the next pick.
+    const silent = silentRef.current;
+    silentRef.current = false;
     // A song this browser KNOWS is past the window is closed without a request:
     // the API would answer 404 and say less than we already know. Not when the
     // library could not be read: a browser-only entry's 24 h clock is then not
@@ -522,8 +545,6 @@ export default function LoopsView({
       setView({ kind: 'closed', reason: 'expired' });
       return;
     }
-    const silent = silentRef.current;
-    silentRef.current = false;
     if (!silent) setView({ kind: 'loading' });
     const ac = new AbortController();
     let live = true;
@@ -535,9 +556,12 @@ export default function LoopsView({
         return;
       }
       if (r.kind === 'error') {
-        if (!silent) setView({ kind: 'error' });
+        // Round 4 (code review M2): a failed QUIET re-read keeps the view and re-arms the poll.
+        if (silent) setQuietFails((n) => n + 1);
+        else setView({ kind: 'error' });
         return;
       }
+      if (silent) setQuietFails(0);
       const job = r.job;
       if (job.status === 'failed') {
         setFailedIds((ids) => (ids.includes(jobId) ? ids : [...ids, jobId]));
@@ -575,8 +599,8 @@ export default function LoopsView({
     return (deps.setTimer ?? scheduleTimer)(() => {
       silentRef.current = true;
       setAttempt((n) => n + 1);
-    }, PROCESSING_POLL_MS);
-  }, [view, deps]);
+    }, pollDelayMs(quietFails));
+  }, [view, deps, quietFails]);
 
   // An idle page must not keep saying a song is open past its deadline: one timer, to the next
   // song's closing moment, re-renders the list then (and is cancelled on change or unmount).
@@ -603,8 +627,10 @@ export default function LoopsView({
     if (s.failed === true || failedIds.includes(s.id)) return 'failed';
     if (!loopsWindowOpen({ expiresAtMs: s.expiresAtMs, createdAtMs: s.at }, now)) return 'expired';
     if (s.processing === true) return 'splitting';
-    if (makingIds.includes(s.id)) return 'making';
     const known = cutKnown[s.id] ?? s.loopsCut;
+    // Round 4 (code review M3): what the server says wins. A song known to be all cut is never
+    // "Making loops…", whatever an unmounted song view last reported.
+    if (makingIds.includes(s.id) && known !== true) return 'making';
     return known ? 'ready' : 'make';
   };
 
@@ -644,21 +670,25 @@ export default function LoopsView({
     );
   }, [view, songTitle]);
 
+  // Bound to the song the mounted LoopResults shows (view.job.id), never to `jobId`: in the render
+  // where `jobId` is already the next song, the old view is still mounted and must report as itself
+  // (round 4, code review M3).
+  const shownId = view.kind === 'ready' ? view.job.id : null;
   const onMakingChange = useCallback(
     (on: boolean) => {
-      if (!jobId) return;
-      setMakingIds((ids) => (on ? (ids.includes(jobId) ? ids : [...ids, jobId]) : ids.includes(jobId) ? ids.filter((x) => x !== jobId) : ids));
+      if (!shownId) return;
+      setMakingIds((ids) => (on ? (ids.includes(shownId) ? ids : [...ids, shownId]) : ids.includes(shownId) ? ids.filter((x) => x !== shownId) : ids));
     },
-    [jobId],
+    [shownId],
   );
 
   const onLoopsChange = useCallback(
     (rows: readonly { cut_at?: string | null }[]) => {
-      if (!jobId || rows.length === 0) return;
+      if (!shownId || rows.length === 0) return;
       const all = rows.every((l) => l.cut_at != null);
-      setCutKnown((m) => (m[jobId] === all ? m : { ...m, [jobId]: all }));
+      setCutKnown((m) => (m[shownId] === all ? m : { ...m, [shownId]: all }));
     },
-    [jobId],
+    [shownId],
   );
 
   // The open song's own deadline: the job's (server) expires_at, else the list's.

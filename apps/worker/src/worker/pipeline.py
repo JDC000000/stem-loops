@@ -1969,14 +1969,19 @@ async def _run_pipeline(job_id: str, gates: contextlib.AsyncExitStack | None = N
             link_meta: dict = {}
             # QK-1 review F2 (#477): fetch + trim + R2 staging run with nothing else bumping
             # updated_at, and their paper worst case (probe 15 + N x (live 15 + bound 120 +
-            # kill waits 15) + (N-1) x 2 + trim 30+120+30 + the R2 PUT, bounded since #491;
+            # kill waits 15) + (N-1) x 2, held to about FETCH_SONG_BUDGET_SEC, + trim 30+120+30 +
+            # the R2 PUT, bounded since #491;
             # N = YTDLP_MAX_ATTEMPTS, default 4 since #1024; an unknown length's last run is bound 30, #511)
             # is past the reaper's 300 s stale window. Heartbeated like every other long stage; a hang
             # here is still cut by the consumer's per-job wall deadline.
-            async with _stage_heartbeat(job_id), _DOWNLOAD_GATE:
-                dl_result, _source = await asyncio.to_thread(
-                    download_audio, url, job_id, _max_upload_duration_sec(), meta=link_meta
-                )
+            async with _stage_heartbeat(job_id):
+                # The gate covers the YouTube fetch only (bounded: FETCH_SONG_BUDGET_SEC). The
+                # trim and the R2 PUT talk to neither YouTube nor the proxy, so the next song's
+                # fetch does not wait for them.
+                async with _DOWNLOAD_GATE:
+                    dl_result, _source = await asyncio.to_thread(
+                        download_audio, url, job_id, _max_upload_duration_sec(), meta=link_meta
+                    )
                 title = link_meta.get("title")
                 # R2 fix (found in staging E2E test — T12 was never actually run before):
                 # Cobalt's success path returns an already-public stream URL (Replicate can

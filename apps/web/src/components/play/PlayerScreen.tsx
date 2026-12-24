@@ -1515,6 +1515,7 @@ export function PlayerScreen(props: ScreenProps) {
               id="player-menu"
               ref={menuRef}
               className={styles.menu}
+              tabIndex={-1} /* a press on its blank space focuses the menu, not <main> behind it (QA F2) */
             >
               {/* #496: the chord items, like Capo / transpose below, show only
                   when the song has chords (reported by the overlay). */}

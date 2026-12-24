@@ -738,6 +738,11 @@ test('P1.2 no chords: the section name large, bar/beat, "No chords for this song
     const np = decode(ssr({ playable: false }));
     assert.match(np, /No chords for this song\./, 'really the no-chords stage');
     assert.doesNotMatch(np, /stage-presets|data-preset=|Practice presets|Mute my part|Solo my part/, 'no presets when not playable');
+    // QA R10 (12-24): the chords could not be fetched: the stage does not claim the song has none.
+    globalThis.__noChordsReason = 'We couldn\u2019t load the chords. Refresh the page to try again.';
+    const lf = decode(ssr());
+    assert.match(lf, /<p class="noChordsLine">The chords didn’t load\.<\/p>/);
+    assert.doesNotMatch(lf, /No chords for this song\./);
   } finally {
     globalThis.__noChords = false;
     globalThis.__noChordsReason = null;
@@ -2073,6 +2078,18 @@ test('QA F2 (29C 12-24): the ⋯ menu closes when keyboard focus leaves it, and 
     assert.equal(more.getAttribute('aria-expanded'), 'false');
     assert.equal(dom.window.document.activeElement, outside, 'focus stays where it went');
     outside.remove();
+    // Escape inside the menu still closes it and puts focus back on ⋯ (kept from the tests F2 changed).
+    await dom.act(() => more.click());
+    await dom.act();
+    await dom.keydown('Escape', { target: dom.find('#player-menu button') });
+    assert.equal(dom.find('#player-menu'), null);
+    assert.equal(dom.window.document.activeElement, more, 'focus back on ⋯');
+    // A press on the menu's own blank space focuses the menu (tabindex -1), never <main> behind it.
+    await dom.act(() => more.click());
+    await dom.act();
+    assert.equal(dom.find('#player-menu').getAttribute('tabindex'), '-1');
+    await dom.act(() => dom.find('#player-menu').focus());
+    assert.ok(dom.find('#player-menu'), 'still open');
     await dom.unmountAll();
   });
 });

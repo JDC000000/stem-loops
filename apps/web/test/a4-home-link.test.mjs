@@ -702,7 +702,7 @@ test('mounted S1: a link refused for quota (402) shows the server sentence and o
   assert.equal(r.posts.length, 1);
   assert.deepEqual(r.assigns, []);
   assert.match(r.error, /We couldn’t start that song\./);
-  assert.match(r.error, /You've used all your free songs this month\. Your allowance resets at the start of next month\./);
+  assert.match(r.error, /You've used all your free songs this month\. You get more on /);
   assert.doesNotMatch(r.error, /on our end/);
   assert.doesNotMatch(cta, /Try again/, 'a 402 cannot pass by pressing again');
   assert.match(cta, /Play along/);

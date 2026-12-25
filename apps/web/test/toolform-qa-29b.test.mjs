@@ -241,33 +241,48 @@ const QUOTA_402 = {
   },
 };
 
-test('R9: out of songs (402 from POST /api/uploads) says the reset day and links to Account', async () => {
+test('R9: out of songs (402 from POST /api/uploads) says the reset day once and links to the plans', async () => {
   await mounted(QUOTA_402, async (dom, seen) => {
     await submit(dom);
     assert.equal(seen.uploads, 1);
     const msg = dom.find('#job-msg').textContent;
     assert.match(msg, /used all your free songs this month/);
-    assert.match(msg, /You get more on January 1\./, msg);
-    const a = dom.find('#quota-account');
-    assert.ok(a, 'a link to Account');
-    assert.equal(a.getAttribute('href'), '/account');
+    assert.match(msg, /You've used all your free songs this month\. You get more on January 1\. See plans\./, msg);
+    assert.doesNotMatch(msg, /start of next month/, 'the day is said once');
+    assert.equal(dom.find('#quota-plans').getAttribute('href'), '/pricing');
+    assert.equal(dom.find('#quota-account'), null, 'one link');
     assert.match(dom.find('#cta').textContent, /Play along/, 'no "Try again" for a final refusal');
   });
 });
 
-test('R9: a 402 without a reset date still links to Account, with no made-up date', async () => {
+test('R9: a 402 without a reset date still links to the plans, with no made-up date', async () => {
   const { resets_at, ...noDate } = QUOTA_402.body;
   await mounted({ status: 402, body: noDate }, async (dom) => {
     await submit(dom);
-    assert.ok(dom.find('#quota-account'));
+    assert.ok(dom.find('#quota-plans'));
+    assert.match(dom.find('#job-msg').textContent, /Your allowance resets at the start of next month\. See plans\./, 'the whole sentence stays');
     assert.doesNotMatch(dom.find('#job-msg').textContent, /You get more on/);
   });
 });
 
-test('R9: a retriable refusal (500) gets neither the date nor the Account link', async () => {
+test('R9: a retriable refusal (500) gets neither the date nor a link', async () => {
   await mounted({ status: 500, body: { error_code: 'INTERNAL_ERROR', message: 'Something went wrong on our end. Please try again.', resets_at: '2027-01-01T12:00:00.000Z' } }, async (dom) => {
     await submit(dom);
-    assert.equal(dom.find('#quota-account'), null);
+    assert.equal(dom.find('#quota-account') ?? dom.find('#quota-plans'), null);
     assert.doesNotMatch(dom.find('#job-msg').textContent, /You get more on/);
+  });
+});
+
+test('out of songs: a plan\'s used-up month also says its day once; other refusals are kept whole', async () => {
+  const plan = "You've used this month's allowance on your plan. Your account page shows when the period ends.";
+  await mounted({ status: 402, body: { ...QUOTA_402.body, error_code: 'ENTITLEMENT_UNAVAILABLE', message: plan } }, async (dom) => {
+    await submit(dom);
+    assert.match(dom.find('#job-msg').textContent, /allowance on your plan\. You get more on January 1\. See your songs/);
+    assert.equal(dom.find('#quota-account').getAttribute('href'), '/account');
+  });
+  const credits = "You've used all your free songs this month. Your credits still work: upload the audio file instead.";
+  await mounted({ status: 402, body: { ...QUOTA_402.body, message: credits } }, async (dom) => {
+    await submit(dom);
+    assert.match(dom.find('#job-msg').textContent, /Your credits still work: upload the audio file instead\. You get more on January 1\./);
   });
 });

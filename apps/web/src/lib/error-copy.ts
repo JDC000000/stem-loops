@@ -373,6 +373,16 @@ export function resetDaySentence(resetsAt: string | null, timeZone?: string): st
   const day = new Intl.DateTimeFormat('en-CA', { timeZone, month: 'long', day: 'numeric' }).format(t);
   return `You get more on ${day}.`;
 }
+/**
+ * The home form's out-of-songs sentence, with the day said ONCE. The server's sentence says "the start
+ * of next month", which is midnight UTC: December 31 in the Americas. So where the day itself is shown
+ * (in the visitor's own time zone), it replaces that half. Any other message is kept whole.
+ */
+export function usedUpWithDay(message: string, resetDay: string): string {
+  if (!resetDay) return message;
+  const said = [entitlementMessage('FREE_MONTHLY_QUOTA_EXHAUSTED'), entitlementMessage('ENTITLEMENT_UNAVAILABLE', 'quota exhausted')];
+  return `${said.includes(message) ? message.slice(0, message.indexOf('.') + 1) : message} ${resetDay}`;
+}
 
 /** The wait, said honestly. The busy case covers a queue and slow YouTube tries. */
 export const WAIT_MSG =

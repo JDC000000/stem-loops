@@ -348,7 +348,7 @@ def test_a_stopped_upload_begins_no_further_step(song, stopped_in):
         return await asyncio.to_thread(pipeline.retain_stems, JOB, paths)
 
     report = asyncio.run(early())
-    assert report["abandoned"] is True and report["complete"] is False
+    assert report["stopped"] is True and report["complete"] is False
     if stopped_in == "encode":
         assert len(encoded) == 2 and song.log == []
     else:
@@ -401,13 +401,13 @@ def test_a_failure_after_the_files_were_handed_over_deletes_nothing(song):
 # ------------------------------------------------------------------ the run is cancelled
 
 
-def _cancel_while_uploading(song, *, during_end=False):
+def _cancel_while_uploading(song, *, during=None):
     """Cancel a run as the drain and the wall-clock deadline do. Returns how long it took to
     let go; the loop's threads have ended when this returns."""
     hold = threading.Event()
-    if during_end:
+    if during == "end":
         song.fail_while_uploading(ExtractionFailedError("too short"))
-    else:
+    elif during is None:  # still analysing; "result": the analysis is done, the files are not
         song.analysis = lambda: hold.wait(5)
     unread = []
 
@@ -432,10 +432,10 @@ def _cancel_while_uploading(song, *, during_end=False):
     return took
 
 
-@pytest.mark.parametrize("during_end", [False, True])
-def test_a_cancelled_run_lets_go_at_once_and_reports_no_defect(song, during_end):
+@pytest.mark.parametrize("during", [None, "result", "end"])
+def test_a_cancelled_run_lets_go_at_once_and_reports_no_defect(song, during):
     song.put_s = 0.6
-    took = _cancel_while_uploading(song, during_end=during_end)
+    took = _cancel_while_uploading(song, during=during)
     assert took < 0.4, "the drain has 30 s for everything after its budget"
     assert len(song.keys("start")) <= 3, "nothing new begins"
     assert song.sentry == []

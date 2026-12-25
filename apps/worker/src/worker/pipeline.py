@@ -1048,7 +1048,7 @@ def retain_stems(job_id, stem_paths) -> dict:
         return {**report, "complete": False, "abandoned": True}
     if _stopped():  # the song failed or was cancelled: files are missing on purpose
         log_structured("INFO", "stems_retain_stopped", job_id=job_id)
-        return {**report, "complete": False, "abandoned": True}
+        return {**report, "complete": False, "stopped": True}
     # Seconds summed over the files of each kind, so with several at once they add up to more
     # than wall_s. This is the line to compare before and after a change of STEM_FILES_AT_ONCE.
     log_structured(
@@ -2001,9 +2001,9 @@ class _EarlyUpload:
             return None  # what it uploaded is unknown: left to the retention sweep
 
     def abandon(self) -> None:
-        if not self._task.done():
-            self._stop.set()
-            self._task.cancel()
+        # Also when the task is done: a cancel during ``result()`` ends the task, not its thread.
+        self._stop.set()
+        self._task.cancel()
 
 
 async def run_pipeline(job_id: str) -> None:

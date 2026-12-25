@@ -308,7 +308,7 @@ def test_490_r1_b1_a_short_report_on_a_terminal_job_deletes_nothing(
 
     monkeypatch.setenv("SONG_OVERLAP", overlap)
     # An early upload ends the job before the next status write, which then finds it ended.
-    ends_as = UploadFailedError if overlap == "0" else (UploadFailedError, JobNoLongerActive)
+    ends_as = UploadFailedError if overlap == "0" else JobNoLongerActive
     six = list(_pipeline_db.ALL_STEMS)
     uid = _user(conn)
     jid = _job(conn, uid, pred="pred_abc")

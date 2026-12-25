@@ -909,3 +909,58 @@ test('"Play the set" on the set page: the tap opens the sound, and song 1 starts
     });
   }
 });
+
+// ── phone QA 12-24, P1: no signal ────────────────────────────────────────────
+
+const signal = (on) => {
+  Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, get: () => on });
+  if (on) globalThis.window.dispatchEvent(new window.Event('online'));
+};
+const clickNext = async (t, init) => {
+  const e = new window.MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...init });
+  await t.dom.act(() => { t.q('set-next').dispatchEvent(e); });
+  return e.defaultPrevented;
+};
+
+test('P1: "Next song" with no signal keeps the song playing and says so; with the signal back it opens', async () => {
+  await scene({ sets: [listOf(song(1), song(2))] }, async (t) => {
+    await played(t);
+    signal(false);
+    assert.equal(await clickNext(t), true, 'the browser must not leave the page');
+    assert.equal(t.text(), 'No connection. Try again.');
+    assert.equal(t.q('set-next-text').getAttribute('role'), 'status', 'a screen reader hears it');
+    assert.equal(t.status(), 'playing');
+    assert.ok(t.q('set-next'), 'it can be tried again');
+    assert.equal(await clickNext(t, { metaKey: true }), false, 'a new tab stays a new tab');
+    await t.dom.act(() => signal(true));
+    assert.equal(t.text(), '1 of 2 · Friday gig');
+    assert.equal(await clickNext(t), false);
+  });
+});
+
+test('P1: with no signal the countdown opens nothing, says why, and the next tap works once it is back', async () => {
+  await scene({ sets: [listOf(song(1), song(2))] }, async (t) => {
+    await played(t);
+    await t.end();
+    signal(false);
+    await t.wait(5000);
+    await t.settle();
+    assert.deepEqual(t.rig.went, []);
+    assert.equal(t.q('next-card'), null);
+    assert.equal(t.text(), 'No connection. Try again.');
+    await t.dom.act(() => signal(true));
+    assert.equal(await clickNext(t), false, 'an ordinary link again');
+  });
+});
+
+test('P1: the green "Next song" of the countdown card opens nothing without a signal', async () => {
+  await scene({ sets: [listOf(song(1), song(2))] }, async (t) => {
+    await played(t);
+    await t.end();
+    signal(false);
+    await t.tap('transport-play');
+    await t.settle();
+    assert.deepEqual(t.rig.went, []);
+    assert.equal(t.text(), 'No connection. Try again.');
+  });
+});

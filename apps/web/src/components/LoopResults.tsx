@@ -43,6 +43,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Job, Loop } from '@stem-loops/types';
 import { LoopCard, loopTitles } from '@/components/LoopCard';
+import { SESSION_PROBE_URL, readSessionProbe } from '@/lib/job-poll';
 import { downloadLoopPack } from '@/lib/zipLoops';
 import {
   LOOPS_CLOSED_SHORT,
@@ -183,8 +184,12 @@ export function primaryState(
   return { kind: 'get', count: chosen.length, ready: chosen.every(isCut) };
 }
 
+/** The cut was refused because the session ended: trying again cannot work, signing in can. */
+export class SignedOutError extends Error {}
+export const SIGNED_OUT_CUT = 'You’re signed out, so we can’t make your loops.';
+
 export interface LoopResultsDeps {
-  /** POST /api/jobs/:id/loops — ask for the cut (the whole song: see the header). */
+  /** POST /api/jobs/:id/loops — ask for the cut (the whole song: see the header). Throws SignedOutError when the session ended. */
   requestCut: (jobId: string) => Promise<void>;
   /**
    * Re-read this job's loop rows so freshly cut ones (and their signed URLs) arrive.
@@ -204,7 +209,13 @@ export interface LoopResultsDeps {
 export const defaultDeps: LoopResultsDeps = {
   requestCut: async (jobId) => {
     const res = await fetch(`/api/jobs/${jobId}/loops`, { method: 'POST' });
-    if (!res.ok) throw new Error(`cut request failed: ${res.status}`);
+    if (res.ok) return;
+    // Signed out, the route answers the same 404 as for a song that is gone: ask the session which.
+    if (res.status === 404) {
+      const probe = await fetch(SESSION_PROBE_URL, { cache: 'no-store' }).catch(() => null);
+      if (probe && readSessionProbe(probe).kind === 'missing') throw new SignedOutError();
+    }
+    throw new Error(`cut request failed: ${res.status}`);
   },
   // NOT a page reload. A reload reset `cutting` mid-cut, so the page came back
   // showing part of the set beside a "Cut N loops" button and stopped polling (W4
@@ -492,6 +503,7 @@ export function LoopResults({
         } else saved(words, key);
       } catch {
         askNewLinks.current = true;
+        setAnnounce(''); // an earlier "ready to save" is no longer true
         setZipError('We could not build the ZIP. Try again.');
       } finally {
         setZipping(false);
@@ -562,10 +574,10 @@ export function LoopResults({
     try {
       await deps.requestCut(job.id);
       requestTaken.current = true;
-    } catch {
+    } catch (e) {
       setMaking(false);
       wantZip.current = null;
-      setCutError('We could not start making your loops. Try again.');
+      setCutError(e instanceof SignedOutError ? SIGNED_OUT_CUT : 'We could not start making your loops. Try again.');
     }
   }, [zipping, making, state, doZip, chosenCut, chosenStems, phrase, chosenKey, closedReason, deps, job.id]);
 
@@ -573,6 +585,7 @@ export function LoopResults({
     setChosen(next);
     setCutError(null);
     setHeld(null);
+    setAnnounce(''); // it spoke of the parts chosen before
     if (next.length === 0) return;
     const list = STEM_ORDER.filter((s) => next.includes(s) && made.includes(s));
     deps.saveParts?.(list.length === made.length ? ALL_PARTS : list);
@@ -780,6 +793,14 @@ export function LoopResults({
       {cutError && (
         <p role="alert" className="lp-alert" data-testid="cut-error">
           {cutError}
+          {cutError === SIGNED_OUT_CUT && (
+            <>
+              {' '}
+              <a className="lp-link" href={`/login?return_to=${encodeURIComponent(`/loops?job=${job.id}`)}`}>
+                Sign in
+              </a>
+            </>
+          )}
         </p>
       )}
 

@@ -72,6 +72,7 @@ async function loadLoopResults({ pollMs } = {}) {
     .outputText.replace(/from ['"]@\/components\/LoopCard['"]/g, `from '${cardUrl}'`)
     .replace(/from ['"]@\/lib\/play\/notation['"]/g, `from '${pathToFileURL(join(WEB, 'src/lib/play/notation.ts')).href}'`)
     .replace(/from ['"]@\/lib\/zipLoops['"]/g, `from '${zipUrl}'`)
+    .replace(/from ['"]@\/lib\/job-poll['"]/g, `from '${pathToFileURL(join(WEB, 'src/lib/job-poll.ts')).href}'`)
     // The 24-hour window (lib/loops/availability.ts) is the REAL module: it is
     // erasable TS with only a relative .ts import, so node's type stripping loads it.
     .replace(
@@ -1459,6 +1460,76 @@ test('a resumed cut that ends unfinished says so and downloads nothing; choosing
     assert.deepEqual(calls.zip, []);
     await dom.act(() => dom.find('button[aria-pressed]').click());
     assert.ok(!dom.find('[data-testid="cut-error"]'));
+    await dom.unmountAll();
+  });
+});
+
+// ── phone QA 12-24, P2 and P5 ────────────────────────────────────────────────
+
+test('P2: signed out, Download offers Sign in instead of a "Try again" that cannot work; a missing song still says try again', async () => {
+  const { LoopResults, defaultDeps, SIGNED_OUT_CUT } = await loadLoopResults();
+  const loops = [loop('a', 'drums', false)];
+  const real = globalThis.fetch;
+  // [answer to the cut, answer to "who am I", offered Sign in?]
+  for (const [cut, me, signIn] of [[404, 401, true], [404, 200, false], [404, 'fail', false], [500, 401, false]]) {
+    const asked = [];
+    await withDom(async (dom) => {
+      globalThis.fetch = async (url, init) => {
+        asked.push(`${init?.method ?? 'GET'} ${url}`);
+        const status = url === '/api/auth/me' ? me : cut;
+        if (status === 'fail') throw new TypeError('offline');
+        return new Response('{}', { status });
+      };
+      try {
+        const deps = { requestCut: defaultDeps.requestCut, refresh: async () => {}, zip: async () => {} };
+        await dom.mount(React.createElement(LoopResults, { job: job(loops), deps }));
+        await dom.act(() => dom.find('[data-testid="cut-loops"]').click());
+        await dom.act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+        const error = dom.find('[data-testid="cut-error"]');
+        const link = error.querySelector('a');
+        const at = `cut ${cut}, session ${me}`;
+        if (signIn) {
+          assert.equal(error.textContent, `${SIGNED_OUT_CUT} Sign in`, at);
+          assert.equal(link.getAttribute('href'), `/login?return_to=${encodeURIComponent(`/loops?job=${job(loops).id}`)}`, at);
+        } else {
+          assert.equal(error.textContent, 'We could not start making your loops. Try again.', at);
+          assert.equal(link, null, at);
+        }
+        assert.equal(asked.filter((a) => a.endsWith('/api/auth/me')).length, cut === 404 ? 1 : 0, at);
+      } finally {
+        globalThis.fetch = real;
+        await dom.unmountAll();
+      }
+    });
+  }
+});
+
+test('P5: "ready to save" is not said any more once other parts are chosen, or once the next ZIP fails', async () => {
+  const { LoopResults } = await loadLoopResults();
+  const loops = [loop('a', 'drums', true), loop('b', 'bass', true)];
+  await withDom(async (dom) => {
+    let fail = false;
+    const deps = {
+      requestCut: async () => {}, refresh: async () => {},
+      zip: async () => { if (fail) throw new Error('no signal'); return () => {}; },
+    };
+    await dom.mount(React.createElement(LoopResults, { job: job(loops), deps }));
+    const said = () => dom.find('[data-testid="lp-results-announce"]').textContent;
+    const press = async () => {
+      await dom.act(() => dom.find('[data-testid="zip-loops"]').click());
+      await dom.act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    };
+    await press();
+    assert.match(said(), /ready to save/);
+    await dom.act(() => dom.find('button[aria-pressed]').click());
+    assert.equal(said(), '', 'other parts');
+    await press();
+    assert.match(said(), /ready to save/);
+    await dom.act(() => dom.find('button[aria-pressed]').click());
+    fail = true;
+    await press();
+    assert.ok(dom.find('[data-testid="zip-error"]'));
+    assert.equal(said(), '', 'the failed ZIP');
     await dom.unmountAll();
   });
 });

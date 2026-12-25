@@ -57,6 +57,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Job } from '@stem-loops/types';
 import { LoopResults } from '@/components/LoopResults';
 import { getStoredHistoryEntries } from '@/lib/history';
+import { DEMO_ARTIST } from '@/lib/demo-catalog';
 import { jobLabel } from '@/lib/job-label';
 import { UPLOAD_AGAIN_LABEL, failedJobMessage, linksOffStep, otherWaysActions, uploadCostNote } from '@/lib/error-copy';
 import { loadRetryInfo } from '@/lib/job-retry-info';
@@ -371,17 +372,15 @@ const UNNAMED_SONG = 'Your song';
 
 /**
  * "Offline — The Royal Sundowners" → { title: 'Offline', artist: 'The Royal Sundowners' }.
- * That is the form the app itself writes. A video title, "Artist - Song (Official Video)", follows the
- * rule every other list uses (lib/song-title.ts); anything else is all title.
+ * That is the form our own demo songs have. A video title, "Artist - Song (Official Video)" with any
+ * dash, follows the rule every other list uses (lib/song-title.ts); anything else is all title.
  */
 export function splitSongName(label: string): { title: string; artist: string | null } {
-  const i = label.indexOf(' — ');
-  if (i <= 0) {
-    const { song, artist } = songName(label);
-    return { title: song, artist };
-  }
-  const artist = label.slice(i + 3).trim();
-  return { title: label.slice(0, i).trim(), artist: artist || null };
+  const ours = ` — ${DEMO_ARTIST}`;
+  const own = label.trim();
+  if (own.endsWith(ours) && own.length > ours.length) return { title: own.slice(0, -ours.length).trim(), artist: DEMO_ARTIST };
+  const { song, artist } = songName(label);
+  return { title: song, artist };
 }
 
 /**

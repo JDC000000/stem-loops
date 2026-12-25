@@ -38,7 +38,7 @@ from ..errors import (
 )
 from ..fetch_alerts import burst_detector
 from ..logger import log_structured
-from . import cobalt_client, fetch_gates, ytdlp_client
+from . import cobalt_client, fetch_gates, proxy_data, ytdlp_client
 
 _ALLOWED = re.compile(r"^https?://(www\.|m\.)?(youtube\.com|youtu\.be)(/|$)", re.IGNORECASE)
 
@@ -120,6 +120,7 @@ def download_audio(
 
     # QA-61: every fetch OUTCOME past the gates feeds the burst detector (fetch_alerts): N
     # different videos failing the same way in a row is an outage of ours, whatever the code.
+    ytdlp_client.start_song_clock()
     try:
         result = _fetch(fetch_url, video_id, job_id, max_duration_sec, meta)
     except StemLoopsError as e:
@@ -131,6 +132,9 @@ def download_audio(
         raise final from e
     finally:
         ytdlp_client.set_declared_duration(None)  # QK-1: never carried into the next job
+        ytdlp_client.clear_song_clock()
+        if ytdlp_client.PROXY_URL:
+            proxy_data.check()  # never raises
     with contextlib.suppress(Exception):
         burst_detector.record_success()
     return result
@@ -172,12 +176,13 @@ def _fetch(
     # 0c. duration reading. Taken from metadata, before one byte is fetched, ONCE (not once
     # per retry attempt), and above the fetcher loop so it governs the Cobalt leg too.
     #
-    # It refuses NOTHING. A long video is fetched in full by yt-dlp and trimmed on the bytes
-    # we hold (pipeline._trim_link_source, which fails closed). A full fetch is the leg already
-    # proven through the proxy; the bytes are ~1 MB/min at 128 kbps. The one exception (#491):
-    # a video whose full fetch cannot fit the per-attempt ceiling (past ~36 min) is cut with
+    # It refuses NOTHING (Jon, 2026-11-14). A video longer than the cap is cut with
     # `--download-sections` in the same yt-dlp run and the same sticky proxy string (see
-    # ytdlp_client.fetch_audio_file), since fetching it in full fails every time.
+    # ytdlp_client.fetch_audio_file), so only the part we use is fetched (~1 MB/min), and the
+    # result is still measured and trimmed on the bytes we hold (pipeline._trim_link_source,
+    # which fails closed). If the cut itself fails, the next attempts are full fetches when the
+    # video is short enough for one. FETCH_CUT_LONG_VIDEOS=0 puts back the full fetch, the leg
+    # first proven through the proxy, for every video up to ~36 min.
     #
     # What the reading DOES decide is Cobalt. Cobalt hands back a URL and no bytes, so there
     # is nothing to trim and nothing to measure afterwards: this reading is the only ceiling
@@ -200,8 +205,8 @@ def _fetch(
             )
 
     # QK-1: each yt-dlp attempt's wall-clock bound grows with this length (unknown -> as before).
-    # #491: the cap goes with it, so a video too long for its full fetch to fit the ceiling is
-    # cut at download (ytdlp_client.download_trim_sec). The caller is told the true length,
+    # #491: the cap goes with it, so a video longer than the cap is cut at
+    # download (ytdlp_client.download_trim_sec). The caller is told the true length,
     # because the bytes it then holds are already cut and cannot show it. #511: an UNKNOWN
     # length is cut too; the key is then present with None (cut, from a length nobody read).
     ytdlp_client.set_declared_duration(declared, max_duration_sec)
@@ -221,13 +226,15 @@ def _fetch(
     # 2. yt-dlp, attempt 1; on Blocked/Timeout attempt 2 (fresh subprocess = fresh exit IP).
     for attempt in range(1, max(YTDLP_MAX_ATTEMPTS, 1) + 1):
         attempt_no += 1
+        # The last attempt allowed, or the last one this song's fetch time surely has room for.
+        final = attempt >= YTDLP_MAX_ATTEMPTS or not ytdlp_client.time_for_two_attempts()
         # #320: ms_first_byte is measured by ytdlp_client from the same start as ms_total.
         # Cleared here as well so a fetcher that never reaches the download cannot report the
         # previous attempt's reading.
         # #320 / review B-1: only an attempt with another one after it may be cut early.
-        ytdlp_client.begin_attempt(stall_cut=attempt < YTDLP_MAX_ATTEMPTS)
+        ytdlp_client.begin_attempt(stall_cut=not final)
         t0 = time.monotonic()
-        cut_path = "cut" if attempt < YTDLP_MAX_ATTEMPTS else "full_fetch_fallback"
+        cut_path = "full_fetch_fallback" if final else "cut"
         try:
             path = ytdlp_client.fetch_audio_file(fetch_url)
         except Exception as e:
@@ -255,15 +262,19 @@ def _fetch(
             elif not isinstance(e, _RETRYABLE):
                 raise
             last_exc = e
-            if attempt < YTDLP_MAX_ATTEMPTS:
-                log_structured(
-                    "WARN",
-                    "ytdlp_retrying",
-                    attempt=attempt,
-                    error_code=getattr(e, "error_code", None),
-                    failure_reason=getattr(e, "failure_reason", None),
-                )
-                time.sleep(YTDLP_RETRY_DELAY_S)
+            if attempt >= YTDLP_MAX_ATTEMPTS:
+                break
+            if not ytdlp_client.time_for_an_attempt():
+                log_structured("WARN", "ytdlp_song_time_spent", job_id=job_id, attempt=attempt)
+                break
+            log_structured(
+                "WARN",
+                "ytdlp_retrying",
+                attempt=attempt,
+                error_code=getattr(e, "error_code", None),
+                failure_reason=getattr(e, "failure_reason", None),
+            )
+            time.sleep(YTDLP_RETRY_DELAY_S)
             continue
         fetch_gates.log_attempt(
             job_id=job_id,
@@ -298,7 +309,11 @@ def _fetch(
             "cobalt_skipped_length_unknown" if declared is None else "cobalt_skipped_cannot_trim",
             job_id=job_id,
         )
-    if not cobalt_unverifiable and fetch_gates.cobalt_allowed():
+    left = ytdlp_client.song_time_left()
+    no_time = left is not None and left < cobalt_client.TIMEOUT
+    if no_time:
+        log_structured("INFO", "cobalt_skipped_no_time", job_id=job_id)
+    if not no_time and not cobalt_unverifiable and fetch_gates.cobalt_allowed():
         attempt_no += 1
         t0 = time.monotonic()
         try:

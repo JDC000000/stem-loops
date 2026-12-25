@@ -184,6 +184,7 @@ def _probe(duration):
 
 
 def test_long_video_gets_the_scaled_bound_on_every_attempt(fake_download, gates, monkeypatch):
+    monkeypatch.setenv(ytdlp_client.CUT_LONG_VIDEOS_ENV, "0")  # the full-fetch path
     monkeypatch.setattr(ytdlp_client, "probe_metadata", _probe(1800.0))
     fake_download["script"] = ["timeout_with_bytes", "ok"]
     path, source = downloader.download_audio(URL, JOB, max_duration_sec=300.0)
@@ -194,6 +195,7 @@ def test_long_video_gets_the_scaled_bound_on_every_attempt(fake_download, gates,
 
 
 def test_under_cap_video_timing_out_twice_fails_as_ours(fake_download, gates, monkeypatch):
+    monkeypatch.setenv(ytdlp_client.CUT_LONG_VIDEOS_ENV, "0")  # the full-fetch path
     monkeypatch.setattr(ytdlp_client, "probe_metadata", _probe(1800.0))
     fake_download["script"] = ["timeout_with_bytes", "timeout_with_bytes"]
     with pytest.raises(FetchProxyFailedError) as ei:

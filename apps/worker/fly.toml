@@ -39,10 +39,10 @@ kill_timeout = 300
   # Cap CPU-bound loop-encode threads: 8 (Option A default) multiply peak memory.
   # See pipeline.encode_and_upload.
   LOOP_ENCODE_WORKERS = "2"
-  # numpy's math threads follow the processor count. Keep the 2 every memory figure below was
-  # measured with: 8 idle-spinning threads would spend the machine's CPU quota (see [[vm]]).
-  OPENBLAS_NUM_THREADS = "2"
-  OMP_NUM_THREADS = "2"
+  # numpy's math threads follow the processor count, and waiting ones spin on the CPU quota (see
+  # [[vm]]). One thread does the part-naming step in the same time for about half the CPU.
+  OPENBLAS_NUM_THREADS = "1"
+  OMP_NUM_THREADS = "1"
   # Klangio spend counter — PINNED to Postgres (public.klangio_usage), deliberately.
   # There is no volume any more (see below), so the FILE backend would now write to an
   # EPHEMERAL /data: FileQuotaStore.reserve() does mkdir(parents=True) and succeeds as

@@ -573,11 +573,11 @@ def test_fly_kill_timeout_fits_the_drain_budget():
     assert cfg["kill_signal"] in {s.name for s in main.DRAIN_SIGNALS}
 
 
-def test_fly_machine_has_the_cpu_quota_and_keeps_math_threads_at_two():
+def test_fly_machine_has_the_cpu_quota_and_one_math_thread():
     cfg = tomllib.loads((WORKER_DIR / "fly.toml").read_text())
     assert cfg["vm"] == [{"size": "shared-cpu-8x", "memory": "4096mb"}]
-    for name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "LOOP_ENCODE_WORKERS"):
-        assert cfg["env"][name] == "2", name
+    assert cfg["env"]["OPENBLAS_NUM_THREADS"] == cfg["env"]["OMP_NUM_THREADS"] == "1"
+    assert cfg["env"]["LOOP_ENCODE_WORKERS"] == "2"
 
 
 def test_uvicorn_still_routes_serve_through_capture_signals():

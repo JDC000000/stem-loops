@@ -454,6 +454,7 @@ def test_the_real_pipeline_holds_a_heartbeat_through_stem_download_and_extractio
     """Review SF-3 (R1/R2): neither stage bumps updated_at itself, and a 540 s stem budget
     outlasts the reaper's 300 s stale window: without the heartbeat a second machine's reaper
     requeues a LIVE job and the rerun pays again."""
+    monkeypatch.setenv("SONG_OVERLAP", "0")  # `h.ran` below is the one-after-another order
     uid = _user(conn)
     jid = _job(conn, uid, "downloading", pred=None)
     h = _Harness(monkeypatch)
@@ -464,9 +465,16 @@ def test_the_real_pipeline_holds_a_heartbeat_through_stem_download_and_extractio
     assert _refunds(conn, jid) == []
 
 
-def test_the_real_pipeline_stops_writing_once_the_reaper_has_failed_the_job(conn, monkeypatch):
+@pytest.mark.parametrize("overlap", ["0", "1"])
+def test_the_real_pipeline_stops_writing_once_the_reaper_has_failed_the_job(
+    conn, monkeypatch, overlap
+):
     """MF-1 end to end: the reaper fails and refunds the job while extraction is running.
-    The run stops at its next status write: no loops recorded, never 'done', one refund."""
+    The run stops at its next status write: no loops recorded, never 'done', one refund. An
+    upload that began with the extraction leaves its files: they may be another run's."""
+    monkeypatch.setenv("SONG_OVERLAP", overlap)
+    deleted: list = []
+    monkeypatch.setattr(pipeline, "delete_objects", deleted.extend)
     uid = _user(conn)
     jid = _job(conn, uid, "downloading")
 
@@ -482,7 +490,9 @@ def test_the_real_pipeline_stops_writing_once_the_reaper_has_failed_the_job(conn
     h = _Harness(monkeypatch, on_extract=reaper_strikes)
     with pytest.raises(JobNoLongerActive):
         asyncio.run(pipeline.run_pipeline(str(jid)))
-    assert "record_loops" not in h.ran and "retain_stems" not in h.ran, h.ran
+    assert "record_loops" not in h.ran, h.ran
+    assert ("retain_stems" in h.ran) is (overlap == "1"), h.ran
+    assert deleted == []
     assert _state(conn, jid) == ("failed", "INTERNAL_ERROR")
     assert _refunds(conn, jid) == ONE_REFUND
     assert _balance(conn, uid) == 20

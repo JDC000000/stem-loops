@@ -8,9 +8,10 @@
 // and while it is open everything else on the page is `inert` and aria-hidden: one main
 // landmark, one tab order, no scrolling the page behind the player.
 //
-// 29B round 2 A-Q6: a link inside the layer to the page it is open over (the demo's error screen offers
-// "Start a new song", a link to / , over the home page) closes the layer instead: following it would
-// change nothing, and the layer would stay up with no way out but Back.
+// 29B round 2 A-Q6: a link inside the layer to the page it is open over (a link to / over the home page;
+// the demo's error screen used to offer "Start a new song", now a "Back to home" button since QA round 3)
+// closes the layer instead: following it would change nothing, and the layer would stay up with no way
+// out but Back.
 //
 // QA round 3 F2 (29C): Escape closes the layer, as its back arrow does. Heard on window, so after every
 // handler on the document: an open menu, sheet or start card inside the player uses the key first

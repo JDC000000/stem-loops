@@ -199,6 +199,7 @@
   cursor: pointer;
 }
 .loop { flex-grow: 1.25; }
+.toolRoom { visibility: hidden; } /* so Play does not move when the button comes */
 .toolName { display: inline-flex; align-items: center; gap: 5px; font-size: 15px; line-height: 1.2; font-weight: var(--weight-semibold); }
 .toolState {
   max-width: 100%;

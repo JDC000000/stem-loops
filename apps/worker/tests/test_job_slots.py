@@ -315,7 +315,10 @@ def test_waiting_for_the_download_gate_is_heartbeated(monkeypatch):
 
 def test_cpu_gate_is_held_through_stem_retention(monkeypatch):
     """The gate covers extracting -> done: job B must not start extracting while job A is
-    still encoding and uploading its stems (that is the memory peak the gate exists for)."""
+    still encoding and uploading its stems (that is the memory peak the gate exists for).
+    One step after the other here, so one counter serves both stages; the same rule with a
+    job's own two stages side by side is in tests/test_song_overlap.py."""
+    monkeypatch.setenv("SONG_OVERLAP", "0")
     _fake_pipeline_seams(monkeypatch)
     monkeypatch.setenv("STEMLOOPS_AUDIO_URL", "https://example.test/a.wav")
     monkeypatch.setattr(

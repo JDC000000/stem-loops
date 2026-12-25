@@ -258,6 +258,103 @@ for (const [w, h] of [[390, 844], [360, 800], [844, 390]]) {
   });
 }
 
+// QA round 3: the confirm sheet opens under the finger, so with the bin level with "Delete song"
+// the second tap of a double tap pressed it. Each case puts the bin exactly there first.
+for (const [w, h, touch] of [[390, 844, true], [320, 568, true], [1280, 800, false]]) {
+  test(`Delete song @ ${w}x${h}: a double or triple ${touch ? 'tap' : 'click'} on the bin, or a held Enter, only asks`, async () => {
+    assert.ok(browser && built, 'setup test did not run or failed');
+    const ctx = await browser.newContext({ viewport: { width: w, height: h }, isMobile: touch, hasTouch: touch });
+    await ctx.addCookies([{ name: 'sb-gate-auth-token', value: 'x', url: 'http://gate.test/' }]);
+    const page = await ctx.newPage();
+    const now = Date.now();
+    const songs = Array.from({ length: 30 }, (_, i) => ({
+      id: `aaaaaaaa-0000-4000-8000-0000000001${String(i).padStart(2, '0')}`, title: `Take ${i}`, original_filename: `take-${i}.mp3`, youtube_url: null,
+      status: 'done', created_at: new Date(now - i * 60e3).toISOString(), expires_at: new Date(now + 22 * 3600e3).toISOString(),
+    }));
+    const sent = [];
+    await page.route('**/*', async (route) => {
+      const u = new URL(route.request().url());
+      if (u.hostname !== 'gate.test') return route.abort();
+      if (u.pathname === '/')
+        return route.fulfill({ contentType: 'text/html', body:
+          '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+          '<link rel="stylesheet" href="/out.css"></head><body><div id="root"></div><script src="/out.js"></script></body></html>' });
+      if (u.pathname === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: built.js });
+      if (u.pathname === '/out.css') return route.fulfill({ contentType: 'text/css', body: built.css });
+      if (u.pathname === '/api/library') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ songs, truncated: false }) });
+      if (route.request().method() === 'DELETE') { sent.push(u.pathname); return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' }); }
+      return route.fulfill({ status: 404, body: '' });
+    });
+    const sheet = page.locator('[data-testid="library-remove-sheet"]');
+    const yes = page.locator('[data-testid="library-remove-confirm"]');
+    const bin = page.locator('[data-testid="library-delete"]').nth(12);
+    const mid = async (l) => { const b = await l.boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
+    const press = (at) => (touch ? page.touchscreen.tap(at.x, at.y) : page.mouse.click(at.x, at.y));
+    try {
+      await page.goto('http://gate.test/');
+      await bin.waitFor({ timeout: 30000 });
+      await bin.click();
+      await sheet.waitFor();
+      const target = await yes.boundingBox();
+      await page.keyboard.press('Escape');
+      await sheet.waitFor({ state: 'detached' });
+
+      const level = await mid(bin);
+      await page.evaluate((dy) => scrollBy(0, dy), level.y - (target.y + target.height / 2));
+      const at = await mid(bin);
+      const hits = at.x > target.x && at.x < target.x + target.width && at.y > target.y && at.y < target.y + target.height;
+      assert.ok(hits, `the bin is not level with "Delete song", so this proves nothing: ${JSON.stringify([at, target])}`);
+      for (const taps of [2, 3]) {
+        for (let i = 0; i < taps; i++) {
+          if (i) await page.waitForTimeout(250); // three of these outlast the wait from opening
+          await press(at);
+        }
+        await page.waitForTimeout(100);
+        assert.deepEqual(sent, [], `${taps} quick presses deleted the song`);
+        assert.equal(await sheet.count(), 1, `${taps} quick presses: the question is still there`);
+        await page.keyboard.press('Escape');
+        await sheet.waitFor({ state: 'detached' });
+      }
+
+      // A busy phone: the second tap waits in line, and still counts as made when the finger made it.
+      await page.evaluate(() => {
+        const seen = new MutationObserver(() => {
+          if (!document.querySelector('[data-testid="library-remove-sheet"]')) return;
+          seen.disconnect();
+          setTimeout(() => { const until = performance.now() + 900; while (performance.now() < until); }, 0);
+        });
+        seen.observe(document.body, { childList: true, subtree: true });
+      });
+      await press(at);
+      await Promise.all([page.waitForTimeout(60).then(() => press(at)), page.waitForTimeout(1300)]);
+      assert.deepEqual(sent, [], 'a second press on a stalled page deleted the song');
+      assert.equal(await sheet.count(), 1, 'a stalled page: the question is still there');
+      await page.keyboard.press('Escape');
+      await sheet.waitFor({ state: 'detached' });
+
+      // Playwright sends a second down without an up as a repeat, as a held key does.
+      await bin.focus();
+      await page.keyboard.down('Enter');
+      await page.waitForTimeout(600); // a keyboard's own pause before it repeats
+      for (let i = 0; i < 4; i++) {
+        await page.keyboard.down('Enter');
+        await page.waitForTimeout(40);
+        assert.equal(await sheet.count(), 1, 'a held Enter answered the question');
+      }
+      await page.keyboard.up('Enter');
+      assert.deepEqual(sent, [], 'a held Enter deleted the song');
+      assert.equal(await sheet.count(), 1, 'a held Enter: the question is still there');
+
+      await page.waitForTimeout(600);
+      await yes.click();
+      await sheet.waitFor({ state: 'detached' });
+      assert.deepEqual(sent, [`/api/library/songs/${songs[12].id}`], 'a press of its own deletes that song');
+    } finally {
+      await ctx.close();
+    }
+  });
+}
+
 test('teardown', async () => {
   if (browser) await browser.close();
 });

@@ -58,6 +58,12 @@ const dbStub = dataUrl(`
       }
       return { rows: [row], rowCount: 1 };
     }
+    if (/FROM job_events/.test(t)) {
+      if (globalThis.__sec.eventsThrow) throw new Error('events read failed');
+      const cols = /SELECT([\\s\\S]*?)FROM job_events/.exec(t)[1];
+      const rows = (globalThis.__sec.events ?? []).map((e) => Object.fromEntries(Object.entries(e).filter(([k]) => new RegExp('\\\\b' + k + '\\\\b').test(cols))));
+      return { rows, rowCount: rows.length };
+    }
     return { rows: [], rowCount: 0 };
   } };
 `);
@@ -68,7 +74,7 @@ const nextStub = dataUrl(`
     static json(body, init = {}) { return { status: init.status ?? 200, body, headers: init.headers ?? {} }; }
   }
 `);
-const sentryStub = dataUrl(`export const captureException = () => {}; export const captureMessage = () => {};`);
+const sentryStub = dataUrl(`const seen = (x) => { globalThis.__sec.reported = [...(globalThis.__sec.reported ?? []), x]; }; export const captureException = seen; export const captureMessage = (m, c) => seen(c);`);
 
 async function loadRoute(file) {
   const access = dataUrl(
@@ -327,3 +333,94 @@ test('GET /api/jobs/:id: lifecycle emails are scheduled only for the owner of an
     }
   }
 });
+
+// ── "Play sooner" (lib/song-playable.ts): the owner's song may answer before it is done ──
+// The signal is one job_events row, `extracting` with detail {"playable": true}, of the CURRENT run.
+// Ids are strings, as the driver hands a bigserial.
+const ev = (id, stage, phase, detail = null) => ({ id: String(id), job_id: JOB, stage, phase, pct: null, duration_ms: null, detail, created_at: '2026-12-25T00:00:00Z' });
+const RUN = [ev(8, 'downloading', 'started'), ev(9, 'separating', 'started'), ev(10, 'extracting', 'started')];
+const PLAYABLE = ev(11, 'extracting', 'started', { playable: true });
+const making = (over = {}) => ({ ...jobRow(OWNER), status: 'extracting', is_demo: false, bpm: null, musical_key: null, ...over });
+const asOwner = { user_id: OWNER, email: 'a@example.com' };
+const early = (res) => (res.status === 200 ? res.body.playable === true || 'signed_url' in res.body || 'stems' in res.body : false);
+
+for (const [name, file] of Object.entries(ROUTES)) {
+  const ask = async (job, events, user = asOwner) => {
+    globalThis.__sec = { job, events, user, queries: [] };
+    return call(await loadRoute(file));
+  };
+
+  test(`play sooner, ${name}: the owner gets a playable song while it is being made`, async () => {
+    for (const status of ['extracting', 'uploading']) {
+      const res = await ask(making({ status }), [...RUN, PLAYABLE]);
+      assert.equal(early(res), true, `${status}: ${res.status} ${JSON.stringify(res.body)}`);
+      assert.equal(res.headers['Cache-Control'], 'private, no-store');
+    }
+  });
+
+  test(`play sooner, ${name}: without the row nothing opens early`, async () => {
+    for (const events of [[], RUN, [...RUN, ev(11, 'extracting', 'started', { playable: 'true' })], [...RUN, ev(11, 'uploading', 'started', { playable: true })]]) {
+      assert.equal(early(await ask(making(), events)), false, JSON.stringify(events.at(-1)));
+    }
+  });
+
+  test(`play sooner, ${name}: the row of an earlier run does not count (a requeued song starts again)`, async () => {
+    const again = [...RUN, PLAYABLE, ev(100, 'downloading', 'started'), ev(101, 'extracting', 'started')];
+    assert.equal(early(await ask(making(), again)), false);
+    // Whatever order the rows come in, and with ids of a different length ("11" sorts after "100").
+    assert.equal(early(await ask(making(), again.toReversed())), false);
+    assert.equal(early(await ask(making(), [...again, ev(102, 'extracting', 'started', { playable: true })])), true);
+  });
+
+  test(`play sooner, ${name}: queued, failed and the first stages are never playable`, async () => {
+    for (const status of ['queued', 'downloading', 'separating', 'failed']) {
+      assert.equal(early(await ask(making({ status }), [...RUN, PLAYABLE])), false, status);
+    }
+  });
+
+  test(`play sooner, ${name}: only an account's own song; an anonymous job and a demo wait until done`, async () => {
+    assert.equal(early(await ask(making({ user_id: null }), [...RUN, PLAYABLE])), false, 'anonymous');
+    assert.equal(early(await ask(making({ is_demo: true }), [...RUN, PLAYABLE])), false, 'demo');
+  });
+
+  test(`play sooner, ${name}: another account and a signed-out caller get the 404 of a missing job`, async () => {
+    const missing = await ask(null, []);
+    for (const user of [null, { user_id: OTHER, email: 'o@example.com' }]) {
+      const res = await ask(making(), [...RUN, PLAYABLE], user);
+      assert.deepEqual(res, missing);
+      assert.equal(globalThis.__sec.queries.some((q) => /FROM job_events/.test(q)), false, 'events were read for a caller who may not see the song');
+    }
+  });
+}
+
+test('play sooner: GET /api/jobs/:id says nothing new about any other song, and never shows the event detail', async () => {
+  const file = ROUTES['GET /api/jobs/:id'];
+  const body = async (job, events) => {
+    globalThis.__sec = { job, events, user: asOwner, queries: [] };
+    return (await call(await loadRoute(file))).body;
+  };
+  assert.equal('playable' in (await body(making(), RUN)), false);
+  assert.equal('playable' in (await body(making({ status: 'done' }), [...RUN, PLAYABLE])), false);
+  const playable = await body(making(), [...RUN, PLAYABLE]);
+  assert.equal(playable.events.some((e) => 'detail' in e), false);
+});
+
+for (const name of ['GET /api/jobs/:id/stems', 'GET /api/jobs/:id/play-chords']) {
+  test(`play sooner, ${name}: when the early signal cannot be read the song is not ready yet, and it is reported once`, async (t) => {
+    const log = t.mock.method(console, 'error', () => {});
+    globalThis.__sec = { job: making(), events: RUN, user: asOwner, queries: [] };
+    const mod = await loadRoute(ROUTES[name]);
+    const notReady = await call(mod);
+    assert.equal(notReady.body.error_code, 'NOT_READY', 'setup');
+    assert.equal(globalThis.__sec.reported, undefined);
+
+    globalThis.__sec.eventsThrow = true;
+    assert.deepEqual(await call(mod), notReady);
+    assert.equal(globalThis.__sec.reported?.length, 1);
+    assert.equal(log.mock.callCount(), 1);
+    // A song that is done does not ask for the signal, so it does not need it.
+    globalThis.__sec.job = making({ status: 'done' });
+    assert.equal((await call(mod)).status, 200);
+    assert.equal(globalThis.__sec.reported.length, 1);
+  });
+}

@@ -7,6 +7,7 @@ import { mayReadJob } from '@/lib/job-access';
 import { clientIpHashOf } from '@/lib/client-ip';
 import { admitJobRead, jobReadRetryAfterSec } from '@/lib/read-rate-limit';
 import { demoReadAllowed, DEMO_RATE_LIMIT_MSG } from '@/lib/demo-rate';
+import { readPlayableEarly } from '@/lib/song-playable';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -61,9 +62,13 @@ export async function GET(request: NextRequest, props: { params: Promise<{ id: s
         { status: 429, headers: NO_STORE },
       );
     }
-    // Only completed jobs will have a play.chords.json — surface a 404 for
-    // not-yet-done jobs so the client doesn't mint a URL it will race against.
-    if (jobRes.rows[0].status !== 'done') {
+    const report = (err: unknown) => {
+      Sentry.captureException(err);
+      console.error(`GET /api/jobs/${params.id}: playable read failed:`, err);
+    };
+    // Only a completed job, or one its owner may already play (lib/song-playable.ts), is known to
+    // have a play.chords.json — surface a 404 for the rest so the client doesn't mint a URL it will race against.
+    if (jobRes.rows[0].status !== 'done' && !(await readPlayableEarly((q, p) => db.query(q, p), params.id, jobRes.rows[0], report))) {
       return NextResponse.json({ error_code: 'NOT_READY', message: 'Job not yet complete' }, { status: 404, headers: NO_STORE });
     }
     const signed_url = await mintPlayChordsSignedUrl(params.id);

@@ -42,6 +42,7 @@ from .shutdown import drain
 from .spend_gate import brake_state
 from .storage.r2_lifecycle_guard import start_r2_lifecycle_check
 from .title_lookup import start_title_backfill
+from .warmup import start_warmup
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 POLL_INTERVAL = 2  # seconds
@@ -350,6 +351,15 @@ def _safe_start_title_backfill() -> None:
         log_structured("WARN", "title_backfill_start_failed", error=type(e).__name__)
 
 
+def _safe_start_warmup() -> None:
+    """Start the analysis warm-up (warmup.py) on its own daemon thread; never raises, never
+    blocks. Runs once per process, so the first song after a release is not the slow one."""
+    try:
+        start_warmup()
+    except Exception as e:  # noqa: BLE001
+        log_structured("WARN", "warmup_failed", error=str(e)[:200])
+
+
 async def poll_loop() -> None:
     """Continuously claim and run jobs; idle-sleep when the queue is empty.
 
@@ -368,6 +378,7 @@ async def poll_loop() -> None:
     _safe_lifecycle_check()
     _safe_start_fetch_canary()
     _safe_start_title_backfill()
+    _safe_start_warmup()
     await _safe_reap()
     await _safe_sweep()
     extra = [asyncio.create_task(_job_slot_loop(n)) for n in range(1, _job_slots())]

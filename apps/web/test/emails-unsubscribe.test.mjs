@@ -302,6 +302,25 @@ test('toggle: a refused save does not move the switch and says why', async () =>
     assert.equal(state(), 'Off');
     assert.equal(alert(), 'Sign in again to change this.');
   });
+  // 29B round 2 B-Q7: "Sign in again" is a link to sign-in that returns to this switch.
+  await withToggle('on', () => ({ status: 401, json: async () => ({ error: 'Sign in first.' }) }), async ({ click, root }) => {
+    assert.equal(root().querySelector('[data-testid="lifecycle-emails-sign-in"]'), null, 'no link before a 401');
+    await click();
+    const link = root().querySelector('[role="alert"] a[data-testid="lifecycle-emails-sign-in"]');
+    assert.ok(link, 'the sign-in message carries a link');
+    assert.equal(link.textContent, 'Sign in again');
+    assert.equal(link.getAttribute('href'), `/login?return_to=${encodeURIComponent(shared.LIFECYCLE_EMAILS_SETTING_PATH)}`);
+    assert.equal(root().querySelectorAll('[role="alert"]').length, 1, 'one message');
+  });
+  // Any other answer after a 401 drops the sign-in line.
+  let n = 0;
+  await withToggle('on', () => (n++ === 0 ? { status: 401, json: async () => ({}) } : ok(false)), async ({ click, root, alert, state }) => {
+    await click();
+    assert.ok(root().querySelector('[data-testid="lifecycle-emails-sign-in"]'));
+    await click();
+    assert.equal(state(), 'Off');
+    assert.equal(alert(), null);
+  });
   await withToggle('on', () => ({ status: 503, json: async () => ({ error: 'This setting is not available yet.' }) }), async ({ state, alert, click }) => {
     await click();
     assert.equal(state(), 'On');

@@ -118,7 +118,7 @@ const faults = (scope) => {
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
     const word = n.data.trim();
     const el = n.parentElement;
-    if (!word || el.tagName === 'H1' || !el.checkVisibility({ visibilityProperty: true })) continue;
+    if (!word || el.closest('h1') || /* the title's one-line cut is R6 (its text sits in the Song info button, QA F1) */ !el.checkVisibility({ visibilityProperty: true })) continue;
     const range = document.createRange();
     range.selectNodeContents(n);
     const r = range.getBoundingClientRect();

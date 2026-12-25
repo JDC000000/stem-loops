@@ -88,6 +88,9 @@ export const AUTH_BAD_CREDENTIALS = 'That email and password don’t match. Chec
 export const AUTH_NOT_CONFIRMED = 'Confirm your email first: open the link we sent you, then sign in.';
 export const AUTH_RATE_LIMITED = 'Too many tries. Wait a minute and try again.';
 export const AUTH_GENERIC = 'Something went wrong. Please try again.';
+// 29B round 2 A-Q5: the sign-in service answered with a 5xx. The connection worked, so never say
+// "check your connection" (the reset page does not either). Same words as the home form's 5xx line.
+export const AUTH_SERVER_ERROR = 'Something went wrong on our end. Please try again.';
 
 // QW-7: resend the sign-up confirmation (POST /api/auth/resend-confirmation). The success line is
 // the SAME whether or not the address has an account, or one waiting for confirmation: the route
@@ -117,8 +120,9 @@ export function isNetworkError(err: unknown): boolean {
   const e = (err ?? {}) as { name?: unknown; message?: unknown; status?: unknown };
   const name = typeof e.name === 'string' ? e.name : '';
   const message = typeof e.message === 'string' ? e.message : '';
-  // supabase-js wraps a failed fetch as AuthRetryableFetchError (status 0).
-  if (name === 'AuthRetryableFetchError') return true;
+  // supabase-js wraps a failed fetch as AuthRetryableFetchError (status 0). It uses the same name
+  // for a 5xx answer (status 500-530): that one reached the server, so it is not offline (A-Q5).
+  if (name === 'AuthRetryableFetchError') return !(typeof e.status === 'number' && e.status >= 500);
   if (/^(?:Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?|Network request failed|The Internet connection appears to be offline\.?|fetch failed)$/i.test(message.trim())) return true;
   return name === 'TypeError' && /fetch|network/i.test(message);
 }
@@ -133,5 +137,10 @@ export function authErrorMessage(err: unknown, fallback: string = AUTH_GENERIC):
   if (code === 'invalid_credentials') return AUTH_BAD_CREDENTIALS;
   if (code === 'email_not_confirmed') return AUTH_NOT_CONFIRMED;
   if (status === 429 || /^over_.*rate_limit$/.test(code)) return AUTH_RATE_LIMITED;
+  if (status >= 500 && status <= 599) return AUTH_SERVER_ERROR;
   return fallback;
 }
+
+// 29B round 2 A-Q2: shown on /login in place of "your song starts straight away" when return_to
+// still carries the song marker but this browser no longer holds the link (Back, then Forward).
+export const LINK_NOT_KEPT = 'Your song link was not kept. After you sign in, paste it again.';

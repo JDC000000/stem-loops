@@ -13,7 +13,7 @@ import {
   EMAIL_REFUSED_FALLBACK, RESEND_CAPTCHA_HINT, RESEND_CONFIRMATION_FAILED, RESEND_CONFIRMATION_LABEL, RESEND_CONFIRMATION_SENT,
   LINK_NOT_KEPT,
 } from '@/lib/auth/login-errors';
-import { BOT_CHECK_HINT, BOT_CHECK_NEEDED, BOT_CHECK_REFUSED, isCaptchaFailed } from '@/lib/auth/captcha';
+import { BOT_CHECK_HINT, BOT_CHECK_NEEDED, BOT_CHECK_REFUSED, RESET_BOT_CHECK_NEEDED, RESET_BOT_CHECK_REFUSED, isCaptchaFailed } from '@/lib/auth/captcha';
 import { forgetEmail, recallEmail, rememberEmail } from '@/lib/auth/remembered-email';
 import { sendMagicLink } from '@/lib/auth/magic-link';
 import { ASK_AGAIN_WAIT, sendResetLink } from '@/lib/auth/reset-link';
@@ -250,7 +250,7 @@ export default function LoginForm({
     if (!allChecked || !showCaptcha || captchaToken || reminded.current) return false;
     reminded.current = true;
     clearError();
-    setError(BOT_CHECK_NEEDED);
+    setError(mode === 'reset' ? RESET_BOT_CHECK_NEEDED : BOT_CHECK_NEEDED);
     return true;
   }
 
@@ -276,7 +276,7 @@ export default function LoginForm({
       // QA A-08: never e.message from fetch or supabase-js ("Failed to fetch"): one copy map.
       const refused = isCaptchaFailed(e);
       if (refused) { setBotCheckAsked(true); setEmailOpen(true); }
-      setError(refused ? BOT_CHECK_REFUSED : authErrorMessage(e, action === 'signin' ? LOGIN_FAILED : action === 'resend' ? RESEND_CONFIRMATION_FAILED : undefined));
+      setError(refused ? (action === 'reset' ? RESET_BOT_CHECK_REFUSED : BOT_CHECK_REFUSED) : authErrorMessage(e, action === 'signin' ? LOGIN_FAILED : action === 'resend' ? RESEND_CONFIRMATION_FAILED : undefined));
       setOfferSignIn(e instanceof Error && (e as Error & { signIn?: boolean }).signIn === true);
       if (action === 'signin' && isEmailNotConfirmed(e)) setOfferResend(true);
     } finally {
@@ -597,7 +597,7 @@ export default function LoginForm({
           <HCaptcha ref={captchaRef} sitekey={siteKey}
             onVerify={(t) => {
               setCaptchaToken(t);
-              setError((cur) => (cur === BOT_CHECK_NEEDED || cur === BOT_CHECK_REFUSED ? null : cur));
+              setError((cur) => ([BOT_CHECK_NEEDED, BOT_CHECK_REFUSED, RESET_BOT_CHECK_NEEDED, RESET_BOT_CHECK_REFUSED].includes(cur ?? '') ? null : cur));
             }}
             onExpire={() => setCaptchaToken(null)}
             onError={() => setCaptchaToken(null)} />

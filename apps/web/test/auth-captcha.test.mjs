@@ -330,11 +330,24 @@ test('reset: after the sent screen, the next send needs a fresh token', () => wi
   await f.press('Use a different email');
   assert.equal(f.widgets(), 1, 'the form is back with a widget');
   await f.submit();
-  assert.equal(f.alert(), copy.BOT_CHECK_NEEDED, 'the spent token is not reused');
+  assert.equal(f.alert(), copy.RESET_BOT_CHECK_NEEDED, 'the spent token is not reused');
   assert.deepEqual(f.log, [['reset', 'r1']]);
   await f.solve('r2');
   await f.submit();
   assert.deepEqual(f.log, [['reset', 'r1'], ['reset', 'r2']]);
+}));
+
+test('reset on /login: reminder and refusal say nothing of Google, which that view no longer has', () => withForm(LoginForm, { botCheck: true, initialMode: 'reset' }, async (f) => {
+  await f.submit();
+  assert.deepEqual([f.log, f.alert()], [[], copy.RESET_BOT_CHECK_NEEDED]);
+  await f.solve('t1');
+  f.answers.push({ code: 'captcha_failed', message: 'x' });
+  await f.submit();
+  assert.equal(f.alert(), copy.RESET_BOT_CHECK_REFUSED);
+  assert.doesNotMatch(f.alert(), /Google/);
+  assert.equal(f.dom.find('[data-testid="reset-sent"]'), null, 'a refusal stays on the form');
+  await f.solve('t2');
+  assert.equal(f.alert(), null, 'solving the check clears the line');
 }));
 
 test('reset with the bot check off: the sent screen and a second send carry no token', () => withForm(LoginForm, { initialMode: 'reset' }, async (f) => {

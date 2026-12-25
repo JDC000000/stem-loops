@@ -99,7 +99,7 @@ export default async function run() {
       await page.getByLabel('Email', { exact: true }).fill(email);
       await page.getByRole('button', { name: 'Send reset link' }).click();
       const held = (await page.locator('#login-email [role="alert"]').first().innerText({ timeout: 5_000 }).catch(() => '')).trim();
-      j.check('a send without a new bot check is held back', /Complete the bot check/.test(held) && (await sentScreen.count()) === 0, held);
+      j.check('a send without a new bot check is held back', /Complete the bot check/.test(held) && (await sentScreen.count()) === 0 && !/Google/.test(held), held);
     }
     const knownSaid = await sendReset(email);
     await j.shot(page, 'reset-sent');

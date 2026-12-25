@@ -300,6 +300,9 @@ def test_a_run_that_did_not_mark_the_job_deletes_nothing(monkeypatch, sentry):
 
 
 def test_other_failures_never_delete_stems(monkeypatch, sentry):
+    # One step after the other: nothing is uploaded yet when the loops fail. With an early
+    # upload there is something to delete: tests/test_song_overlap.py.
+    monkeypatch.setenv("SONG_OVERLAP", "0")
     seen = _drive(monkeypatch, retained={"play": list(SIX), "download": list(SIX)})
     monkeypatch.setattr(pipeline, "record_loops", lambda *a, **k: 1 / 0)
     with pytest.raises(ZeroDivisionError):

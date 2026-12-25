@@ -604,6 +604,7 @@ async function loadAdmission({ rowCount = 1 } = {}) {
   // admission.ts imports the AT_CAPACITY copy from error-copy.ts (B8); load the real map.
   const errorCopy = dataUrl(toJs(readFileSync(join(WEB, 'src/lib/error-copy.ts'), 'utf8')));
   const js = toJs(readFileSync(ADMISSION, 'utf8'))
+    .replace(/from ['"]@sentry\/nextjs['"]/g, `from '${dataUrl('export const captureException = () => {}; export const captureMessage = () => {};')}'`)
     .replace(/from ['"]@\/lib\/db['"]/g, `from '${dbRec}'`)
     .replace(/from ['"]@\/lib\/error-copy['"]/g, `from '${errorCopy}'`);
   return await import(dataUrl(js) + '#' + Math.random());
@@ -657,7 +658,7 @@ test('checkStemListRate BLOCKS when the atomic insert records no row', async () 
     allowed: false,
     error_code: 'RATE_LIMITED',
     reason: 'per_client',
-    message: "You're sending requests too fast. Wait a minute and try again.",
+    message: "You're adding songs too fast. Wait a minute, then try again.",
   });
   const m2 = await loadAdmission({ rowCount: 1 });
   assert.deepEqual(await m2.checkStemListRate('ip'), { allowed: true, error_code: null });

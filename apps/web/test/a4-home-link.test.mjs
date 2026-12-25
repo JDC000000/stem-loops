@@ -702,7 +702,7 @@ test('mounted S1: a link refused for quota (402) shows the server sentence and o
   assert.equal(r.posts.length, 1);
   assert.deepEqual(r.assigns, []);
   assert.match(r.error, /We couldn’t start that song\./);
-  assert.match(r.error, /You've used all your free songs this month\. Your allowance resets at the start of next month\./);
+  assert.match(r.error, /You've used all your free songs this month\. You get more on /);
   assert.doesNotMatch(r.error, /on our end/);
   assert.doesNotMatch(cta, /Try again/, 'a 402 cannot pass by pressing again');
   assert.match(cta, /Play along/);
@@ -722,10 +722,10 @@ test('mounted S2: the burst limit (429) shows the per-client sentence and keeps 
   let cta = '';
   const r = await mountForm({
     cookie: true,
-    job: { status: 429, body: { error: 'too many requests', code: 'rate_limit_burst', retry_after_s: 60, error_code: 'RATE_LIMITED', message: "You're sending requests too fast. Wait a minute and try again." } },
+    job: { status: 429, body: { error: 'too many requests', code: 'rate_limit_burst', retry_after_s: 60, error_code: 'RATE_LIMITED', message: "You're adding songs too fast. Wait a minute, then try again." } },
     after: async (dom) => { await submit(dom, 'https://youtu.be/dQw4w9WgXcQ'); cta = ctaText(dom); },
   });
-  assert.match(r.error, /You're sending requests too fast\. Wait a minute and try again\./);
+  assert.match(r.error, /You're adding songs too fast\. Wait a minute, then try again\./);
   assert.doesNotMatch(r.error, /on our end/);
   assert.match(cta, /Try again/, 'a rate limit passes with time');
 });

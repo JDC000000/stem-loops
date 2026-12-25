@@ -32,7 +32,7 @@ import {
 } from '@/lib/pending-link';
 import { hasSessionCookie } from '@/components/chrome/SignedInNav';
 import { MAX_TRACK_SEC, PLAYABLE_STEMS } from '@/lib/play/types';
-import { isFinalStartRefusal, resetDaySentence, startRefusalMessage } from '@/lib/error-copy';
+import { isFinalStartRefusal, resetDaySentence, startRefusalMessage, usedUpWithDay } from '@/lib/error-copy';
 import {
   LINK_SIGN_IN_AGAIN, UPLOAD_SIGN_IN_HREF, UPLOAD_SIGN_IN_LEAD, UPLOAD_SIGN_IN_PROMPT, UPLOAD_SIGN_UP_HREF, isUploadSignInRefusal,
 } from '@/lib/upload-auth';
@@ -154,8 +154,8 @@ type Phase =
   | { kind: 'busy'; pct: number; label: string; msg: string; sending?: boolean }
   | { kind: 'done'; jobId: string }
   // `final`: a refusal that trying again cannot get past (402: the month's songs are used up).
-  // R9: `resetsAt` is the 402 answer's own `resets_at`, when it carries one.
-  | { kind: 'failed'; head: string; body: string; final?: boolean; resetsAt?: string }
+  // R9: `resetsAt` is the 402 answer's own `resets_at`, when it carries one. `freeUsedUp`: the month's free songs are gone.
+  | { kind: 'failed'; head: string; body: string; final?: boolean; resetsAt?: string; freeUsedUp?: boolean }
   // #836: a signed-out upload. Nothing was sent; the prompt links to sign-in and back.
   | { kind: 'signin' };
 
@@ -524,6 +524,7 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
         body: e instanceof Error ? e.message : 'Something went wrong. Please try again.',
         final: e instanceof ApiError && e.final,
         resetsAt: e instanceof ApiError && e.final ? e.resetsAt : undefined,
+        freeUsedUp: e instanceof ApiError && e.final && e.code === 'FREE_MONTHLY_QUOTA_EXHAUSTED',
       });
       return false;
     }
@@ -912,15 +913,21 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
             <>
               <Ic name="alert" />
               <span>
-                <strong>{phase.head}</strong> {phase.body}
+                <strong>{phase.head}</strong> {usedUpWithDay(phase.body, resetDay)}
                 {/* 29B R9: a refusal that trying again cannot get past (402) gets a next step: the day
-                    the songs come back, when the answer carries it, and the Account page, which shows the allowance. */}
+                    the songs come back, when the answer carries it, and a link: the plans on Free (S2), else the Account page. */}
                 {phase.final && (
                   <>
-                    {resetDay ? ` ${resetDay}` : ''}{' '}
-                    <a href="/account" id="quota-account">
-                      See your songs on your Account page
-                    </a>
+                    {' '}
+                    {phase.freeUsedUp ? (
+                      <a href="/pricing" id="quota-plans">
+                        See plans
+                      </a>
+                    ) : (
+                      <a href="/account" id="quota-account">
+                        See your songs on your Account page
+                      </a>
+                    )}
                     .
                   </>
                 )}

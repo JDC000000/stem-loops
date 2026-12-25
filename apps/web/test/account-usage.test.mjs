@@ -229,6 +229,30 @@ test('UsageLine: the server sends the sentence only; the browser adds the date i
   });
 });
 
+test('PlanEnds: a cancelled plan says it will not renew, and its end in the visitor\'s own zone', async () => {
+  const cache = join(WEB, 'node_modules/.cache');
+  mkdirSync(cache, { recursive: true });
+  const dir = mkdtempSync(join(cache, 'plan-ends-'));
+  const lib = join(dir, 'account-usage.mjs');
+  writeFileSync(lib, ts.transpileModule(readFileSync(join(WEB, 'src/lib/account-usage.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText);
+  const out = join(dir, 'PlanEnds.mjs');
+  writeFileSync(out, ts.transpileModule(readFileSync(join(WEB, 'src/components/PlanEnds.tsx'), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText.replace(/from ['"]@\/lib\/account-usage['"]/g, `from '${pathToFileURL(lib).href}'`));
+  const PlanEnds = (await import(pathToFileURL(out).href)).default;
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const line = React.createElement(PlanEnds, { at: '2027-01-25T02:00:00Z' });
+  assert.equal(renderToStaticMarkup(line), '<p data-testid="plan-ends">Your plan won’t renew.</p>');
+  await withTZ('America/Vancouver', () => withDom(async (dom) => {
+    await dom.mount(line);
+    await dom.act(async () => {});
+    assert.equal(dom.find('[data-testid="plan-ends"]').textContent, 'Your plan won’t renew. It ends on Jan 24, 2027, and you can use it until then.');
+  }));
+  const page = readFileSync(join(WEB, 'src/app/account/page.tsx'), 'utf8');
+  assert.match(page, /const endsAt = ent\.ok && ent\.data\.plan_code !== 'free' \? storedEnd : null;\n  if \(usage && endsAt\) usage\.resetsAt = null;/);
+  assert.match(page, /\{endsAt && <PlanEnds /);
+});
+
 test('LocalDate: a purchase is dated in the visitor\'s own zone, and the server sends no date', async () => {
   const cache = join(WEB, 'node_modules/.cache');
   mkdirSync(cache, { recursive: true });

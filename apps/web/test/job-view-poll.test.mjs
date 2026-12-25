@@ -191,8 +191,8 @@ let probeInits = [];
 /** Virtual milliseconds since mount, for `date` headers that move with the clock. */
 let clockRef = { now: 0 };
 
-const OK_HEADERS = (offsetMs) => ({
-  get: (k) => (String(k).toLowerCase() === 'date' ? new Date(SERVER_NOW + offsetMs).toUTCString() : null),
+const OK_HEADERS = (offsetMs, extra = {}) => ({
+  get: (k) => (String(k).toLowerCase() === 'date' ? new Date(SERVER_NOW + offsetMs).toUTCString() : extra[String(k).toLowerCase()] ?? null),
 });
 
 globalThis.fetch = async (url, init) => {
@@ -207,7 +207,7 @@ globalThis.fetch = async (url, init) => {
   return {
     status,
     ok: status >= 200 && status < 300,
-    headers: OK_HEADERS(clockRef.now),
+    headers: OK_HEADERS(clockRef.now, a.headers),
     json: async () => {
       if (a.badJson) throw new SyntaxError('Unexpected token');
       return a.body ?? { error_code: 'INTERNAL_ERROR', message: 'boom' };
@@ -488,6 +488,56 @@ test('the panel says WHOSE fault it is: a 500 is ours, a rejected fetch may be t
       assert.match(p.text(), /Check your connection/, 'a real network failure may say so');
     },
   );
+});
+
+test('#642: a 429 with Retry-After says to wait, waits that long, and never blames us or the connection', async () => {
+  let n = 0;
+  await drive(
+    () => (++n === 1 ? { status: 429, headers: { 'retry-after': '45' } } : { body: job('separating') }),
+    async (p) => {
+      assert.ok(p.has(UNREACHABLE), 'told to wait 45 s: say so now, not after 45 s of "Loading…"');
+      const panel = p.dom.find(UNREACHABLE);
+      assert.match(panel.textContent, /Please wait a little: this page then checks again by itself\. Your song is not affected\./);
+      assert.doesNotMatch(panel.textContent, /our fault|error \(429\)|Check your connection/);
+      assert.equal(panel.querySelector('button'), null, 'no button that asks again at once');
+      await p.advance(44_000);
+      assert.equal(p.fetchCount, 1, 'asked again before Retry-After was over');
+      await p.advance(1_000);
+      assert.equal(p.fetchCount, 2);
+      assert.equal(p.has(UNREACHABLE), false, 'the page heals by itself');
+      assert.ok(p.has(PROGRESS));
+    },
+  );
+});
+
+test('#642: a short Retry-After over a song on screen just waits, with no panel', async () => {
+  let n = 0;
+  await drive(
+    () => (++n === 2 ? { status: 429, headers: { 'retry-after': '10' } } : { body: job('separating') }),
+    async (p) => {
+      await p.advance(POLL_MS);
+      assert.equal(p.fetchCount, 2);
+      assert.ok(p.has(PROGRESS) && !p.has(UNREACHABLE));
+      await p.advance(9_000);
+      assert.equal(p.fetchCount, 2, 'waited for Retry-After, not the 4 s back-off');
+      await p.advance(1_000);
+      assert.equal(p.fetchCount, 3);
+    },
+  );
+});
+
+test('#649: only a 5xx is "our fault"; a 401 and a 429 with no Retry-After are not', async () => {
+  for (const [status, ours, wait] of [[500, true, false], [401, false, false], [429, false, true]]) {
+    await drive(
+      () => ({ status }),
+      async (p) => {
+        for (let i = 0; i < 4; i++) await p.advance(BACKOFF_POLL_MS);
+        const t = p.dom.find(UNREACHABLE).textContent;
+        assert.equal(/our fault/.test(t), ours, `${status}: ${t}`);
+        assert.equal(/Please wait a little/.test(t), wait, `${status}: ${t}`);
+      },
+    );
+  }
 });
 
 // ═══ R3 — a short outage self-heals, WITHOUT a click ═════════════════════════

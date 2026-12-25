@@ -103,6 +103,7 @@ import { BandmateSet } from '@/components/set-share/BandmateSet';
 import { readPart } from '@/lib/play/presets';
 import { onPlaySetLink } from '@/lib/play/set-start';
 import { PLAY_SET } from '@/components/set-share/set-share-ui';
+import { LoadFailed, NO_ANSWER, isNoAnswer } from './LoadFailed';
 import styles from './SetLists.module.css';
 import { PlayIcon, kit } from '@/components/ui/PageKit';
 
@@ -112,7 +113,7 @@ type State =
   | { kind: 'not_found' }
   | { kind: 'signed_out' }
   | { kind: 'rate_limited'; message: string }
-  | { kind: 'error' };
+  | { kind: 'error'; noAnswer?: boolean };
 
 /** A drag in progress: which row, where it would land, how far it has moved (px). */
 type Drag = { from: number; to: number; dy: number; reduced: boolean };
@@ -177,7 +178,6 @@ export const UNDO_MS = 6000;
  *  A time window, not a tap size: the tap-size floor lives only in components/tapTarget.ts (QA-73). */
 export const UNDO_REPEAT_GUARD_MS = 500;
 
-const NO_ANSWER = 'We could not reach stem-loops. Check your connection and try again.';
 const STILL_SAVING = 'Still saving. Try again.';
 /** QA R13: another tab changed the order first; the page now shows the order as saved. */
 export const STALE_ORDER_LINE = 'This set changed in another tab. It now shows the saved order, so move the song again.';
@@ -393,8 +393,8 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
         if (!res.ok) return setState({ kind: 'error' });
         const body = (await res.json()) as { list: SetListDetail };
         setState({ kind: 'ok', list: body.list });
-      } catch {
-        if (!signal?.aborted) setState({ kind: 'error' });
+      } catch (e) {
+        if (!signal?.aborted) setState({ kind: 'error', noAnswer: isNoAnswer(e) });
       }
     },
     [api],
@@ -1014,14 +1014,17 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
           </p>
         ) : state.kind === 'not_found' ? (
           <p className={styles.status}>We couldn’t find that set list.</p>
-        ) : state.kind === 'rate_limited' ? (
-          <p className={styles.error} role="status">
-            {state.message}
-          </p>
         ) : (
-          <p className={styles.error} role="status">
-            We could not load this set list just now. This is on our end.
-          </p>
+          <LoadFailed
+            message={
+              state.kind === 'rate_limited'
+                ? state.message
+                : state.kind === 'error' && state.noAnswer
+                  ? NO_ANSWER
+                  : 'We could not load this set list just now. This is on our end.'
+            }
+            onRetry={load}
+          />
         )}
       </main>
     );

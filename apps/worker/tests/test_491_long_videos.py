@@ -5,8 +5,9 @@
    DOWNLOAD_TIMEOUT every time, although Jon's rule is that a long song is converted from its
    first 5 minutes, never refused. Such a video is now cut AT DOWNLOAD (yt-dlp
    ``--download-sections``, same yt-dlp run, same sticky proxy string, so the same exit IP), and
-   the user is still told the song was trimmed and from what length. Every video whose full
-   fetch fits keeps the proven full-fetch path, unchanged.
+   the user is still told the song was trimmed and from what length. Since FETCH_CUT_LONG_VIDEOS
+   the same cut is used for every video over the cap; set to 0, a video whose full fetch fits
+   keeps the full fetch.
 2. The R2 PUT of the staged link WAV had no wall-clock bound. It now has one; past it the job
    fails INTERNAL_ERROR, the existing our-fault path (in OUR_FAULT_CODES: song given back).
 
@@ -67,9 +68,11 @@ def _wav(path: Path, secs: float, sr: int = 8000) -> Path:
         (2161, 300.0, 300.0),  # just past 36 min
         (36000, 300.0, 300.0),  # 10-hour mix
         (float("inf"), 300.0, 300.0),
-        (2160, 300.0, None),  # 36 min exactly: its bound IS the ceiling, so it fits
-        (1800, 300.0, None),  # 30 min: the proven full fetch, unchanged
-        (600, 300.0, None),
+        (2160, 300.0, 300.0),  # every video over the cap (FETCH_CUT_LONG_VIDEOS, default on)
+        (1800, 300.0, 300.0),
+        (600, 300.0, 300.0),
+        (301, 300.0, 300.0),
+        (300, 300.0, None),
         (200, 300.0, None),  # under the cap: nothing to cut
         (None, 300.0, 300.0),  # #511: unknown length is cut too (test_511_unknown_length_cut)
         (float("nan"), 300.0, 300.0),
@@ -81,8 +84,27 @@ def _wav(path: Path, secs: float, sr: int = 8000) -> Path:
         (2400, "garbage", None),
     ],
 )
-def test_download_trim_sec(declared, cap, expected):
+def test_download_trim_sec(monkeypatch, declared, cap, expected):
+    monkeypatch.delenv(ytdlp_client.CUT_LONG_VIDEOS_ENV, raising=False)
     assert ytdlp_client.download_trim_sec(declared, cap) == expected
+
+
+@pytest.mark.parametrize("off", ["0", "off", "False", " no "])
+@pytest.mark.parametrize(
+    ("declared", "expected"),
+    [
+        (2400, 300.0),
+        (2161, 300.0),  # just past 36 min
+        (2160, None),  # 36 min exactly: its bound IS the ceiling, so it fits
+        (1800, None),  # 30 min: the full fetch
+        (600, None),
+        (200, None),
+        (None, 300.0),
+    ],
+)
+def test_download_trim_sec_with_the_setting_off(monkeypatch, off, declared, expected):
+    monkeypatch.setenv(ytdlp_client.CUT_LONG_VIDEOS_ENV, off)
+    assert ytdlp_client.download_trim_sec(declared, 300.0) == expected
 
 
 def test_download_trim_sec_reads_what_was_set_for_this_thread():
@@ -141,7 +163,10 @@ def test_a_very_long_video_is_cut_at_download_in_the_same_proxied_run(fake_downl
 
 
 @pytest.mark.parametrize("declared", [200, 600, 1800, 2160])  # None: #511, cut
-def test_every_video_whose_full_fetch_fits_keeps_the_full_fetch(fake_download, declared):
+def test_with_the_setting_off_a_video_whose_full_fetch_fits_keeps_it(
+    monkeypatch, fake_download, declared
+):
+    monkeypatch.setenv(ytdlp_client.CUT_LONG_VIDEOS_ENV, "0")
     ytdlp_client.set_declared_duration(declared, 300.0)
     fake_download["script"] = ["ok"]
     ytdlp_client.begin_attempt(stall_cut=True)
@@ -198,7 +223,8 @@ def test_download_audio_arms_the_cut_and_reports_the_source_length(chain, monkey
 
 
 @pytest.mark.parametrize("declared", [120.0, 1800.0])  # None: #511, cut
-def test_download_audio_does_not_cut_what_fits(chain, monkeypatch, declared):
+def test_with_the_setting_off_download_audio_does_not_cut_what_fits(chain, monkeypatch, declared):
+    monkeypatch.setenv(ytdlp_client.CUT_LONG_VIDEOS_ENV, "0")
     monkeypatch.setattr(downloader.ytdlp_client, "probe_metadata", _probe(declared))
     meta: dict = {}
     downloader.download_audio(URL, JOB, 300.0, meta=meta)

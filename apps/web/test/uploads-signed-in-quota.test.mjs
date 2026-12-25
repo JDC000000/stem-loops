@@ -40,7 +40,7 @@ const stub = {
   admission: dataUrl(`
     const c = (n) => globalThis.__uq.calls.push(n);
     export const checkUploadRate = async () => { c('checkUploadRate'); return { allowed: true }; };
-    export const checkGlobalCapacity = async () => { c('checkGlobalCapacity'); return { allowed: true }; };
+    export const checkAccountInFlight = async () => ({ allowed: true, error_code: null }); export const checkAccountUploadDailyRate = checkAccountInFlight; export const checkGlobalCapacity = async () => { c('checkGlobalCapacity'); return { allowed: true }; };
     export const checkAnonUploadDailyRate = async () => { c('checkAnonUploadDailyRate'); return { allowed: true }; };
     export const recordAnonPresign = async () => { c('recordAnonPresign'); };`),
   upload: dataUrl(`
@@ -188,8 +188,9 @@ test('cheap refusals first: an invalid file is 400 before any billing read', asy
   const r = await presign();
   assert.equal(r.status, 400);
   assert.deepEqual(gates(), []);
+  // The capacity check needs the caller's plan, so it follows the billing read and never runs here.
   const order = S().calls.filter((c) => c === 'checkUploadRate' || c === 'checkGlobalCapacity');
-  assert.deepEqual(order, ['checkUploadRate', 'checkGlobalCapacity']);
+  assert.deepEqual(order, ['checkUploadRate']);
 });
 
 // #895 item 4: the presigned jobId is minted for THIS account (the REAL src/lib/upload-job-id.ts

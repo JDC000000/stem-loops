@@ -23,6 +23,8 @@ const toJs = (src) =>
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
   }).outputText;
 const dataUrl = (js) => 'data:text/javascript;base64,' + Buffer.from(js).toString('base64');
+// admission.ts reports the spend thresholds; not this file's subject.
+const SENTRY_URL = dataUrl('export const captureException = () => {}; export const captureMessage = () => {};');
 const read = (p) => toJs(readFileSync(join(WEB, 'src', p), 'utf8'));
 
 const dbStub = dataUrl(`
@@ -46,6 +48,7 @@ const dbStub = dataUrl(`
     }
     if (/^SELECT COUNT\\(\\*\\)::int AS count FROM jobs WHERE status = ANY\\(\\$1\\)$/.test(s))
       return { rows: [{ count: 0 }], rowCount: 1 };
+    if (/^SELECT COUNT\\(\\*\\)::int AS in_flight FROM jobs WHERE user_id = \\$1::uuid/.test(s)) return { rows: [{ in_flight: 0 }], rowCount: 1 };
     throw new Error('fake db: unrecognised SQL: ' + s.slice(0, 160));
   }
   export const db = {
@@ -57,6 +60,7 @@ const dbStub = dataUrl(`
 const ERRCOPY = dataUrl(read('lib/error-copy.ts'));
 const ADMISSION = dataUrl(
   read('lib/admission.ts')
+    .replace(/from ['"]@sentry\/nextjs['"]/g, `from '${SENTRY_URL}'`)
     .replace(/from ['"]@\/lib\/db['"]/g, `from '${dbStub}'`)
     .replace(/from ['"]@\/lib\/error-copy['"]/g, `from '${ERRCOPY}'`),
 );
@@ -134,12 +138,12 @@ test('signed in: the daily anonymous cap does not apply', async () => {
   assert.equal(globalThis.__up.events.filter((e) => e.key.startsWith('uploads-day:')).length, 0);
 });
 
-test('signed in: only the per-minute counter is taken (under its own lock); no presign record', async () => {
+test('signed in: the per-minute counter and the account’s own 24 h counter are taken (each under its lock); no presign record', async () => {
   globalThis.__up.user = { user_id: 'u1' };
   globalThis.__up.now += 5 * MIN;
   const r = await presign();
   assert.equal(r.status, 200);
-  assert.deepEqual(globalThis.__up.events.map((e) => e.key), ['ip-a']);
-  assert.deepEqual(globalThis.__up.locks, ['ip-a']);
+  assert.deepEqual(globalThis.__up.events.map((e) => e.key), ['ip-a', 'uploads-acct:u1']);
+  assert.deepEqual(globalThis.__up.locks, ['ip-a', 'uploads-acct:u1']);
   assert.deepEqual(globalThis.__up.presigns, []);
 });

@@ -277,6 +277,12 @@ test('sign-in: the token goes to Supabase, and each new try needs a fresh one', 
   assert.deepEqual(f.log, [['password', 't1'], ['password', 't2'], ['go', '/history']]);
 }));
 
+test('one-time link without a token: the first press is held back with the reminder', () => withForm(LoginForm, { botCheck: true }, async (f) => {
+  await f.press(OPEN); await f.fill();
+  await f.press('Email me a one-time link');
+  assert.deepEqual([f.log, f.alert()], [[], copy.BOT_CHECK_NEEDED]);
+}));
+
 test('an expired token is not sent', () => withForm(LoginForm, { botCheck: true }, async (f) => {
   await f.press(OPEN); await f.fill();
   await f.solve('t1');

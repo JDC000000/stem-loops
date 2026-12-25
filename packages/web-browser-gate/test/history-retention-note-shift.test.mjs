@@ -17,7 +17,7 @@
 //   * free / entitlements 503 with the plan answering LAST: notes seen = { Free note } and the
 //     first row never moves (UI audit 12-23: the note is a footnote under the song list, so
 //     inserting it late moves nothing above it; it used to push the rows down once);
-//   * no session cookie: notes seen = { signed-out note }.
+//   * no session cookie: notes seen = { Free note }.
 // It FAILS (never skips) when Chromium or the page is missing.
 
 import { test } from 'node:test';
@@ -33,7 +33,6 @@ const esbuild = require('esbuild');
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB = resolve(process.env.CHORD_GATE_SRC ?? join(HERE, '../../../apps/web'));
 const FREE_NOTE = 'On Free, audio is deleted after 7 days. Download what you want to keep.';
-const SIGNED_OUT_NOTE = 'Files are deleted after 24 hours.';
 
 function library() {
   const now = Date.now();
@@ -198,12 +197,12 @@ for (const vp of VIEWPORTS) {
       assert.equal(m.tops.length, 1, `${tag} ${plan}: the first row moved when the note came in: ${JSON.stringify(m.tops)}`);
     });
   }
-  test(`${tag} no session cookie: the signed-out note only, no request`, async () => {
+  test(`${tag} no session cookie: the Free note only, no request`, async () => {
     assert.ok(browser && built, 'setup test did not run or failed');
     const m = await load(vp, { ent: [200, { plan_code: 'pro' }], cookie: false });
     assert.deepEqual(m.errors, [], 'the page threw');
     assert.deepEqual(m.asked, []);
-    assert.deepEqual(m.notes, [SIGNED_OUT_NOTE]);
+    assert.deepEqual(m.notes, [FREE_NOTE]);
   });
 }
 

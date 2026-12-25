@@ -50,7 +50,7 @@ const STUBS = {
     export const db = { query: client.query, tx: async (fn) => { globalThis.__sr.log.push('tx'); return fn(client); } };`),
   '@/lib/admission': dataUrl(`
     const L = (n) => globalThis.__sr.log.push(n);
-    export const checkAdmission = async () => { L('checkAdmission'); return { allowed: true, error_code: null }; };
+    export const claimAccountSlot = async () => ({ allowed: true, error_code: null }); export const checkAdmission = async () => { L('checkAdmission'); return { allowed: true, error_code: null }; };
     export const hasAnonPresign = async () => { L('hasAnonPresign'); return true; };
     export const lockAnonIp = async () => { L('lockAnonIp'); };
     export const checkAnonJobCaps = async () => { L('checkAnonJobCaps'); return { allowed: true }; };

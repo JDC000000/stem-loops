@@ -228,6 +228,7 @@ function world(o = {}) {
   const deps = {
     getUser: async () => (o.user === undefined ? { user_id: USER } : o.user === null ? null : { user_id: o.user }),
     checkAdmission: async () => { st.log.push('checkAdmission'); return o.admission ?? { allowed: true, error_code: null }; },
+    claimAccountSlot: async () => { st.log.push('claimAccountSlot'); return o.slot ?? { allowed: true, error_code: null }; },
     checkBurstLimit: async () => { st.log.push('checkBurstLimit'); st.burst += 1; return o.burst ?? null; },
     checkMonthlyQuota: async () => {
       st.log.push('checkMonthlyQuota');
@@ -279,7 +280,7 @@ const STUBS = {
   crypto: dataUrl(`export const randomUUID = () => ${W}.nextId();`),
   '@sentry/nextjs': dataUrl(`export const captureException = (e) => { (${W}.st.captured ??= []).push(e); };`),
   '@/lib/db': dataUrl(`export const db = { query: (...a) => ${W}.db.query(...a), tx: (...a) => ${W}.db.tx(...a) };`),
-  '@/lib/admission': dataUrl(`export const checkAdmission = (...a) => ${W}.deps.checkAdmission(...a);
+  '@/lib/admission': dataUrl(`export const claimAccountSlot = (...a) => ${W}.deps.claimAccountSlot(...a); export const checkAdmission = (...a) => ${W}.deps.checkAdmission(...a);
     export const RATE_LIMIT = 5; export const RATE_WINDOW_MS = 60000;`),
   '@/lib/client-ip': dataUrl(`export const clientIpHashOf = () => 'iphash';`),
   '@/lib/youtube-url': youtubeUrl,
@@ -489,8 +490,8 @@ test('(a) our-fault, allowance restored → 1 unit + 1 debit row; quota and burs
   const c = child(w);
   assert.deepEqual(r.body, { id: c.id, status: 'queued' });
   assert.deepEqual(w.st.debits.get(c.id), { job_id: c.id, user_id: USER, period: 'P1', trial_song: false });
-  assert.deepEqual(w.st.log, ['enforceEntitlement', 'checkAdmission', 'getEntitlementSnapshot', 'checkBurstLimit', 'checkMonthlyQuota',
-    'BEGIN', 'LOCK_RESTORE', 'INSERT', 'rollPeriodIfStale', 'bumpJobsUsedWithinQuota', 'recordAllowanceDebit', 'CLAIM_RESTORE', 'MARK_RETRIED', 'COMMIT',
+  assert.deepEqual(w.st.log, ['enforceEntitlement', 'getEntitlementSnapshot', 'checkAdmission', 'checkBurstLimit', 'checkMonthlyQuota',
+    'BEGIN', 'LOCK_RESTORE', 'claimAccountSlot', 'INSERT', 'rollPeriodIfStale', 'bumpJobsUsedWithinQuota', 'recordAllowanceDebit', 'CLAIM_RESTORE', 'MARK_RETRIED', 'COMMIT',
     // 29B row 4: the caller's 30 s snapshot is dropped once the retry commits.
     `invalidate:${USER}`]);
 }));
@@ -528,7 +529,7 @@ test('(b) DOWNLOAD_BLOCKED (not restored) → free: 0 units, 0 debit rows, no qu
   const w = W0({ parent: { error_code: 'DOWNLOAD_BLOCKED' }, restore: { restored_at: null, allowance_restored: null, trial_restored: null }, trial: { used: 1, limit: 3 } });
   assert.equal((await post(w)).status, 201);
   assert.deepEqual(counts(w), { jobs: 2, jobsUsed: 0, songsUsed: 1, debits: 0, burst: 1 });
-  assert.deepEqual(w.st.log, ['checkAdmission', 'checkBurstLimit', 'BEGIN', 'LOCK_RESTORE', 'INSERT', 'rollPeriodIfStale', 'CLAIM_RESTORE', 'MARK_RETRIED', 'COMMIT',
+  assert.deepEqual(w.st.log, ['getEntitlementSnapshot', 'checkAdmission', 'checkBurstLimit', 'BEGIN', 'LOCK_RESTORE', 'claimAccountSlot', 'INSERT', 'rollPeriodIfStale', 'CLAIM_RESTORE', 'MARK_RETRIED', 'COMMIT',
     `invalidate:${USER}`]); // every new job drops it, a free one too (one cheap re-read)
 }));
 
@@ -602,7 +603,7 @@ test('(k) a free retry at quota → allowed (no quota check); the burst limit st
   const b = W0({ restore: null, jobsUsed: 5, burst: { retry_after_s: 60 } });
   const r = await post(b);
   assert.equal(r.status, 429);
-  assert.deepEqual(r.body, { error: 'too many requests', code: 'rate_limit_burst', retry_after_s: 60, error_code: 'RATE_LIMITED', message: "You're sending requests too fast. Wait a minute and try again." });
+  assert.deepEqual(r.body, { error: 'too many requests', code: 'rate_limit_burst', retry_after_s: 60, error_code: 'RATE_LIMITED', message: "You're adding songs too fast. Wait a minute, then try again." });
   assert.equal(b.st.jobs.size, 1);
   assert.equal(b.st.jobs.get(PARENT).retried_at, null);
 }));
@@ -807,6 +808,7 @@ function libDeps(w) {
     randomUUID: () => w.nextId(),
     canonicalizeYoutubeUrl: (u) => u,
     checkAdmission: w.deps.checkAdmission,
+    claimAccountSlot: w.deps.claimAccountSlot,
     RATE_LIMIT: 5,
     RATE_WINDOW_MS: 60000,
     checkBurstLimit: w.deps.checkBurstLimit,

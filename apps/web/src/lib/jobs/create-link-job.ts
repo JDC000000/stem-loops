@@ -27,6 +27,9 @@
 //      That includes an EntitlementError thrown by a hook: it is a 500, not a 402.
 //   3. No hook runs after the INSERT.
 // Lock order: trial_grants → the hook's lock → entitlements.
+// SONGS IN PROGRESS: every path (this one, Try again, a free re-paste, a demo song) calls
+// claimSlot() in its tx, after the hook and right before the INSERT. A refusal rolls the tx back
+// (429, nothing spent). Its per-user lock sits between the hook's lock and entitlements.
 //
 // WHY THIS FILE HAS NO RUNTIME IMPORTS. Every dependency arrives in `deps` (the route passes
 // its own imports). The /api/jobs contract tests load route.ts by transpiling it in memory
@@ -110,7 +113,11 @@
 // it again: one Try again tap = one burst row.
 
 import type { db as Db } from '@/lib/db';
-import type { checkAdmission as CheckAdmission } from '@/lib/admission';
+import type {
+  AdmissionResult,
+  checkAdmission as CheckAdmission,
+  claimAccountSlot as ClaimAccountSlot,
+} from '@/lib/admission';
 import type { canonicalizeYoutubeUrl as Canonicalize } from '@/lib/youtube-url';
 import type {
   checkBurstLimit as CheckBurstLimit,
@@ -165,6 +172,7 @@ export interface LinkJobDeps {
   randomUUID: () => string;
   canonicalizeYoutubeUrl: typeof Canonicalize;
   checkAdmission: typeof CheckAdmission;
+  claimAccountSlot: typeof ClaimAccountSlot;
   RATE_LIMIT: number;
   RATE_WINDOW_MS: number;
   checkBurstLimit: typeof CheckBurstLimit;
@@ -291,6 +299,39 @@ class HookFailure {
 const json = (status: number, body: Record<string, unknown>, headers?: Record<string, string>): LinkJobResult =>
   headers ? { status, body, headers } : { status, body };
 
+// Thrown inside a tx to roll it back when claimAccountSlot refuses the start.
+class SlotRefusal {
+  constructor(readonly result: LinkJobResult) {}
+}
+
+/** B8: AT_CAPACITY is not the client's fault: 503 + Retry-After and its own copy. The rest are 429. */
+function admissionRefusal(adm: Exclude<AdmissionResult, { allowed: true }>): LinkJobResult {
+  return json(
+    adm.error_code === 'AT_CAPACITY' ? 503 : 429,
+    { error_code: adm.error_code, message: adm.message },
+    adm.retry_after_s === undefined ? undefined : { 'Retry-After': String(adm.retry_after_s) },
+  );
+}
+
+/** Pro or Studio right now. An unreadable snapshot is not provably paid: the Free limits apply. */
+async function isPaidAccount(deps: LinkJobDeps, userId: string): Promise<boolean> {
+  try {
+    const { plan_code } = await deps.getEntitlementSnapshot(userId);
+    return plan_code === 'pro' || plan_code === 'studio';
+  } catch {
+    return false;
+  }
+}
+
+/** The songs-in-progress caps (lib/admission.ts claimAccountSlot): on every path, after the hook (an
+ *  existing job is answered first) and right before the INSERT. */
+async function claimSlot(
+  deps: LinkJobDeps, client: LinkJobTxClient, userId: string, paid: boolean, jobId: string,
+): Promise<void> {
+  const slot = await deps.claimAccountSlot(client, userId, paid, jobId);
+  if (!slot.allowed) throw new SlotRefusal(admissionRefusal(slot));
+}
+
 export async function createAuthedLinkJob(
   input: CreateAuthedLinkJobInput,
   deps: LinkJobDeps,
@@ -416,33 +457,6 @@ async function run(input: CreateAuthedLinkJobInput, deps: LinkJobDeps): Promise<
     }
   }
 
-  // §1.2a admission-before-consume (round-2 FIX #2): per-IP admission BEFORE the trial
-  // consume, so a rate-limited request never spends a trial song.
-  const clientIpHash = input.clientIpHash();
-  const adm = await deps.checkAdmission(clientIpHash);
-  if (!adm.allowed) {
-    // B8: global capacity is NOT the client's fault — 503 + Retry-After and its own copy.
-    if (adm.error_code === 'AT_CAPACITY') {
-      return json(
-        503,
-        { error_code: adm.error_code, message: adm.message },
-        { 'Retry-After': String(adm.retry_after_s) },
-      );
-    }
-    return json(429, { error_code: adm.error_code, message: adm.message });
-  }
-
-  const id = deps.randomUUID();
-
-  const AUTHED_INSERT_SQL = `INSERT INTO jobs (id, youtube_url, requested_stems, loop_length_bars, status, client_ip_hash, client_fingerprint, user_id)
-             SELECT $1, $2, $3, $4, 'queued', $5, '', $8::uuid
-             WHERE (SELECT COUNT(*) FROM jobs WHERE client_ip_hash = $5
-                    AND created_at >= NOW() - ($6::int * INTERVAL '1 millisecond')) < $7
-             RETURNING id`;
-  const insertParams = () => [
-    id, canonicalUrl, requestedStems, bars, clientIpHash, deps.RATE_WINDOW_MS, deps.RATE_LIMIT, user.user_id,
-  ];
-
   // How the non-trial link job is funded: a paid plan meters it with bumpJobsUsed() exactly
   // as a paid upload; everyone else spends one unit of the FREE monthly allowance, capped
   // under the quota lock (bumpJobsUsedWithinQuota). Credits are never spent on a link (the
@@ -462,6 +476,23 @@ async function run(input: CreateAuthedLinkJobInput, deps: LinkJobDeps): Promise<
     // Fail restrictive: treat as not-subscribed and let the existing gates decide.
   }
 
+  // §1.2a admission-before-consume (round-2 FIX #2): per-IP admission BEFORE the trial
+  // consume, so a rate-limited request never spends a trial song.
+  const clientIpHash = input.clientIpHash();
+  const adm = await deps.checkAdmission(clientIpHash, subscribed);
+  if (!adm.allowed) return admissionRefusal(adm);
+
+  const id = deps.randomUUID();
+
+  const AUTHED_INSERT_SQL = `INSERT INTO jobs (id, youtube_url, requested_stems, loop_length_bars, status, client_ip_hash, client_fingerprint, user_id)
+             SELECT $1, $2, $3, $4, 'queued', $5, '', $8::uuid
+             WHERE (SELECT COUNT(*) FROM jobs WHERE client_ip_hash = $5
+                    AND created_at >= NOW() - ($6::int * INTERVAL '1 millisecond')) < $7
+             RETURNING id`;
+  const insertParams = () => [
+    id, canonicalUrl, requestedStems, bars, clientIpHash, deps.RATE_WINDOW_MS, deps.RATE_LIMIT, user.user_id,
+  ];
+
   if (!subscribed) {
     // Try (consume trial + insert jobs) atomically. Outcomes:
     //   consumed:true          → tx committed, 201
@@ -474,6 +505,7 @@ async function run(input: CreateAuthedLinkJobInput, deps: LinkJobDeps): Promise<
         const consume = await deps.consumeTrialInTx(client, user.user_id);
         if (!consume.ok) return { consumed: false as const };
         await runBeforeInsert(input, client, ctx);
+        await claimSlot(deps, client, user.user_id, subscribed, id);
         const r = await client.query(AUTHED_INSERT_SQL, insertParams());
         if (!r.rowCount) {
           // Rate-limited AFTER a successful trial consume: roll back, the song is NOT burned.
@@ -496,6 +528,7 @@ async function run(input: CreateAuthedLinkJobInput, deps: LinkJobDeps): Promise<
         return json(429, { error_code: 'RATE_LIMITED', message: deps.RATE_LIMIT_MSG });
       }
       if (err instanceof ExistingJobHit) return json(200, { id: err.id });
+      if (err instanceof SlotRefusal) return err.result;
       if (err instanceof HookFailure) throw err;
       // Trial read/consume unexpected failure is non-fatal — log and fall through.
       deps.captureException(err);
@@ -526,6 +559,7 @@ async function run(input: CreateAuthedLinkJobInput, deps: LinkJobDeps): Promise<
   try {
     inserted = await db.tx(async (client) => {
       await runBeforeInsert(input, client, ctx);
+      await claimSlot(deps, client, user.user_id, subscribed, id);
       const r = await client.query(AUTHED_INSERT_SQL, insertParams());
       if (r.rowCount) {
         // Period bookkeeping first, on EVERY authed link job whatever funds it.
@@ -549,6 +583,7 @@ async function run(input: CreateAuthedLinkJobInput, deps: LinkJobDeps): Promise<
     });
   } catch (err) {
     if (err instanceof ExistingJobHit) return json(200, { id: err.id });
+    if (err instanceof SlotRefusal) return err.result;
     // Allowance spent under the lock: the tx rolled back, no job row exists.
     if (err instanceof EntitlementError) {
       return json(err.status, { error_code: err.code, message: deps.entitlementMessage(err.code, err.message) });
@@ -724,31 +759,19 @@ async function runMirrorRestore(
 
   // Admission on every retry, before anything is consumed (B0's order).
   const clientIpHash = input.clientIpHash();
-  const adm = await deps.checkAdmission(clientIpHash);
-  if (!adm.allowed) {
-    if (adm.error_code === 'AT_CAPACITY') {
-      return json(
-        503,
-        { error_code: adm.error_code, message: adm.message },
-        { 'Retry-After': String(adm.retry_after_s) },
-      );
-    }
-    return json(429, { error_code: adm.error_code, message: adm.message });
-  }
-
   let linkPaid = false;
   let linkQuota = 0;
   let linkCreditHolder = false;
-  if (charge.unit) {
-    try {
-      const snap = await deps.getEntitlementSnapshot(user.user_id);
-      linkPaid = snap.plan_code === 'pro' || snap.plan_code === 'studio';
-      linkQuota = snap.jobs_quota;
-      linkCreditHolder = !linkPaid && snap.credits_remaining > 0;
-    } catch {
-      // Fail restrictive, as B0: not paid, quota 0 → bumpJobsUsedWithinQuota refuses.
-    }
+  try {
+    const snap = await deps.getEntitlementSnapshot(user.user_id);
+    linkPaid = snap.plan_code === 'pro' || snap.plan_code === 'studio';
+    linkQuota = snap.jobs_quota;
+    linkCreditHolder = !linkPaid && snap.credits_remaining > 0;
+  } catch {
+    // Fail restrictive, as B0: not paid, quota 0 → bumpJobsUsedWithinQuota refuses.
   }
+  const adm = await deps.checkAdmission(clientIpHash, linkPaid);
+  if (!adm.allowed) return admissionRefusal(adm);
 
   // The burst limit applies to every retry, free or charged (the button must not hammer). It
   // runs once per request: a FundingChanged re-run (attempt 1) already passed it and wrote its
@@ -819,6 +842,7 @@ async function runMirrorRestore(
       if (lockedCharge.unit !== charge.unit || lockedCharge.trialSong !== charge.trialSong) throw new FundingChanged();
 
       await runBeforeInsert(input, client, ctx);
+      await claimSlot(deps, client, user.user_id, linkPaid, id);
 
       // 3. The retry row.
       const r = await client.query(RETRY_INSERT_SQL, [
@@ -856,7 +880,7 @@ async function runMirrorRestore(
   } catch (err) {
     if (err === RATE_SENTINEL) return json(429, { error_code: 'RATE_LIMITED', message: deps.RATE_LIMIT_MSG });
     if (err instanceof ExistingJobHit) return json(200, { id: err.id });
-    if (err instanceof MirrorRefusal) return err.result;
+    if (err instanceof MirrorRefusal || err instanceof SlotRefusal) return err.result;
     if (err instanceof FundingChanged) {
       // A restore landed between the lock-free read and the lock: decide again, once.
       if (attempt < 1) return runMirrorRestore(input, funding, deps, ctx, bars, attempt + 1);
@@ -916,8 +940,9 @@ async function runFreeRepaste(
   sourceJobId: string,
 ): Promise<LinkJobResult> {
   // Admission and the burst limit apply to a free re-paste exactly as to a free retry (B3).
-  const refused = await freeAdmission(input, deps);
-  if (refused) return refused;
+  const paidAccount = await isPaidAccount(deps, input.user.user_id);
+  const adm = await deps.checkAdmission(input.clientIpHash(), paidAccount);
+  if (!adm.allowed) return admissionRefusal(adm);
   const burst = await deps.checkBurstLimit(input.user.user_id);
   if (burst) {
     return {
@@ -928,7 +953,7 @@ async function runFreeRepaste(
     };
   }
   let claimed = '';
-  const result = await insertUnmetered(input, deps, ctx, bars, async (client) => {
+  const result = await insertUnmetered(input, deps, ctx, bars, paidAccount, async (client) => {
     // The claim. 0 rows: the source was claimed since the lock-free read.
     const c = await client.query(CLAIM_REPASTE_SOURCE_SQL, [[...sources], input.user.user_id]);
     const got = (c.rows[0] as { job_id: string } | undefined)?.job_id;
@@ -943,22 +968,13 @@ async function runFreeRepaste(
   return result;
 }
 
-/** checkAdmission's refusal, or null. */
-async function freeAdmission(input: CreateAuthedLinkJobInput, deps: LinkJobDeps): Promise<LinkJobResult | null> {
-  const adm = await deps.checkAdmission(input.clientIpHash());
-  if (adm.allowed) return null;
-  if (adm.error_code === 'AT_CAPACITY') {
-    return json(503, { error_code: adm.error_code, message: adm.message }, { 'Retry-After': String(adm.retry_after_s) });
-  }
-  return json(429, { error_code: adm.error_code, message: adm.message });
-}
-
 /** One tx: the hook (a hit → 200), `allow` (throws MirrorRefusal to refuse), then the job. No debit of any kind. */
 async function insertUnmetered(
   input: CreateAuthedLinkJobInput,
   deps: LinkJobDeps,
   ctx: LinkJobHookContext,
   bars: number,
+  paidAccount: boolean,
   allow: (client: LinkJobTxClient, jobId: string) => Promise<void>,
 ): Promise<LinkJobResult> {
   const userId = input.user.user_id;
@@ -974,6 +990,7 @@ async function insertUnmetered(
       // The link-dedupe lock and the in-tx lookup: a concurrent request that won made a queued
       // job, which this answers (200, nothing written).
       await runBeforeInsert(input, client, ctx);
+      await claimSlot(deps, client, userId, paidAccount, id);
       await allow(client, id);
       // A refused per-IP window rolls back what `allow` wrote.
       const r = await client.query(INSERT_SQL, [
@@ -985,7 +1002,7 @@ async function insertUnmetered(
   } catch (err) {
     if (err === RATE_SENTINEL) return json(429, { error_code: 'RATE_LIMITED', message: deps.RATE_LIMIT_MSG });
     if (err instanceof ExistingJobHit) return json(200, { id: err.id });
-    if (err instanceof MirrorRefusal) return err.result;
+    if (err instanceof MirrorRefusal || err instanceof SlotRefusal) return err.result;
     throw err;
   }
   return json(201, { id, status: 'queued' });
@@ -1026,10 +1043,11 @@ async function runDemoFree(
 ): Promise<LinkJobResult> {
   // The count is only exact under the lock the hook takes.
   if (!input.beforeInsert) throw new Error('demoFree needs the link-dedupe hook');
-  const refused = await freeAdmission(input, deps);
-  if (refused) return refused;
+  const paidAccount = await isPaidAccount(deps, input.user.user_id);
+  const adm = await deps.checkAdmission(input.clientIpHash(), paidAccount);
+  if (!adm.allowed) return admissionRefusal(adm);
   const userId = input.user.user_id;
-  return insertUnmetered(input, deps, ctx, bars, async (client, jobId) => {
+  return insertUnmetered(input, deps, ctx, bars, paidAccount, async (client, jobId) => {
     const made = await client.query(DEMO_FREE_COUNT_SQL, [userId, ctx.canonicalUrl, DEMO_FREE_DAYS]);
     if (Number((made.rows[0] as { n: number } | undefined)?.n ?? 0) >= demo.limit) {
       throw new MirrorRefusal(json(429, { error_code: 'DEMO_SONG_LIMIT', message: demo.limitMessage }));

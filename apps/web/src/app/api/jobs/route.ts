@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'crypto';
 import * as Sentry from '@sentry/nextjs';
 import { db } from '@/lib/db';
-import { checkAdmission, RATE_LIMIT, RATE_WINDOW_MS } from '@/lib/admission';
+import { checkAdmission, claimAccountSlot, RATE_LIMIT, RATE_WINDOW_MS, type AdmissionResult } from '@/lib/admission';
 import { clientIpHashOf } from '@/lib/client-ip';
 import { canonicalizeYoutubeUrl } from '@/lib/youtube-url';
 import { isValidUploadKey } from '@/lib/upload';
@@ -57,6 +57,7 @@ function linkJobDeps(): LinkJobDeps {
     randomUUID,
     canonicalizeYoutubeUrl,
     checkAdmission,
+    claimAccountSlot,
     RATE_LIMIT,
     RATE_WINDOW_MS,
     checkBurstLimit,
@@ -77,6 +78,11 @@ function linkJobDeps(): LinkJobDeps {
     noteAllowanceDebitRecorded,
     invalidateEntitlement,
   };
+}
+
+// Thrown inside the insert tx to roll it back and answer the refusal.
+class StartRefused {
+  constructor(readonly refusal: Exclude<AdmissionResult, { allowed: true }>) {}
 }
 
 const VALID_BARS = new Set([1, 2, 4, 8]);
@@ -185,7 +191,10 @@ export async function POST(request: NextRequest) {
         );
       }
       const uStems = Array.isArray(stems) && stems.length ? stems : DEFAULT_STEMS;
-      const filenameTrim = typeof filename === 'string' ? filename.slice(0, 255) : null;
+      // A file called only ".mp3" has no name to show, and the song would be titled ".mp3".
+      const filenameTrim = typeof filename === 'string'
+        ? (/^\s*\.[^.]*$/.test(filename) ? `Your song${filename.trim()}` : filename).slice(0, 255)
+        : null;
 
       // Burst limit (3 starts / 60 s per account; records the attempt). #895 item 2: it runs
       // BEFORE the jobId lookup below, so that lookup is never an unthrottled read, and so also
@@ -262,7 +271,7 @@ export async function POST(request: NextRequest) {
       // R9 / PRD §6.1: admission BEFORE the (Replicate-spending) job exists. Uploads
       // bypass YouTube's gate, so this is the primary abuse/spend surface.
       const clientIpHash = clientIpHashOf(request);
-      const adm = await checkAdmission(clientIpHash);
+      const adm = await checkAdmission(clientIpHash, !freeAllowance);
       if (!adm.allowed) {
         // B8: global capacity is NOT the client's fault — 503 + Retry-After and its own copy.
         if (adm.error_code === 'AT_CAPACITY') {
@@ -284,6 +293,8 @@ export async function POST(request: NextRequest) {
       let inserted;
       try {
       inserted = await db.tx(async (client) => {
+            const slot = await claimAccountSlot(client, user.user_id, !freeAllowance, jobId);
+            if (!slot.allowed) throw new StartRefused(slot);
             const r = await client.query(
               `INSERT INTO jobs (id, input_kind, upload_r2_key, original_filename, requested_stems,
                                  loop_length_bars, status, client_ip_hash, client_fingerprint, user_id)
@@ -355,6 +366,17 @@ export async function POST(request: NextRequest) {
             return r;
           });
       } catch (err) {
+        // The account has its most songs in progress, or the site has no place left for a Free
+        // song: nothing was written.
+        if (err instanceof StartRefused) {
+          return NextResponse.json(
+            { error_code: err.refusal.error_code, message: err.refusal.message },
+            {
+              status: err.refusal.error_code === 'AT_CAPACITY' ? 503 : 429,
+              headers: { 'Retry-After': String(err.refusal.retry_after_s) },
+            },
+          );
+        }
         // Lost the race for the last monthly song or credit: tx already rolled back.
         if (err instanceof EntitlementError) {
           return NextResponse.json(

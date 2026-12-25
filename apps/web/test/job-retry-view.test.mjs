@@ -177,9 +177,9 @@ test('AC2: after 2 retries (cap) → no button, the limit sentence', () => {
 });
 
 test('AC6 / C-1: a 429 retry keeps the button and says why', () => {
-  const html = decode(render(LINK_FAILED, { action: 'eligible', retries_left: 2, charge: 'free' }, "You're sending requests too fast. Wait a minute and try again."));
+  const html = decode(render(LINK_FAILED, { action: 'eligible', retries_left: 2, charge: 'free' }, "You're adding songs too fast. Wait a minute, then try again."));
   assert.ok(button(html), 'the button must still be offered after a 429');
-  assert.match(html, /role="status" data-testid="job-retry-note"[^>]*>You're sending requests too fast/);
+  assert.match(html, /role="status" data-testid="job-retry-note"[^>]*>You're adding songs too fast/);
 });
 
 test('busy: the button is disabled while the retry is being started (no double POST from one page)', () => {

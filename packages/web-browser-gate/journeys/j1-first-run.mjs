@@ -172,8 +172,8 @@ export default async function run() {
 
     const playBtn = cards.first().locator('.play-btn');
     await playBtn.click();
-    const playing = await page.waitForFunction((el) => el.getAttribute('aria-pressed') === 'true', await playBtn.elementHandle(), { timeout: 15_000 }).then(() => true, () => false);
-    j.check('loop plays (play button pressed)', playing, await playBtn.innerText());
+    const playing = await page.waitForFunction((el) => el.getAttribute('data-playing') === 'true', await playBtn.elementHandle(), { timeout: 15_000 }).then(() => true, () => false);
+    j.check('loop plays (its button says so)', playing, await playBtn.innerText());
     if (playing) await playBtn.click();
     // #633/#634: audition up to three cards in turn. Each plays; the first audition above
     // already made the shared AudioContext, so these make none (was one new one per card);
@@ -184,7 +184,7 @@ export default async function run() {
     for (let i = 0; i < nCards; i++) {
       const b = cards.nth(i).locator('.play-btn');
       await b.click();
-      const on = await page.waitForFunction((el) => el.getAttribute('aria-pressed') === 'true', await b.elementHandle(), { timeout: 15_000 }).then(() => true, () => false);
+      const on = await page.waitForFunction((el) => el.getAttribute('data-playing') === 'true', await b.elementHandle(), { timeout: 15_000 }).then(() => true, () => false);
       turns.push(on);
       if (on) await b.click();
     }

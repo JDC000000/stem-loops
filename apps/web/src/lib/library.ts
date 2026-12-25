@@ -253,17 +253,20 @@ export const REMAKE_BUSY_LABEL = 'Starting…';
 export const UPLOAD_AGAIN_LABEL = 'Upload again';
 export const UPLOAD_AGAIN_MSG = 'This song was an upload. Upload the file again to play it.';
 export const REMOVE_NOTE = 'Its link, title, BPM and key are deleted. This can’t be undone.';
+export const DELETE_LABEL = 'Delete song';
+export const DELETE_NOTE =
+  'Its files are deleted, and it stops playing in your sets and in sets you shared. You don’t get the monthly song back. This can’t be undone.';
 
 /**
  * The retention line under the page heading (design audit 2026-11-30, #1). Free's figure stays
- * exact (PB-1): 7 days signed in (FREE_RETENTION_HOURS), 24 hours signed out (RETENTION_HOURS).
+ * exact (PB-1): 7 days (FREE_RETENTION_HOURS), signed in or out: every new song needs an account, so
+ * the 24 hours of a song made without one no longer describe a song anyone can add.
  * One line only: the full policy (what is kept, Pro and Studio's 30 days) is on
  * /help (components/landing/faq.tsx) and /pricing (lib/pricing-copy.ts RETENTION).
  */
 /** The part of the Free note that is a link to Download loops, once per page (no line under every row). */
 export const LIBRARY_NOTE_LINK = 'Download what you want to keep.';
-export const LIBRARY_NOTE_SIGNED_IN = `On Free, audio is deleted after 7 days. ${LIBRARY_NOTE_LINK}`;
-export const LIBRARY_NOTE_SIGNED_OUT = 'Files are deleted after 24 hours.';
+export const LIBRARY_NOTE_FREE = `On Free, audio is deleted after 7 days. ${LIBRARY_NOTE_LINK}`;
 
 /** The paid plan codes (lib/billing/types.ts PlanCode minus 'free'; plans.code, migrations 013/034). */
 const PAID_PLAN_CODES: ReadonlySet<string> = new Set<Exclude<PlanCode, 'free'>>(['pro', 'studio']);
@@ -275,8 +278,8 @@ export function isPaidPlanCode(planCode: unknown): boolean {
 }
 
 /**
- * Which retention note /history shows (27C S3, Jon 2026-12-13). Signed out: the signed-out
- * note. Signed in on Free: the Free note, unchanged. Signed in on a paid plan: no note (null);
+ * Which retention note /history shows (27C S3, Jon 2026-12-13). Signed out, or signed in on
+ * Free: the Free note. Signed in on a paid plan: no note (null);
  * Free's 24 h does not apply to them. `planCode` is the EFFECTIVE plan (`plan_code` of
  * GET /api/entitlements, the plan the gates enforce, as /account shows it). An unknown plan
  * (the read failed, or an unexpected value) gets the Free note: the safe default, so the 24 h
@@ -284,8 +287,7 @@ export function isPaidPlanCode(planCode: unknown): boolean {
  * PENDING, /history shows no note at all (historyRetentionNote below, PR-20).
  */
 export function libraryRetentionNote(signedIn: boolean, planCode: unknown): string | null {
-  if (!signedIn) return LIBRARY_NOTE_SIGNED_OUT;
-  return isPaidPlanCode(planCode) ? null : LIBRARY_NOTE_SIGNED_IN;
+  return signedIn && isPaidPlanCode(planCode) ? null : LIBRARY_NOTE_FREE;
 }
 
 /** What /history knows of the library read (its `LibraryState` kinds). */
@@ -303,8 +305,9 @@ export type PlanRead = { kind: 'pending' } | { kind: 'known'; code: string } | {
  * 2026-12-14). No note until the page knows which note is true, so a paid viewer never sees
  * the Free note flash and then vanish (the painted rows jumped 56-76 px on phones):
  *   - library read still loading (signed in or not is unknown): no note;
- *   - signed out (no session cookie, 401) or the library read failed: the signed-out note,
- *     unchanged (R1 #609: never signed-in copy without a signed-in read);
+ *   - the library read failed: no note. Whose library it is is not known, and a paid viewer must not
+ *     read that their songs go;
+ *   - signed out (no session cookie, 401): the Free note, which is what a new song would get;
  *   - signed in, plan read still pending: no note;
  *   - signed in, plan known: libraryRetentionNote (pro/studio: none; anything else: Free note);
  *   - signed in, plan read FAILED: the Free note. A paid viewer reading "On Free, audio is
@@ -313,8 +316,8 @@ export type PlanRead = { kind: 'pending' } | { kind: 'known'; code: string } | {
  *     from someone who may be on Free.
  */
 export function historyRetentionNote(lib: LibraryReadKind, plan: PlanRead): string | null {
-  if (lib === 'loading') return null;
-  if (lib !== 'ok') return LIBRARY_NOTE_SIGNED_OUT;
+  if (lib === 'loading' || lib === 'error') return null;
+  if (lib === 'signed_out') return libraryRetentionNote(false, null);
   if (plan.kind === 'pending') return null;
   return libraryRetentionNote(true, plan.kind === 'known' ? plan.code : null);
 }

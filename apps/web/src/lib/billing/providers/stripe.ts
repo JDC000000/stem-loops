@@ -172,6 +172,7 @@ function _previousAttributes(data: { previous_attributes?: unknown }): BillingSu
   const prev = (data.previous_attributes ?? {}) as {
     status?: unknown;
     cancel_at_period_end?: unknown;
+    cancel_at?: unknown;
     items?: { data?: Array<{ price?: { id?: unknown } }> };
   };
   const out: BillingSubscriptionChange = {};
@@ -182,7 +183,9 @@ function _previousAttributes(data: { previous_attributes?: unknown }): BillingSu
       // Unknown previous status: leave it out.
     }
   }
-  if (typeof prev.cancel_at_period_end === 'boolean') out.cancelAtPeriodEnd = prev.cancel_at_period_end;
+  // Either field can carry the cancellation (see _endsWithPeriod).
+  if (prev.cancel_at_period_end === true || typeof prev.cancel_at === 'number') out.cancelAtPeriodEnd = true;
+  else if (prev.cancel_at_period_end === false || prev.cancel_at === null) out.cancelAtPeriodEnd = false;
   const priceId = prev.items?.data?.[0]?.price?.id;
   if (typeof priceId === 'string') {
     const plan = priceIdToPlan(priceId);
@@ -226,7 +229,7 @@ function _invoiceUserId(invoice: Stripe.Invoice): string {
 // route matches it by `name`, not instanceof (it only sees the provider
 // through the BillingProvider interface).
 export class BillingProviderUnavailableError extends Error {
-  constructor(what: string, cause: unknown) {
+  constructor(readonly what: string, cause: unknown) {
     super(`${what}: ${cause instanceof Error ? cause.message : String(cause)}`);
     this.name = 'BillingProviderUnavailableError';
   }
@@ -402,6 +405,14 @@ export function _mapStripeStatus(
   }
 }
 
+/** The plan stops at the end of the period it is in. Stripe says so with
+ *  cancel_at_period_end, or (it is deprecated in newer API versions) only with a
+ *  `cancel_at` date. A date after this period is a later end: not yet. */
+function _endsWithPeriod(sub: Stripe.Subscription, periodEnd: number | undefined): boolean {
+  if (sub.cancel_at_period_end) return true;
+  return typeof sub.cancel_at === 'number' && typeof periodEnd === 'number' && sub.cancel_at <= periodEnd;
+}
+
 function subFromStripe(sub: Stripe.Subscription): BillingSubscription {
   // API 2026-03-25.dahlia+ moved current_period_start/end to SubscriptionItem.
   const firstItem = sub.items.data[0];
@@ -430,7 +441,7 @@ function subFromStripe(sub: Stripe.Subscription): BillingSubscription {
     currentPeriodEnd: firstItem?.current_period_end
       ? new Date(firstItem.current_period_end * 1000)
       : null,
-    cancelAtPeriodEnd: sub.cancel_at_period_end,
+    cancelAtPeriodEnd: _endsWithPeriod(sub, firstItem?.current_period_end),
     createdAt: typeof sub.created === 'number' ? new Date(sub.created * 1000) : null,
   };
 }
@@ -497,7 +508,7 @@ export class StripeProvider implements BillingProvider {
     if (!session.url) {
       throw new Error('Stripe returned no session.url');
     }
-    return { sessionId: session.id, url: session.url };
+    return { sessionId: session.id, url: session.url, createdAt: session.created };
   }
 
   async createCreditPurchaseSession(
@@ -909,6 +920,25 @@ export class StripeProvider implements BillingProvider {
           amountRefunded: charge.amount_refunded ?? 0,
         };
       }
+      // The card's bank reported the payment as fraud. A dispute often follows;
+      // a refund made before it avoids that. A human decides (runbook
+      // subscription-refunds.md, R4), so nothing changes here.
+      case 'radar.early_fraud_warning.created': {
+        const w = event.data.object as Stripe.Radar.EarlyFraudWarning;
+        const charge = typeof w.charge === 'string' ? w.charge : w.charge.id;
+        return {
+          type: 'unhandled',
+          eventType: event.type,
+          alert: 'Early fraud warning on a payment; decide on a refund before it becomes a dispute',
+          alertDetail: {
+            charge,
+            payment_intent: typeof w.payment_intent === 'string' ? w.payment_intent : (w.payment_intent?.id ?? null),
+            fraud_type: w.fraud_type,
+            actionable: w.actionable,
+          },
+          alertIssue: ['fraud-warning', charge],
+        };
+      }
       default:
         return { type: 'unhandled', eventType: event.type };
     }
@@ -1055,31 +1085,7 @@ export class StripeProvider implements BillingProvider {
   async expireOpenCheckoutSessions(customerId: string, deadlineMs: number): Promise<{ expired: string[] }> {
     const client = getClient();
     const budget = _budget(deadlineMs);
-    const open: string[] = [];
-    let startingAfter: string | undefined;
-    for (;;) {
-      budget('checkout.sessions.list');
-      let page: Stripe.ApiList<Stripe.Checkout.Session>;
-      try {
-        page = await client.checkout.sessions.list(
-          {
-            customer: customerId,
-            status: 'open',
-            limit: 100,
-            ...(startingAfter ? { starting_after: startingAfter } : {}),
-          },
-          { ...STRIPE_WEBHOOK_READ_OPTIONS },
-        );
-      } catch (e) {
-        // A customer Stripe does not have has no sessions (L-4: never when
-        // the object exists in the OTHER mode; that is a config error).
-        if (isStripeGone(e)) break;
-        throw e;
-      }
-      for (const s of page.data) if (s.status === 'open') open.push(s.id);
-      if (!page.has_more || page.data.length === 0) break;
-      startingAfter = page.data[page.data.length - 1].id;
-    }
+    const open = (await this._openCheckoutSessions(customerId, budget)).map((x) => x.id);
     const expired: string[] = [];
     for (const id of open) {
       budget('checkout.sessions.expire');
@@ -1096,6 +1102,98 @@ export class StripeProvider implements BillingProvider {
       }
     }
     return { expired };
+  }
+
+  /** Every OPEN checkout session of the customer, all pages. */
+  private async _openCheckoutSessions(
+    customerId: string,
+    budget: (step: string) => void,
+  ): Promise<Stripe.Checkout.Session[]> {
+    const open: Stripe.Checkout.Session[] = [];
+    let startingAfter: string | undefined;
+    for (;;) {
+      budget('checkout.sessions.list');
+      let page: Stripe.ApiList<Stripe.Checkout.Session>;
+      try {
+        page = await getClient().checkout.sessions.list(
+          {
+            customer: customerId,
+            status: 'open',
+            limit: 100,
+            ...(startingAfter ? { starting_after: startingAfter } : {}),
+          },
+          { ...STRIPE_WEBHOOK_READ_OPTIONS },
+        );
+      } catch (e) {
+        // A customer Stripe does not have has no sessions (L-4: never when
+        // the object exists in the OTHER mode; that is a config error).
+        if (isStripeGone(e)) break;
+        throw e;
+      }
+      open.push(...page.data.filter((x) => x.status === 'open'));
+      if (!page.has_more || page.data.length === 0) break;
+      startingAfter = page.data[page.data.length - 1].id;
+    }
+    return open;
+  }
+
+  // A plan checkout stays payable for 24 h, and the live-subscription checks
+  // run only when a checkout is OPENED, so two open ones could both be paid.
+  // The route calls this right before those checks at Stripe. Ours only:
+  // createCheckoutSession stamps metadata.plan_code (a customer cannot set
+  // session metadata); a credit pack is a mode 'payment' session.
+  // Stripe refuses to expire a session that is no longer open. The re-read
+  // tells why: completed = a plan was just bought; expired = nothing to do;
+  // still open = a real failure, thrown.
+  // With `mine` (the one this request just created): every request that opens a
+  // checkout lists AFTER creating its own, so of two at the same moment at least
+  // one sees both. The newest (created, then id) wins whoever looks, so exactly
+  // one stays open. `mine` is taken as created even if the list lacks it.
+  async expireOpenPlanCheckouts(
+    customerId: string,
+    deadlineMs: number,
+    mine?: { sessionId: string; createdAt?: number },
+  ): Promise<{ justCompleted: boolean; superseded: boolean }> {
+    const client = getClient();
+    const budget = _budget(deadlineMs);
+    const ours = (await this._openCheckoutSessions(customerId, budget)).filter(
+      (s) => s.mode === 'subscription' && !!s.metadata?.plan_code && s.id !== mine?.sessionId,
+    );
+    const at = mine?.createdAt ?? 0;
+    const superseded = !!mine && ours.some((s) => s.created > at || (s.created === at && s.id > mine.sessionId));
+    if (mine && superseded) {
+      await this._expirePlanCheckouts(client, [mine.sessionId], budget);
+      return { justCompleted: false, superseded };
+    }
+    const justCompleted = await this._expirePlanCheckouts(client, ours.map((s) => s.id), budget);
+    if (mine && justCompleted) await this._expirePlanCheckouts(client, [mine.sessionId], budget);
+    return { justCompleted, superseded };
+  }
+
+  /** Expires each one; true when one of them had just been completed. */
+  private async _expirePlanCheckouts(
+    client: Stripe,
+    ids: string[],
+    budget: (step: string) => void,
+  ): Promise<boolean> {
+    let justCompleted = false;
+    for (const id of ids) {
+      budget('checkout.sessions.expire');
+      try {
+        await client.checkout.sessions.expire(
+          id,
+          {},
+          { ...STRIPE_WEBHOOK_READ_OPTIONS, idempotencyKey: `plan-expire-${id}-${randomUUID()}` },
+        );
+      } catch (e) {
+        if (isStripeGone(e)) continue;
+        budget('checkout.sessions.retrieve');
+        const now = await client.checkout.sessions.retrieve(id, {}, { ...STRIPE_WEBHOOK_READ_OPTIONS });
+        if (now.status === 'open') throw e;
+        if (now.status === 'complete') justCompleted = true;
+      }
+    }
+    return justCompleted;
   }
 
   // QA-72 layer 2 (webhook backstop). The CALLER has proven the account was

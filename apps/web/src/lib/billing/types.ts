@@ -51,6 +51,8 @@ export interface BillingCustomer {
 export interface BillingCheckoutResult {
   sessionId: string;
   url: string;
+  /** When the provider created it (epoch seconds), for expireOpenPlanCheckouts' `mine`. */
+  createdAt?: number;
 }
 
 export interface BillingPortalResult {
@@ -215,10 +217,13 @@ export type BillingEvent =
   | {
       type: 'unhandled';
       eventType: string;
-      /** Set when money may have been taken but nothing was granted (review
-       *  L-5). The route answers 200 and raises this to Sentry. */
+      /** Set when a human must look: money may have been taken but nothing was
+       *  granted (review L-5), or the bank reported fraud. The route answers
+       *  200 and raises this to Sentry. */
       alert?: string;
       alertDetail?: Record<string, unknown>;
+      /** Sentry fingerprint: one issue per value. */
+      alertIssue?: string[];
     };
 
 // The 9-method contract from TSD §1.1.
@@ -302,6 +307,22 @@ export interface BillingProvider {
    *  provider's own value. Bounded read; throws on timeout or error. Optional:
    *  a provider without it gets the DB check only. */
   listLiveSubscriptions?(customerId: string): Promise<Array<{ id: string; status: string }>>;
+
+  /** Before a new PLAN checkout: expire the customer's open plan checkouts
+   *  (never credit-pack ones), so two tabs cannot both be paid.
+   *  `justCompleted`: one was completed while this ran, so the customer has
+   *  bought a plan and no new checkout may start. Bounded; throws on any
+   *  other refusal. Optional: a provider without it expires nothing.
+   *
+   *  Called again right AFTER creating one, with `mine`: two requests at the
+   *  same moment can both pass the first call. The newest one stays and the
+   *  others are expired. `superseded`: `mine` was not the newest. When either
+   *  answer is true `mine` is expired too, and its url must not be handed out. */
+  expireOpenPlanCheckouts?(
+    customerId: string,
+    deadlineMs: number,
+    mine?: { sessionId: string; createdAt?: number },
+  ): Promise<{ justCompleted: boolean; superseded: boolean }>;
 
   /** QA-72. Account deletion: expire every OPEN checkout session of the
    *  customer, so none can be completed (and bill) after the account is gone.

@@ -17,6 +17,8 @@
  *      starts it turns neutral (never lime) and reads "Download again", beside "8 drum loops
  *      downloading" (not "downloaded": the page cannot know the file landed). The polite live
  *      region says the same.
+ *      On a phone or tablet the ZIP is not saved by itself (its browser may ignore a download that no
+ *      tap started): the button then reads "Save ZIP of 48 loops", and that tap saves it.
  *   3. One quiet line: "24-bit WAV, bar-length loops." plus, for an unmade song, "Takes about a minute
  *      the first time." The drag sentence shows only while a loop row is on screen, and never on
  *      touch screens (loops-page.css `.lp-drag-hint`).
@@ -41,6 +43,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Job, Loop } from '@stem-loops/types';
 import { LoopCard, loopTitles } from '@/components/LoopCard';
+import { SESSION_PROBE_URL, readSessionProbe } from '@/lib/job-poll';
 import { downloadLoopPack } from '@/lib/zipLoops';
 import {
   LOOPS_CLOSED_SHORT,
@@ -129,7 +132,7 @@ export function chosenLoopsPhrase(chosenStems: readonly string[], made: readonly
 
 /** "48 loops downloading", "8 drum loops downloading": the finish line (round 3: not "downloaded"). */
 export function downloadingLine(phrase: string): string {
-  const p = phrase.replace(/^all /, '');
+  const p = zipWords(phrase);
   return `${p.charAt(0).toUpperCase()}${p.slice(1)} downloading`;
 }
 
@@ -137,9 +140,12 @@ export function downloadingLine(phrase: string): string {
  *  browser has had the ZIP for a while) and says what happened instead. */
 export const DOWNLOAD_SETTLED_MS = 8000;
 
+/** "48 loops", "8 drum loops": the chosen loops as said of a ZIP ("ZIP of ..."). */
+const zipWords = (phrase: string): string => phrase.replace(/^all /, '');
+
 /** "ZIP of 48 loops started", "ZIP of 8 drum loops started": the finish line once it has settled. */
 export function startedLine(phrase: string): string {
-  return `ZIP of ${phrase.replace(/^all /, '')} started`;
+  return `ZIP of ${zipWords(phrase)} started`;
 }
 
 /** "drums and bass", "drums, bass and keys". */
@@ -178,15 +184,19 @@ export function primaryState(
   return { kind: 'get', count: chosen.length, ready: chosen.every(isCut) };
 }
 
+/** The cut was refused because the session ended: trying again cannot work, signing in can. */
+export class SignedOutError extends Error {}
+export const SIGNED_OUT_CUT = 'You’re signed out, so we can’t make your loops.';
+
 export interface LoopResultsDeps {
-  /** POST /api/jobs/:id/loops — ask for the cut (the whole song: see the header). */
+  /** POST /api/jobs/:id/loops — ask for the cut (the whole song: see the header). Throws SignedOutError when the session ended. */
   requestCut: (jobId: string) => Promise<void>;
   /**
    * Re-read this job's loop rows so freshly cut ones (and their signed URLs) arrive.
    * Returns the rows, or nothing when it could not read them (the poll just tries again).
    */
   refresh: (jobId: string) => Promise<LoopRow[] | null | void>;
-  /** The ZIP. Injectable so a test need not drive a real Blob/anchor. */
+  /** The ZIP: saved, or (on a phone) the function that saves it. Injectable so a test need not drive a real Blob/anchor. */
   zip: typeof downloadLoopPack;
   /** GET /api/jobs/:id/loops `request.status` (the latest request), or null. Read once on open (resume) and
    *  while a cut brings no new loop (to stop when it is over). Optional: absent does neither. */
@@ -199,7 +209,13 @@ export interface LoopResultsDeps {
 export const defaultDeps: LoopResultsDeps = {
   requestCut: async (jobId) => {
     const res = await fetch(`/api/jobs/${jobId}/loops`, { method: 'POST' });
-    if (!res.ok) throw new Error(`cut request failed: ${res.status}`);
+    if (res.ok) return;
+    // Signed out, the route answers the same 404 as for a song that is gone: ask the session which.
+    if (res.status === 404) {
+      const probe = await fetch(SESSION_PROBE_URL, { cache: 'no-store' }).catch(() => null);
+      if (probe && readSessionProbe(probe).kind === 'missing') throw new SignedOutError();
+    }
+    throw new Error(`cut request failed: ${res.status}`);
   },
   // NOT a page reload. A reload reset `cutting` mid-cut, so the page came back
   // showing part of the set beside a "Cut N loops" button and stopped polling (W4
@@ -292,6 +308,11 @@ export function LoopResults({
   // A ZIP started by itself during this make (early): the end of the make then announces nothing,
   // so the live region never says "downloading" and then "ready" (round 5, m1).
   const zippedEarly = useRef(false);
+  // A built ZIP that a tap saves (phones and tablets). Kept once saved, so "Download again" needs no
+  // second build; a change of parts lets it go.
+  const [held, setHeld] = useState<{ key: string; words: string; save: () => void; saved: boolean } | null>(null);
+  // The last ZIP failed: its links may be too old (they last up to 24 hours), so the next try reads new ones.
+  const askNewLinks = useRef(false);
   // The choice that was last downloaded ("8 drum loops downloaded" until the choice changes).
   const [downloadedKey, setDownloadedKey] = useState<string | null>(null);
   const [announce, setAnnounce] = useState('');
@@ -451,25 +472,52 @@ export function LoopResults({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [making, pending, deps, job.id, pollTick]);
 
+  const saved = useCallback((words: string, key: string) => {
+    setDownloadedKey(key);
+    setZipCount((n) => n + 1);
+    // Round 5 (m7): a second identical line would not be announced again, so it says "again".
+    const line = `${downloadingLine(words)}.`;
+    setAnnounce((prev) => (prev === line ? `${downloadingLine(words)} again.` : line));
+  }, []);
+
   const doZip = useCallback(
     async (rows: LoopRow[], words: string, key: string) => {
       setZipError(null);
+      setHeld(null);
       setZipping(true);
       try {
-        await deps.zip(rows, title);
-        setDownloadedKey(key);
-        setZipCount((n) => n + 1);
-        // Round 5 (m7): a second identical line would not be announced again, so it says "again".
-        const line = `${downloadingLine(words)}.`;
-        setAnnounce((prev) => (prev === line ? `${downloadingLine(words)} again.` : line));
+        let linked = rows;
+        if (askNewLinks.current) {
+          const read = (await deps.refresh(job.id).catch(() => null)) || null;
+          if (read) {
+            setFresh(read);
+            const byId = new Map(read.map((l) => [l.id, l]));
+            linked = rows.map((l) => byId.get(l.id) ?? l);
+          }
+        }
+        const save = await deps.zip(linked, title);
+        askNewLinks.current = false;
+        if (typeof save === 'function') {
+          setHeld({ key, words, save, saved: false });
+          setAnnounce(`Your ZIP of ${zipWords(words)} is ready to save.`);
+        } else saved(words, key);
       } catch {
+        askNewLinks.current = true;
+        setAnnounce(''); // an earlier "ready to save" is no longer true
         setZipError('We could not build the ZIP. Try again.');
       } finally {
         setZipping(false);
       }
     },
-    [deps, title],
+    [deps, title, job.id, saved],
   );
+
+  const saveHeld = () => {
+    if (!held) return;
+    held.save();
+    setHeld({ ...held, saved: true });
+    saved(held.words, held.key);
+  };
 
   // The loops of the PRESSED set (wantZip, the choice at the press), and the words for them.
   const pressedZip = useCallback(() => {
@@ -526,16 +574,18 @@ export function LoopResults({
     try {
       await deps.requestCut(job.id);
       requestTaken.current = true;
-    } catch {
+    } catch (e) {
       setMaking(false);
       wantZip.current = null;
-      setCutError('We could not start making your loops. Try again.');
+      setCutError(e instanceof SignedOutError ? SIGNED_OUT_CUT : 'We could not start making your loops. Try again.');
     }
   }, [zipping, making, state, doZip, chosenCut, chosenStems, phrase, chosenKey, closedReason, deps, job.id]);
 
   const choose = (next: readonly string[]) => {
     setChosen(next);
     setCutError(null);
+    setHeld(null);
+    setAnnounce(''); // it spoke of the parts chosen before
     if (next.length === 0) return;
     const list = STEM_ORDER.filter((s) => next.includes(s) && made.includes(s));
     deps.saveParts?.(list.length === made.length ? ALL_PARTS : list);
@@ -569,33 +619,36 @@ export function LoopResults({
       setComp(Math.max(0, fullH.current - h));
     }
     setDockH(h);
-  }, [stuck, chosenKey, state.kind, downloadedKey, made.length]);
+  }, [stuck, chosenKey, state.kind, downloadedKey, made.length, held]);
 
   // A closed song (past its window, or kept no stems) cannot be made. Its already-cut loops stay
   // downloadable unless the song itself is gone (expired).
   const blocked = closedReason !== null && ((state.kind === 'get' && !state.ready) || state.kind === 'making' || closedReason === 'expired');
-  const downloaded = downloadedKey !== null && downloadedKey === chosenKey && state.kind === 'get' && state.ready && !zipping;
+  // A ZIP waiting for its tap is the one thing to do, whatever else the page is doing.
+  const toSave = held && !held.saved ? held : null;
+  const downloaded = !toSave && downloadedKey !== null && downloadedKey === chosenKey && state.kind === 'get' && state.ready && !zipping;
 
   // Round 3 (R2 Opus M1): ONE stable <button> through making, preparing, downloaded and "choose a
   // part", so a keyboard user who pressed it keeps focus at the moment of success. It is never
   // `disabled` (a disabled button drops focus); an unpressable state is aria-disabled and onPress
   // ignores it. Only the closed state swaps it for a link (there is nothing to press).
-  const zippingNow = state.kind === 'get' && zipping;
-  const inert = state.kind === 'making' || zippingNow || state.kind === 'none';
-  const pct = state.kind === 'making' ? Math.round((state.done / Math.max(1, state.total)) * 100) : 0;
-  const primary: React.ReactNode = blocked ? (
+  const view: PrimaryState = toSave ? { kind: 'get', count: chosenLoops.length, ready: true } : state;
+  const zippingNow = view.kind === 'get' && zipping;
+  const inert = view.kind === 'making' || zippingNow || view.kind === 'none';
+  const pct = view.kind === 'making' ? Math.round((view.done / Math.max(1, view.total)) * 100) : 0;
+  const primary: React.ReactNode = blocked && !toSave ? (
     <a href="/" className="jp-primary lp-primary" data-testid="remake-song" aria-describedby={quietId}>
       Add this song again
     </a>
   ) : (
     <button
       type="button"
-      onClick={downloaded ? () => void doZip(chosenCut, phrase, chosenKey) : onPress}
+      onClick={toSave || (downloaded && held?.key === chosenKey) ? saveHeld : downloaded ? () => void doZip(chosenCut, phrase, chosenKey) : onPress}
       aria-disabled={inert ? 'true' : undefined}
-      aria-busy={state.kind === 'making' || zippingNow ? 'true' : undefined}
-      aria-describedby={state.kind === 'none' ? undefined : quietId}
+      aria-busy={view.kind === 'making' || zippingNow ? 'true' : undefined}
+      aria-describedby={view.kind === 'none' ? undefined : quietId}
       className={
-        state.kind === 'get' && !zippingNow && !downloaded
+        view.kind === 'get' && !zippingNow && !downloaded
           ? 'jp-primary lp-primary'
           : downloaded
             ? 'lp-primary lp-again-primary'
@@ -605,19 +658,21 @@ export function LoopResults({
       // press does: "cut-loops" while the loops are not made (or being made), "zip-loops" once they
       // are, including "Download again". Browser journey j1 waits for cut-loops, then for zip-loops
       // after the cut, and presses zip-loops for a .zip (packages/web-browser-gate/journeys).
-      data-testid={state.kind === 'none' ? 'no-parts' : state.kind === 'get' && state.ready ? 'zip-loops' : 'cut-loops'}
+      data-testid={view.kind === 'none' ? 'no-parts' : view.kind === 'get' && view.ready ? 'zip-loops' : 'cut-loops'}
     >
-      {state.kind === 'making' && <span className="lp-busy-fill" style={{ width: `${pct}%` }} aria-hidden="true" />}
+      {view.kind === 'making' && <span className="lp-busy-fill" style={{ width: `${pct}%` }} aria-hidden="true" />}
       <span className="lp-busy-text">
-        {state.kind === 'making'
-          ? `Making loops… ${state.done} of ${state.total}`
+        {view.kind === 'making'
+          ? `Making loops… ${view.done} of ${view.total}`
           : zippingNow
             ? `Preparing ${phrase}…`
-            : downloaded
-              ? 'Download again'
-              : state.kind === 'get'
-                ? `Download ${phrase}`
-                : 'Choose at least one part'}
+            : toSave
+              ? `Save ZIP of ${zipWords(toSave.words)}`
+              : downloaded
+                ? 'Download again'
+                : view.kind === 'get'
+                  ? `Download ${phrase}`
+                  : 'Choose at least one part'}
       </span>
     </button>
   );
@@ -738,6 +793,14 @@ export function LoopResults({
       {cutError && (
         <p role="alert" className="lp-alert" data-testid="cut-error">
           {cutError}
+          {cutError === SIGNED_OUT_CUT && (
+            <>
+              {' '}
+              <a className="lp-link" href={`/login?return_to=${encodeURIComponent(`/loops?job=${job.id}`)}`}>
+                Sign in
+              </a>
+            </>
+          )}
         </p>
       )}
 

@@ -112,7 +112,7 @@ const ERRCOPY = await import(dataUrl(toJs(read('lib/error-copy.ts'))));
 test('F72: the two RATE_LIMITED sentences exist, differ, and do not borrow each other\'s reason', () => {
   const per = ERRCOPY.RATE_LIMITED_PER_CLIENT_MSG;
   const ceiling = ERRCOPY.RATE_LIMITED_SPEND_CEILING_MSG;
-  assert.equal(per, "You're sending requests too fast. Wait a minute and try again.");
+  assert.equal(per, "You're adding songs too fast. Wait a minute, then try again.");
   assert.notEqual(per, ceiling);
   assert.doesNotMatch(per, /capacity|busy|on our end/i);
   assert.doesNotMatch(ceiling, /too fast|going a bit fast|you've hit/i);
@@ -136,15 +136,15 @@ test('F72: no route or player still sends the old two-causes-in-one sentence', (
   }
 });
 
-test('F72: the stems route literal is the per-client sentence from error-copy.ts', () => {
+test('F72: the stems route reads a song, so its sentence is about requests, not about adding songs', () => {
   const m = read('app/api/jobs/[id]/stems/route.ts').match(/const RATE_LIMIT_MSG = "([^"]*)";/);
   assert.ok(m, 'the stems route keeps its RATE_LIMIT_MSG literal');
-  assert.equal(m[1], ERRCOPY.RATE_LIMITED_PER_CLIENT_MSG);
+  assert.equal(m[1], "You're sending requests too fast. Wait a minute and try again.");
 });
 
 test('F72: admission.ts routes the spend ceiling to its own result, not the per-client one', () => {
   const src = read('lib/admission.ts');
-  assert.match(src, /spendCeilingUsd\(\)\) return SPEND_CEILING;/);
+  assert.match(src, /if \(total >= ceiling\) return SPEND_CEILING;/);
   assert.match(src, /reason: 'spend_ceiling',\s*message: RATE_LIMITED_SPEND_CEILING_MSG/);
   assert.match(src, /reason: 'per_client',\s*message: RATE_LIMITED_PER_CLIENT_MSG/);
 });
@@ -270,7 +270,7 @@ const SAYS_561 = [
   ['components/play/Player.tsx', '${list} ${verb} not available for this song. Every other part still plays.', 'not available for this track. Every'],
   ['components/play/Player.tsx', "MEDIA_FALLBACK_TITLE = 'Your song';", "'Your track'"],
   ['app/jobs/[id]/JobView.tsx', "so we don't know where your song is. \"", 'know where your track is'],
-  ['app/jobs/[id]/JobView.tsx', "'song is. It may well be fine, and this is our fault, not your connection. '", "'track is. It may well"],
+  ['app/jobs/[id]/JobView.tsx', "`song is. It may well be fine${trouble.status >= 500 ? ', and this is our fault, not your connection' : ''}. `", "'track is. It may well"],
   ['app/jobs/[id]/JobView.tsx', '`Your song has been waiting in line for more than', 'Your track has been waiting'],
   ['app/jobs/[id]/JobView.tsx', '`Your song stopped making progress more than', 'Your track stopped making'],
   ['app/jobs/[id]/JobView.tsx', 'or start over with the song.', 'start over with the track'],
@@ -372,7 +372,7 @@ test('#561: JobView.tsx trouble and stall messages are whole sentences', () => {
     `? "This page couldn't reach the server for the last few tries, so we don't know where your song is. " +`,
     `'It may well be fine. Check your connection and try again.'`,
     ": `Our server answered the last few tries with an error (${trouble.status}), so we don't know where your ` +",
-    `'song is. It may well be fine, and this is our fault, not your connection. ' +`,
+    "`song is. It may well be fine${trouble.status >= 500 ? ', and this is our fault, not your connection' : ''}. ` +",
     `'We are still checking in the background.'}`,
     '? `Your song has been waiting in line for more than ${minutes(QUEUED_STALL_MS)} minutes and nothing has picked it up.`',
     ': `Your song stopped making progress more than ${minutes(ACTIVE_STALL_MS)} minutes ago.`}{\' \'}',

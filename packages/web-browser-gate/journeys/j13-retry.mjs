@@ -102,7 +102,7 @@ export default async function run() {
           if (route.request().method() !== 'POST') return route.continue();
           posts += 1;
           return route.fulfill({ status: 429, contentType: 'application/json',
-            body: JSON.stringify({ error_code: 'RATE_LIMITED', message: "You're sending requests too fast. Wait a minute and try again." }) });
+            body: JSON.stringify({ error_code: 'RATE_LIMITED', message: "You're adding songs too fast. Wait a minute, then try again." }) });
         });
         await btn.tap();
         await page.waitForFunction(() => /too fast/.test(document.querySelector('[data-testid="job-retry-note"]')?.textContent ?? ''), null, { timeout: 10_000 }).catch(() => {});

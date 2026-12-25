@@ -31,6 +31,8 @@ const toJs = (src) =>
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
   }).outputText;
 const dataUrl = (js) => 'data:text/javascript;base64,' + Buffer.from(js).toString('base64');
+// admission.ts reports the spend thresholds; not this file's subject.
+const SENTRY_URL = dataUrl('export const captureException = () => {}; export const captureMessage = () => {};');
 const read = (p) => toJs(readFileSync(SRC(p), 'utf8'));
 
 // ── fake database: the statements admission.ts and the anon INSERTs issue ──────────
@@ -50,6 +52,9 @@ const dbStub = dataUrl(`
     }
     if (/FROM job_events WHERE created_at >= NOW\\(\\) - INTERVAL '24 hours'/.test(s))
       return ok([{ total: f.spend ?? '0' }]);
+    // Songs in progress for one account (account-song-limits*.test.mjs): none here.
+    if (/^SELECT pg_advisory_xact_lock\\(hashtext\\(\\$1 \\|\\| ':' \\|\\| \\$2::text\\)\\)$/.test(s)) return ok([{}]);
+    if (/^SELECT COUNT\\(\\*\\)::int AS in_flight FROM jobs WHERE user_id = \\$1::uuid/.test(s)) return ok([{ in_flight: 0 }]);
     // PR #300 MF-1/MF-2: per-IP advisory locks, the signed-out caps pre-check and the
     // presign record (write + read). Not what this file tests; answered permissively.
     if (/^SELECT pg_advisory_xact_lock\\(hashtextextended\\('(anon-caps|rate):' \\|\\| \\$1, 0\\)\\)$/.test(s)) return ok([{}]);
@@ -101,6 +106,7 @@ const stub = {
 
 const ERRCOPY = dataUrl(read('lib/error-copy.ts'));
 const ADMISSION_JS = read('lib/admission.ts')
+    .replace(/from ['"]@sentry\/nextjs['"]/g, `from '${SENTRY_URL}'`)
   .replace(/from ['"]@\/lib\/db['"]/g, `from '${dbStub}'`)
   .replace(/from ['"]@\/lib\/error-copy['"]/g, `from '${ERRCOPY}'`);
 const ADMISSION = dataUrl(ADMISSION_JS);
@@ -167,7 +173,7 @@ afterEach(() => {
 
 test('global cap reached → AT_CAPACITY (not RATE_LIMITED), with Retry-After seconds and copy', async () => {
   globalThis.__b8.inFlight = 20;
-  const r = await admission.checkAdmission('iphash');
+  const r = await admission.checkAdmission('iphash', true);
   assert.equal(r.allowed, false);
   assert.equal(r.error_code, 'AT_CAPACITY');
   assert.equal(r.retry_after_s, 120);
@@ -178,28 +184,28 @@ test('global cap reached → AT_CAPACITY (not RATE_LIMITED), with Retry-After se
 
 test('the cap boundary is unchanged: 19 in flight is admitted, 20 is refused (default 20)', async () => {
   globalThis.__b8.inFlight = 19;
-  assert.deepEqual(await admission.checkAdmission('iphash'), { allowed: true, error_code: null });
+  assert.deepEqual(await admission.checkAdmission('iphash', true), { allowed: true, error_code: null });
   globalThis.__b8.inFlight = 20;
-  assert.equal((await admission.checkAdmission('iphash')).error_code, 'AT_CAPACITY');
+  assert.equal((await admission.checkAdmission('iphash', true)).error_code, 'AT_CAPACITY');
   globalThis.__b8.inFlight = 21;
-  assert.equal((await admission.checkAdmission('iphash')).error_code, 'AT_CAPACITY');
+  assert.equal((await admission.checkAdmission('iphash', true)).error_code, 'AT_CAPACITY');
 });
 
 test('per-client limit returns exactly RATE_LIMITED with reason per_client and its own sentence (F72)', async () => {
   globalThis.__b8.recent = 5;
-  assert.deepEqual(await admission.checkAdmission('iphash'), {
+  assert.deepEqual(await admission.checkAdmission('iphash', true), {
     allowed: false,
     error_code: 'RATE_LIMITED',
     reason: 'per_client',
-    message: "You're sending requests too fast. Wait a minute and try again.",
+    message: "You're adding songs too fast. Wait a minute, then try again.",
   });
   globalThis.__b8.recent = 4;
-  assert.deepEqual(await admission.checkAdmission('iphash'), { allowed: true, error_code: null });
+  assert.deepEqual(await admission.checkAdmission('iphash', true), { allowed: true, error_code: null });
 });
 
 test('a client over its own limit while the site is also full is told RATE_LIMITED (it is their limit too)', async () => {
   Object.assign(globalThis.__b8, { recent: 5, inFlight: 50 });
-  assert.equal((await admission.checkAdmission('iphash')).error_code, 'RATE_LIMITED');
+  assert.equal((await admission.checkAdmission('iphash', true)).error_code, 'RATE_LIMITED');
 });
 
 // ───────────────────────── ADMISSION_MAX_IN_FLIGHT ─────────────────────────
@@ -207,15 +213,15 @@ test('a client over its own limit while the site is also full is told RATE_LIMIT
 test('ADMISSION_MAX_IN_FLIGHT overrides the cap (both lower and higher than 20)', async () => {
   process.env.ADMISSION_MAX_IN_FLIGHT = '3';
   globalThis.__b8.inFlight = 2;
-  assert.equal((await admission.checkAdmission('iphash')).allowed, true);
+  assert.equal((await admission.checkAdmission('iphash', true)).allowed, true);
   globalThis.__b8.inFlight = 3;
-  assert.equal((await admission.checkAdmission('iphash')).error_code, 'AT_CAPACITY');
+  assert.equal((await admission.checkAdmission('iphash', true)).error_code, 'AT_CAPACITY');
 
   process.env.ADMISSION_MAX_IN_FLIGHT = '40';
   globalThis.__b8.inFlight = 39;
-  assert.equal((await admission.checkAdmission('iphash')).allowed, true, '20 must no longer be the cap');
+  assert.equal((await admission.checkAdmission('iphash', true)).allowed, true, '20 must no longer be the cap');
   globalThis.__b8.inFlight = 40;
-  assert.equal((await admission.checkAdmission('iphash')).error_code, 'AT_CAPACITY');
+  assert.equal((await admission.checkAdmission('iphash', true)).error_code, 'AT_CAPACITY');
 });
 
 test('garbage ADMISSION_MAX_IN_FLIGHT falls back to 20, and warns exactly once', async () => {
@@ -228,9 +234,9 @@ test('garbage ADMISSION_MAX_IN_FLIGHT falls back to 20, and warns exactly once',
       process.env.ADMISSION_MAX_IN_FLIGHT = bad;
       assert.equal(mod.maxInFlight(), 20, `"${bad}" must fall back to the default`);
       globalThis.__b8.inFlight = 19;
-      assert.equal((await mod.checkAdmission('iphash')).allowed, true, `"${bad}": 19 admitted`);
+      assert.equal((await mod.checkAdmission('iphash', true)).allowed, true, `"${bad}": 19 admitted`);
       globalThis.__b8.inFlight = 20;
-      assert.equal((await mod.checkAdmission('iphash')).error_code, 'AT_CAPACITY', `"${bad}": 20 refused`);
+      assert.equal((await mod.checkAdmission('iphash', true)).error_code, 'AT_CAPACITY', `"${bad}": 20 refused`);
     }
   } finally {
     console.warn = orig;
@@ -287,7 +293,7 @@ test('POST /api/jobs per-client limit is still 429 RATE_LIMITED, with the per-cl
   const res = await postUploadJob();
   assert.equal(res.status, 429);
   assert.equal(res.body.error_code, 'RATE_LIMITED');
-  assert.equal(res.body.message, "You're sending requests too fast. Wait a minute and try again.");
+  assert.equal(res.body.message, "You're adding songs too fast. Wait a minute, then try again.");
   assert.equal(res.headers.get('Retry-After'), null);
 });
 
@@ -325,7 +331,7 @@ test('POST /api/uploads per-client throttle → 429 with the per-client copy', a
   const res = await presign();
   assert.equal(res.status, 429);
   assert.equal(res.body.error_code, 'RATE_LIMITED');
-  assert.equal(res.body.message, "You're sending requests too fast. Wait a minute and try again.");
+  assert.equal(res.body.message, "You're adding songs too fast. Wait a minute, then try again.");
 });
 
 test('POST /api/jobs under both limits still creates the job (201)', async () => {

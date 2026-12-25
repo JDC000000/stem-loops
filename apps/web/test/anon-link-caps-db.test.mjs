@@ -67,6 +67,7 @@ const errorCopy = dataUrl(toJs(read('src/lib/error-copy.ts')));
 
 function admissionModule() {
   let js = toJs(read('src/lib/admission.ts'))
+    .replace(/from ['"]@sentry\/nextjs['"]/g, `from '${dataUrl('export const captureException = () => {}; export const captureMessage = () => {};')}'`)
     .replace(/from ['"]@\/lib\/db['"]/g, `from '${dbStub}'`)
     .replace(/from ['"]@\/lib\/error-copy['"]/g, `from '${errorCopy}'`);
   // Test switch: skip the ADVISORY pre-check so the INSERT's own WHERE is what refuses.

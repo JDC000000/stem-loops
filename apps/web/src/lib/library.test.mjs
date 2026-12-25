@@ -1,11 +1,11 @@
 // Run: pnpm --filter web test
 // The /history list: library rows (server deadline) merged with this browser's anonymous history.
-import { FREE_RETENTION_HOURS, RETENTION_HOURS } from './retention.ts';
+import { FREE_RETENTION_HOURS } from './retention.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   listedSongs, filterSongs, sortSongs, bpmKey, searchFold, readLastOpened, recordLastOpened, stateChip,
-  LIBRARY_NOTE_SIGNED_IN, LIBRARY_NOTE_SIGNED_OUT, libraryRetentionNote, historyRetentionNote, isPaidPlanCode, REMAKE_COST, REMAKE_LABEL, AUDIO_EXPIRED, LAST_OPENED_KEY, SORT_LABELS,
+  LIBRARY_NOTE_FREE, libraryRetentionNote, historyRetentionNote, isPaidPlanCode, REMAKE_COST, REMAKE_LABEL, AUDIO_EXPIRED, LAST_OPENED_KEY, SORT_LABELS,
 } from './library.ts';
 
 const NOW = Date.parse('2026-11-15T12:00:00Z');
@@ -45,15 +45,13 @@ test('the library row wins over the same id in this browser; newest first; expir
   assert.deepEqual(out.map((s) => [s.id, s.source]), [[B, 'browser'], [A, 'library']]);
 });
 
-test('notes: Free\'s figures stay exact (7 days signed in, 24 hours signed out); the paid library names both terms', () => {
-  assert.equal(LIBRARY_NOTE_SIGNED_OUT, 'Files are deleted after 24 hours.');
-  assert.ok(LIBRARY_NOTE_SIGNED_OUT.includes(`after ${RETENTION_HOURS} hours`), 'signed out: RETENTION_HOURS');
-  assert.ok(LIBRARY_NOTE_SIGNED_IN.includes(`after ${FREE_RETENTION_HOURS / 24} days`), 'signed in: FREE_RETENTION_HOURS');
+test('notes: Free\'s figure stays exact, 7 days, the same signed in and out', () => {
+  assert.ok(LIBRARY_NOTE_FREE.includes(`after ${FREE_RETENTION_HOURS / 24} days`), 'FREE_RETENTION_HOURS');
   // Design audit 2026-11-30, #1: one line. PB-1: Free's 24 h stays exact; the full policy is on /help and /pricing.
-  assert.equal(LIBRARY_NOTE_SIGNED_IN, 'On Free, audio is deleted after 7 days. Download what you want to keep.');
-  assert.doesNotMatch(LIBRARY_NOTE_SIGNED_IN + LIBRARY_NOTE_SIGNED_OUT, /on our side|forever|unlimited/i);
+  assert.equal(LIBRARY_NOTE_FREE, 'On Free, audio is deleted after 7 days. Download what you want to keep.');
+  assert.doesNotMatch(LIBRARY_NOTE_FREE, /on our side|forever|unlimited/i);
   // R1 (#609): no re-make promise. Re-make fails for uploads, a Free user out of songs and dead links.
-  assert.doesNotMatch(LIBRARY_NOTE_SIGNED_IN + LIBRARY_NOTE_SIGNED_OUT, /re-?make|any song/i);
+  assert.doesNotMatch(LIBRARY_NOTE_FREE, /re-?make|any song/i);
 });
 
 // 27C S3 (Jon 2026-12-13): Free keeps today's note exactly; any paid tier sees no note; an
@@ -73,17 +71,17 @@ for (const [name, unknown] of [
   ['unexpected code', 'enterprise'], ['wrong case', 'Pro'], ['a number', 1], ['an object', { plan_code: 'pro' }],
 ]) {
   test(`27C S3: signed in, plan unknown (${name}) -> the Free note (safe default)`, () => {
-    assert.equal(libraryRetentionNote(true, unknown), LIBRARY_NOTE_SIGNED_IN);
+    assert.equal(libraryRetentionNote(true, unknown), LIBRARY_NOTE_FREE);
     assert.equal(isPaidPlanCode(unknown), false);
   });
 }
-test('27C S3: signed out -> the signed-out note, whatever the plan', () => {
-  for (const p of ['free', 'pro', 'studio', null]) assert.equal(libraryRetentionNote(false, p), LIBRARY_NOTE_SIGNED_OUT);
+test('signed out -> the Free note, whatever the plan', () => {
+  for (const p of ['free', 'pro', 'studio', null]) assert.equal(libraryRetentionNote(false, p), LIBRARY_NOTE_FREE);
 });
 
 // PR-20 (28C, #925 F4): the note /history shows NOW, for every library read kind x plan read
 // state. Exact table: no note while the library or (signed in) the plan is pending; a failed
-// plan read shows the Free note; signed out / library error shows the signed-out note.
+// plan read shows the Free note; signed out shows the Free note; a failed library read shows none.
 const PLAN_READS = {
   pending: { kind: 'pending' },
   'known free': { kind: 'known', code: 'free' },
@@ -95,9 +93,9 @@ const PLAN_READS = {
   failed: { kind: 'failed' },
 };
 const WANT_OK = {
-  pending: null, 'known free': LIBRARY_NOTE_SIGNED_IN, 'known pro': null, 'known studio': null,
-  'known enterprise': LIBRARY_NOTE_SIGNED_IN, 'known Pro (case)': LIBRARY_NOTE_SIGNED_IN, 'known empty': LIBRARY_NOTE_SIGNED_IN,
-  failed: LIBRARY_NOTE_SIGNED_IN,
+  pending: null, 'known free': LIBRARY_NOTE_FREE, 'known pro': null, 'known studio': null,
+  'known enterprise': LIBRARY_NOTE_FREE, 'known Pro (case)': LIBRARY_NOTE_FREE, 'known empty': LIBRARY_NOTE_FREE,
+  failed: LIBRARY_NOTE_FREE,
 };
 test('PR-20: historyRetentionNote, every library kind x plan read (exact table)', () => {
   const got = {};
@@ -105,7 +103,7 @@ test('PR-20: historyRetentionNote, every library kind x plan read (exact table)'
   for (const lib of ['loading', 'ok', 'signed_out', 'error']) {
     for (const [name, plan] of Object.entries(PLAN_READS)) {
       got[`${lib} / ${name}`] = historyRetentionNote(lib, plan);
-      want[`${lib} / ${name}`] = lib === 'loading' ? null : lib === 'ok' ? WANT_OK[name] : LIBRARY_NOTE_SIGNED_OUT;
+      want[`${lib} / ${name}`] = lib === 'loading' || lib === 'error' ? null : lib === 'ok' ? WANT_OK[name] : LIBRARY_NOTE_FREE;
     }
   }
   assert.deepEqual(got, want);
@@ -114,7 +112,8 @@ test('PR-20: historyRetentionNote, every library kind x plan read (exact table)'
 test('PR-20: the plan read is pending -> no note, signed in; a failed read -> the Free note, exactly', () => {
   assert.equal(historyRetentionNote('ok', { kind: 'pending' }), null);
   assert.equal(historyRetentionNote('ok', { kind: 'failed' }), 'On Free, audio is deleted after 7 days. Download what you want to keep.');
-  assert.equal(historyRetentionNote('signed_out', { kind: 'pending' }), 'Files are deleted after 24 hours.');
+  assert.equal(historyRetentionNote('signed_out', { kind: 'pending' }), 'On Free, audio is deleted after 7 days. Download what you want to keep.');
+  assert.equal(historyRetentionNote('error', { kind: 'known', code: 'free' }), null);
 });
 
 // ── demo songs (V3 Slice 0, migration 040) ──

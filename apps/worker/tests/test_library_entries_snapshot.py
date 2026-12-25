@@ -484,3 +484,41 @@ def test_the_app_role_reads_and_removes_entries_with_rls_on(conn):
         conn.commit()
         conn.execute("RESET ROLE")
     assert _entries(conn, u) == []
+
+
+@needs_db
+def test_a_song_the_owner_deleted_leaves_no_entry_and_no_row(conn, monkeypatch):
+    """The web's "Delete song" (apps/web/src/lib/library-server.ts deleteOwnedSong) runs its UPDATE
+    here word for word, on a young song of a Pro owner: the next sweep deletes the files and the
+    row, and writes neither an "Audio expired" entry nor a bandmate's chord copy."""
+    src = (
+        Path(__file__).resolve().parents[2] / "web" / "src" / "lib" / "library-server.ts"
+    ).read_text()
+    m = re.search(r"`(UPDATE jobs SET user_id = NULL.*?WHERE id = )\$1::uuid`", src, re.S)
+    assert m, "deleteOwnedSong's UPDATE moved: update this test"
+    gone: list[str] = []
+    monkeypatch.setattr(cleanup, "delete_prefix", lambda prefix: gone.append(prefix) or 0)
+    uid = _user(conn, "delete")
+    conn.execute(
+        "INSERT INTO public.subscriptions (user_id, plan_code, provider, provider_subscription_id, "
+        "  status, current_period_start, current_period_end) "
+        "VALUES (%s, 'pro', 'stripe', %s, 'active', now() - interval '1 day', "
+        "  now() + interval '29 days')",
+        (uid, f"sub_{uuid.uuid4().hex}"),
+    )
+    deleted = _job(conn, uid, url="https://www.youtube.com/watch?v=dQw4w9WgXcQ", age_h=1)
+    kept = _job(conn, uid, filename="take.mp3", age_h=1)
+    conn.execute(m.group(1) + "%s::uuid", (deleted,))
+    items = conn.execute(cleanup.SET_CHORDS_ITEMS_SQL, (deleted, cleanup.PURGED_MARKER)).fetchall()
+    conn.commit()
+    assert items == []
+    _sweep()
+    left = conn.execute(
+        "SELECT id::text FROM public.jobs WHERE id = ANY(%s)", ([deleted, kept],)
+    ).fetchall()
+    assert left == [(kept,)]
+    assert any(deleted in p for p in gone) and not any(kept in p for p in gone)
+    n = conn.execute(
+        "SELECT count(*) FROM public.library_entries WHERE user_id = %s", (uid,)
+    ).fetchone()
+    assert n == (0,)

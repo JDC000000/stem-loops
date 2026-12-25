@@ -65,14 +65,21 @@ export default function LoopsIntro() {
           <a className="lp-link" href="/">
             Play along
           </a>
+          <a className="lp-link" href="/history">
+            Song library
+          </a>
           <a className="lp-link" href="/loops" aria-current="page">
             Download loops
           </a>
+        </nav>
+        {/* 29B round 2 A-Q8: the same links, in the same order, as the site footer (SiteChrome.tsx SiteFooter). */}
+        <nav aria-label="Help and legal" className="lp-foot-links">
           <a className="lp-link" href="/pricing">
             Pricing
           </a>
-        </nav>
-        <nav aria-label="Legal" className="lp-foot-links">
+          <a className="lp-link" href="/help">
+            Help
+          </a>
           <a className="lp-link" href="/terms">
             Terms
           </a>

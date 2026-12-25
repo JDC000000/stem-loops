@@ -3,7 +3,7 @@
 import { randomUUID } from 'crypto';
 import * as Sentry from '@sentry/nextjs';
 import { db } from '@/lib/db';
-import { checkAdmission, RATE_LIMIT, RATE_WINDOW_MS } from '@/lib/admission';
+import { checkAdmission, claimAccountSlot, RATE_LIMIT, RATE_WINDOW_MS } from '@/lib/admission';
 import { canonicalizeYoutubeUrl } from '@/lib/youtube-url';
 import { entitlementMessage, RATE_LIMITED_PER_CLIENT_MSG, LINK_CAP_CREDITS_DETAIL } from '@/lib/error-copy';
 import {
@@ -41,6 +41,7 @@ export function linkJobDeps(): LinkJobDeps {
     randomUUID,
     canonicalizeYoutubeUrl,
     checkAdmission,
+    claimAccountSlot,
     RATE_LIMIT,
     RATE_WINDOW_MS,
     checkBurstLimit,

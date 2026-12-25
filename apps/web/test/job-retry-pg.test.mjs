@@ -100,7 +100,7 @@ const STUBS = {
       static json(body, init = {}) { return { status: init.status ?? 200, body, headers: init.headers ?? {} }; } }`),
   '@sentry/nextjs': dataUrl('export const captureException = (e) => { (globalThis.__retryCaptured ??= []).push(e); };'),
   '@/lib/db': dbStub,
-  '@/lib/admission': dataUrl(`export const checkAdmission = async () => globalThis.__retryAdmission ?? { allowed: true, error_code: null };
+  '@/lib/admission': dataUrl(`export const claimAccountSlot = async () => ({ allowed: true, error_code: null }); export const checkAdmission = async () => globalThis.__retryAdmission ?? { allowed: true, error_code: null };
     export const RATE_LIMIT = 5; export const RATE_WINDOW_MS = 60000;`),
   '@/lib/client-ip': dataUrl('export const clientIpHashOf = () => globalThis.__retryIp;'),
   '@/lib/youtube-url': dataUrl(toJs(read('src/lib/youtube-url.ts'))),

@@ -109,7 +109,7 @@ def test_upload_decode_restricts_ffmpeg_to_local_protocols(monkeypatch, tmp_path
 
     monkeypatch.setattr(pipeline, "download_object", lambda key, dest: Path(dest).write_bytes(b"x"))
     monkeypatch.setattr(pipeline, "_probe_duration_sec", lambda p: None)
-    monkeypatch.setattr(pipeline.subprocess, "run", fake_run)
+    monkeypatch.setattr(pipeline, "run_media_tool", fake_run)
     with pytest.raises(UploadInvalidError):
         pipeline._prepare_upload_source("job", "job/_input.mp3")
     ffmpeg = [c for c in seen if "-i" in c]

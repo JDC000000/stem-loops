@@ -100,9 +100,7 @@ kill_timeout = 300
   # start-lean-at-2GB estimate. (The old crash-cycle root cause was the Fly 5-min trial cap,
   # now resolved — NOT OOM; but genuine full-length peaks do need this 4GB headroom.)
   #
-  # 8 shared processors for their QUOTA, not for more threads: Fly lets each shared processor run
-  # 5 ms of every 80 once its burst balance is spent, pooled per machine. Measured 2026-12-24 on
-  # shared-cpu-2x (12.5% of one core): the same 48 s test song took 8 s to extract for the first
-  # songs and 66 s after ten in a row. 8x is 50% of one core, about US$4 a month more.
+  # 8 shared processors for their CPU QUOTA, not for more threads: Fly pools a small share per
+  # processor once the burst balance is spent, and 2x ran out of it under back-to-back songs.
   size = "shared-cpu-8x"
   memory = "4096mb"

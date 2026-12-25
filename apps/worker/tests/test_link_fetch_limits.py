@@ -299,6 +299,20 @@ def test_a_longer_or_unknown_video_keeps_two_tries_after_an_exit_that_gives_no_m
     assert out[1] == "ytdlp"
 
 
+def test_a_long_video_still_gets_a_third_try_after_two_dead_exits(rig):
+    rig.declared = 2400.0
+    rig.script = [(0, "dead"), (0, "dead"), (40, "ok")]
+    out, _ = rig.fetch()
+    assert out[1] == "ytdlp"
+
+
+def test_a_dead_cut_leaves_two_tries_when_the_checks_are_slow(rig):
+    rig.declared, rig.probe_s, rig.live_s = 600.0, 15.0, 15.0
+    rig.script = [(0, "dead"), (0, "dead"), (40, "ok")]
+    out, _ = rig.fetch()
+    assert out[1] == "ytdlp"
+
+
 def test_the_last_attempt_the_time_allows_gets_all_the_time_left(rig, monkeypatch):
     """Second of four attempts, but there is no room for a third: nothing is kept for one.
     A video past ~36 min: its cut runs keep the ceiling."""

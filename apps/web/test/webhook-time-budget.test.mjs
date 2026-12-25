@@ -194,7 +194,7 @@ test('#816 an email step that ends in time leaves no timer behind', async (t) =>
   const set = t.mock.method(globalThis, 'setTimeout'); const clear = t.mock.method(globalThis, 'clearTimeout');
   assert.equal((await deliver(route, envelope('customer.subscription.created', sub()))).status, 200);
   const waits = set.mock.calls.filter((c) => c.arguments[1] > 14_000 && c.arguments[1] <= 15_000);
-  assert.equal(waits.length, 1);
+  assert.equal(waits.length, 2, 'the second-subscription check and the welcome');
   assert.ok(clear.mock.calls.some((c) => c.arguments[0] === waits[0].result));
 });
 
@@ -222,4 +222,14 @@ test('#816 an email step that fails is logged, and Stripe still gets its 200', a
   const route = await loadWebhookRoute(h.provider, state, { transform: (s) => s.replace("'@/lib/emails/dispatch'", `'${boom}'`) });
   assert.equal((await deliver(route, envelope('customer.subscription.created', sub()))).status, 200);
   assert.ok(log.mock.calls.some((c) => String(c.arguments[0]).includes('email dispatch failed (welcome:first_time)')));
+});
+
+test('the second-subscription read hangs: Stripe still gets its 200, and the plan is recorded', async (t) => {
+  const { state, post } = await silentEmails(t);
+  const { query } = globalThis.__routeDb;
+  t.mock.method(globalThis.__routeDb, 'query', (sql, p) => (/AND NOT starts_with\(provider_subscription_id, 'comp_'\)/.test(sql) ? new Promise(() => {}) : query(sql, p)));
+  const got = await post('customer.subscription.created', sub());
+  assert.equal(got.status, 200);
+  assert.ok(got.seconds <= 55, `answered after ${got.seconds} s`);
+  assert.equal(state.subscriptions[0].status, 'active');
 });

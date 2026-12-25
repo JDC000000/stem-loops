@@ -461,7 +461,8 @@ class Wiring(unittest.TestCase):
             for x in a["paths"]:   # test-only files: the two test folders, the browser journeys, or a *.test.mjs file
                 self.assertTrue(x.startswith(("^apps/web/test/", "^apps/worker/tests/", "^packages/web-browser-gate/journeys/"))
                                 or x.endswith(r"\.test\.mjs$"), x)
-                self.assertFalse("/journeys/" in x and "[^/]+" in x, x)   # journeys are named one by one
+                if "/journeys/" in x:   # journeys are named one by one: letters, or a list of names in brackets
+                    self.assertRegex(x, r"^\^packages/web-browser-gate/journeys/(?:[\w-]+|\([\w-]+(?:\|[\w-]+)*\))\\\.mjs\$$")
             for x in a["regexes"]:   # whole literal values, no open pattern
                 self.assertRegex(x, r"^\^(?:[\w-]|\[\w+\]|\((?:[\w\[\]-]|\|)+\))+\$$")
 

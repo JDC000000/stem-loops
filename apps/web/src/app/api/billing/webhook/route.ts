@@ -652,7 +652,7 @@ async function clawBackCreditPurchase(
     // take back, and the plan stays on until a human decides
     // (docs/runbooks/subscription-refunds.md).
     alertBilling(
-      `${evt.label === 'dispute_created' ? 'Dispute' : 'Refund'} on a payment that is not a recorded credit pack, so most likely a plan: the plan is still on; check it by hand`,
+      `${evt.label === 'dispute_created' ? 'Dispute' : 'Refund'} on a payment that is not a recorded credit pack, so most likely a plan: this event did not change the plan; check it by hand`,
       { event: evt.label, charge: evt.providerChargeId, payment_intent: evt.providerPaymentIntentId, stripe_event: evt.providerEventId },
       [evt.label, evt.providerEventId],
     );
@@ -1101,7 +1101,8 @@ async function handleBillingEvent(
       const { subUserId, planCode } = applied;
       invalidateEntitlement(subUserId);
       if (applied.blocked) return;
-      await alertOnSecondSubscription(subUserId, providerName);
+      // The plan is already written: this read may not hold up the answer to Stripe either.
+      await emailBestEffort('second_subscription', () => alertOnSecondSubscription(subUserId, providerName));
       // Emails run AFTER commit (never while holding the lock). R2, the
       // welcome, goes out only once the plan is actually active or trialing:
       // never on `incomplete`, which grants nothing (E3). It is idempotent

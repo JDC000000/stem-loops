@@ -265,7 +265,7 @@ def cut_long_videos() -> bool:
 
 def song_budget_s() -> float | None:
     """``FETCH_SONG_BUDGET_SEC``: default 240; ``0`` -> None (no limit); else clamped to
-    [120, 900]; unparseable, negative or NaN -> 180 with a WARN."""
+    [120, 900]; unparseable, negative or NaN -> 240 with a WARN."""
     raw = os.environ.get(SONG_BUDGET_ENV, "").strip()
     try:
         value = float(raw) if raw else SONG_BUDGET_DEFAULT_S

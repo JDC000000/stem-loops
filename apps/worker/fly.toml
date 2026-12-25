@@ -43,6 +43,10 @@ kill_timeout = 300
   # [[vm]]). One thread does the part-naming step in the same time for about half the CPU.
   OPENBLAS_NUM_THREADS = "1"
   OMP_NUM_THREADS = "1"
+  # Memory freed in one thread is kept for that thread's arena, and glibc allows 8 arenas per
+  # processor. A song's big arrays are made in a different thread each time, so with 8 processors
+  # the worker grew by about 200 MB with every song. Two arenas are reused by all: it stays flat.
+  MALLOC_ARENA_MAX = "2"
   # Klangio spend counter — PINNED to Postgres (public.klangio_usage), deliberately.
   # There is no volume any more (see below), so the FILE backend would now write to an
   # EPHEMERAL /data: FileQuotaStore.reserve() does mkdir(parents=True) and succeeds as

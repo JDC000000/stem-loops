@@ -2096,12 +2096,26 @@ class _EarlyUpload:
             self._saying.cancel()
 
 
+def _rss_mb() -> float | None:
+    """The memory this process uses now. None where /proc does not exist (a Mac)."""
+    try:
+        with open("/proc/self/statm") as f:
+            pages = int(f.read().split()[1])
+        return round(pages * os.sysconf("SC_PAGE_SIZE") / 1024**2, 1)
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 async def run_pipeline(job_id: str) -> None:
     """Run the pipeline; every scratch dir it creates is removed when it ends (retention).
     The CPU gate, once taken, is released here whatever way the pipeline ends."""
-    async with contextlib.AsyncExitStack() as gates:
-        with tmpdirs.job_scope():
-            await _run_pipeline(job_id, gates)
+    try:
+        async with contextlib.AsyncExitStack() as gates:
+            with tmpdirs.job_scope():
+                await _run_pipeline(job_id, gates)
+    finally:
+        # What the worker still holds once the song is over: a peak never falls, this must.
+        log_structured("INFO", "song_memory", job_id=job_id, rss_mb=_rss_mb())
 
 
 async def _run_pipeline(job_id: str, gates: contextlib.AsyncExitStack | None = None) -> None:

@@ -577,6 +577,8 @@ def test_fly_machine_has_the_cpu_quota_and_one_math_thread():
     cfg = tomllib.loads((WORKER_DIR / "fly.toml").read_text())
     assert cfg["vm"] == [{"size": "shared-cpu-8x", "memory": "4096mb"}]
     assert cfg["env"]["OPENBLAS_NUM_THREADS"] == cfg["env"]["OMP_NUM_THREADS"] == "1"
+    # Without it the worker kept about 200 MB more after every song (2026-12-25).
+    assert cfg["env"]["MALLOC_ARENA_MAX"] == "2"
     assert cfg["env"]["LOOP_ENCODE_WORKERS"] == "2"
 
 

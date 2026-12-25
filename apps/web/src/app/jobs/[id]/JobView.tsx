@@ -26,7 +26,7 @@ import type { Job } from '@stem-loops/types';
 import { JobProgress } from '@/components/JobProgress';
 import { WaitDemo, type WaitState } from '@/components/play/WaitDemo';
 import { progressPct } from '@/lib/job-progress';
-import Player from '@/components/play/Player';
+import Player, { type FinishingNote } from '@/components/play/Player';
 import { isDemoRow } from '@/lib/retention';
 import { requestManifestEarly } from '@/lib/play/early-manifest';
 import { jobLabel, processingHeading } from '@/lib/job-label';
@@ -81,6 +81,24 @@ const TERMINAL = new Set(['done', 'failed']);
 
 /** Said once, politely, when a job this page was watching finishes (design D13, R1). */
 export const SONG_READY_ANNOUNCEMENT = 'Your song is ready.';
+
+// ── "Play sooner" ──
+// The song server says a song can be played before it is done (`playable`, lib/song-playable.ts). The
+// player then opens at once, and one quiet line in it says what is still missing.
+export const FINISHING_LINE = 'Tempo and song parts are on the way.';
+/** Read aloud once when the player opens early; the line on screen is not a live region. */
+export const FINISHING_ANNOUNCEMENT = `You can play your song now. ${FINISHING_LINE}`;
+/** The same line when that may no longer be true, so it never says "on the way" for ever. */
+export const FINISHING_SLOW_LINE = 'Tempo and song parts are taking longer than usual.';
+export const FINISHING_NO_UPDATE_LINE = 'We can\'t get an update right now. You can keep playing.';
+export const FINISHING_SIGNED_OUT_LINE = 'You\'ve been signed out.';
+/** Gone, or not this account's: the page's heading, and the line of a song that opened early. */
+export const NOT_AVAILABLE_LINE = 'This song isn\'t available.';
+/** From the player of a song that failed to the page that says what can be done about it. */
+export const FAILED_NEXT_LABEL = 'What you can do';
+/** While a song plays early, a poll with no news keeps the job as it is, so the player does no work for it. */
+const withNews = (next: Job) => (cur: Job | null): Job =>
+  cur && (next as Job & { playable?: boolean }).playable === true && JSON.stringify(cur) === JSON.stringify(next) ? cur : next;
 /** Visually hidden but read aloud; inline because landing.css (.sr-only) does not load here. */
 const SR_ONLY = {
   position: 'absolute',
@@ -267,19 +285,24 @@ export default function JobView({
   const [notAvailable, setNotAvailable] = useState(false);
   // 30C R1: a demo song is open over this page. The song's own player waits until it is closed.
   const [demoOpen, setDemoOpen] = useState(false);
+  // The id of the song whose player opened before it was done. From then on the player stays, whatever the
+  // song does next (goes back in the queue, fails, stops answering): never swap the screen under someone
+  // who is playing. The line in the player says what happened.
+  const [openedEarly, setOpenedEarly] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // 1136 R1: closing the demo with no card to go back to ("Play it", "See why") must not drop the
   // focus to <body>: it goes to the heading of what is on the page now (the song's player, the failed
   // box, a panel). Closing it with the card there, WaitDemo gives the focus to "Play a demo song".
   const mainRef = useRef<HTMLElement | null>(null);
-  const focusAfterDemo = useRef(false);
+  // The same for "What you can do" in the player of a song that failed.
+  const focusHeading = useRef(false);
   const onDemoOpenChange = useCallback((open: boolean) => {
-    focusAfterDemo.current = !open;
+    focusHeading.current = !open;
     setDemoOpen(open);
   }, []);
   useEffect(() => {
-    if (demoOpen || !focusAfterDemo.current) return;
-    focusAfterDemo.current = false;
+    if (demoOpen || !focusHeading.current) return;
+    focusHeading.current = false;
     const active = document.activeElement;
     if (active && active !== document.body && document.contains(active)) return;
     const main = mainRef.current;
@@ -288,7 +311,7 @@ export default function JobView({
     // A heading is not focusable by itself; -1 keeps it out of the tab order.
     if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
     target.focus();
-  }, [demoOpen]);
+  }, [demoOpen, openedEarly]);
 
   useEffect(() => {
     if (demo) requestManifestEarly(id);
@@ -382,7 +405,7 @@ export default function JobView({
           timer.current = setTimeout(poll, SLOW_POLL_MS);
           return;
         case 'continue':
-          setJob(step.job);
+          setJob(withNews(step.job));
           setTrouble(null);
           timer.current = setTimeout(poll, POLL_MS);
           return;
@@ -431,9 +454,37 @@ export default function JobView({
   // A finished job that is not the one seen unfinished clears the flag, so coming back to an
   // earlier watched song (A, then B, then A again, all finished) does not re-announce A.
   else if (job && sawUnfinished.current !== String(job.id)) sawUnfinished.current = null;
+  const jobId = job ? String(job.id) : null;
+  const unfinished = !!job && job.status !== 'done';
+  const nothingWrong = !missing && !notAvailable && !sessionLapsed && trouble?.kind !== 'unreachable';
+  const canOpenEarly = !!job && !TERMINAL.has(job.status) && signedIn && (job as Job & { playable?: boolean }).playable === true;
+  const playingEarly = unfinished && !demoOpen && (openedEarly === jobId || (canOpenEarly && nothingWrong));
+  useEffect(() => setOpenedEarly(null), [id]);
+  useEffect(() => {
+    if (playingEarly) setOpenedEarly(jobId);
+  }, [playingEarly, jobId]);
+  const leaveFailedPlayer = () => {
+    focusHeading.current = true;
+    setOpenedEarly(null);
+  };
+  const finishing: FinishingNote | null = !playingEarly
+    ? null
+    : job?.status === 'failed'
+      ? { text: failedJobMessage(job), failed: { heading: failedHeading(job), action: FAILED_NEXT_LABEL, onAction: leaveFailedPlayer } }
+      : sessionLapsed
+        ? { text: FINISHING_SIGNED_OUT_LINE, link: { href: `/login?return_to=${encodeURIComponent(`/jobs/${id}`)}`, label: 'Sign in again' } }
+        : notAvailable || missing
+          ? { text: NOT_AVAILABLE_LINE }
+          : trouble
+            ? { text: trouble.kind === 'stalled' ? FINISHING_SLOW_LINE : FINISHING_NO_UPDATE_LINE }
+            : { text: FINISHING_LINE };
   const readyAnnouncer = (
     <p role="status" aria-live="polite" data-testid="job-ready-announce" style={SR_ONLY}>
-      {job?.status === 'done' && sawUnfinished.current === String(job.id) ? SONG_READY_ANNOUNCEMENT : ''}
+      {job?.status === 'done' && sawUnfinished.current === String(job.id)
+        ? SONG_READY_ANNOUNCEMENT
+        : finishing && !finishing.failed
+          ? finishing.text === FINISHING_LINE ? FINISHING_ANNOUNCEMENT : finishing.text
+          : ''}
     </p>
   );
   useEffect(() => {
@@ -577,27 +628,31 @@ export default function JobView({
   // the tab order: the "Start a new song" link, the trim note, the deletion
   // time and "Download loops" (Story 6.1: loops live on /loops) moved to its
   // back arrow, ⋯ menu and Song info.
-  if (job && job.status === 'done' && !demoOpen && !missing && !notAvailable && !(trouble?.kind === 'unreachable' && !TERMINAL.has(job.status))) {
+  // An unfinished song (playingEarly) is the SAME player: when it is done, its props change and nothing remounts.
+  if (job && (playingEarly || (job.status === 'done' && !demoOpen && !missing && !notAvailable))) {
     const labels = playerLabels(job);
+    // What is still being worked out comes in one go, when the song is done.
+    const known = playingEarly ? null : job;
     return (
       <main ref={mainRef}>
         {readyAnnouncer}
         <Player
           jobId={job.id}
           isDemo={isDemoRow(job)}
-          loops={job.loops}
-          songParts={(job as Job & { song_parts?: unknown }).song_parts}
-          partFixes={(job as Job & { part_fixes?: unknown }).part_fixes}
+          loops={known?.loops}
+          songParts={(known as (Job & { song_parts?: unknown }) | null)?.song_parts}
+          partFixes={(known as (Job & { part_fixes?: unknown }) | null)?.part_fixes}
+          finishing={finishing}
           enabled
           title={labels.title}
-          bpm={job.bpm ?? null}
-          musicalKey={job.musical_key ?? null}
+          bpm={known?.bpm ?? null}
+          musicalKey={known?.musical_key ?? null}
           {...(labels.artist ? { artist: labels.artist } : {})}
           back={backLabel ? { ...backLink(signedIn), label: backLabel } : backLink(signedIn)}
           songInfo={songInfoLines(job)}
           // Design P3.1: no "Download loops" for a demo song — loop cutting is denied
           // to everyone but the demo system account, so the link would only 404.
-          loopsHref={isDemoRow(job) ? null : `/loops?job=${job.id}`}
+          loopsHref={playingEarly || isDemoRow(job) ? null : `/loops?job=${job.id}`}
           {...(onBack ? { onBack } : {})}
           {...(signedIn ? {} : { signUpHref: SIGN_UP_HREF })}
         />
@@ -608,7 +663,8 @@ export default function JobView({
   // Being made, as far as we know: the page below is the waiting page, with the demo on offer.
   const making = !!job && !TERMINAL.has(job.status) && !sessionLapsed && !notAvailable && !missing && !trouble;
   const waitState: WaitState =
-    job?.status === 'done'
+    // A song that can be played is ready to someone playing the demo: "Play it" opens it.
+    job?.status === 'done' || (canOpenEarly && nothingWrong)
       ? { kind: 'ready' }
       : job?.status === 'failed'
         ? { kind: 'failed' }
@@ -640,7 +696,7 @@ export default function JobView({
           data-testid="job-not-available"
           style={{ width: '100%', maxWidth: 560, display: 'flex', flexDirection: 'column', gap: 8 }}
         >
-          <h1 style={{ margin: 0, fontSize: 'var(--text-xl)', color: 'var(--text-primary)' }}>This song isn&apos;t available.</h1>
+          <h1 style={{ margin: 0, fontSize: 'var(--text-xl)', color: 'var(--text-primary)' }}>{NOT_AVAILABLE_LINE}</h1>
           <p style={{ margin: 0, color: 'var(--text-muted)' }}>
             It may have been deleted, or the link may be wrong or for another account.
           </p>

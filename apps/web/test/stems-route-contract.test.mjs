@@ -39,7 +39,7 @@ const PLAY = (s) => `${JOB}/_stems/play/${s}.opus`;
 const DL = (s) => `${JOB}/_stems/dl/${s}.wav`;
 const SIX = ['drums', 'bass', 'guitar', 'keys', 'vocals', 'other'];
 
-function dbStub({ rows, rowCount, dbThrows = false, debit = null }) {
+function dbStub({ rows, rowCount, dbThrows = false, debit = null, events = [] }) {
   return dataUrl(`
     export const db = { tx: async (fn) => fn({ query: (t, p) => db.query(t, p) }), query: async (text, params) => {
       globalThis.__st.calls.push(['query', text, params]);
@@ -49,6 +49,7 @@ function dbStub({ rows, rowCount, dbThrows = false, debit = null }) {
         if (d === 'throw') throw new Error('debit read failed');
         return { rows: [{ free: d === null ? false : d.free }], rowCount: 1 };
       }
+      if (/FROM job_events/.test(text)) return { rows: ${JSON.stringify(events)} };
       if (${dbThrows}) {
         // Shaped like the errors this handler actually sees: a name, a message, and
         // the extra properties an AWS SDK / pg error hangs off the object.
@@ -136,12 +137,13 @@ async function loadRoute({
   userId = undefined,
   isDemo = undefined,
   debit = null,
+  events = [],
 } = {}) {
   const expires = expiresAt ?? new Date(Date.now() + 24 * 3600 * 1000).toISOString();
   const rows = rowCount === 0 ? [] : [{ id: rowId, status, expires_at: expires, user_id: userId, is_demo: isDemo }];
   let js = toJs(readFileSync(SRC, 'utf8'));
   js = js
-    .replace(/from ['"]@\/lib\/db['"]/g, `from '${dbStub({ rows, rowCount, dbThrows, debit })}'`)
+    .replace(/from ['"]@\/lib\/db['"]/g, `from '${dbStub({ rows, rowCount, dbThrows, debit, events })}'`)
     .replace(/from ['"]@\/lib\/r2['"]/g, `from '${r2Stub({ keys, listThrows, listErrMessage })}'`)
     .replace(/from ['"]@\/lib\/stem-urls['"]/g, `from '${stemUrlsStub()}'`)
     .replace(/from ['"]@\/lib\/admission['"]/g, `from '${admissionStub({ rateLimited })}'`)
@@ -153,6 +155,7 @@ async function loadRoute({
     // the REAL modules, inlined — the logic under test, not a stub of it
     .replace(/from ['"]@\/lib\/stem-keys['"]/g, `from '${dataUrl(toJs(readFileSync(KEYS, 'utf8')))}'`)
     .replace(/from ['"]@\/lib\/retention['"]/g, `from '${dataUrl(toJs(readFileSync(RETENTION, 'utf8')))}'`)
+    .replace(/from ['"]@\/lib\/song-playable['"]/g, `from '${dataUrl(toJs(readFileSync(join(WEB, 'src/lib/song-playable.ts'), 'utf8')))}'`)
     .replace(/from ['"]@aws-sdk\/client-s3['"]/g, `from '${s3Stub()}'`)
     .replace(/from ['"]@sentry\/nextjs['"]/g, `from '${sentryStub()}'`)
     .replace(/from ['"]next\/server['"]/g, `from '${nextStub()}'`);
@@ -731,6 +734,14 @@ test('encode_failed does NOT report to Sentry from the route', async () => {
 // ---------- #494 item 1: free_repaste drives the Player's encode_failed promise ----------
 const OWNER = '33333333-3333-4333-8333-333333333333';
 const debitReads = () => globalThis.__st.calls.filter((c) => c[0] === 'query' && /job_allowance_debits/.test(c[1]));
+
+test('play sooner: a song that is still being made is never offered as a free re-paste', async () => {
+  const early = { status: 'extracting', userId: OWNER, debit: { free: true }, events: [{ id: '2', stage: 'extracting', phase: 'started', detail: { playable: true } }] };
+  const res = await call(await loadRoute({ keys: SIX.map(DL), ...early }));
+  assert.equal(res.status, 200, 'setup: it did not open early');
+  assert.equal(res.body.state, 'encode_failed', 'setup');
+  assert.equal(res.body.free_repaste, false);
+});
 
 test('#494-1: encode_failed, owner job with an UNCLAIMED debit row → free_repaste true', async () => {
   const mod = await loadRoute({ keys: SIX.map(DL), userId: OWNER, debit: { free: true } });

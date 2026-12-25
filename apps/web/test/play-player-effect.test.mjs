@@ -1339,3 +1339,46 @@ test('faster first sound: two decodes at once ONLY for a demo song in a desktop 
   }
   globalThis.__audioMode = 'throw';
 });
+
+// ═══ "Play sooner": the song is finished while its player is open ════════════
+
+const DONE_PROPS = { bpm: 120, musicalKey: 'Bb major', loops: [{ stem: 'guitar', kind: 'section', start_sec: 0, end_sec: 8 }], finishing: null };
+const NOTE = { finishing: { text: 'on the way' } };
+const show = (p, props) => p.dom.rerender(p.host, React.createElement(Player.default, { jobId: JOB, enabled: true, ...props }));
+
+test('play sooner: when the song is done the engine, the audio and the sound are left alone', async () => {
+  await mountPlayer(sixStems(), async (p) => {
+    await p.untilLoaded();
+    assert.equal(p.phase(), 'ready');
+    await p.click('[data-testid="transport-play"]');
+    const starts = () => globalThis.__audioLog.filter((l) => l === 'source.start').length;
+    const before = [p.requests.length, starts(), globalThis.__audioContexts.length];
+    assert.ok(before[1] > 0, 'setup: it is not playing');
+    await show(p, DONE_PROPS);
+    await p.settle();
+    await p.settle();
+    assert.equal(p.dom.find('[data-testid="player-finishing"]'), null);
+    assert.deepEqual([p.requests.length, starts(), globalThis.__audioContexts.length], before, 'the audio was fetched or started again');
+    assert.equal(p.phase(), 'ready');
+  }, NOTE, () => {
+    globalThis.__audioMode = 'fake';
+    return () => { globalThis.__audioMode = 'throw'; };
+  });
+});
+
+test('play sooner: audio that did not load is asked for again, once, when the song is done', async () => {
+  await mountPlayer(router(() => ({ status: 404 })), async (p) => {
+    assert.equal(p.phase(), 'load-error', 'setup');
+    const n = p.requests.filter(isManifest).length;
+    await show(p, NOTE);
+    await p.settle();
+    assert.equal(p.requests.filter(isManifest).length, n, 'asked again while the song is not there');
+    await show(p, DONE_PROPS);
+    await p.settle();
+    await p.settle();
+    assert.equal(p.requests.filter(isManifest).length, n + 1, 'the song is done and the player still has no audio');
+    await show(p, DONE_PROPS);
+    await p.settle();
+    assert.equal(p.requests.filter(isManifest).length, n + 1, 'asked over and over');
+  }, NOTE);
+});

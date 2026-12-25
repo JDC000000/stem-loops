@@ -62,7 +62,10 @@ const put = (name, code) => {
 const playerMod = put(
   'Player.mjs',
   `import { createElement } from 'react';
+   export const seen = { props: null, renders: 0 };
    export default function Player(props) {
+     seen.props = props;
+     seen.renders += 1;
      // data-back: the back arrow's label (1136 R1: the waiting page's demo calls it "Back to your song").
      // The h1 stands in for the real player's title (1136 R1: the focus goes there after "Play it").
      return createElement('div', { 'data-testid': 'player', 'data-job-id': String(props.jobId), 'data-back': String(props.back?.label) },
@@ -1953,5 +1956,222 @@ test('1136 R1: stalled, signed out or not found under the open demo: the bar sto
     await p.advance(NOT_AVAILABLE_RECHECK_MS);
     assert.ok(p.has(NOT_AVAILABLE), 'setup: no "not available" panel');
     assert.equal(WaitDemoStub.seen.props.state.kind, 'trouble');
+  });
+});
+
+// ═══ "Play sooner": the player opens while the song is still being made ══════
+
+const PlayerStub = await import(pathToFileURL(join(dir, 'Player.mjs')).href);
+const player = () => PlayerStub.seen.props;
+const early = (over = {}) => job('extracting', { playable: true, ...over });
+/** What the song server has worked out by the end. */
+const FOUND = {
+  bpm: 120, musical_key: 'Bb major', loops: [{ stem: 'guitar', start_sec: 0, end_sec: 8 }],
+  song_parts: [{ start_sec: 0, name: 'Verse 1' }], part_fixes: [{ start_sec: 0, name: 'Intro' }],
+};
+const ON_THE_WAY = 'Tempo and song parts are on the way.';
+
+test('play sooner: with no `playable` the waiting page stays until the song is done, as before', async () => {
+  for (const over of [{}, { playable: false }, { playable: 'yes' }]) {
+    for (const status of ['extracting', 'uploading']) {
+      await drive(() => ({ body: job(status, over) }), async (p) => {
+        assert.equal(p.has(PLAYER), false, `the player opened for ${status} ${JSON.stringify(over)}`);
+        assert.ok(p.has(PROGRESS));
+        assert.equal(p.dom.find(ANNOUNCE).textContent, '');
+      });
+    }
+  }
+  // And a song that is done has a player with nothing left to say.
+  await drive(() => ({ body: job('done', FOUND) }), async () => {
+    assert.equal(player().finishing, null);
+    assert.equal(player().bpm, 120);
+    assert.equal(player().loopsHref, '/loops?job=job-poll-1');
+  });
+});
+
+test('play sooner: the song opens when it is playable, and is the SAME player when it is done, with everything at once', async () => {
+  await drive(() => ({ body: job('extracting') }), async (p) => {
+    assert.equal(p.has(PLAYER), false, 'setup: not playable yet');
+    const live = p.dom.find(ANNOUNCE);
+    // The tempo may be on the row a moment before the rest: it must not come alone.
+    p.serve(() => ({ body: early(FOUND) }));
+    await p.advance(POLL_MS);
+    const node = p.dom.find(PLAYER);
+    assert.ok(node, 'a playable song did not open');
+    assert.equal(p.has(PROGRESS), false);
+    assert.deepEqual(player().finishing, { text: ON_THE_WAY });
+    for (const k of ['bpm', 'musicalKey', 'loopsHref']) assert.equal(player()[k], null, `${k} came before the song was done`);
+    for (const k of ['loops', 'songParts', 'partFixes']) assert.equal(player()[k], undefined, `${k} came before the song was done`);
+    assert.equal(live.textContent, `You can play your song now. ${ON_THE_WAY}`);
+
+    p.serve(() => ({ body: early({ status: 'uploading' }) }));
+    await p.advance(3 * POLL_MS);
+    assert.equal(live.textContent, `You can play your song now. ${ON_THE_WAY}`, 'said again');
+
+    p.serve(() => ({ body: job('done', FOUND) }));
+    await p.advance(POLL_MS);
+    assert.equal(p.dom.find(PLAYER), node, 'the player was mounted again: the sound would stop');
+    assert.equal(player().finishing, null);
+    assert.deepEqual([player().bpm, player().musicalKey, player().loops, player().songParts, player().partFixes],
+      [FOUND.bpm, FOUND.musical_key, FOUND.loops, FOUND.song_parts, FOUND.part_fixes]);
+    assert.equal(p.dom.find(ANNOUNCE), live);
+    assert.equal(live.textContent, 'Your song is ready.');
+    const n = p.fetchCount;
+    await p.advance(10 * POLL_MS);
+    assert.equal(p.fetchCount, n, 'still asking after the song is done');
+  });
+});
+
+test('play sooner: a page opened (or reloaded) on a playable song goes straight to the player', async () => {
+  await drive(() => ({ body: early() }), async (p) => assert.ok(p.has(PLAYER)));
+});
+
+test('play sooner: a signed-out visitor waits as before', async () => {
+  await drive(() => ({ body: early() }), async (p) => assert.equal(p.has(PLAYER), false), { signedIn: false });
+});
+
+test('play sooner: a song that goes back in the queue keeps its player and the quiet line', async () => {
+  await drive(() => ({ body: early() }), async (p) => {
+    const node = p.dom.find(PLAYER);
+    for (const status of ['queued', 'downloading', 'separating', 'extracting']) {
+      p.serve(() => ({ body: job(status) }));
+      await p.advance(POLL_MS);
+      assert.equal(p.dom.find(PLAYER), node, `the player went away at ${status}`);
+      assert.deepEqual(player().finishing, { text: ON_THE_WAY });
+    }
+  });
+});
+
+test('play sooner: a failure keeps the sound and gives today\'s words; "What you can do" is today\'s failed page', async () => {
+  const REASON = 'Something broke on our end. This didn\'t count toward your monthly songs.';
+  await drive(() => ({ body: early() }), async (p) => {
+    const node = p.dom.find(PLAYER);
+    p.serve(() => ({ body: job('failed', { error_message_user: REASON }) }));
+    await p.advance(POLL_MS);
+    assert.equal(p.dom.find(PLAYER), node, 'the sound was cut');
+    const { text, failed } = player().finishing;
+    assert.equal(text, REASON);
+    assert.equal(failed.heading, 'We couldn’t finish “slow.mp3”');
+    assert.equal(failed.action, 'What you can do');
+    assert.equal(p.dom.find(ANNOUNCE).textContent, '', 'said twice: the box in the player is an alert');
+    await p.dom.act(async () => failed.onAction());
+    assert.equal(p.has(PLAYER), false);
+    const h = p.dom.find('[data-testid="job-failed"] h1');
+    assert.equal(h.textContent, failed.heading);
+    assert.ok(p.dom.find('[data-testid="job-failed"]').textContent.includes(REASON));
+    assert.equal(p.dom.window.document.activeElement, h, 'the focus was lost');
+  });
+  // Opened after it failed: today's page at once.
+  await drive(() => ({ body: job('failed', { playable: true, error_message_user: REASON }) }), async (p) => {
+    assert.equal(p.has(PLAYER), false);
+    assert.ok(p.has('[data-testid="job-failed"]'));
+  });
+});
+
+test('play sooner: when nothing is heard, or the wait is too long, the line stops promising and the player stays', async () => {
+  const says = async (p, text) => {
+    assert.ok(p.has(PLAYER), `the player went away instead of: ${text}`);
+    assert.equal(player().finishing.text, text);
+    assert.equal(p.dom.find(ANNOUNCE).textContent, text);
+  };
+  // No answer, then an answer again.
+  await drive(() => ({ body: early() }), async (p) => {
+    p.serve(() => ({ status: 500 }));
+    await p.advance(POLL_MS);
+    assert.equal(player().finishing.text, ON_THE_WAY, 'one lost poll is not an outage');
+    for (let i = 0; i < MAX_CONSECUTIVE_FAILURES; i++) await p.advance(BACKOFF_POLL_MS);
+    await says(p, 'We can\'t get an update right now. You can keep playing.');
+    p.serve(() => ({ body: job('done', FOUND) }));
+    await p.advance(SLOW_POLL_MS);
+    assert.equal(player().finishing, null, 'the page did not recover by itself');
+  });
+  // Stuck.
+  await drive(() => ({ body: early() }), async (p) => {
+    p.serve(() => ({ body: job('queued', { playable: undefined }) }));
+    await p.advance(QUEUED_STALL_MS + MIN);
+    await says(p, 'Tempo and song parts are taking longer than usual.');
+  });
+  // Signed out.
+  await drive(() => ({ body: early() }), async (p) => {
+    p.serve(NF);
+    p.session(NO_SESSION);
+    await p.advance(POLL_MS);
+    await says(p, 'You\'ve been signed out.');
+    assert.deepEqual(player().finishing.link, { href: '/login?return_to=%2Fjobs%2Fjob-poll-1', label: 'Sign in again' });
+  });
+  // Deleted somewhere else.
+  await drive(() => ({ body: early() }), async (p) => {
+    p.serve(NF);
+    p.session(LIVE);
+    await p.advance(POLL_MS);
+    await p.advance(NOT_AVAILABLE_RECHECK_MS);
+    await says(p, 'This song isn\'t available.');
+  });
+  // The page itself is signed out now, and the song answers 404: it stops asking, so it must stop promising.
+  await drive(() => ({ body: early() }), async (p) => {
+    p.serve(NF);
+    await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-1', signedIn: false }));
+    await p.settle();
+    const n = p.fetchCount;
+    await p.advance(10 * SLOW_POLL_MS);
+    assert.equal(p.fetchCount, n, 'setup: it still asks');
+    await says(p, 'This song isn\'t available.');
+  });
+});
+
+test('play sooner: a poll with no news does not render the player again', async () => {
+  await drive(() => ({ body: early() }), async (p) => {
+    await p.advance(POLL_MS);
+    const [renders, polls] = [PlayerStub.seen.renders, p.fetchCount];
+    await p.advance(5 * POLL_MS);
+    assert.ok(p.fetchCount >= polls + 5, 'setup: no polls');
+    assert.equal(PlayerStub.seen.renders, renders);
+    p.serve(() => ({ body: job('done', FOUND) }));
+    await p.advance(POLL_MS);
+    assert.equal(player().bpm, 120, 'news did not reach the player');
+  }, { backLabel: 'Back to your songs' });
+});
+
+test('play sooner: the box in the player leaves the next step to "What you can do"', async () => {
+  const REASON = 'Something broke on our end.';
+  const STEP = /YouTube links are off right now/;
+  const link = { youtube_url: 'https://www.youtube.com/watch?v=aaaaaaaaaaa' };
+  const retry = { action: 'none', options: { links: 'off', upload: 'free', upload_helps: true } };
+  const serve = (body) => () => (fetches.at(-1).endsWith('/retry') ? { body: retry } : { body });
+  await drive(serve(early(link)), async (p) => {
+    p.serve(serve(job('failed', { ...link, error_message_user: REASON })));
+    await p.advance(POLL_MS);
+    await p.settle();
+    assert.equal(player().finishing.text, REASON);
+    await p.dom.act(async () => player().finishing.failed.onAction());
+    assert.match(p.dom.find('[data-testid="job-failed"]').textContent, STEP);
+  });
+});
+
+test('play sooner: the player stays only for the song it opened for', async () => {
+  await drive(() => ({ body: early() }), async (p) => {
+    assert.ok(p.has(PLAYER));
+    p.serve(() => ({ body: job('extracting', { id: 'job-poll-2' }) }));
+    await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-2' }));
+    await p.settle();
+    assert.equal(p.has(PLAYER), false, 'the next song opened before it was playable');
+    // Back to the first, which has gone back in the queue meanwhile.
+    p.serve(() => ({ body: job('queued') }));
+    await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-1' }));
+    await p.settle();
+    assert.equal(p.has(PLAYER), false, 'an earlier visit opened a song that cannot be played');
+  });
+});
+
+test('play sooner: someone playing the demo is told the song is ready, and stays in the demo until they ask', async () => {
+  await drive(() => ({ body: job('extracting') }), async (p) => {
+    await openDemo(p);
+    p.serve(() => ({ body: early() }));
+    await p.advance(POLL_MS);
+    assert.equal(WaitDemoStub.seen.props.state.kind, 'ready');
+    assert.equal(p.has(PLAYER), false, 'the song opened under the demo');
+    await closeDemo(p);
+    assert.ok(p.has(PLAYER), '"Play it" did not open the song');
+    assert.equal(focused(p), p.dom.find('[data-testid="player-title"]'));
   });
 });

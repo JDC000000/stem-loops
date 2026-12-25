@@ -367,8 +367,14 @@ export async function POST(request: NextRequest) {
           });
       } catch (err) {
         // The account has its most songs in progress, or the site has no place left for a Free
-        // song: nothing was written.
+        // song, or the account is marked as deleted: nothing was written.
         if (err instanceof StartRefused) {
+          if (err.refusal.error_code === 'ACCOUNT_CLOSED') {
+            return NextResponse.json(
+              { error_code: err.refusal.error_code, message: err.refusal.message },
+              { status: 403 },
+            );
+          }
           return NextResponse.json(
             { error_code: err.refusal.error_code, message: err.refusal.message },
             {

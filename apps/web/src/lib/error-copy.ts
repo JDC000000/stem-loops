@@ -171,6 +171,8 @@ export const RATE_LIMITED_FREE_SPEND_MSG =
 /** Songs in progress for one account (lib/admission.ts accountMaxInFlight). */
 export const accountInFlightMessage = (max: number): string =>
   `You already have ${max} songs being made, the most at one time on your plan. Add this one when one of them is done.`;
+/** The account is marked as deleted (lib/admission.ts claimAccountSlot). */
+export const ACCOUNT_CLOSED_MSG = "This account is being deleted, so it can't start new songs.";
 /** Files one account may send in 24 hours (lib/admission.ts accountUploadDailyCap). */
 export const accountUploadDailyMessage = (max: number): string =>
   `You've sent us ${max} files in the last 24 hours, the most we can take in a day. Please try again later.`;

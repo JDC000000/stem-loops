@@ -179,8 +179,8 @@ test('27C PR-2 header: a long title is one line cut with an ellipsis at every wi
   const long = 'A Very Long Song Title That Will Never Fit On A 320 Pixel Phone Header';
   const h = decode(ssr({ title: long }));
   // QA F1 (12-24): the text sits in a button that opens Song info; the h1 and its title stay.
-  assert.match(h, new RegExp(`<h1 class="title" data-testid="player-title" title="${long}"><button type="button" class="titleButton" aria-haspopup="dialog" data-testid="player-title-open">${long}</button></h1>`));
-  assert.match(decode(ssr()), /<h1 class="title" data-testid="player-title" title="Lucky Ticket"><button type="button" class="titleButton" aria-haspopup="dialog" data-testid="player-title-open">Lucky Ticket<\/button><\/h1>/);
+  assert.match(h, new RegExp(`<h1 class="title" data-testid="player-title" title="${long}"><button type="button" class="titleButton" aria-haspopup="dialog" aria-describedby="player-title-hint" data-testid="player-title-open">${long}</button></h1>`));
+  assert.match(decode(ssr()), /<h1 class="title" data-testid="player-title" title="Lucky Ticket"><button type="button" class="titleButton" aria-haspopup="dialog" aria-describedby="player-title-hint" data-testid="player-title-open">Lucky Ticket<\/button><\/h1>/);
   const t = cssBlock(read('src/components/play/Player.module.css'), '.title');
   assert.match(t, /white-space:\s*nowrap;/);
   assert.match(t, /overflow:\s*hidden;/);
@@ -2104,12 +2104,21 @@ test('QA F1 (29C 12-24): a tap on the title opens Song info with the whole name,
     assert.equal(open.tagName, 'BUTTON');
     assert.equal(open.closest('h1').getAttribute('title'), long, 'the heading keeps its full name');
     assert.equal(open.getAttribute('aria-haspopup'), 'dialog');
-    open.focus();
+    assert.equal(dom.find(`#${open.getAttribute('aria-describedby')}`)?.textContent, 'Opens Song info');
+    // Open the ⋯ menu first: a tap on the title closes it as Song info opens.
+    await dom.act(() => dom.find('[data-testid="player-more"]').click());
+    assert.ok(dom.find('#player-menu'), 'the menu is open');
+    // A click with no focus move or pointerdown (assistive tech) still closes the menu.
     await dom.act(() => open.click());
     await dom.act();
+    assert.equal(dom.find('#player-menu'), null, 'the menu closes');
     const sheet = dom.find('[data-testid="info-sheet"]');
     assert.ok(sheet, 'Song info opens');
-    assert.match(sheet.textContent, /An Extremely Long YouTube Title/);
+    assert.equal(dom.find('[data-testid="song-info-title"]').textContent, long, 'the whole name');
+    // The second half of a double tap lands on the backdrop at once: the sheet stays open.
+    const backdrop = dom.find('[data-testid="info-sheet-backdrop"]');
+    await dom.act(() => { backdrop.dispatchEvent(new dom.window.PointerEvent('pointerdown', { bubbles: true })); backdrop.click(); });
+    assert.ok(dom.find('[data-testid="info-sheet"]') && !dom.find('[data-testid="info-sheet-backdrop"]').hidden, 'a double tap does not close Song info');
     const close = [...sheet.querySelectorAll('button')].find((b) => b.textContent === 'Close');
     await dom.act(() => close.click());
     await dom.act();

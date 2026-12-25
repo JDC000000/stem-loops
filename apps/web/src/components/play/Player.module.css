@@ -95,12 +95,16 @@
   text-overflow: ellipsis;
 }
 /* QA F1 (12-24): the title is a button that opens Song info (the whole name). It looks like the
-   heading it is in and keeps the one-line cut (R6): the button, not the h1, draws the ellipsis. */
+   heading it is in and keeps the one-line cut (R6): the button, not the h1, draws the ellipsis.
+   Its box is 44px tall and at least 44px wide (j7), drawn 9px above and below the 26px line by
+   negative margins, so the h1 stays one 26px line and nothing moves; the h1 lets that box show. */
 .titleButton {
   display: block;
+  box-sizing: border-box;
+  min-width: 44px;
   max-width: 100%;
-  margin: 0;
-  padding: 0;
+  margin: -9px 0;
+  padding: 9px 0;
   border: 0;
   background: none;
   font: inherit;
@@ -110,8 +114,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
-.titleButton:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-sm, 4px); }
+.title:has(> .titleButton) { overflow: visible; min-width: 0; } /* min-width: as when it clipped, so a long title still gives way */
+/* Inside the box, so no clip around it can hide it. */
+.titleButton:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-sm, 4px); }
 
 /* One line under the title: "<BPM> BPM · <key>" and the capo / transpose badge, never cut. On a phone it
    is read from a music stand (addendum v2.4 B3): 20px, white. The artist is in the library and in Song
@@ -793,7 +800,7 @@
      won, so it was 56), with the title and the meta line side by side as on desktop.
      The 12px go to the chord area: Now reaches 72px in every sampled 568x320 cell. */
   .head { height: 44px; min-height: 44px; max-width: none; margin: 0; }
-  .titles { flex-direction: row; align-items: center; gap: 12px; overflow: hidden; }
+  .titles { flex-direction: row; align-items: center; gap: 12px; overflow: hidden; overflow: clip visible; } /* QA F1: the title's 44px tap box reaches past the row */
   .sub { flex: 0 0 auto; font-size: 18px; }
   .title { flex: 0 1 auto; }
   /* The sign-up card (29C PR-2) sits over the chord column only, under the 44px header,

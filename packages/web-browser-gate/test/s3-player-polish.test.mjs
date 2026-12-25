@@ -1067,7 +1067,11 @@ const TITLE_M = () => {
   };
   return {
     text: h1.textContent, attr: h1.getAttribute('title'),
-    clientH: cut.clientHeight, scrollH: cut.scrollHeight, clientW: cut.clientWidth, scrollW: cut.scrollWidth,
+    // Height from the h1 (the one 26px line the header holds); a second line inside the button,
+    // whose 44px tap box is drawn past the h1 by its padding, counts too.
+    clientH: h1.clientHeight,
+    scrollH: cut === h1 ? h1.scrollHeight : Math.max(h1.clientHeight, cut.scrollHeight - Number.parseFloat(c.paddingTop) - Number.parseFloat(c.paddingBottom)),
+    clientW: cut.clientWidth, scrollW: cut.scrollWidth,
     lineH, fontPx: Number.parseFloat(c.fontSize), whiteSpace: c.whiteSpace, clamp: c.webkitLineClamp, overflowX: c.overflowX, textOverflow: c.textOverflow,
     nowPx: now ? Number.parseFloat(getComputedStyle(now).fontSize) : 0, nowText: now ? now.textContent : null,
     headH: document.querySelector('header').getBoundingClientRect().height,
@@ -1174,8 +1178,12 @@ for (const vp of [[320, 568], [390, 664]]) {
         const t = `${vp.join('x')} "${title}"`;
         const cut = await page.evaluate(() => { const t = document.querySelector('[data-testid="player-title"]'); const h = t.querySelector('[data-testid="player-title-open"]') ?? t; return h.scrollWidth > h.clientWidth || h.scrollHeight > h.clientHeight; });
         if (!cut) f.push(`${t}: the header title is not cut, so this case does not test what it names`);
-        await page.click('[data-testid="player-more"]');
-        await page.getByRole('button', { name: 'Song info', exact: true }).click();
+        // QA F1: the long title opens Song info by a tap on it; the other by the ⋯ menu.
+        if (title === LONG_TITLE) await page.click('[data-testid="player-title-open"]');
+        else {
+          await page.click('[data-testid="player-more"]');
+          await page.getByRole('button', { name: 'Song info', exact: true }).click();
+        }
         await page.waitForSelector('[data-testid="info-sheet"] [data-testid="song-info-title"]', { timeout: 5000 });
         await settle(page);
         const m = await page.evaluate(() => {

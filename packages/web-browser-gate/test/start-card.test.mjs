@@ -299,7 +299,7 @@ test('375x812: an open sheet covers the card, so a tap there does not reach it',
       return e?.closest('[data-testid="start-card"]') ? 'card' : e?.closest('[data-testid="info-sheet-backdrop"]') ? 'sheet' : 'other';
     });
     assert.equal(await hit(), 'card', 'nothing is open yet');
-    await page.click('[data-testid="player"] header button[aria-haspopup]');
+    await page.click('[data-testid="player-more"]');
     await page.getByText('Song info', { exact: true }).click();
     await page.waitForSelector('[data-testid="info-sheet"]');
     assert.equal(await hit(), 'sheet');

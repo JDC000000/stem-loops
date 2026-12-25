@@ -2135,3 +2135,42 @@ test('QA F1 (29C 12-24): a tap on the title opens Song info with the whole name,
     await dom.unmountAll();
   });
 });
+
+test('QA F1 (29C 12-24 R3): a rename opened from Song info returns focus to the title when the title opened Song info, else to ⋯', async () => {
+  for (const [opener, renameId] of [['title', 'name-part'], ['title', 'info-rename-parts'], ['menu', 'name-part'], ['menu', 'info-rename-parts']]) {
+    await withDom(async (dom) => {
+      setMedia(false);
+      await dom.mount(React.createElement(Player.PlayerView, viewProps()));
+      const ctx = `${opener} -> ${renameId}`;
+      if (opener === 'title') await dom.act(() => dom.find('[data-testid="player-title-open"]').click());
+      else {
+        await dom.act(() => dom.find('[data-testid="player-more"]').click());
+        await dom.act(() => [...dom.findAll('#player-menu button')].find((b) => b.textContent === 'Song info').click());
+      }
+      await dom.act();
+      await dom.act(() => dom.find(`[data-testid="${renameId}"]`).click());
+      await dom.act();
+      const open = [...dom.findAll('[role="dialog"]')].filter((d) => !d.closest('[hidden]'));
+      assert.equal(open.length, 1, `${ctx}: one sheet open`);
+      const close = [...open[0].querySelectorAll('button')].find((b) => /^(Close|Cancel)$/.test(b.textContent.trim()));
+      assert.ok(close, `${ctx}: a Close or Cancel button`);
+      await dom.act(() => close.click());
+      await dom.act();
+      const want = dom.find(opener === 'title' ? '[data-testid="player-title-open"]' : '[data-testid="player-more"]');
+      assert.equal(dom.window.document.activeElement, want, `${ctx}: focus back on the ${opener === 'title' ? 'title' : '⋯ button'}`);
+      await dom.unmountAll();
+    });
+  }
+});
+
+test('QA F1 (29C 12-24 R3): the title button CSS: 44px box over the BPM line, the h1 lets it show, a focus mark, the landscape row clips sideways only', () => {
+  const css = read('src/components/play/Player.module.css');
+  const b = cssBlock(css, '.titleButton');
+  for (const re of [/position:\s*relative;/, /z-index:\s*1;/, /min-width:\s*44px;/, /margin:\s*-2px 0 -16px;/, /padding:\s*2px 0 16px;/, /white-space:\s*nowrap;/, /overflow:\s*hidden;/, /text-overflow:\s*ellipsis;/]) assert.match(b, re, `.titleButton ${re}`);
+  assert.match(css, /\.title:has\(> \.titleButton\)\s*\{\s*overflow:\s*visible;\s*min-width:\s*0;\s*\}/);
+  assert.match(css, /\.titleButton:focus-visible\s*\{[^}]*text-decoration:\s*underline 2px currentColor/);
+  assert.match(css, /\.titles\s*\{[^}]*overflow:\s*clip visible;/);
+  // The hint is announced, never drawn.
+  const h = decode(ssr());
+  assert.match(h, /<span id="player-title-hint" hidden="">Opens Song info<\/span>/);
+});

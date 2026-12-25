@@ -1942,7 +1942,7 @@ export function PlayerScreen(props: ScreenProps) {
       <NamePart
         open={naming !== null}
         onClose={() => setNamingPart(null)}
-        returnFocus={() => menuButton.current}
+        returnFocus={() => (infoOpener.current?.isConnected ? infoOpener.current : menuButton.current)}
         current={naming === null ? '' : names[naming]}
         time={naming === null ? '' : times[naming]}
         chosen={naming === null ? null : namingSaved !== null ? (isChoice(namingSaved) ? namingSaved : null) : reliableSectionName(sections[naming])}

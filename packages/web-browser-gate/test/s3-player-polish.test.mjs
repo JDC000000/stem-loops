@@ -1072,6 +1072,14 @@ const TITLE_M = () => {
     clientH: h1.clientHeight,
     scrollH: cut === h1 ? h1.scrollHeight : Math.max(h1.clientHeight, cut.scrollHeight - Number.parseFloat(c.paddingTop) - Number.parseFloat(c.paddingBottom)),
     clientW: cut.clientWidth, scrollW: cut.scrollWidth,
+    // QA F1 R3: how many 1px rows of the title button take a tap (on screen, not covered).
+    tap: cut === h1 ? null : (() => {
+      const r = cut.getBoundingClientRect();
+      const x = r.left + Math.min(r.width, 40) / 2;
+      let rows = 0;
+      for (let y = Math.ceil(r.top); y < r.bottom; y++) if (document.elementFromPoint(x, y)?.closest('[data-testid="player-title-open"]') === cut) rows++;
+      return { rows, h: r.height, w: r.width };
+    })(),
     lineH, fontPx: Number.parseFloat(c.fontSize), whiteSpace: c.whiteSpace, clamp: c.webkitLineClamp, overflowX: c.overflowX, textOverflow: c.textOverflow,
     nowPx: now ? Number.parseFloat(getComputedStyle(now).fontSize) : 0, nowText: now ? now.textContent : null,
     headH: document.querySelector('header').getBoundingClientRect().height,
@@ -1118,6 +1126,8 @@ for (const vp of R6_PHONES) {
         if (m.text !== title || m.attr !== title) f.push(`${t}: the h1 does not carry the full title (text "${m.text}", title "${m.attr}")`);
         if (m.fontPx !== 22) f.push(`${t}: the title is ${m.fontPx}px, not 22`);
         oneLine(m, t, f);
+        if (!m.tap) f.push(`${t}: no Song info button in the title`);
+        else if (m.tap.h < 44 - 0.01 || m.tap.w < 44 - 0.01 || m.tap.rows < 43) f.push(`${t}: the title button is ${m.tap.w.toFixed(1)}x${m.tap.h.toFixed(1)} and only ${m.tap.rows} of its rows take a tap`);
         if (title === LONG_TITLE && !(m.scrollW > m.clientW)) f.push(`${t}: the 69-char title is not cut (${m.clientW}/${m.scrollW}px), so this case does not test the cut`);
         const was = NOW_E387[tag]?.[st.name];
         if (!(was > 0)) f.push(`${t}: no e387e32 Now size recorded (measured ${m.nowPx}px)`);

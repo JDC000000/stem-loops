@@ -8,6 +8,7 @@ import { checkStemListRate } from '@/lib/admission';
 import { mayReadJob } from '@/lib/job-access';
 import { clientIpHashOf } from '@/lib/client-ip';
 import { mintStemPlayUrl } from '@/lib/stem-urls';
+import { readPlayableEarly } from '@/lib/song-playable';
 import {
   PLAYABLE_STEMS,
   STEM_PREFIX,
@@ -86,7 +87,7 @@ async function wouldRepasteBeFree(jobId: string, userId: string): Promise<boolea
 //   'partial'       some playable -> a mix with an instrument missing; do not autoplay
 //   'encode_failed' downloads exist, nothing playable -> the ENCODER failed; alertable
 //
-//   404 when the job is missing, expired, or not yet complete.
+//   404 when the job is missing, expired, or neither complete nor playable early.
 //   502 STEM_LIST_FAILED when R2 cannot be listed. Deliberately loud: this is the
 //     web tier's first real network call to R2 (everything else only presigns, which
 //     is offline), so a credential could lack ListBucket in an environment where
@@ -165,7 +166,18 @@ export async function GET(request: NextRequest, props: { params: Promise<{ id: s
     if (!(await mayReadJob(job.user_id, job.is_demo))) {
       return NextResponse.json({ error_code: 'NOT_FOUND', message: 'Job not found' }, { status: 404, headers: NO_STORE });
     }
-    if (job.status !== 'done') {
+    // Not done, but its owner may already play it (lib/song-playable.ts).
+    // Reported like the list failure below: it takes the owner's own song to get here, and one fixed
+    // fingerprint keeps an outage to one issue.
+    const report = (err: unknown) => {
+      Sentry.captureMessage('stems route: playable read failed (PLAYABLE_READ_FAILED)', {
+        level: 'error',
+        fingerprint: ['stems-route', 'PLAYABLE_READ_FAILED'],
+        extra: { cause: errLabel(err) },
+      });
+      console.error('GET /api/jobs/[id]/stems: playable read failed:', errLabel(err));
+    };
+    if (job.status !== 'done' && !(await readPlayableEarly((q, p) => db.query(q, p), job.id, job, report))) {
       return NextResponse.json({ error_code: 'NOT_READY', message: 'Job not yet complete' }, { status: 404, headers: NO_STORE });
     }
 
@@ -263,9 +275,9 @@ export async function GET(request: NextRequest, props: { params: Promise<{ id: s
 
     const state = stemState(playable.size, downloadable.size);
     // #494 item 1: asked only when the encoder failed, for a signed-in user's job (a demo or an
-    // anonymous job has no debit row). `job.status` is 'done' here (gated above).
+    // anonymous job has no debit row). Only a done song can be re-pasted for free.
     const freeRepaste =
-      state === 'encode_failed' && typeof job.user_id === 'string' && job.is_demo !== true
+      state === 'encode_failed' && job.status === 'done' && typeof job.user_id === 'string' && job.is_demo !== true
         ? await wouldRepasteBeFree(jobId, job.user_id)
         : false;
     // NOTE: this route deliberately does NOT report `encode_failed` to Sentry.

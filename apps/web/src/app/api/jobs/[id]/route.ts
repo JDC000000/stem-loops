@@ -7,6 +7,7 @@ import { mayActOnJob, mayReadJob } from '@/lib/job-access';
 import { demoReadAllowed, DEMO_RATE_LIMIT_MSG } from '@/lib/demo-rate';
 import { autoRetryWaitSec, inputTrimFromEvents } from '@/lib/input-trim';
 import { songPartsFromEvents } from '@/lib/song-parts';
+import { playableEarly } from '@/lib/song-playable';
 import { clientIpHashOf } from '@/lib/client-ip';
 import { admitJobRead, jobReadRetryAfterSec } from '@/lib/read-rate-limit';
 import { scheduleJobReadEmails } from '@/lib/emails/lifecycle';
@@ -98,7 +99,8 @@ export async function GET(request: NextRequest, props: { params: Promise<{ id: s
     const urlTtlSec = presignTtlSec(job.expires_at);
 
     // `detail` is read ONLY to find the input trim, the automatic-retry wait
-    // (lib/input-trim.ts) and the detected song parts (lib/song-parts.ts), and is then dropped from every event: on other events it carries
+    // (lib/input-trim.ts), the detected song parts (lib/song-parts.ts) and "playable already"
+    // (lib/song-playable.ts), and is then dropped from every event: on other events it carries
     // `cost_usd`, which never goes to a browser.
     const eventsRes = await db.query(
       `SELECT id, job_id, stage, phase, pct, duration_ms, detail, created_at
@@ -108,6 +110,7 @@ export async function GET(request: NextRequest, props: { params: Promise<{ id: s
     const trim = inputTrimFromEvents(eventsRes.rows);
     const autoRetryInSec = autoRetryWaitSec(job.status, eventsRes.rows, Date.now());
     const songParts = songPartsFromEvents(eventsRes.rows);
+    const playable = playableEarly({ ...job, user_id: ownerId }, eventsRes.rows);
     const events = eventsRes.rows.map((e: Record<string, unknown>) => {
       const rest = { ...e };
       delete rest.detail;
@@ -187,6 +190,8 @@ export async function GET(request: NextRequest, props: { params: Promise<{ id: s
         input_trim_source_sec: trim?.sourceSec ?? null,
         auto_retry_in_sec: autoRetryInSec,
         song_parts: songParts,
+        // Only there when it is true: any other song's answer is what it always was.
+        ...(playable ? { playable } : {}),
         part_fixes: partFixes,
         events,
         loops,

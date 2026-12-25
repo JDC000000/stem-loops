@@ -246,7 +246,8 @@ export function pctOf(sec: number, durationSec: number): number {
   return fraction(sec, durationSec) * 100;
 }
 
-export type LoopButtonState = 'on' | 'off' | 'disabled';
+/** `coming`: the song's sections are still being worked out, so only the button's room is there. */
+export type LoopButtonState = 'on' | 'off' | 'disabled' | 'coming';
 
 export interface PlayerTransportProps extends TransportProps {
   /** #545: the engine's `audioBlocked` (iOS would not start the sound). */
@@ -265,7 +266,7 @@ export interface PlayerTransportProps extends TransportProps {
   readonly loopName?: string | null;
   /** The same for a screen reader: "Section 2 to Section 3". */
   readonly loopSpoken?: string | null;
-  /** The loop button (P2.1): on, off (a run remembered) or disabled (nothing to loop). */
+  /** The loop button (P2.1): on, off (a run remembered), coming, or disabled (nothing to loop). */
   readonly loopState?: LoopButtonState;
   readonly onToggleLoop?: () => void;
   /** #814: receives the Play button, so the player can focus it without a document-wide query. */
@@ -604,7 +605,9 @@ export function Transport({
       ) : null}
       {playSlot ? <span className={s.playGap} aria-hidden="true" /> : playButton}
       {/* No sections: nothing to loop, so no button that does nothing. */}
-      {loopState === 'disabled' ? null : (
+      {loopState === 'disabled' ? null : loopState === 'coming' ? (
+        <span className={`${s.tool} ${s.loop} ${s.toolRoom}`} aria-hidden="true" />
+      ) : (
         <button
           type="button"
           className={`${s.tool} ${s.loop}`}

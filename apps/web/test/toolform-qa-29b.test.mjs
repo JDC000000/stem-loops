@@ -247,7 +247,8 @@ test('R9: out of songs (402 from POST /api/uploads) says the reset day and links
     assert.equal(seen.uploads, 1);
     const msg = dom.find('#job-msg').textContent;
     assert.match(msg, /used all your free songs this month/);
-    assert.match(msg, /You get more on January 1\./, msg);
+    assert.match(msg, /You've used all your free songs this month\. You get more on January 1\. See your songs/, msg);
+    assert.doesNotMatch(msg, /start of next month/, 'the day is said once');
     const a = dom.find('#quota-account');
     assert.ok(a, 'a link to Account');
     assert.equal(a.getAttribute('href'), '/account');
@@ -269,5 +270,18 @@ test('R9: a retriable refusal (500) gets neither the date nor the Account link',
     await submit(dom);
     assert.equal(dom.find('#quota-account'), null);
     assert.doesNotMatch(dom.find('#job-msg').textContent, /You get more on/);
+  });
+});
+
+test('out of songs: a plan\'s used-up month also says its day once; other refusals are kept whole', async () => {
+  const plan = "You've used this month's allowance on your plan. Your account page shows when the period ends.";
+  await mounted({ status: 402, body: { ...QUOTA_402.body, error_code: 'ENTITLEMENT_UNAVAILABLE', message: plan } }, async (dom) => {
+    await submit(dom);
+    assert.match(dom.find('#job-msg').textContent, /allowance on your plan\. You get more on January 1\. See your songs/);
+  });
+  const credits = "You've used all your free songs this month. Your credits still work: upload the audio file instead.";
+  await mounted({ status: 402, body: { ...QUOTA_402.body, message: credits } }, async (dom) => {
+    await submit(dom);
+    assert.match(dom.find('#job-msg').textContent, /Your credits still work: upload the audio file instead\. You get more on January 1\./);
   });
 });

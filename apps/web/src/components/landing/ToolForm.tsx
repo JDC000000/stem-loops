@@ -32,7 +32,7 @@ import {
 } from '@/lib/pending-link';
 import { hasSessionCookie } from '@/components/chrome/SignedInNav';
 import { MAX_TRACK_SEC, PLAYABLE_STEMS } from '@/lib/play/types';
-import { isFinalStartRefusal, resetDaySentence, startRefusalMessage } from '@/lib/error-copy';
+import { isFinalStartRefusal, resetDaySentence, startRefusalMessage, usedUpWithDay } from '@/lib/error-copy';
 import {
   LINK_SIGN_IN_AGAIN, UPLOAD_SIGN_IN_HREF, UPLOAD_SIGN_IN_LEAD, UPLOAD_SIGN_IN_PROMPT, UPLOAD_SIGN_UP_HREF, isUploadSignInRefusal,
 } from '@/lib/upload-auth';
@@ -912,12 +912,12 @@ export function ToolForm({ deps = browserDeps }: { deps?: ToolFormDeps } = {}) {
             <>
               <Ic name="alert" />
               <span>
-                <strong>{phase.head}</strong> {phase.body}
+                <strong>{phase.head}</strong> {usedUpWithDay(phase.body, resetDay)}
                 {/* 29B R9: a refusal that trying again cannot get past (402) gets a next step: the day
                     the songs come back, when the answer carries it, and the Account page, which shows the allowance. */}
                 {phase.final && (
                   <>
-                    {resetDay ? ` ${resetDay}` : ''}{' '}
+                    {' '}
                     <a href="/account" id="quota-account">
                       See your songs on your Account page
                     </a>

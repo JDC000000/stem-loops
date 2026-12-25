@@ -76,8 +76,12 @@
 //      rolled back, which is why it is the LAST thing inside the transaction:
 //      the only way to cancel and still fail is the COMMIT itself failing (or
 //      steps 5-6), and by then the erasure statement has already succeeded.
-//   4. stamp public.users.deleted_at (tombstone; migration 021). Tolerates
-//      the column not existing yet so the route works before 021 is applied.
+//   4. stamp public.users.deleted_at (tombstone; migration 021) and end the
+//      user's songs once more, in one transaction under the lock every song
+//      start takes: step 3 ended the songs that existed then, and this ends
+//      any started since. From here claimAccountSlot (lib/admission.ts)
+//      refuses a new one. Tolerates the column not existing yet so the route
+//      works before 021 is applied.
 //   5. append a usage_events row kind='account_deleted'. user_id is NULL;
 //      the detail holds an HMAC of the user id, not the raw id or email, so
 //      the audit trail carries no personal data. QA-72 review M-2: written
@@ -144,6 +148,10 @@ const CHECKOUT_EXPIRE_BUDGET_MS = 24_000;
 // transaction for up to its budget.
 const ERASE_TX_LOCK_TIMEOUT = '5s';
 const ERASE_TX_STATEMENT_TIMEOUT = '10s';
+
+/** Ends every song of the user (why it is written this way: step 3 below). */
+const END_SONGS_SQL = `UPDATE public.jobs SET expires_at = LEAST(expires_at, created_at), is_demo = false
+            WHERE user_id = $1::uuid AND (expires_at > created_at OR is_demo)`;
 
 /** Thrown inside the erase+cancel transaction so it ROLLs BACK and maps to 502. */
 class SubscriptionCancelFailed extends Error {}
@@ -346,11 +354,7 @@ export async function DELETE(req: NextRequest) {
         // the flag puts it back on the expiry above, like every other job. The WHERE
         // also catches a demo already in the killed shape (expires_at = created_at).
         // Only ever writes false: no application path sets is_demo = true.
-        await client.query(
-          `UPDATE public.jobs SET expires_at = LEAST(expires_at, created_at), is_demo = false
-            WHERE user_id = $1::uuid AND (expires_at > created_at OR is_demo)`,
-          [user.user_id],
-        );
+        await client.query(END_SONGS_SQL, [user.user_id]);
 
         // Nothing to look up for a user who never reached checkout.
         if (knownIds.length > 0 || customerId) {
@@ -371,9 +375,21 @@ export async function DELETE(req: NextRequest) {
       throw e;
     }
 
-    // 4. Tombstone (best-effort if migration 021 is not applied yet).
+    // 4. Tombstone, and end any song started since step 3 (best-effort if migration 021 is not
+    //    applied yet).
     try {
-      await db.query(`UPDATE public.users SET deleted_at = now() WHERE id = $1::uuid`, [user.user_id]);
+      await db.tx(async (client) => {
+        await client.query(
+          `SELECT set_config('lock_timeout', $1, true), set_config('statement_timeout', $2, true)`,
+          [ERASE_TX_LOCK_TIMEOUT, ERASE_TX_STATEMENT_TIMEOUT],
+        );
+        // The per-user start lock of claimAccountSlot (lib/admission.ts), held to COMMIT: a start
+        // that has it first commits before the UPDATEs below see the jobs; one that waits for it
+        // finds the mark and is refused.
+        await client.query(`SELECT pg_advisory_xact_lock(hashtext($1 || ':' || $2::text))`, ['job_burst', user.user_id]);
+        await client.query(`UPDATE public.users SET deleted_at = now() WHERE id = $1::uuid`, [user.user_id]);
+        await client.query(END_SONGS_SQL, [user.user_id]);
+      });
     } catch (e) {
       const code = (e as { code?: string } | null)?.code;
       if (code !== '42703') throw e; // 42703 = undefined_column

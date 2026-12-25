@@ -480,7 +480,9 @@ test('DELETE /api/users/me — expires the user\'s live jobs inside the erase tx
   assert.equal(res.status, 204);
 
   const exp = jobsExpiry();
-  assert.equal(exp.length, 1, 'expected exactly one UPDATE public.jobs (expire the user\'s jobs)');
+  assert.equal(exp.length, 2, 'the user\'s jobs are expired in the erase tx, and again when the account is marked');
+  assert.equal(exp[1][1], exp[0][1], 'the same statement both times');
+  assert.deepEqual(exp[1][2], [USER.user_id]);
   // 2026-11-15: expires_at = created_at, not now(). A Pro/Studio library is retained PAST
   // expires_at by the subscription (lib/retention.ts JOB_RETAINED_UNTIL_SQL), which ignores
   // the subscription once expires_at <= created_at; so this kills paid retention too.
@@ -503,6 +505,11 @@ test('DELETE /api/users/me — expires the user\'s live jobs inside the erase tx
   const iDel = idx((c) => c[0] === 'deleteAuthUser');
   assert.ok(iBegin < iExp && iExp < iCommit, 'job expiry must be inside the erase transaction');
   assert.ok(iExp < iDel, 'job expiry must happen before the auth user (and the FK SET NULL) goes');
+  // The second one: same tx as the mark, after the start lock (real race: account-song-limits-pg.test.mjs).
+  const iSecond = calls.findLastIndex((c) => c[0] === 'query' && /UPDATE\s+public\.jobs\b/i.test(c[1]));
+  const iMark = idx((c) => c[0] === 'query' && /UPDATE\s+public\.users\s+SET\s+deleted_at/i.test(c[1]));
+  const iLock = idx((c) => c[0] === 'query' && /pg_advisory_xact_lock/.test(c[1]) && c[2][0] === 'job_burst' && c[2][1] === USER.user_id);
+  assert.ok(iCommit < iLock && iLock < iMark && iMark < iSecond && iSecond < iDel, 'lock, mark, end the jobs, then delete the user');
 });
 
 test('DELETE /api/users/me — Stripe failure rolls back the job expiry too (jobs stay live, 502)', async () => {

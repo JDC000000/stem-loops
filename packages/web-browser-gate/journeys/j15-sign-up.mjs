@@ -29,7 +29,7 @@ export default async function run() {
     j.check('Create account waits for the bot check', await submit.isDisabled());
     const said = await submitSignUp(page, email);
     await j.shot(page, 'signed-up');
-    j.check('after Create account the page says to check the email', said.includes('Check your email to confirm your account.'), said);
+    j.check('after Create account the page says to check the email', said.includes('Check your email') && said.includes(email), said);
     const bare = await page.evaluate(async (e) => (await fetch('/api/auth/signup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: e, password: 'journey-Pass-4821', hcaptcha_token: 'not-a-human-answer' }) })).status, newEmail('j15-bot'));
     j.check('the server refuses a sign-up with a wrong bot check answer', bare >= 400 && bare < 500, bare);
 

@@ -187,6 +187,28 @@ def test_the_job_page_reads_the_same_rows_either_way(song):
     assert song.rows[-2][3]["stems"]["complete"] is True
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_every_song_logs_the_memory_in_use_once_its_files_are_gone(song, fails):
+    said = []
+
+    def log(_level, event, **detail):
+        if event == "song_memory":
+            said.append((detail["job_id"], detail["rss_mb"], os.path.exists(song.scratch)))
+
+    song.mp.setattr(pipeline, "log_structured", log)
+    song.mp.setattr(pipeline, "_rss_mb", lambda: 321.0)
+    if fails:
+        song.fail_while_uploading(ExtractionFailedError("too short"))
+    with pytest.raises(ExtractionFailedError) if fails else contextlib.nullcontext():
+        song.run()
+    assert said == [(JOB, 321.0, False)]
+
+
+def test_the_memory_in_use_is_read_from_proc():
+    assert os.path.exists("/proc/self/statm") is (pipeline._rss_mb() is not None)
+    assert (pipeline._rss_mb() or 1) > 0
+
+
 def test_two_songs_never_share_the_cpu_gate(song):
     """Each song's own two steps overlap; two songs' steps do not."""
     now: set[str] = set()

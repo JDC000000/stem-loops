@@ -55,3 +55,17 @@ test('/login inside a social app says where Google sign-in works; Google and ema
 test('the server never sends the note: only the browser knows where it is', async () => {
   assert.doesNotMatch((await loadLoginForm())(), /login-in-app/);
 });
+
+// s29b auth-copy4 (Jon 2026-12-25): Reset password has no Google button, so it shows no note about Google either.
+test('Reset password inside a social app shows no note about Google; Create account still does', async () => {
+  const { React, Form } = await loadLoginFormComponent();
+  for (const [mode, shown] of [['reset', false], ['signup', true]]) {
+    await withDom(async (dom) => {
+      Object.defineProperty(dom.window.navigator, 'userAgent', { configurable: true, value: IN_APP['Instagram, iPhone'] });
+      await dom.mount(React.createElement(Form, { initialMode: mode }));
+      assert.equal(Boolean(dom.find('[data-testid="login-in-app"]')), shown, mode);
+      assert.equal(Boolean(dom.find('[data-testid="login-google"]')), shown, mode);
+      await dom.unmountAll();
+    });
+  }
+});

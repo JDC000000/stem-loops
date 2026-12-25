@@ -313,7 +313,69 @@ test('one-time link, reset, sign-up and resend carry the token too', () => withF
   assert.deepEqual(f.log, [
     ['otp', 'otp1'], ['password', 'pw1'], ['/api/auth/resend-confirmation', 'resend1'], ['reset', 'reset1'], ['/api/auth/signup', 'signup1'],
   ]);
-  assert.equal(f.w.resets, 5);
+  // s29b auth-copy4: a sent reset now ends on the "Check your email" screen, which takes the widget
+  // away before run() resets it. The token is dropped all the same, and the widget that comes back
+  // with the form is a new one (the next test proves a fresh solve is needed).
+  assert.equal(f.w.resets, 4);
+}));
+
+// s29b auth-copy4: the reset "Check your email" screen unmounts the widget; coming back to the form
+// must still need a fresh token for the next send, with the bot check on.
+test('reset: after the sent screen, the next send needs a fresh token', () => withForm(LoginForm, { botCheck: true, initialMode: 'reset' }, async (f) => {
+  assert.equal(f.widgets(), 1);
+  await f.solve('r1');
+  await f.submit();
+  assert.ok(f.dom.find('[data-testid="reset-sent"]'), 'the sent screen is up');
+  assert.equal(f.widgets(), 0, 'no widget on the sent screen');
+  await f.press('Use a different email');
+  assert.equal(f.widgets(), 1, 'the form is back with a widget');
+  await f.submit();
+  assert.equal(f.alert(), copy.RESET_BOT_CHECK_NEEDED, 'the spent token is not reused');
+  assert.deepEqual(f.log, [['reset', 'r1']]);
+  await f.solve('r2');
+  await f.submit();
+  assert.deepEqual(f.log, [['reset', 'r1'], ['reset', 'r2']]);
+}));
+
+test('reset on /login: reminder and refusal say nothing of Google, which that view no longer has', () => withForm(LoginForm, { botCheck: true, initialMode: 'reset' }, async (f) => {
+  await f.submit();
+  assert.deepEqual([f.log, f.alert()], [[], copy.RESET_BOT_CHECK_NEEDED]);
+  await f.solve('t1');
+  f.answers.push({ code: 'captcha_failed', message: 'x' });
+  await f.submit();
+  assert.equal(f.alert(), copy.RESET_BOT_CHECK_REFUSED);
+  assert.doesNotMatch(f.alert(), /Google/);
+  assert.equal(f.dom.find('[data-testid="reset-sent"]'), null, 'a refusal stays on the form');
+  await f.solve('t2');
+  assert.equal(f.alert(), null, 'solving the check clears the line');
+}));
+
+test('solving the check clears its own line: the reset reminder, and a sign-in refusal', async () => {
+  await withForm(LoginForm, { botCheck: true, initialMode: 'reset' }, async (f) => {
+    await f.submit();
+    assert.equal(f.alert(), copy.RESET_BOT_CHECK_NEEDED);
+    await f.solve('t1');
+    assert.equal(f.alert(), null, 'reset reminder cleared');
+  });
+  await withForm(LoginForm, { botCheck: true }, async (f) => {
+    await f.press(OPEN);
+    await f.fill();
+    await f.solve('s1');
+    f.answers.push({ code: 'captcha_failed', message: 'x' });
+    await f.submit();
+    assert.equal(f.alert(), copy.BOT_CHECK_REFUSED);
+    await f.solve('s2');
+    assert.equal(f.alert(), null, 'sign-in refusal cleared');
+  });
+});
+
+test('reset with the bot check off: the sent screen and a second send carry no token', () => withForm(LoginForm, { initialMode: 'reset' }, async (f) => {
+  assert.equal(f.widgets(), 0);
+  await f.submit();
+  assert.ok(f.dom.find('[data-testid="reset-sent"]'), 'the sent screen is up');
+  await f.press('Use a different email');
+  await f.submit();
+  assert.deepEqual(f.log, [['reset', undefined], ['reset', undefined]]);
 }));
 
 test('a widget that cannot load holds back one press, not the person: Supabase decides', () => withForm(LoginForm, { botCheck: true }, async (f) => {
@@ -427,3 +489,145 @@ test('AUTH_CAPTCHA_MODE: only "supabase" turns it on', () => {
     assert.equal(copy.authCaptchaMode(), want, String(v));
   }
 });
+
+// s29b auth-copy4 (1187 R1): Reset password has no Google button, so nothing on it names Google.
+test('reset on /login with a song link waiting names no Google; Sign in still does', async () => {
+  const nonce = '0123456789abcdef0123456789abcdef';
+  await withDom(async (dom) => {
+    dom.window.localStorage.setItem('sl.pendingLink', JSON.stringify({ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', at: Date.now(), nonce }));
+    globalThis.__client = { auth: { onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }) } };
+    try {
+      await dom.mount(React.createElement(LoginForm, { initialMode: 'reset', returnTo: `/?resume=link&n=${nonce}` }));
+      assert.ok(dom.find('[data-testid="login-link-waiting"]'), 'the waiting-song note is up');
+      assert.doesNotMatch(dom.document.body.textContent, /Google/);
+      await dom.act(async () => { [...dom.document.querySelectorAll('button')].find((b) => b.textContent === 'Back to sign in').click(); });
+      assert.match(dom.find('[data-testid="login-link-waiting"]').textContent, /New here\? Google creates your free account in one step\./);
+    } finally { delete globalThis.__client; }
+  });
+});
+test('a Sign in bot check line does not carry its Google hint over to Reset password', () => withForm(LoginForm, { botCheck: true }, async (f) => {
+  await f.press(OPEN); await f.fill();
+  await f.submit(); assert.equal(f.alert(), copy.BOT_CHECK_NEEDED);
+  await f.press('Forgot password?');
+  assert.equal(f.alert(), copy.RESET_BOT_CHECK_NEEDED);
+  await f.press('Back to sign in'); await f.solve('t1');
+  f.answers.push({ code: 'captcha_failed', message: 'x' });
+  await f.submit(); assert.equal(f.alert(), copy.BOT_CHECK_REFUSED);
+  await f.press('Forgot password?');
+  assert.equal(f.alert(), copy.RESET_BOT_CHECK_REFUSED);
+}));
+test('reset on /login: solving the check clears the reminder', () => withForm(LoginForm, { botCheck: true, initialMode: 'reset' }, async (f) => {
+  await f.submit(); assert.equal(f.alert(), copy.RESET_BOT_CHECK_NEEDED);
+  await f.solve('t1'); assert.equal(f.alert(), null);
+}));
+test('a refused one-time link on Sign in keeps the Google hint', () => withForm(LoginForm, { botCheck: true }, async (f) => {
+  await f.press(OPEN); await f.fill(); await f.solve('t1');
+  f.answers.push({ code: 'captcha_failed', message: 'x' });
+  await f.press('Email me a one-time link');
+  assert.equal(f.alert(), copy.BOT_CHECK_REFUSED);
+}));
+test('reset sent screen: "Use a different email" focuses the form heading and leaves no notice', () => withForm(LoginForm, { initialMode: 'reset' }, async (f) => {
+  await f.submit(); // as in a browser, the pressed button takes focus, then goes away with the screen
+  await f.dom.act(() => f.dom.find('[data-testid="reset-sent-change"]').focus());
+  await f.press('Use a different email');
+  assert.equal(f.dom.document.activeElement, f.dom.find('h1'));
+  assert.doesNotMatch(f.dom.document.body.textContent, /on its way/); assert.equal(f.dom.find('[role="status"]'), null);
+}));
+// 1187 R3: the two Google lines stay as they were on Sign in and Create account.
+test('a Sign in bot check line keeps its Google hint on Create account', () => withForm(LoginForm, { botCheck: true }, async (f) => {
+  await f.press(OPEN); await f.fill();
+  await f.submit(); assert.equal(f.alert(), copy.BOT_CHECK_NEEDED);
+  await f.press('New here? Create account');
+  assert.equal(f.alert(), copy.BOT_CHECK_NEEDED);
+}));
+test('the waiting-song note keeps its Google sentence, after a space, on Sign in and Create account', async () => {
+  const nonce = '0123456789abcdef0123456789abcdef';
+  for (const initialMode of ['signin', 'signup']) {
+    await withDom(async (dom) => {
+      dom.window.localStorage.setItem('sl.pendingLink', JSON.stringify({ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', at: Date.now(), nonce }));
+      globalThis.__client = { auth: { onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }), getSession: async () => ({ data: { session: null } }) } };
+      globalThis.__w = { mounted: 0, resets: 0, props: null }; // Create account always draws the widget
+      try {
+        await dom.mount(React.createElement(LoginForm, { initialMode, returnTo: `/?resume=link&n=${nonce}` }));
+        assert.match(dom.find('[data-testid="login-link-waiting"]').textContent, /It uses 1 of your monthly songs\. New here\? Google creates your free account in one step\./, initialMode);
+        await dom.unmountAll();
+      } finally { delete globalThis.__client; delete globalThis.__w; }
+    });
+  }
+});
+test('only Reset password rewrites a bot check line: Create account keeps the Google hint', () => withForm(LoginForm, { botCheck: true }, async (f) => {
+  await f.press(OPEN); await f.fill();
+  await f.submit(); assert.equal(f.alert(), copy.BOT_CHECK_NEEDED);
+  await f.press('New here? Create account');
+  assert.equal(f.alert(), copy.BOT_CHECK_NEEDED);
+}));
+test('another error line stays as it is when the view changes to Reset password', () => withForm(LoginForm, { botCheck: true }, async (f) => {
+  await f.press(OPEN); await f.fill(); await f.solve('t1');
+  f.answers.push({ name: 'AuthApiError', status: 500, code: 'unexpected_failure', message: 'x' });
+  await f.submit();
+  const line = f.alert();
+  assert.ok(line);
+  await f.press('Forgot password?');
+  assert.equal(f.alert(), line);
+}));
+test('a bot check refusal that arrives after "Forgot password?" names no Google', () => withForm(LoginForm, { botCheck: true }, async (f) => {
+  await f.press(OPEN); await f.fill(); await f.solve('t1');
+  let answer;
+  globalThis.__client.auth.signInWithPassword = () => new Promise((r) => { answer = r; });
+  await f.submit();
+  await f.press('Forgot password?');
+  await f.dom.act(async () => { answer({ error: { code: 'captcha_failed', message: 'x' } }); await new Promise((r) => setTimeout(r, 0)); });
+  assert.equal(f.dom.find('h1').textContent, 'Reset password');
+  assert.equal(f.alert(), copy.RESET_BOT_CHECK_REFUSED);
+}));
+test('Create account with a song link waiting keeps the Google sentence', async () => {
+  const nonce = '0123456789abcdef0123456789abcdef';
+  await withDom(async (dom) => {
+    dom.window.localStorage.setItem('sl.pendingLink', JSON.stringify({ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', at: Date.now(), nonce }));
+    globalThis.__w = { mounted: 0, resets: 0, props: null };
+    globalThis.__client = { auth: { onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }) } };
+    try {
+      await dom.mount(React.createElement(LoginForm, { initialMode: 'signup', returnTo: `/?resume=link&n=${nonce}` }));
+      assert.match(dom.find('[data-testid="login-link-waiting"]').textContent, /New here\? Google creates your free account in one step\./);
+    } finally { delete globalThis.__client; delete globalThis.__w; }
+  });
+});
+test('a bot check refusal that arrives after "Create account" keeps the Google hint', () => withForm(LoginForm, { botCheck: true }, async (f) => {
+  await f.press(OPEN); await f.fill(); await f.solve('t1');
+  let answer;
+  globalThis.__client.auth.signInWithPassword = () => new Promise((r) => { answer = r; });
+  await f.submit();
+  await f.press('New here? Create account');
+  await f.dom.act(async () => { answer({ error: { code: 'captcha_failed', message: 'x' } }); await new Promise((r) => setTimeout(r, 0)); });
+  assert.equal(f.dom.find('h1').textContent, 'Create account');
+  assert.equal(f.alert(), copy.BOT_CHECK_REFUSED);
+}));
+test('a bot check refusal of the one-time link that arrives after "Forgot password?" names no Google', () => withForm(LoginForm, { botCheck: true }, async (f) => {
+  await f.press(OPEN); await f.fill(); await f.solve('t1');
+  let answer;
+  globalThis.__client.auth.signInWithOtp = () => new Promise((r) => { answer = r; });
+  await f.press('Email me a one-time link');
+  await f.press('Forgot password?');
+  await f.dom.act(async () => { answer({ error: { code: 'captcha_failed', message: 'x' } }); await new Promise((r) => setTimeout(r, 0)); });
+  assert.equal(f.alert(), copy.RESET_BOT_CHECK_REFUSED);
+}));
+test('a bot check refusal of a reset send that arrives after "Back to sign in" keeps the Google hint', () => withForm(LoginForm, { botCheck: true, initialMode: 'reset' }, async (f) => {
+  await f.fill(); await f.solve('t1');
+  let answer;
+  globalThis.__client.auth.resetPasswordForEmail = () => new Promise((r) => { answer = r; });
+  await f.submit();
+  await f.press('Back to sign in');
+  await f.dom.act(async () => { answer({ error: { code: 'captcha_failed', message: 'x' } }); await new Promise((r) => setTimeout(r, 0)); });
+  assert.equal(f.dom.find('h1').textContent, 'Sign in');
+  assert.equal(f.alert(), copy.BOT_CHECK_REFUSED);
+}));
+test('a reset refusal that arrives after "Back to sign in" keeps the Google hint', () => withForm(LoginForm, { botCheck: true }, async (f) => {
+  await f.press(OPEN); await f.press('Forgot password?'); await f.fill(); await f.solve('t1');
+  let answer;
+  globalThis.__client.auth.resetPasswordForEmail = () => new Promise((r) => { answer = r; });
+  await f.submit();
+  await f.press('Back to sign in');
+  await f.dom.act(async () => { answer({ error: { code: 'captcha_failed', message: 'x' } }); await new Promise((r) => setTimeout(r, 0)); });
+  assert.equal(f.dom.find('h1').textContent, 'Sign in');
+  assert.equal(f.alert(), copy.BOT_CHECK_REFUSED);
+}));

@@ -69,8 +69,21 @@ const noteAfterLink = (html) => {
 const LINK_NOTE = 'The one-time link signs you in to an account you already have. It does not create one.';
 const INVERSIONS = [/\bcreates\b/i, /\bno need\b/i, /\b(?:do not|don't|does not|doesn't) have to\b/i, /\bwhether or not\b/i];
 
-test('the one-time-link note says it is for an existing account', () => {
-  assert.equal(noteAfterLink(render({})), `${LINK_NOTE} New here? Use Create account.`);
+// s29b auth-copy4 (Jon 2026-12-25): the note no longer repeats "New here? Use Create account.": the
+// "New here? Create account" button sits just above it.
+test('the one-time-link note says it is for an existing account, and nothing more', () => {
+  assert.equal(noteAfterLink(render({})), LINK_NOTE);
+});
+
+// s29b auth-copy4 (Jon 2026-12-25): Reset password has no Google button (and so no in-app note
+// about Google). Sign in and Create account keep it.
+test('Reset password offers no "Continue with Google"; Sign in and Create account do', () => {
+  const reset = strip(render({ initialMode: 'reset' }));
+  assert.doesNotMatch(reset, /Continue with Google|data-testid="login-google"/);
+  assert.match(reset, />Send reset link<\/button>/, 'harness: the reset form is on screen');
+  for (const mode of ['signin', 'signup']) {
+    assert.match(strip(render({ initialMode: mode })), /data-testid="login-google"[^>]*>Continue with Google<\/button>/, mode);
+  }
 });
 
 // R3 (Jon 2026-12-24, pictures R3-create-account-desk/phone): Create account and Reset password end

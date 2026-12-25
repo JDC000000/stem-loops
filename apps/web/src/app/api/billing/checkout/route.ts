@@ -344,8 +344,8 @@ export async function POST(req: NextRequest) {
     // completed seconds ago may not have reached the webhook yet. A customer we
     // stored before this request may own such a subscription, so ask the
     // provider (one bounded read, STRIPE_CHECKOUT_READ_OPTIONS). A customer
-    // minted below, in this request, cannot have one. A failed read throws to
-    // the catch below: 502, never "clear".
+    // stored below is asked about after the checkout is made. A failed read
+    // throws to the catch below: 502, never "clear".
     if (planRaw && providerCustomerId && provider.listLiveSubscriptions) {
       const finding = findingFromProvider(await provider.listLiveSubscriptions(providerCustomerId));
       if (finding) return planAlreadyActive(user.user_id, finding);
@@ -424,6 +424,11 @@ export async function POST(req: NextRequest) {
         if (superseded) {
           return NextResponse.json({ error: CHECKOUT_SUPERSEDED_COPY, code: CHECKOUT_SUPERSEDED }, { status: 409 });
         }
+      }
+      // The other one can also have been paid already, so it is not open any more: check 2 again.
+      if (provider.listLiveSubscriptions) {
+        const finding = findingFromProvider(await provider.listLiveSubscriptions(providerCustomerId));
+        if (finding) return planAlreadyActive(user.user_id, finding);
       }
     }
     await recordCheckoutOpened(user.user_id);

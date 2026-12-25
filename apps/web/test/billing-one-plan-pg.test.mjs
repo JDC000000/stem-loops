@@ -191,6 +191,13 @@ test('the other checkout was paid in between: mine is closed too (409, being set
   assert.equal(openPlans().length, 0);
 });
 
+test('the other checkout was opened and paid while mine was being made: mine is not handed out', { skip }, async () => {
+  await pool.query('DELETE FROM customers_billing WHERE user_id = $1', [user.user_id]);
+  onCreate = () => { h.harness.subsList = [subscriptionFixture({ customer: cus })]; };
+  const r = await buy({ plan_code: 'studio' });
+  assert.deepEqual([r.status, r.body.code, r.body.reason, r.body.checkout_url], [409, 'PLAN_ALREADY_ACTIVE', 'pending', undefined]);
+});
+
 test('the second look fails: 502, no address, and nothing counted for the day', { skip }, async () => {
   onCreate = () => { h.harness.failList = true; };
   const list = h.provider._openCheckoutSessions;
@@ -389,6 +396,17 @@ test('no end date: a later cancel_at, a second plan that renews, a period alread
   await pool.query(`UPDATE subscriptions SET cancel_at_period_end = true, current_period_end = now() - interval '1 day' WHERE user_id = $1`, [user.user_id]);
   assert.equal(await endingMod.planEndsAt(user.user_id), null);
   globalThis.__opDb = { ...db, query: () => Promise.reject(new Error('down')) };
+  assert.equal(await endingMod.planEndsAt(user.user_id), null);
+});
+
+test('a cancelled plan that is past_due or trialing still gets its end date; a paused one does not', { skip }, async () => {
+  const id = `sub_${user.user_id}`; const end = now() + 20 * DAY;
+  await send(envelope('customer.subscription.created', running(id, end, { cancel_at_period_end: true, cancel_at: end })));
+  for (const status of ['past_due', 'trialing']) {
+    await pool.query('UPDATE subscriptions SET status = $2 WHERE user_id = $1', [user.user_id, status]);
+    assert.equal(await endingMod.planEndsAt(user.user_id), new Date(end * 1000).toISOString(), status);
+  }
+  await pool.query(`UPDATE subscriptions SET status = 'paused' WHERE user_id = $1`, [user.user_id]);
   assert.equal(await endingMod.planEndsAt(user.user_id), null);
 });
 

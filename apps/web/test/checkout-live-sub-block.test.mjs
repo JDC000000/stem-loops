@@ -201,10 +201,10 @@ test('1A: DB clear but the stored customer has a live Stripe subscription -> 409
   assert.deepEqual(sessions(), []);
 });
 
-test('1A: DB clear and Stripe lists nothing live -> checkout proceeds after one list call', async () => {
+test('1A: DB clear and Stripe lists nothing live -> checkout proceeds, asked once before it is made and once after', async () => {
   const res = await post(PLAN);
   assert.equal(res.status, 200);
-  assert.deepEqual(globalThis.__t.calls.filter((c) => c.startsWith('list:')), ['list:cus_stored']);
+  assert.deepEqual(globalThis.__t.calls.filter((c) => c.startsWith('list:')), ['list:cus_stored', 'list:cus_stored']);
 });
 
 test('1A: a failed Stripe list is a 502 CHECKOUT_FAILED, never "clear"', async () => {
@@ -215,13 +215,14 @@ test('1A: a failed Stripe list is a 502 CHECKOUT_FAILED, never "clear"', async (
   assert.deepEqual(sessions(), []);
 });
 
-test('1A: no stored customer (minted in this request) -> no Stripe list; it cannot own a subscription', async () => {
+test('1A: no stored customer: asked once, after the checkout is made; a plan another request just sold is found', async () => {
   globalThis.__t.storedCustomer = null;
+  assert.equal((await post(PLAN)).status, 200);
+  assert.ok(globalThis.__t.calls.includes('createCustomer'));
+  assert.equal(globalThis.__t.calls.filter((c) => c.startsWith('list:')).length, 1);
   globalThis.__t.providerSubs = [{ id: 'sub_x', status: 'active' }];
   const res = await post(PLAN);
-  assert.equal(res.status, 200);
-  assert.ok(globalThis.__t.calls.includes('createCustomer'));
-  assert.ok(!globalThis.__t.calls.some((c) => c.startsWith('list:')));
+  assert.deepEqual([res.status, res.body.code, res.body.checkout_url], [409, 'PLAN_ALREADY_ACTIVE', undefined]);
 });
 
 test('1A: a provider without listLiveSubscriptions gets the DB check only', async () => {
@@ -240,6 +241,11 @@ test('1A: the guard live statuses are the /pricing ones (pricing-plan-state.ts),
   assert.ok(m, 'pricing-plan-state.ts LIVE_SUBSCRIPTION_STATUSES moved; update this test');
   const pricing = [...m[1].matchAll(/'([a-z_]+)'/g)].map((x) => x[1]);
   assert.deepEqual([...guard.CHECKOUT_LIVE_STATUSES].sort(), pricing.sort());
+});
+
+test('ERROR_COPY.CHECKOUT_SUPERSEDED is the sentence the route sends', () => {
+  const c = ERROR_COPY.CHECKOUT_SUPERSEDED;
+  assert.equal(`${c.headline} ${c.action}`, guard.CHECKOUT_SUPERSEDED_COPY);
 });
 
 test('1A: ERROR_COPY.PLAN_ALREADY_ACTIVE is the guard live copy; both copies are one sentence + one sentence', () => {

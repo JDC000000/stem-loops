@@ -31,7 +31,8 @@ export function StarterSongs({ lead = 'No songs yet.', newSongInHeader = true }:
               + New song
             </a>
           )}{' '}
-          to paste a link, then play along with its parts.
+          {/* 29B round 2 B-Q6: uploads too, not only links (an upload is the only way in while links are paused). */}
+          to paste a link or upload a file, then play along with its parts.
         </p>
       </div>
       <h2 style={{ color: '#d4d4d8', fontSize: 13, lineHeight: '18px', fontWeight: 600, letterSpacing: '0.02em', margin: '32px 0 0' }}>Play one of ours</h2>

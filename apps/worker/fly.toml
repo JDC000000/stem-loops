@@ -36,9 +36,13 @@ kill_timeout = 300
   # worker dying/thrashing mid-poll and burning wall-clock — fixed by the memory +
   # reaper changes below — NOT the number being too small. Don't raise without data.
   REPLICATE_DEADLINE = "300"
-  # Cap CPU-bound loop-encode threads on this 1-core VM: 8 (Option A default) give no
-  # throughput gain here and multiply peak memory. See pipeline.encode_and_upload.
+  # Cap CPU-bound loop-encode threads: 8 (Option A default) multiply peak memory.
+  # See pipeline.encode_and_upload.
   LOOP_ENCODE_WORKERS = "2"
+  # numpy's math threads follow the processor count, and waiting ones spin on the CPU quota (see
+  # [[vm]]). One thread does the part-naming step in the same time for about half the CPU.
+  OPENBLAS_NUM_THREADS = "1"
+  OMP_NUM_THREADS = "1"
   # Klangio spend counter — PINNED to Postgres (public.klangio_usage), deliberately.
   # There is no volume any more (see below), so the FILE backend would now write to an
   # EPHEMERAL /data: FileQuotaStore.reserve() does mkdir(parents=True) and succeeds as
@@ -88,12 +92,15 @@ kill_timeout = 300
   # pipeline concern — see the per-job timeout / loop-cap recommendation.)
 
 [[vm]]
-  # KEEP 4GB / shared-cpu-2x — decided on MEASURED data, not an estimate. The first genuine
+  # KEEP 4GB — decided on MEASURED data, not an estimate. The first genuine
   # full-length production runs (2026-07-02, billing active, trial cap gone) reported peak
   # worker RSS (pipeline_done peak_rss_mb) of 1163MB on a 3.4min track and 1627MB on a 5.6min
   # fretless track. Downsizing to shared-cpu-1x/2GB would leave only ~400MB over that 1627MB
   # peak — too tight — so the planned downsize is NOT taken. This supersedes b8c3185's
   # start-lean-at-2GB estimate. (The old crash-cycle root cause was the Fly 5-min trial cap,
   # now resolved — NOT OOM; but genuine full-length peaks do need this 4GB headroom.)
-  size = "shared-cpu-2x"
+  #
+  # 8 shared processors for their CPU QUOTA, not for more threads: Fly pools a small share per
+  # processor once the burst balance is spent, and 2x ran out of it under back-to-back songs.
+  size = "shared-cpu-8x"
   memory = "4096mb"

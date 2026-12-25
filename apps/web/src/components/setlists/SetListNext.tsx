@@ -42,6 +42,26 @@ export const SAME_WISH_MS = 5000;
 const SLEPT_MS = 2000;
 const SLEPT_HIDDEN_MS = 90_000;
 
+/** No signal: the next page cannot open, and trying would swap a playing song for the browser's error page. */
+export const NO_SIGNAL = 'No connection. Try again.';
+
+/** `lost()` says whether the browser knows it is offline, and shows the line until the signal is back. */
+function useNoSignal(): readonly [shown: boolean, lost: () => boolean] {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    if (!shown) return undefined;
+    const back = () => setShown(false);
+    window.addEventListener('online', back);
+    return () => window.removeEventListener('online', back);
+  }, [shown]);
+  const lost = useCallback(() => {
+    const off = globalThis.navigator?.onLine === false; // unknown counts as online
+    setShown(off);
+    return off;
+  }, []);
+  return [shown, lost];
+}
+
 /** What the player needs to know about the set it is in. */
 export interface SetPlace {
   readonly id: string;
@@ -85,6 +105,7 @@ export function SetListNext({ setId, jobId, onSet, ended = false, hold = false, 
   // What follows the song's end: 'read' the set again, then 'count', then 'open' until the next page is here; or 'stay'.
   const [after, setAfter] = useState<'read' | 'count' | 'open' | 'stay' | null>(null);
   const [left, setLeft] = useState(NEXT_COUNT_SEC);
+  const [noSignal, lost] = useNoSignal();
   // When the next page was asked for, until it opens or the wish is taken back.
   const askedAt = useRef<number | null>(null);
   const leave = useRef<(() => void) | null>(null);
@@ -156,13 +177,19 @@ export function SetListNext({ setId, jobId, onSet, ended = false, hold = false, 
   /** False: too long ago to be the same tap, so the link may load the page itself. */
   const go = useCallback(() => {
     if (!nextJob || !href) return false;
+    if (lost()) {
+      // Handled: the caller must not load the page either. The row says why, and offers it again.
+      takeBack();
+      setAfter('stay');
+      return true;
+    }
     if (askedAt.current !== null) return Date.now() - askedAt.current < SAME_WISH_MS;
     askedAt.current = Date.now();
     setAfter('open');
     // A sheet or menu may close with this very tap: its step back must not undo the navigation.
     leave.current = leaveInApp(() => openNext(nextJob, href));
     return true;
-  }, [nextJob, href]);
+  }, [nextJob, href, lost, takeBack]);
   // It never opened: the request is over (lib/play/auto-next.ts), so the row stops saying "Starting…".
   useEffect(() => {
     if (after !== 'open') return undefined;
@@ -246,6 +273,7 @@ export function SetListNext({ setId, jobId, onSet, ended = false, hold = false, 
       at={at}
       songEnded={ended}
       bare={cardShown}
+      noSignal={noSignal}
       countdown={counting || after === 'open' ? { left: after === 'open' ? 0 : left, onStop: stop, onNow: go } : null}
     />
   );
@@ -257,6 +285,7 @@ export function SetNextRow({
   at,
   songEnded = false,
   bare = false,
+  noSignal = false,
   countdown: counting = null,
   chartPage = false,
 }: {
@@ -265,6 +294,8 @@ export function SetNextRow({
   readonly songEnded?: boolean;
   /** Only where you are in the set. */
   readonly bare?: boolean;
+  /** The next song was to start by itself, and there was no connection. */
+  readonly noSignal?: boolean;
   /** The next song is about to start by itself; `left` 0: its page is opening. */
   readonly countdown?: { readonly left: number; readonly onStop: () => void; readonly onNow: () => boolean } | null;
   /** Under the chords of a copied song: every song there opens on its chords, so "(chords only)" says nothing. */
@@ -277,13 +308,16 @@ export function SetNextRow({
   const notice = skippedNotice(skipped);
   const where = `${at + 1} of ${list.items.length} · ${list.name}`;
   const link = useRef<HTMLAnchorElement | null>(null);
+  const [tapLost, lost] = useNoSignal();
   // The set is over: the end of the song says so (EndCard).
   if (songEnded && !next && !making && !notice) return null;
 
   return (
     <div className={chartPage ? `${styles.nextRow} ${styles.nextRowPage}` : styles.nextRow} data-testid="set-next-row">
       <p className={countdown ? `${styles.nextText} ${styles.nextSoon}` : styles.nextText} role="status" data-testid="set-next-text">
-        {countdown && next ? (
+        {(noSignal || tapLost) && next && !countdown ? (
+          NO_SIGNAL
+        ) : countdown && next ? (
           <>
             <span className={styles.nextNotice}>Next: {songName(next.title).song}</span>
             {/* Heard once, not every second. */}
@@ -330,15 +364,12 @@ export function SetNextRow({
           href={nextHref(next, list.id)}
           aria-label={`Next song: ${next.title}${onlyChart && !chartPage ? ' (chords only)' : ''}`}
           data-testid="set-next"
-          onClick={
-            countdown
-              ? (e: MouseEvent) => {
-                  // The song was starting anyway: start it now. A new tab stays a new tab.
-                  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-                  if (countdown.onNow()) e.preventDefault();
-                }
-              : undefined
-          }
+          onClick={(e: MouseEvent) => {
+            // A new tab stays a new tab.
+            if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+            // Counting down, the song was starting anyway: start it now.
+            if (countdown ? countdown.onNow() : lost()) e.preventDefault();
+          }}
         >
           Next song ›
         </a>

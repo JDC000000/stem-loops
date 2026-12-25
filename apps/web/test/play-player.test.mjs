@@ -215,8 +215,8 @@ test('Player server-renders without touching window, and shows no working transp
   assert.equal(attr(html, 'data-phase'), 'idle');
   // Design v1.4 P1.1: the h1 is the SONG's name (the fixed "Play along" heading
   // is gone); with no title passed it says so plainly rather than a UUID.
-  assert.match(html, /<h1[^>]*>Your song<\/h1>/);
-  assert.match(render({ loops: null, title: 'Lucky Ticket' }), /<h1[^>]*>Lucky Ticket<\/h1>/);
+  assert.match(html, /<h1[^>]*><button[^>]*>Your song<\/button><\/h1>/);
+  assert.match(render({ loops: null, title: 'Lucky Ticket' }), /<h1[^>]*><button[^>]*>Lucky Ticket<\/button><\/h1>/);
   // Effects have not run, so no engine exists and no mix is shown. The transport keeps its place, so
   // nothing moves when the song is ready, but it is not drawn, and nothing in it can be reached.
   assert.match(html, /<div class="main" data-coming="">[\s\S]*data-testid="transport"/);

@@ -75,7 +75,7 @@ Source of truth for job failure codes: `ALL_ERROR_CODES` in `apps/worker/src/wor
 
 Known drift (code, not this file): `ERROR_CODES` in `apps/worker/src/worker/models.py` lists 11 codes and lacks `UPLOAD_INVALID`, `UPLOAD_TOO_LARGE` and `UPLOAD_TOO_LONG`; the web `ERROR_COPY` map has no entry for those three (the job page shows the worker's stored message).
 
-Web API codes that are not job failures (billing, auth, entitlements, bot check), all in `ERROR_COPY`: CHECKOUT_FAILED, UNAUTHENTICATED, NO_CUSTOMER, PLAN_ALREADY_ACTIVE, ENTITLEMENT_UNAVAILABLE, PLAN_NOT_FOUND, TRIAL_EXHAUSTED, CREDIT_BALANCE_INSUFFICIENT, FREE_MONTHLY_QUOTA_EXHAUSTED, PAID_LINK_INGEST_DISALLOWED (legacy, no longer thrown), PROMO_INVALID, BOT_CHALLENGE_FAILED.
+Web API codes that are not job failures (billing, auth, entitlements, bot check), all in `ERROR_COPY`: CHECKOUT_FAILED, UNAUTHENTICATED, NO_CUSTOMER, PLAN_ALREADY_ACTIVE, CHECKOUT_SUPERSEDED, ENTITLEMENT_UNAVAILABLE, PLAN_NOT_FOUND, TRIAL_EXHAUSTED, CREDIT_BALANCE_INSUFFICIENT, FREE_MONTHLY_QUOTA_EXHAUSTED, PAID_LINK_INGEST_DISALLOWED (legacy, no longer thrown), PROMO_INVALID, BOT_CHALLENGE_FAILED.
 
 ## §9 Build Order
 

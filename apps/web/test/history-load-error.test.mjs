@@ -12,14 +12,14 @@ import { withDom } from './helpers/dom.mjs';
 const emptyGraph = buildModuleGraph({
   name: 'history-load-error-empty',
   entries: ['app/history/page.tsx'],
-  overrides: { 'lib/history.ts': 'export const getHistoryEntries = () => [];' },
+  overrides: { 'lib/history.ts': 'export const getHistoryEntries = () => []; export const removeFromHistory = () => {};' },
 });
 const LOCAL_ID = 'cccccccc-0000-4000-8000-000000000001';
 const oneGraph = buildModuleGraph({
   name: 'history-load-error-one',
   entries: ['app/history/page.tsx'],
   overrides: {
-    'lib/history.ts': `export const getHistoryEntries = () => [{ id: '${LOCAL_ID}', at: Date.now() }];`,
+    'lib/history.ts': `export const getHistoryEntries = () => [{ id: '${LOCAL_ID}', at: Date.now() }]; export const removeFromHistory = () => {};`,
   },
 });
 const React = (await import('react')).default;
@@ -122,7 +122,7 @@ test('200 with zero songs: "No songs yet" and the start link; no error, no retry
     try {
       await mountPage(dom, EmptyPage);
       assert.match(text(dom), /No songs yet\./);
-      assert.match(dom.find('[data-testid="library-empty-panel"]').textContent, /^No songs yet\.Use \+ New song to paste a link, then play along with its parts\.$/);
+      assert.match(dom.find('[data-testid="library-empty-panel"]').textContent, /^No songs yet\.Use \+ New song to paste a link or upload a file, then play along with its parts\.$/);
       const a = startLink(dom);
       assert.ok(a, 'the + New song start link shows');
       assert.equal(a, dom.find('[data-testid="history-new-song"]'), 'one start link: the header action');

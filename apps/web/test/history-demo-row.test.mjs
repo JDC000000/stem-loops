@@ -36,7 +36,7 @@ const toJs = (src) =>
 const graph = buildModuleGraph({
   name: 'history-demo-row',
   entries: ['app/history/page.tsx', 'lib/retention.ts'],
-  overrides: { 'lib/history.ts': 'export const getHistoryEntries = () => globalThis.__browserHistory ?? [];' },
+  overrides: { 'lib/history.ts': 'export const getHistoryEntries = () => globalThis.__browserHistory ?? []; export const removeFromHistory = () => {};' },
 });
 const React = (await import('react')).default;
 const HistoryPage = (await import(graph.url('app/history/page.tsx'))).default;

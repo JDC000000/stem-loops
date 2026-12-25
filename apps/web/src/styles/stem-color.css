@@ -122,6 +122,20 @@ a.jp-primary { display: inline-flex; align-items: center; min-height: var(--h-fi
 .jp-list > li > a.jp-row:hover::after { color: #e5e5e5; }
 /* The list clips its rows (rounded corners), so the focus ring goes inside the row. */
 .jp-list > li > a.jp-row:focus-visible { outline-offset: -2px; }
+/* A row with one more action beside it (the library's Delete song): the row stays the link. */
+.jp-list > li.jp-with-action { display: flex; align-items: stretch; }
+.jp-with-action > a.jp-row { flex: 1 1 auto; min-width: 0; }
+/* The bin brings its own space, so the arrow moves next to it and a long title keeps the room. */
+.jp-list > li.jp-with-action > a.jp-row { padding-right: 18px; }
+.jp-list > li.jp-with-action > a.jp-row::after { right: 4px; }
+@media (max-width: 379px) { /* narrow phones: the words come before the arrow */
+  .jp-list > li.jp-with-action > a.jp-row { padding-right: 0; }
+  .jp-list > li.jp-with-action > a.jp-row::after { content: none; }
+}
+.jp-action { flex: none; width: 48px; display: inline-flex; align-items: center; justify-content: center; padding: 0;
+  background: none; border: 0; color: #8f8f8f; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.jp-action:hover { color: #e5e5e5; }
+.jp-action:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
 /* One quiet filled chip. */
 .jp-chip:not([data-state="failed"]) { height: 18px; line-height: 16px; padding: 0 6px; font-size: 13px; font-weight: 500;
   border: 1px solid transparent; background: rgba(255, 255, 255, 0.08); color: #a3a3a3; }

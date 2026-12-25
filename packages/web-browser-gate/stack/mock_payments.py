@@ -146,7 +146,7 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, c)
             if p == "/v1/checkout/sessions":
                 sid = new_id("cs_test"); item = f.get("line_items", {}).get("0", {})
-                SESSIONS[sid] = {"id": sid, "object": "checkout.session", "livemode": False, "mode": f.get("mode"), "status": "open",
+                SESSIONS[sid] = {"id": sid, "object": "checkout.session", "livemode": False, "mode": f.get("mode"), "status": "open", "created": int(time.time()),
                                  "payment_status": "unpaid", "customer": f.get("customer"), "metadata": f.get("metadata", {}), "currency": "cad",
                                  "amount_total": 499, "success_url": f.get("success_url"), "cancel_url": f.get("cancel_url"),
                                  "url": f"http://127.0.0.1:{PORT}/pay/{sid}", "subscription": None, "payment_intent": None,

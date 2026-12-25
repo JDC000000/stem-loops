@@ -9,9 +9,12 @@
 //   job page (360×800; the POST is checked and answered by the journey, as j10 does).
 //   The search and the sort show from eight songs (LibraryList TOOLS_FROM_SONGS), so the user also
 //   has six other expired songs; with two songs the journey checks there are no tools.
+//   A song that still plays has a bin beside its link (>= 44 px): it asks first, then the song is gone
+//   from the list and its page, with no "Audio expired" row left behind (JON 30B-DELETE).
 //   signed out: /history says "Sign in to see your library."
 //
 // Writes nothing outside its own user's rows.
+import { randomUUID } from 'node:crypto';
 import { Journey, mintUser, newContext, sql } from './lib.mjs';
 
 export const id = 'j11-library';
@@ -37,6 +40,16 @@ function seedEntries(userId, tag, width) {
   return { link: first(link), upload: first(upload) };
 }
 
+/** A finished upload that still plays. */
+function seedPlaying(userId) {
+  const id = randomUUID();
+  sql(
+    `INSERT INTO jobs (id, input_kind, upload_r2_key, original_filename, status, client_ip_hash, client_fingerprint, user_id, loop_length_bars, title, bpm, musical_key)
+     VALUES ('${id}', 'upload', '${id}/_input.mp3', 'wrong take.mp3', 'done', 'j11', '', '${userId}', 4, 'Wrong take', 96, 'E minor')`,
+  );
+  return id;
+}
+
 /** Six more expired songs: with the two above that makes eight, from where search and sort show. */
 function seedSix(userId) {
   sql(
@@ -48,6 +61,7 @@ function seedSix(userId) {
 async function walk(j, vp, user) {
   const tag = `${vp.width}x${vp.height}`;
   const ids = seedEntries(user.user_id, tag.replace('x', ''), vp.width);
+  const playing = seedPlaying(user.user_id);
   const { ctx, log } = await newContext({ user, viewport: vp, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
   const page = await ctx.newPage();
   try {
@@ -109,6 +123,23 @@ async function walk(j, vp, user) {
     await page.locator('[data-testid="library-remove-confirm"]').tap();
     await up.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {});
     j.check(`${tag}: Remove deleted the entry`, sql(`SELECT count(*) FROM library_entries WHERE id = '${ids.upload}'`) === '0');
+
+    const song = page.locator(`a[href="/jobs/${playing}"]`);
+    const bin = page.getByRole('button', { name: 'Delete song: Wrong take', exact: true });
+    const box = await bin.boundingBox();
+    const link = await song.boundingBox();
+    j.check(`${tag}: the bin is >= 44 px and beside the song's link`, !!box && box.width >= 44 && box.height >= 44 && box.x >= link.x + link.width - 1, JSON.stringify([box, link]));
+    await bin.tap();
+    await page.locator('[data-testid="library-remove-sheet"]').waitFor({ timeout: 10_000 });
+    j.check(`${tag}: nothing is deleted before the confirm`, sql(`SELECT user_id IS NOT NULL FROM jobs WHERE id = '${playing}'`) === 't');
+    await j.shot(page, `${tag}-06-delete-confirm`, { fullPage: false });
+    await page.locator('[data-testid="library-remove-confirm"]').tap();
+    await song.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {});
+    await page.reload();
+    await row.waitFor({ timeout: 20_000 });
+    j.check(`${tag}: the deleted song stays gone after a reload, with no expired row`, (await song.count()) === 0 && !(await page.locator('main').innerText()).includes('Wrong take'));
+    const answer = await page.evaluate((id) => fetch(`/api/jobs/${id}`).then((r) => r.status), playing);
+    j.check(`${tag}: its page answers "not found"`, answer === 404, String(answer));
 
     if (vp.width === 360) {
       // The request is checked and answered here (the j10 way): the stack's worker must not

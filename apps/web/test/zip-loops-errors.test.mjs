@@ -394,6 +394,7 @@ async function loadLoopResults() {
     .replace(/from ['"]@\/components\/LoopCard['"]/g, `from '${pathToFileURL(cardFile).href}'`)
     .replace(/from ['"]@\/lib\/play\/notation['"]/g, `from '${pathToFileURL(join(WEB, 'src/lib/play/notation.ts')).href}'`)
     .replace(/from ['"]@\/lib\/zipLoops['"]/g, `from '${pathToFileURL(zipFile).href}'`)
+    .replace(/from ['"]@\/lib\/job-poll['"]/g, `from '${pathToFileURL(join(WEB, 'src/lib/job-poll.ts')).href}'`)
     .replace(
       /from ['"]@\/lib\/loops\/availability['"]/g,
       `from '${pathToFileURL(join(WEB, 'src/lib/loops/availability.ts')).href}'`,

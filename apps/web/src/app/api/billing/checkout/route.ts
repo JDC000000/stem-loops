@@ -34,6 +34,8 @@ import {
   findLiveSubscriptionInDb,
   findingFromProvider,
   planAlreadyActiveBody,
+  CHECKOUT_SUPERSEDED,
+  CHECKOUT_SUPERSEDED_COPY,
   type LiveSubscriptionFinding,
 } from '@/lib/billing/checkout-guard';
 import { CHECKOUT_DISABLED, isCheckoutEnabled } from '@/lib/billing/checkout-switch';
@@ -41,7 +43,8 @@ import { CHECKOUT_DISABLED, isCheckoutEnabled } from '@/lib/billing/checkout-swi
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 // Above EXPIRE_BUDGET_MS plus the live-subscription read (10 s at most), so the
-// platform's own default (it depends on the project's settings) never cuts them.
+// platform's own default (it depends on the project's settings) never cuts them. If it is
+// cut later, the checkout's address was never handed out, so nobody can pay it.
 export const maxDuration = 60;
 
 const PACKS: ReadonlyArray<PackCode> = ['credits_20', 'credits_60', 'credits_180'];
@@ -57,6 +60,8 @@ const RATE_LIMIT_PER_USER = 3;
 const DAILY_LIMIT_PER_USER = 20;
 // Bounds the expiry of older plan checkouts (normally one list, at most one expire).
 const EXPIRE_BUDGET_MS = 30_000;
+// The same check right after opening one: a list, and an expire if two were opened at once.
+const RECHECK_BUDGET_MS = 15_000;
 // Postgres advisory lock namespace tag. Short string hashed via hashtext()
 // gives a stable 32-bit integer key, safely partitioned from any other
 // advisory-lock caller in the app.
@@ -339,21 +344,29 @@ export async function POST(req: NextRequest) {
     // completed seconds ago may not have reached the webhook yet. A customer we
     // stored before this request may own such a subscription, so ask the
     // provider (one bounded read, STRIPE_CHECKOUT_READ_OPTIONS). A customer
-    // minted below, in this request, cannot have one. A failed read throws to
-    // the catch below: 502, never "clear".
+    // stored below is asked about after the checkout is made. A failed read
+    // throws to the catch below: 502, never "clear".
     if (planRaw && providerCustomerId && provider.listLiveSubscriptions) {
       const finding = findingFromProvider(await provider.listLiveSubscriptions(providerCustomerId));
       if (finding) return planAlreadyActive(user.user_id, finding);
     }
     if (!providerCustomerId) {
       const cust = await provider.createCustomer(user.user_id, user.email);
-      providerCustomerId = cust.providerCustomerId;
       await db.query(
         `INSERT INTO customers_billing (user_id, provider, provider_customer_id)
          VALUES ($1, $2, $3)
          ON CONFLICT (user_id, provider) DO NOTHING`,
-        [user.user_id, providerName, providerCustomerId],
+        [user.user_id, providerName, cust.providerCustomerId],
       );
+      // Two first checkouts at the same moment make two customers and one is stored. Both must
+      // use the stored one, or neither sees the other's open checkout.
+      const stored = await db.query<{ provider_customer_id: string }>(
+        `SELECT provider_customer_id
+           FROM customers_billing
+          WHERE user_id = $1 AND provider = $2`,
+        [user.user_id, providerName],
+      );
+      providerCustomerId = stored.rows[0]?.provider_customer_id ?? cust.providerCustomerId;
     }
 
     // M7: resolve the Stripe promotion_code id up front so it rides in session
@@ -396,6 +409,27 @@ export async function POST(req: NextRequest) {
         // customer rather than a throwaway one (#148).
         providerCustomerId,
       );
+      // Two tabs at the same moment both pass the expiry above. Each looks again now that its own
+      // checkout exists: the newest stays, and the other request answers without an address.
+      // A failure throws: 502, and this checkout's address is never handed out.
+      if (provider.expireOpenPlanCheckouts) {
+        const { justCompleted, superseded } = await provider.expireOpenPlanCheckouts(
+          providerCustomerId,
+          Date.now() + RECHECK_BUDGET_MS,
+          session,
+        );
+        if (justCompleted) {
+          return planAlreadyActive(user.user_id, { source: 'provider', status: 'checkout_completed', reason: 'pending' });
+        }
+        if (superseded) {
+          return NextResponse.json({ error: CHECKOUT_SUPERSEDED_COPY, code: CHECKOUT_SUPERSEDED }, { status: 409 });
+        }
+      }
+      // The other one can also have been paid already, so it is not open any more: check 2 again.
+      if (provider.listLiveSubscriptions) {
+        const finding = findingFromProvider(await provider.listLiveSubscriptions(providerCustomerId));
+        if (finding) return planAlreadyActive(user.user_id, finding);
+      }
     }
     await recordCheckoutOpened(user.user_id);
 

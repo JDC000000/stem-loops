@@ -107,6 +107,6 @@ test('the two clips ship, cut from the same stems, small enough for a phone', ()
 test('the demo card tells the switch it is opening the full player, first thing in its open()', () => {
   const demo = readFileSync(join(WEB, 'src/components/landing/HomeDemo.tsx'), 'utf8');
   assert.match(demo, /const open = useCallback\(async \(song: DemoSong, from: HTMLButtonElement\) => \{\s*(\/\/[^\n]*\n\s*)*window\.dispatchEvent\(new Event\(DEMO_OPEN_EVENT\)\);/);
-  assert.match(demo, /import \{ DEMO_OPEN_EVENT \} from '@\/lib\/home-switch';/);
+  assert.match(demo, /import \{ (?:DEMO_EARLY_TAP_CLASS, )?DEMO_OPEN_EVENT \} from '@\/lib\/home-switch';/);
   assert.equal(lib.DEMO_OPEN_EVENT, 'stem-loops:demo-open');
 });

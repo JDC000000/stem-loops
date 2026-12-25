@@ -94,6 +94,14 @@ def _no_title_lookups(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_warmup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The analysis warm-up is ON in prod. A test that drives ``consumer.poll_loop`` (or starts
+    a worker process) must not analyse a clip in the background; tests/test_warmup.py turns it
+    on and checks the shipped default."""
+    monkeypatch.setenv("WORKER_WARMUP", "0")
+
+
+@pytest.fixture(autouse=True)
 def _fresh_ytdlp_attempt_state(monkeypatch: pytest.MonkeyPatch) -> None:
     """#513: ``ytdlp_client._attempt`` is process-wide (thread-local) per-attempt state.
 

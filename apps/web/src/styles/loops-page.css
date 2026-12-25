@@ -15,6 +15,10 @@
  * Sizes: no text below 13px. Every control is at least 44px tall (WCAG 2.5.8 / the app's bar).
  */
 
+/* QA round 3 F5 R1 (29C): signed in, the site footer follows this main; at least a screen tall, as on
+   the song library, so a short page (no songs) does not float the footer mid-screen. The signed-out
+   intro carries its own footer inside its main, so it keeps its height. */
+.lp-wrap:not(.lp-intro) { min-height: var(--page-min-h); box-sizing: border-box; }
 .lp-wrap {
   max-width: 1200px;
   margin: 0 auto;

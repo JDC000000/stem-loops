@@ -479,7 +479,9 @@ test('wiring: no loader call for an upload job or a signed-out viewer', () => {
 
 test('wiring: the effect re-runs on [id, isLinkJob, isFailed, retryCheck] (deps unchanged)', () => {
   mount(LINK_FAILED);
-  const deps = shim.log.effects.map((e) => e.deps).find((d) => Array.isArray(d) && d.length === 4 && d[0] === 'j1');
+  // [id, isLinkJob, isFailed, retryCheck]: the poll effect's [id, attempt, signedIn, demo] is also four
+  // long and starts with the id (QA round 3 F1 added `demo`), so match on the boolean second entry too.
+  const deps = shim.log.effects.map((e) => e.deps).find((d) => Array.isArray(d) && d.length === 4 && d[0] === 'j1' && typeof d[1] === 'boolean');
   assert.deepEqual(deps, ['j1', true, true, 0]);
 });
 

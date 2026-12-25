@@ -191,6 +191,18 @@ const NOTE_SIZE = 'var(--text-md)';
 /** A quiet way on still looks like a link: underlined, as home's "Or choose a file" is. */
 const quietLink: React.CSSProperties = { fontSize: NOTE_SIZE, color: 'var(--text-secondary)', textDecoration: 'underline', textUnderlineOffset: 4 };
 
+/** The demo layer's way back is a button (it closes the layer), drawn as the quiet link it replaces. */
+const demoBackButton: React.CSSProperties = { font: 'inherit', ...quietLink, background: 'none', border: 0, paddingInline: 0, cursor: 'pointer' };
+
+/** QA round 3 F1 (29C): a demo song that did not load, in the demo's words (as the home card's line). */
+const DEMO_LOAD_FAILED = 'The demo song didn’t load.';
+function demoLoadFailedReason(status: number | null): string {
+  if (status === null) return 'Check your connection and try again.';
+  if (status === 429) return 'Too many tries in a short time. This page tries again by itself in a moment.';
+  if (status >= 500) return 'Something went wrong on our end. Please try again.';
+  return 'Please try again.';
+}
+
 /** The failed page's quiet way back (29B, design jury round 1): beside its one next step, never instead. */
 export const BACK_TO_SONGS_LABEL = 'Back to your songs';
 
@@ -289,6 +301,12 @@ export default function JobView({
   // song does next (goes back in the queue, fails, stops answering): never swap the screen under someone
   // who is playing. The line in the player says what happened.
   const [openedEarly, setOpenedEarly] = useState<string | null>(null);
+  // QA round 3 F1 (29C): a demo song whose read failed. A demo is a finished song, so one failed read
+  // says it did not load: say so at once in the demo's own words (not "where your song is" after the
+  // few tries a song being made gets). The poll keeps going behind it; any answer clears this.
+  const [demoFailed, setDemoFailed] = useState<{ status: number | null } | null>(null);
+  // Try again keeps the panel (and the focus on its button) up until the next answer.
+  const [demoRetrying, setDemoRetrying] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // 1136 R1: closing the demo with no card to go back to ("Play it", "See why") must not drop the
   // focus to <body>: it goes to the heading of what is on the page now (the song's player, the failed
@@ -312,6 +330,28 @@ export default function JobView({
     if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
     target.focus();
   }, [demoOpen, openedEarly]);
+
+  // R1/R2 (29C): Try again, a 429 answer to it, or the poll healing by itself, takes away the control that
+  // had the focus (Try again, or the demo's Back row). A focus that fell to <body> goes to the heading of
+  // what is there now (the panel's, or the player's), else to Back. A focus elsewhere is left alone.
+  const demoFocusInside = useRef(false);
+  useEffect(() => {
+    if (!demo) return;
+    const main = mainRef.current;
+    const active = document.activeElement;
+    if (demoFocusInside.current && (!active || active === document.body || !document.contains(active))) {
+      const target = main?.querySelector<HTMLElement>('h1') ?? main?.querySelector<HTMLElement>('[data-testid="demo-back"]') ?? null;
+      if (target?.tagName === 'H1' && !target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+      target?.focus();
+    }
+    const noteFocus = () => {
+      const a = document.activeElement;
+      demoFocusInside.current = !!(a && main?.contains(a) && a.closest('[data-testid="demo-load-failed"], [data-testid="demo-back"]'));
+    };
+    noteFocus();
+    document.addEventListener('focusin', noteFocus);
+    return () => document.removeEventListener('focusin', noteFocus);
+  }, [demo, demoFailed, demoRetrying, job]);
 
   useEffect(() => {
     if (demo) requestManifestEarly(id);
@@ -345,6 +385,13 @@ export default function JobView({
         if (stopped) return;
       }
       const step = nextPollStep(outcome, failures, Date.now(), signedIn, session, rechecked);
+      if (demo) {
+        // Any answer but the song is a failed read: a 404 included, signed in or out (R1: a signed-in
+        // 404 used to wait for the session probe's re-checks). The song clears every panel.
+        setDemoFailed(outcome.kind === 'job' ? null : { status: outcome.kind === 'missing' ? 404 : outcome.status });
+        setDemoRetrying(false);
+        if (outcome.kind === 'job') setMissing(false);
+      }
       failures = step.failures;
       rechecked = step.action === 'recheck' || step.action === 'notAvailable';
       // Any other answer (or a fresh run after a new id / Try again) takes the panel down.
@@ -417,7 +464,7 @@ export default function JobView({
       stopped = true;
       if (timer.current) clearTimeout(timer.current);
     };
-  }, [id, attempt, signedIn]);
+  }, [id, attempt, signedIn, demo]);
 
   // B3: ask once per (job, failed?) whether this LINK job may be retried and what it retries.
   const isLinkJob = !!job && !!job.youtube_url && signedIn;
@@ -614,11 +661,27 @@ export default function JobView({
     gap: 28,
   };
 
+  // QA round 3 F2 (29C): a demo song's way out says where it goes, in every state, with the player
+  // header's own words: in the demo layer it closes the layer (onBack), as the header's back arrow
+  // does; on /demo/<slug> it is the header's back link. "Start a new song" is for the person's songs.
+  const demoBack = backLabel ? { ...backLink(signedIn), label: backLabel } : backLink(signedIn);
   const back = (
     <div style={{ width: '100%', maxWidth: 560 }}>
-      <Link href="/" className="jp-back" style={quietLink}>
-        Start a new song →
-      </Link>
+      {demo && onBack ? (
+        <button type="button" className="jp-back" data-testid="demo-back" onClick={onBack} style={demoBackButton}>
+          <span aria-hidden="true">← </span>
+          {demoBack.label}
+        </button>
+      ) : demo ? (
+        <Link href={demoBack.href} className="jp-back" data-testid="demo-back" style={quietLink}>
+          <span aria-hidden="true">← </span>
+          {demoBack.label}
+        </Link>
+      ) : (
+        <Link href="/" className="jp-back" style={quietLink}>
+          Start a new song →
+        </Link>
+      )}
     </div>
   );
 
@@ -660,6 +723,11 @@ export default function JobView({
     );
   }
 
+  // QA round 3 F1 (29C): a demo song with no job to show and any failed answer gets the demo's own
+  // panel in place of the song panels (sign-in, not available, not found, can't get an update).
+  const demoDown = demo && !job && demoFailed !== null;
+  const demoDownStatus = demoFailed?.status ?? null;
+
   // Being made, as far as we know: the page below is the waiting page, with the demo on offer.
   const making = !!job && !TERMINAL.has(job.status) && !sessionLapsed && !notAvailable && !missing && !trouble;
   const waitState: WaitState =
@@ -678,7 +746,34 @@ export default function JobView({
   return (
     <main ref={mainRef} style={wrap}>
       {readyAnnouncer}
-      {sessionLapsed ? (
+      {demoDown ? (
+        <div
+          role="alert"
+          data-testid="demo-load-failed"
+          style={{ width: '100%', maxWidth: 560, display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}
+        >
+          <h1 style={{ margin: 0, fontSize: 'var(--text-xl)', color: 'var(--text-primary)' }}>{DEMO_LOAD_FAILED}</h1>
+          <p style={{ margin: 0, color: 'var(--text-muted)' }}>{demoLoadFailedReason(demoDownStatus)}</p>
+          {/* Not after a 429: asking again at once is what it was told not to do (as the panel below). */}
+          {demoDownStatus !== 429 && (
+            <button
+              type="button"
+              className="jp-primary"
+              data-testid="demo-try-again"
+              aria-busy={demoRetrying || undefined}
+              aria-disabled={demoRetrying || undefined}
+              style={{ ...actionButton, marginTop: 8, ...(demoRetrying ? { cursor: 'progress' } : {}) }}
+              onClick={() => {
+                if (demoRetrying) return;
+                setDemoRetrying(true);
+                setAttempt((n) => n + 1);
+              }}
+            >
+              {demoRetrying ? 'Trying again…' : 'Try again'}
+            </button>
+          )}
+        </div>
+      ) : sessionLapsed ? (
         <div
           role="alert"
           data-testid="job-session-lapsed"

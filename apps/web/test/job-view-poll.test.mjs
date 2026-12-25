@@ -1959,6 +1959,200 @@ test('1136 R1: stalled, signed out or not found under the open demo: the bar sto
   });
 });
 
+// ═══ QA round 3 F1 + F2 (29C): a demo song's error states ═══════════════════
+// A demo is a finished song: one failed read means it did not load. The page says so at once, in the
+// demo's words (never "where your song is", never the Free 7-day line), offers Try again, and its way
+// out says where it goes, as the player header does.
+const DEMO_FAIL = '[data-testid="demo-load-failed"]';
+const DEMO_BACK = '[data-testid="demo-back"]';
+const DEMO_TRY = '[data-testid="demo-try-again"]';
+// Job polls only: a demo also asks for its stem list once (early-manifest, cached per id across this
+// file), so the raw fetch count depends on which tests ran before (R2: three tests failed alone).
+const polls = (p) => p.fetches.filter((u) => /\/api\/jobs\/[^/]+$/.test(u)).length;
+
+test('F1: a demo whose FIRST read fails says the demo did not load, at once, in the demo\'s words', async () => {
+  for (const [serve, reason] of [
+    [() => ({ status: 500 }), /on our end/],
+    [() => new TypeError('Failed to fetch'), /Check your connection/],
+    [() => ({ status: 404 }), /^The demo song didn’t load\.Please try again\.Try again/],
+  ]) {
+    await drive(serve, async (p) => {
+      assert.equal(polls(p), 1);
+      assert.ok(p.has(DEMO_FAIL), `one failed read did not reach the demo panel: ${p.text()}`);
+      const t = p.text();
+      assert.match(t, /The demo song didn’t load\./);
+      assert.match(t, reason);
+      assert.doesNotMatch(t, /your song|Loading…|deleted after|We couldn.t find|can.t get an update/i, `own-song words on a demo: ${t}`);
+      assert.equal(p.has(UNREACHABLE), false);
+      assert.ok(p.has(DEMO_TRY), 'no Try again');
+    }, { demo: true, signedIn: false });
+  }
+});
+
+test('F1: a 429 on a demo says to wait and offers no Try again', async () => {
+  await drive(() => ({ status: 429, headers: { 'retry-after': '30' } }), async (p) => {
+    assert.ok(p.has(DEMO_FAIL), p.text());
+    assert.match(p.text(), /tries again by itself/);
+    assert.equal(p.has(DEMO_TRY), false, 'Try again after a 429');
+  }, { demo: true, signedIn: false });
+});
+
+test('F1: Try again asks again at once, and an answer clears the panel; the poll also heals by itself', async () => {
+  await drive(() => ({ status: 500 }), async (p) => {
+    assert.ok(p.has(DEMO_FAIL));
+    p.serve(() => ({ body: job('done') }));
+    const before = polls(p);
+    await p.click(DEMO_TRY);
+    assert.equal(polls(p), before + 1, 'Try again did not ask again');
+    assert.equal(p.has(DEMO_FAIL), false, 'the panel stayed after the song came back');
+    assert.ok(p.has(PLAYER), 'the player did not open after Try again');
+  }, { demo: true, signedIn: false });
+  await drive(() => ({ status: 500 }), async (p) => {
+    p.serve(() => ({ body: job('done') }));
+    await p.advance(BACKOFF_POLL_MS);
+    assert.equal(p.has(DEMO_FAIL), false, 'a later good answer did not clear the panel');
+    assert.ok(p.has(PLAYER));
+  }, { demo: true, signedIn: false });
+});
+
+test('F1 R1: Try again keeps the panel up ("Trying again…") until the answer; a second failure leaves it up', async () => {
+  let release;
+  await drive(() => ({ status: 500 }), async (p) => {
+    p.serve(() => new Promise((r) => { release = r; }));
+    await p.click(DEMO_TRY);
+    assert.ok(p.has(DEMO_FAIL), 'the panel went away before the answer');
+    const btn = p.dom.find(DEMO_TRY);
+    assert.equal(btn.textContent, 'Trying again…');
+    assert.equal(btn.getAttribute('aria-busy'), 'true');
+    const n = polls(p);
+    await p.click(DEMO_TRY);
+    assert.equal(polls(p), n, 'a second press while trying asked again');
+    release({ status: 503 });
+    await p.settle();
+    assert.ok(p.has(DEMO_FAIL));
+    assert.equal(p.dom.find(DEMO_TRY).textContent, 'Try again');
+  }, { demo: true, signedIn: false });
+});
+
+test('F1 R1: signed out, a 404 stops the poll; Try again then a good answer opens the player (missing is cleared)', async () => {
+  await drive(() => ({ status: 404 }), async (p) => {
+    assert.ok(p.has(DEMO_FAIL));
+    await p.advance(10 * MIN);
+    assert.equal(polls(p), 1, 'a signed-out 404 kept polling');
+    p.serve(() => ({ body: job('done') }));
+    await p.click(DEMO_TRY);
+    assert.equal(p.has(DEMO_FAIL), false);
+    assert.doesNotMatch(p.text(), /We couldn.t find/);
+    assert.ok(p.has(PLAYER), `after Try again: ${p.text()}`);
+  }, { demo: true, signedIn: false });
+});
+
+test('F1 R1: signed in, ONE demo 404 shows the demo panel at once, whatever the session probe says', async () => {
+  for (const session of [() => ({ status: 200, body: { signed_in: true } }), () => ({ status: 500 }), () => new TypeError('Failed to fetch')]) {
+    await drive(() => ({ status: 404 }), async (p) => {
+      assert.equal(polls(p), 1);
+      assert.ok(p.has(DEMO_FAIL), `one signed-in 404 is not the demo panel: ${p.text()}`);
+      assert.doesNotMatch(p.text(), /Loading…/);
+    }, { demo: true, signedIn: true }, session);
+  }
+});
+
+test('F1 R1: a 500 then a 404 keeps the panel up throughout (no flicker back to Loading…)', async () => {
+  let n = 0;
+  await drive(() => (n++ === 0 ? { status: 500 } : { status: 404 }), async (p) => {
+    for (let i = 0; i < 4; i++) {
+      assert.ok(p.has(DEMO_FAIL), `poll ${polls(p)}: ${p.text()}`);
+      await p.advance(BACKOFF_POLL_MS);
+    }
+  }, { demo: true, signedIn: true }, () => ({ status: 200, body: { signed_in: true } }));
+});
+
+test('F1: signed in, a demo 404 gets the demo panel, not "This song isn\'t available" or sign-in', async () => {
+  await drive(() => ({ status: 404 }), async (p) => {
+    for (let i = 0; i < 3; i++) await p.advance(BACKOFF_POLL_MS);
+    assert.equal(p.has(NOT_AVAILABLE) || p.has(LAPSED), false, p.text());
+    assert.ok(p.has(DEMO_FAIL), p.text());
+  }, { demo: true, signedIn: true }, () => ({ status: 200, body: { signed_in: true } }));
+});
+
+test('F2: in the demo layer the way out is "← Back to home" and closes the layer, while loading and after a failure', async () => {
+  let closed = 0;
+  await drive(() => ({ status: 500 }), async (p) => {
+    const back = p.dom.find(DEMO_BACK);
+    assert.ok(back, 'no demo way back');
+    assert.equal(back.tagName, 'BUTTON');
+    assert.equal(back.textContent, '← Back to home');
+    assert.doesNotMatch(p.text(), /Start a new song/);
+    await p.click(DEMO_BACK);
+    assert.equal(closed, 1, 'the way back did not close the layer');
+  }, { demo: true, signedIn: false, onBack: () => { closed += 1; } });
+  // Before the first answer (Loading…) too.
+  await drive(() => new Promise(() => {}), async (p) => {
+    assert.match(p.text(), /Loading…/);
+    assert.equal(p.dom.find(DEMO_BACK)?.textContent, '← Back to home');
+  }, { demo: true, signedIn: false, onBack: () => {} });
+});
+
+test('F2: the way back uses the header\'s label (over the waiting song, the library) and a link on /demo/<slug>', async () => {
+  await drive(() => ({ status: 500 }), async (p) => {
+    assert.equal(p.dom.find(DEMO_BACK).textContent, '← Back to your song');
+  }, { demo: true, signedIn: true, backLabel: 'Back to your song', onBack: () => {} });
+  await drive(() => ({ status: 500 }), async (p) => {
+    assert.equal(p.dom.find(DEMO_BACK).textContent, '← Back to song library');
+  }, { demo: true, signedIn: true, onBack: () => {} });
+  await drive(() => ({ status: 500 }), async (p) => {
+    const a = p.dom.find(DEMO_BACK);
+    assert.equal(a.tagName, 'A');
+    assert.equal(a.getAttribute('href'), '/');
+    assert.equal(a.textContent, '← Back to home');
+  }, { demo: true, signedIn: false });
+});
+
+test('F1/F2: a song that is NOT a demo keeps its own panels and "Start a new song"', async () => {
+  await drive(() => ({ status: 500 }), async (p) => {
+    assert.equal(p.has(DEMO_FAIL), false);
+    assert.equal(p.has(DEMO_BACK), false);
+    assert.match(p.text(), /Loading…/);
+    assert.match(p.text(), /Start a new song/);
+  });
+});
+
+test('F1 R2: Try again answered by a 429 (the button goes away) puts the focus on the panel heading, not <body>', async () => {
+  await drive(() => ({ status: 500 }), async (p) => {
+    p.dom.find(DEMO_TRY).focus();
+    p.serve(() => ({ status: 429, headers: { 'retry-after': '30' } }));
+    await p.click(DEMO_TRY);
+    assert.equal(p.has(DEMO_TRY), false);
+    assert.equal(focused(p), p.dom.find(`${DEMO_FAIL} h1`), `focus is on ${focused(p)?.tagName}`);
+  }, { demo: true, signedIn: false });
+});
+
+test('F1 R2: when the song replaces the panel, a focus on Try again or on Back goes to the player heading', async () => {
+  for (const from of [DEMO_TRY, DEMO_BACK]) {
+    await drive(() => ({ status: 500 }), async (p) => {
+      p.dom.find(from).focus();
+      p.serve(() => ({ body: job('done') }));
+      if (from === DEMO_TRY) await p.click(DEMO_TRY);
+      else await p.advance(BACKOFF_POLL_MS);
+      assert.ok(p.has(PLAYER), p.text());
+      assert.equal(focused(p), p.dom.find('[data-testid="player-title"]'), `from ${from}, focus is on ${focused(p)?.tagName}`);
+    }, { demo: true, signedIn: false, onBack: () => {} });
+  }
+});
+
+test('F1 R2: a focus elsewhere on the page is left alone when the player arrives', async () => {
+  await drive(() => ({ status: 500 }), async (p) => {
+    const other = p.dom.window.document.createElement('button');
+    p.dom.window.document.body.appendChild(other);
+    other.focus();
+    p.serve(() => ({ body: job('done') }));
+    await p.advance(BACKOFF_POLL_MS);
+    assert.ok(p.has(PLAYER));
+    assert.equal(focused(p), other, 'the focus was taken from outside the demo');
+    other.remove();
+  }, { demo: true, signedIn: false });
+});
+
 // ═══ "Play sooner": the player opens while the song is still being made ══════
 
 const PlayerStub = await import(pathToFileURL(join(dir, 'Player.mjs')).href);

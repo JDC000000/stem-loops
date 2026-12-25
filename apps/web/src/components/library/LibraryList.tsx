@@ -12,6 +12,7 @@
 // #222 + a 2 px #fff edge; pills 22 px; every control >= 44 px.
 import { kit } from '@/components/ui/PageKit';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { MouseEvent as ReactMouseEvent } from 'react';
 import { Sheet } from '@/components/play/Sheet';
 import { songName } from '@/lib/song-title';
 import { StarterSongs } from '@/components/library/StarterSongs';
@@ -35,10 +36,25 @@ import {
   type SortMode,
 } from '@/lib/library';
 
+/** `signedOut`: only signing in again helps, so the message carries a link to it. */
+export type DeleteResult = { ok: true } | { ok: false; message: string; signedOut?: boolean };
+
+/** One DELETE. NOT_FOUND counts as done: already gone (on another device, or just expired), which is what was asked for. */
+async function sendDelete(url: string, failed: string): Promise<DeleteResult> {
+  try {
+    const res = await fetch(url, { method: 'DELETE', signal: AbortSignal.timeout?.(20_000) });
+    const body = (await res.json().catch(() => ({}))) as { error_code?: string; message?: string };
+    if (res.ok || body.error_code === 'NOT_FOUND') return { ok: true };
+    return { ok: false, message: body.message ?? failed, signedOut: body.error_code === 'AUTH_REQUIRED' };
+  } catch {
+    return { ok: false, message: 'We couldn’t reach stem-loops. Check your connection and try again.' };
+  }
+}
+
 export interface LibraryListDeps {
   remake: (entryId: string) => Promise<{ ok: true; id: string } | { ok: false; message: string }>;
-  remove: (entryId: string) => Promise<boolean>;
-  deleteSong: (jobId: string) => Promise<{ ok: true } | { ok: false; message: string }>;
+  remove: (entryId: string) => Promise<DeleteResult>;
+  deleteSong: (jobId: string) => Promise<DeleteResult>;
   go: (href: string) => void;
   lastOpened: () => Record<string, number>;
 }
@@ -58,29 +74,14 @@ export const browserLibraryDeps: LibraryListDeps = {
       return { ok: false, message: 'We couldn’t reach stem-loops. Check your connection and try again.' };
     }
   },
-  remove: async (entryId) => {
-    try {
-      const res = await fetch(`/api/library/${encodeURIComponent(entryId)}`, { method: 'DELETE' });
-      return res.ok;
-    } catch {
-      return false;
-    }
-  },
+  remove: (entryId) => sendDelete(`/api/library/${encodeURIComponent(entryId)}`, 'We could not remove that song. Please try again.'),
   deleteSong: async (jobId) => {
-    try {
-      const res = await fetch(`/api/library/songs/${encodeURIComponent(jobId)}`, { method: 'DELETE', signal: AbortSignal.timeout?.(20_000) });
-      const body = (await res.json().catch(() => ({}))) as { error_code?: string; message?: string };
-      // NOT_FOUND: already gone (deleted on another device, or just expired), which is what was asked for.
-      if (!res.ok && body.error_code !== 'NOT_FOUND') {
-        return { ok: false, message: body.message ?? 'We could not delete that song. Please try again.' };
-      }
-    } catch {
-      return { ok: false, message: 'We couldn’t reach stem-loops. Check your connection and try again.' };
-    }
+    const r = await sendDelete(`/api/library/songs/${encodeURIComponent(jobId)}`, 'We could not delete that song. Please try again.');
+    if (!r.ok) return r;
     // Nothing of it stays on this device either: the audio kept for a quick start, and the history row.
     removeFromHistory(jobId);
     void purgeStemCacheJob(jobId);
-    return { ok: true };
+    return r;
   },
   go: (href) => window.location.assign(href),
   lastOpened: () => {
@@ -92,8 +93,19 @@ export const browserLibraryDeps: LibraryListDeps = {
   },
 };
 
+/**
+ * How long the confirm sheet ignores presses after it opens. It opens under the finger, so the
+ * second tap of a double tap on the bin can land on "Delete song", which can't be undone. Each
+ * ignored press starts the wait again, so a run of quick taps never gets through either. Clicks
+ * from a keyboard or a screen reader wait too, on purpose: half a second is a small price here.
+ */
+export const DELETE_REPEAT_GUARD_MS = 500;
+
 /** Fewer songs than this fit on one screen: a search box and a sort menu would only push them down. */
 export const TOOLS_FROM_SONGS = 8;
+
+/** Back to the library after signing in again. */
+const LIBRARY_SIGN_IN_HREF = '/login?return_to=/history';
 
 const SORTS: readonly SortMode[] = ['recent', 'az'];
 
@@ -163,9 +175,21 @@ export function LibraryList({
   const [busy, setBusy] = useState<string | null>(null);
   const [rowError, setRowError] = useState<{ entryId: string; message: string } | null>(null);
   const [confirm, setConfirm] = useState<ListedSong | null>(null);
-  const [removeError, setRemoveError] = useState<string | null>(null);
+  const [removeError, setRemoveError] = useState<{ message: string; signedOut?: boolean } | null>(null);
   const [removing, setRemoving] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
+  // When the sheet opened, or when a press on it was last ignored. Set once it is on screen, not at the tap.
+  const guardFrom = useRef(0);
+  useEffect(() => {
+    if (confirm) guardFrom.current = Date.now();
+  }, [confirm]);
+  const isRepeat = (e: ReactMouseEvent) => {
+    // When it was pressed, not when a busy phone got round to it.
+    const pressedAt = Date.now() - Math.max(0, performance.now() - e.timeStamp);
+    if (pressedAt - guardFrom.current >= DELETE_REPEAT_GUARD_MS) return false;
+    guardFrom.current = Math.max(guardFrom.current, pressedAt);
+    return true;
+  };
   const note = useRef<HTMLParagraphElement | null>(null);
   const [removedNote, setRemovedNote] = useState('');
   // Which Re-make is current. Going anywhere else in this tab (another song, the menu, a demo set),
@@ -223,21 +247,19 @@ export function LibraryList({
     setRowError({ entryId: s.entryId, message: r.message });
   }
 
-  async function doRemove() {
+  async function doRemove(e: ReactMouseEvent) {
     const s = confirm;
-    if (!s || removing) return;
+    if (!s || removing || isRepeat(e)) return;
     setRemoveError(null);
     setRemoving(true);
-    const r = s.entryId
-      ? (await deps.remove(s.entryId)) ? { ok: true as const } : { ok: false as const, message: 'We could not remove that song. Please try again.' }
-      : await deps.deleteSong(s.id as string);
+    const r = s.entryId ? await deps.remove(s.entryId) : await deps.deleteSong(s.id as string);
     setRemoving(false);
     if (r.ok) {
       setRemoved((prev) => new Set(prev).add(s.key));
       setRemovedNote(s.entryId ? `Removed “${s.label}” from your library.` : `Deleted “${s.label}”.`);
       setConfirm(null);
     } else {
-      setRemoveError(r.message);
+      setRemoveError(r);
     }
   }
 
@@ -331,15 +353,30 @@ export function LibraryList({
         labelledBy="library-remove-title"
         returnFocus={() => (opener.current?.isConnected ? opener.current : note.current)}
         testId="library-remove-sheet"
+        backdropHoldMs={DELETE_REPEAT_GUARD_MS}
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '4px 4px 8px' }}>
+        <div
+          style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '4px 4px 8px' }}
+          // A key held down on the bin must not press the button that takes focus next.
+          onKeyDown={(e) => {
+            if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
+          }}
+        >
           <h2 id="library-remove-title" style={{ fontSize: 20, margin: 0, overflowWrap: 'anywhere' }}>
             {deleting ? `Delete “${confirm?.label}”?` : `Remove “${confirm?.label}” from your library?`}
           </h2>
           <p style={{ color: 'var(--text-muted)', margin: 0, fontSize: 14 }}>{deleting ? DELETE_NOTE : REMOVE_NOTE}</p>
           {removeError ? (
             <p role="alert" style={{ color: 'var(--status-failed)', margin: 0, fontSize: 14 }}>
-              {removeError}
+              {removeError.message}
+              {removeError.signedOut ? (
+                <>
+                  {' '}
+                  <a href={LIBRARY_SIGN_IN_HREF} style={{ ...textBtn, color: 'var(--text-primary)', display: 'inline-flex', alignItems: 'center' }}>
+                    Sign in
+                  </a>
+                </>
+              ) : null}
             </p>
           ) : null}
           <button
@@ -351,7 +388,7 @@ export function LibraryList({
           >
             {deleting ? (removing ? 'Deleting…' : DELETE_LABEL) : 'Remove'}
           </button>
-          <button type="button" data-autofocus onClick={closeConfirm} style={secondary}>
+          <button type="button" data-autofocus onClick={(e) => { if (!isRepeat(e)) closeConfirm(); }} style={secondary}>
             Keep it
           </button>
         </div>

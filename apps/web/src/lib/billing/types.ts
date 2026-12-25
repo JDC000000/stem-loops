@@ -51,6 +51,8 @@ export interface BillingCustomer {
 export interface BillingCheckoutResult {
   sessionId: string;
   url: string;
+  /** When the provider created it (epoch seconds), for expireOpenPlanCheckouts' `mine`. */
+  createdAt?: number;
 }
 
 export interface BillingPortalResult {
@@ -310,8 +312,17 @@ export interface BillingProvider {
    *  (never credit-pack ones), so two tabs cannot both be paid.
    *  `justCompleted`: one was completed while this ran, so the customer has
    *  bought a plan and no new checkout may start. Bounded; throws on any
-   *  other refusal. Optional: a provider without it expires nothing. */
-  expireOpenPlanCheckouts?(customerId: string, deadlineMs: number): Promise<{ justCompleted: boolean }>;
+   *  other refusal. Optional: a provider without it expires nothing.
+   *
+   *  Called again right AFTER creating one, with `mine`: two requests at the
+   *  same moment can both pass the first call. The newest one stays and the
+   *  others are expired. `superseded`: `mine` was not the newest. When either
+   *  answer is true `mine` is expired too, and its url must not be handed out. */
+  expireOpenPlanCheckouts?(
+    customerId: string,
+    deadlineMs: number,
+    mine?: { sessionId: string; createdAt?: number },
+  ): Promise<{ justCompleted: boolean; superseded: boolean }>;
 
   /** QA-72. Account deletion: expire every OPEN checkout session of the
    *  customer, so none can be completed (and bill) after the account is gone.

@@ -64,7 +64,7 @@ export default function BillingButton({ label, endpoint, body, returnTo, primary
       }
       if (res.status === 409) {
         const j = (await res.json().catch(() => ({}))) as { code?: string; error?: string; manage_url?: string };
-        if (j.code === 'PLAN_ALREADY_ACTIVE' && j.error) {
+        if ((j.code === 'PLAN_ALREADY_ACTIVE' || j.code === 'CHECKOUT_SUPERSEDED') && j.error) {
           setError(j.error);
           setManageUrl(j.manage_url === '/account' ? '/account' : null);
           setBusy(false);

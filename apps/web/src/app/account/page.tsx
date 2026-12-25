@@ -7,6 +7,8 @@ import AccountActions from '@/components/AccountActions';
 import { usageParts, usageHead } from '@/lib/account-usage';
 import UsageLine from '@/components/UsageLine';
 import LocalDate from '@/components/LocalDate';
+import PlanEnds from '@/components/PlanEnds';
+import { planEndsAt } from '@/lib/billing/plan-ending';
 import { hasPortalSubscription, showManageSubscription } from '@/lib/billing/portal-eligibility';
 import LifecycleEmailsToggle from '@/components/LifecycleEmailsToggle';
 import { LIFECYCLE_EMAILS_SECTION_ID, readLifecycleEmailsSetting } from '@/lib/emails/lifecycle-optout';
@@ -27,11 +29,12 @@ export default async function AccountPage() {
   const user = await getUser();
   if (!user) redirect('/login?return_to=/account');
 
-  const [ent, bal, billingCustomer, emailsSetting] = await Promise.all([
+  const [ent, bal, billingCustomer, emailsSetting, storedEnd] = await Promise.all([
     serverGet<Entitlements>('/api/entitlements'),
     serverGet<CreditsBalance>('/api/billing/credits/balance'),
     hasPortalSubscription(user.user_id),
     readLifecycleEmailsSetting(user.user_id),
+    planEndsAt(user.user_id),
   ]);
   const showPortal = showManageSubscription({
     hasPortalSubscription: billingCustomer,
@@ -43,6 +46,9 @@ export default async function AccountPage() {
   const showCredits = !bal.ok || bal.data.credits_remaining !== 0 || !!bal.data.purchases?.length;
 
   const usage = ent.ok ? usageParts(ent.data.jobs_used, ent.data.jobs_quota, ent.data.period_end, ent.data.plan_code) : null;
+  // A cancelled plan: say when it ends, and promise no reset.
+  const endsAt = ent.ok && ent.data.plan_code !== 'free' ? storedEnd : null;
+  if (usage && endsAt) usage.resetsAt = null;
 
   return (
     <main style={{ minHeight: 'var(--page-min-h)', padding: '24px 16px', maxWidth: 720, margin: '0 auto', boxSizing: 'border-box' }}>
@@ -60,6 +66,7 @@ export default async function AccountPage() {
                 allowance, #233). A Free period that has ended is shown as the next song will find it (0 used);
                 a paid row is shown as the gate enforces it (stored, undated). The date is added in the browser's time zone. lib/account-usage.ts. */}
             {usage && <UsageLine style={muted} head={usageHead(usage)} resetsAt={usage.resetsAt} />}
+            {endsAt && <PlanEnds style={{ ...muted, margin: '4px 0 0' }} at={endsAt} />}
           </>
         ) : (
           <p style={muted}>Plan details are temporarily unavailable.</p>

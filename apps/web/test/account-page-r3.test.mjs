@@ -29,6 +29,7 @@ const graph = buildModuleGraph({
       'export const hasPortalSubscription = async () => globalThis.__acct.portal;',
       'export const showManageSubscription = ({ hasPortalSubscription }) => hasPortalSubscription === true;',
     ].join('\n'),
+    'lib/billing/plan-ending.ts': 'export const planEndsAt = async () => globalThis.__acct.endsAt ?? null;',
     'lib/emails/lifecycle-optout.ts': [
       "export const LIFECYCLE_EMAILS_SECTION_ID = 'emails';",
       'export const readLifecycleEmailsSetting = async () => globalThis.__acct.emails;',
@@ -105,4 +106,11 @@ test('R3: the Manage subscription button and See plans stay in the Plan card; th
   const plan = (html) => html.match(/<section [^>]*aria-label="Plan">([\s\S]*?)<\/section>/)[1];
   assert.match(text(plan(await render())), /Studio 24 of 150 monthly songs used Manage subscription See plans/);
   assert.doesNotMatch(plan(await render({ portal: false })), /Manage subscription/);
+});
+
+test('a cancelled plan says it will not renew; one that renews, or Free, says nothing', async () => {
+  const endsAt = '2027-01-10T00:00:00Z';
+  assert.match(text(await render({ endsAt })), /24 of 150 monthly songs used Your plan won’t renew\. Manage subscription/);
+  assert.doesNotMatch(text(await render()), /renew/);
+  assert.doesNotMatch(text(await render({ endsAt, ent: { ok: true, data: { ...STUDIO.data, plan_code: 'free' } } })), /renew/);
 });

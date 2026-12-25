@@ -172,6 +172,7 @@ function _previousAttributes(data: { previous_attributes?: unknown }): BillingSu
   const prev = (data.previous_attributes ?? {}) as {
     status?: unknown;
     cancel_at_period_end?: unknown;
+    cancel_at?: unknown;
     items?: { data?: Array<{ price?: { id?: unknown } }> };
   };
   const out: BillingSubscriptionChange = {};
@@ -182,7 +183,9 @@ function _previousAttributes(data: { previous_attributes?: unknown }): BillingSu
       // Unknown previous status: leave it out.
     }
   }
-  if (typeof prev.cancel_at_period_end === 'boolean') out.cancelAtPeriodEnd = prev.cancel_at_period_end;
+  // Either field can carry the cancellation (see _endsWithPeriod).
+  if (prev.cancel_at_period_end === true || typeof prev.cancel_at === 'number') out.cancelAtPeriodEnd = true;
+  else if (prev.cancel_at_period_end === false || prev.cancel_at === null) out.cancelAtPeriodEnd = false;
   const priceId = prev.items?.data?.[0]?.price?.id;
   if (typeof priceId === 'string') {
     const plan = priceIdToPlan(priceId);
@@ -402,6 +405,14 @@ export function _mapStripeStatus(
   }
 }
 
+/** The plan stops at the end of the period it is in. Stripe says so with
+ *  cancel_at_period_end, or (it is deprecated in newer API versions) only with a
+ *  `cancel_at` date. A date after this period is a later end: not yet. */
+function _endsWithPeriod(sub: Stripe.Subscription, periodEnd: number | undefined): boolean {
+  if (sub.cancel_at_period_end) return true;
+  return typeof sub.cancel_at === 'number' && typeof periodEnd === 'number' && sub.cancel_at <= periodEnd;
+}
+
 function subFromStripe(sub: Stripe.Subscription): BillingSubscription {
   // API 2026-03-25.dahlia+ moved current_period_start/end to SubscriptionItem.
   const firstItem = sub.items.data[0];
@@ -430,7 +441,7 @@ function subFromStripe(sub: Stripe.Subscription): BillingSubscription {
     currentPeriodEnd: firstItem?.current_period_end
       ? new Date(firstItem.current_period_end * 1000)
       : null,
-    cancelAtPeriodEnd: sub.cancel_at_period_end,
+    cancelAtPeriodEnd: _endsWithPeriod(sub, firstItem?.current_period_end),
     createdAt: typeof sub.created === 'number' ? new Date(sub.created * 1000) : null,
   };
 }
@@ -497,7 +508,7 @@ export class StripeProvider implements BillingProvider {
     if (!session.url) {
       throw new Error('Stripe returned no session.url');
     }
-    return { sessionId: session.id, url: session.url };
+    return { sessionId: session.id, url: session.url, createdAt: session.created };
   }
 
   async createCreditPurchaseSession(
@@ -1134,12 +1145,39 @@ export class StripeProvider implements BillingProvider {
   // Stripe refuses to expire a session that is no longer open. The re-read
   // tells why: completed = a plan was just bought; expired = nothing to do;
   // still open = a real failure, thrown.
-  async expireOpenPlanCheckouts(customerId: string, deadlineMs: number): Promise<{ justCompleted: boolean }> {
+  // With `mine` (the one this request just created): every request that opens a
+  // checkout lists AFTER creating its own, so of two at the same moment at least
+  // one sees both. The newest (created, then id) wins whoever looks, so exactly
+  // one stays open. `mine` is taken as created even if the list lacks it.
+  async expireOpenPlanCheckouts(
+    customerId: string,
+    deadlineMs: number,
+    mine?: { sessionId: string; createdAt?: number },
+  ): Promise<{ justCompleted: boolean; superseded: boolean }> {
     const client = getClient();
     const budget = _budget(deadlineMs);
+    const ours = (await this._openCheckoutSessions(customerId, budget)).filter(
+      (s) => s.mode === 'subscription' && !!s.metadata?.plan_code && s.id !== mine?.sessionId,
+    );
+    const at = mine?.createdAt ?? 0;
+    const superseded = !!mine && ours.some((s) => s.created > at || (s.created === at && s.id > mine.sessionId));
+    if (mine && superseded) {
+      await this._expirePlanCheckouts(client, [mine.sessionId], budget);
+      return { justCompleted: false, superseded };
+    }
+    const justCompleted = await this._expirePlanCheckouts(client, ours.map((s) => s.id), budget);
+    if (mine && justCompleted) await this._expirePlanCheckouts(client, [mine.sessionId], budget);
+    return { justCompleted, superseded };
+  }
+
+  /** Expires each one; true when one of them had just been completed. */
+  private async _expirePlanCheckouts(
+    client: Stripe,
+    ids: string[],
+    budget: (step: string) => void,
+  ): Promise<boolean> {
     let justCompleted = false;
-    for (const { id, mode, metadata } of await this._openCheckoutSessions(customerId, budget)) {
-      if (mode !== 'subscription' || !metadata?.plan_code) continue;
+    for (const id of ids) {
       budget('checkout.sessions.expire');
       try {
         await client.checkout.sessions.expire(
@@ -1155,7 +1193,7 @@ export class StripeProvider implements BillingProvider {
         if (now.status === 'complete') justCompleted = true;
       }
     }
-    return { justCompleted };
+    return justCompleted;
   }
 
   // QA-72 layer 2 (webhook backstop). The CALLER has proven the account was

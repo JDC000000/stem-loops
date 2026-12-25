@@ -722,10 +722,10 @@ test('mounted S2: the burst limit (429) shows the per-client sentence and keeps 
   let cta = '';
   const r = await mountForm({
     cookie: true,
-    job: { status: 429, body: { error: 'too many requests', code: 'rate_limit_burst', retry_after_s: 60, error_code: 'RATE_LIMITED', message: "You're sending requests too fast. Wait a minute and try again." } },
+    job: { status: 429, body: { error: 'too many requests', code: 'rate_limit_burst', retry_after_s: 60, error_code: 'RATE_LIMITED', message: "You're adding songs too fast. Wait a minute, then try again." } },
     after: async (dom) => { await submit(dom, 'https://youtu.be/dQw4w9WgXcQ'); cta = ctaText(dom); },
   });
-  assert.match(r.error, /You're sending requests too fast\. Wait a minute and try again\./);
+  assert.match(r.error, /You're adding songs too fast\. Wait a minute, then try again\./);
   assert.doesNotMatch(r.error, /on our end/);
   assert.match(cta, /Try again/, 'a rate limit passes with time');
 });

@@ -139,7 +139,7 @@ test('signed-in burst → the raw NextResponse 429 with Retry-After and content-
   assert.equal(res.status, 429);
   assert.equal(res.body, JSON.stringify({
     error: 'too many requests', code: 'rate_limit_burst', retry_after_s: 7,
-    error_code: 'RATE_LIMITED', message: "You're sending requests too fast. Wait a minute and try again.",
+    error_code: 'RATE_LIMITED', message: "You're adding songs too fast. Wait a minute, then try again.",
   }));
   assert.equal(res.headers.get('Retry-After'), '7');
   assert.equal(res.headers.get('content-type'), 'application/json');
@@ -228,6 +228,6 @@ test('S2: the 3-starts-per-60-s burst limit → 429 with the per-client sentence
   assert.equal(res.status, 429);
   const body = JSON.parse(res.body);
   assert.equal(body.error_code, 'RATE_LIMITED');
-  assert.equal(body.message, "You're sending requests too fast. Wait a minute and try again.");
+  assert.equal(body.message, "You're adding songs too fast. Wait a minute, then try again.");
   assert.equal(res.headers.get('Retry-After'), '60');
 });

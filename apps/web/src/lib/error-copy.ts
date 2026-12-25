@@ -69,6 +69,11 @@ export const ERROR_COPY: Record<string, { headline: string; action: string }> = 
     headline: 'You already have a plan.',
     action: 'To change or cancel it, use Manage subscription on your Account page.',
   },
+  // Mirrors lib/billing/checkout-guard.ts CHECKOUT_SUPERSEDED_COPY (HTTP 409).
+  CHECKOUT_SUPERSEDED: {
+    headline: 'Checkout was opened in two tabs at the same time.',
+    action: 'Finish it in the other tab, or press the button again to start here.',
+  },
   ENTITLEMENT_UNAVAILABLE: {
     headline: "We couldn't verify your plan right now.",
     action: 'Refresh in a moment — your access will be back as soon as billing is reachable.',
@@ -151,9 +156,10 @@ export function errorCopy(code: string, checkoutEnabled: boolean = checkoutEnabl
 }
 
 // F72 (copy audit v1.3.1): RATE_LIMITED has two causes, and each gets its own sentence.
-// Per-client: this visitor started jobs, uploads or stem fetches too quickly (lib/admission.ts
-// gate 1, checkUploadRate, checkStemListRate, and the atomic INSERT's per-IP WHERE).
-export const RATE_LIMITED_PER_CLIENT_MSG = "You're sending requests too fast. Wait a minute and try again.";
+// Per-client: this visitor started songs or uploads too quickly (lib/admission.ts gate 1,
+// checkUploadRate, checkBurstLimit's 3 starts a minute, and the atomic INSERT's per-IP WHERE).
+// The routes that READ a song (its stems, its loops) keep their own "requests" sentence.
+export const RATE_LIMITED_PER_CLIENT_MSG = "You're adding songs too fast. Wait a minute, then try again.";
 // Spend ceiling: the rolling 24h processing budget for the whole site is used up (gate 3).
 // Not about this visitor, so it must not say they went too fast.
 export const RATE_LIMITED_SPEND_CEILING_MSG =

@@ -41,10 +41,14 @@ export default async function run() {
     await page.goto(`/loops?job=${jobId}`);
     const make = page.locator('[data-testid="cut-loops"]');
     await make.waitFor({ timeout: 60_000 });
-    const zipArrives = page.waitForEvent('download', { timeout: 240_000 }).catch(() => null);
     await make.tap();
-    const zip = await zipArrives;
-    j.check('one tap makes the loops and the ZIP downloads by itself', !!zip && /\.zip$/.test(zip.suggestedFilename()), zip ? zip.suggestedFilename() : 'no download');
+    // A phone may ignore a download that no tap started, so the page holds the ZIP and asks for one
+    // more tap (zipLoops.ts, needsTap).
+    const save = page.locator('[data-testid="zip-loops"]', { hasText: 'Save ZIP' });
+    const held = await save.waitFor({ timeout: 240_000 }).then(() => true, () => false);
+    j.check('one tap makes the loops and the ZIP is ready to save', held);
+    const zip = held ? await Promise.all([page.waitForEvent('download', { timeout: 30_000 }), save.tap()]).then(([d]) => d, () => null) : null;
+    j.check('a tap on Save ZIP downloads it', !!zip && /\.zip$/.test(zip.suggestedFilename()), zip ? zip.suggestedFilename() : 'no download');
     if (zip) {
       const file = join(j.dir, 'loops.zip');
       await zip.saveAs(file);
@@ -62,15 +66,15 @@ export default async function run() {
       const b = cards.nth(i).locator('.play-btn');
       const before = await audio(page);
       await b.tap();
-      const pressed = await page.waitForFunction((el) => el.getAttribute('aria-pressed') === 'true', await b.elementHandle(), { timeout: 15_000 }).then(() => true, () => false);
+      const playing = await page.waitForFunction((el) => el.getAttribute('data-playing') === 'true', await b.elementHandle(), { timeout: 15_000 }).then(() => true, () => false);
       const a = await audio(page);
       await sleep(400);
       const z = await audio(page);
-      j.check(`loop ${i + 1} of ${total} sounds after one tap`, pressed && z.started > before.started && z.sounding > 0 && z.state === 'running' && z.time > a.time, { pressed, ...z });
-      if (pressed) await b.tap();
-      await page.waitForFunction((el) => el.getAttribute('aria-pressed') === 'false', await b.elementHandle(), { timeout: 5_000 }).catch(() => {});
+      j.check(`loop ${i + 1} of ${total} sounds after one tap`, playing && z.started > before.started && z.sounding > 0 && z.state === 'running' && z.time > a.time, { playing, ...z });
+      if (playing) await b.tap();
+      await page.waitForFunction((el) => el.getAttribute('data-playing') === 'false', await b.elementHandle(), { timeout: 5_000 }).catch(() => {});
       await page.waitForFunction(() => window.__jw.active === 0, null, { timeout: 5_000 }).catch(() => {});
-      j.check(`loop ${i + 1} stops on a second tap`, (await b.getAttribute('aria-pressed')) === 'false' && (await audio(page)).sounding === 0);
+      j.check(`loop ${i + 1} stops on a second tap`, (await b.getAttribute('data-playing')) === 'false' && (await audio(page)).sounding === 0);
     }
     j.check('no loop reports a loading fault', (await page.locator('.loop-card p[role="status"]').count()) === 0);
   } catch (e) {

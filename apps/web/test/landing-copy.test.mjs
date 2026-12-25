@@ -348,7 +348,10 @@ test('the landing shows no price, plan or paywall — there is no payment at lau
 test('the landing links to /pricing from its teaser line and its footer, plus the top-nav item (F31 + P6 + A4)', () => {
   let inSource = 0;
   for (const [, src] of RAW_PAGE_AND_COMPONENTS) inSource += (src.match(/href="\/pricing/g) ?? []).length;
-  assert.equal(inSource, 2, 'the landing source carries two /pricing links: the teaser line and the footer');
+  // JON 30B-SEEPLANS (2026-12-25): a visitor who has used all the free songs gets a third, in that message.
+  assert.equal(inSource, 3, 'the landing source carries three /pricing links: the teaser line, the footer and the out-of-songs message');
+  const form = RAW_PAGE_AND_COMPONENTS.find(([file]) => file.endsWith('ToolForm.tsx'))[1];
+  assert.equal((form.match(/href="\/pricing" id="quota-plans"/g) ?? []).length, 1);
   // P6 (Jon, 2026-11-17): the shared top nav adds one more on every page (desktop; A4).
   assert.equal((RENDER.html.match(/href="\/pricing/g) ?? []).length, 3, 'the rendered page: the teaser line, the footer and the nav item');
   assert.match(RENDER.html, /<a href="\/pricing">See plans →<\/a>/, 'the pricing teaser line');

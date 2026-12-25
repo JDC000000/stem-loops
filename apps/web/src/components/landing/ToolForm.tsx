@@ -154,7 +154,7 @@ type Phase =
   | { kind: 'busy'; pct: number; label: string; msg: string; sending?: boolean }
   | { kind: 'done'; jobId: string }
   // `final`: a refusal that trying again cannot get past (402: the month's songs are used up).
-  // R9: `resetsAt` is the 402 answer's own `resets_at`, when it carries one. `freeUsedUp`: the Free plan's songs are gone.
+  // R9: `resetsAt` is the 402 answer's own `resets_at`, when it carries one. `freeUsedUp`: the month's free songs are gone.
   | { kind: 'failed'; head: string; body: string; final?: boolean; resetsAt?: string; freeUsedUp?: boolean }
   // #836: a signed-out upload. Nothing was sent; the prompt links to sign-in and back.
   | { kind: 'signin' };

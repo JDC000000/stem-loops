@@ -651,6 +651,8 @@ def test_stem_retention_runs_INSIDE_the_stage_heartbeat(monkeypatch: pytest.Monk
 
     monkeypatch.setattr(pipeline, "_stage_heartbeat", tracking_heartbeat)
     monkeypatch.setattr(pipeline, "retain_stems", fake_retain)
+    # The order below is the one-after-another one; side by side: tests/test_song_overlap.py.
+    monkeypatch.setenv("SONG_OVERLAP", "0")
 
     asyncio_mod.run(pipeline._run_pipeline(JOB_OFF))
 

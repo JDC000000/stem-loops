@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import os
 import resource
 import shutil
@@ -969,6 +970,13 @@ def _stem_files_at_once() -> int:
         return STEM_FILES_AT_ONCE_DEFAULT
 
 
+# SONG_OVERLAP: set when the run that started an early upload (_EarlyUpload) no longer wants it.
+# A ContextVar, like tmpdirs' scope, so it follows asyncio.to_thread into the upload thread.
+_upload_stop: contextvars.ContextVar[threading.Event | None] = contextvars.ContextVar(
+    "stem_upload_stop", default=None
+)
+
+
 def _retain_file(job_id: str, stem: str, path: str, kind: str, took: dict) -> bool:
     """Upload one stem file. False (logged) on any failure: it costs this file, not the job."""
     t0 = time.monotonic()
@@ -996,6 +1004,10 @@ def retain_stems(job_id, stem_paths) -> dict:
     at_once = _stem_files_at_once()
     encode_slots = threading.Semaphore(STEM_ENCODES_AT_ONCE)
     started = time.monotonic()
+    stop = _upload_stop.get()  # read here: the threads below do not inherit the context
+
+    def _stopped() -> bool:
+        return stop is not None and stop.is_set()
 
     def _one(item) -> tuple[str, bool, bool, dict]:
         name, path = item
@@ -1006,15 +1018,17 @@ def retain_stems(job_id, stem_paths) -> dict:
             # being deleted under us, so every remaining stem would "go missing" and be reported
             # to Sentry as a retention defect. Stop instead; the rerun uploads all six again.
             # Asked AFTER the wait for a slot, because the budget can run out during it.
-            if _drain_abandoned():
+            if _drain_abandoned() or _stopped():
                 return name, False, False, took
             if name not in ALL_STEMS or not path or not os.path.exists(path):
                 return name, False, False, took
             t0 = time.monotonic()
             opus = _encode_stem_opus(path, enc_dir, name, job_id=job_id)
             took["encode"] = time.monotonic() - t0
-        played = bool(opus) and _retain_file(job_id, name, opus, "play", took)
-        return name, played, _retain_file(job_id, name, path, "download", took), took
+        # The user of a song that failed is waiting for the files in hand: start no other one.
+        played = bool(opus) and not _stopped() and _retain_file(job_id, name, opus, "play", took)
+        kept = not _stopped() and _retain_file(job_id, name, path, "download", took)
+        return name, played, kept, took
 
     # Leaving the block waits for every thread, also when one raises (the stems still queued
     # when map reaches that error are cancelled): nothing is still uploading when the caller
@@ -1031,6 +1045,9 @@ def retain_stems(job_id, stem_paths) -> dict:
     }
     if _drain_abandoned():  # QA-63: stems were skipped, or their files removed, by the drain
         log_structured("WARN", "stems_retain_abandoned_for_drain", job_id=job_id)
+        return {**report, "complete": False, "abandoned": True}
+    if _stopped():  # the song failed or was cancelled: files are missing on purpose
+        log_structured("INFO", "stems_retain_stopped", job_id=job_id)
         return {**report, "complete": False, "abandoned": True}
     # Seconds summed over the files of each kind, so with several at once they add up to more
     # than wall_s. This is the line to compare before and after a change of STEM_FILES_AT_ONCE.
@@ -1941,6 +1958,54 @@ _DOWNLOAD_GATE = asyncio.Semaphore(1)
 _CPU_GATE = asyncio.Semaphore(1)
 
 
+def _song_overlap() -> bool:
+    """SONG_OVERLAP=0: the stem files are made after the analysis, one step after the other."""
+    return os.environ.get("SONG_OVERLAP", "").strip() != "0"
+
+
+class _EarlyUpload:
+    """``retain_stems`` running beside the analysis: the encoder and the network need little of
+    the CPU time the analysis waits for. Exactly one of these ends it:
+
+    * ``result()``: the analysis is done; wait for the files, as the one-after-another order does.
+    * ``end()``: the song failed. No new file is started, the files in hand end, and the report
+      of what was uploaded comes back. Call it BEFORE the job is failed, requeued or left: then
+      nothing is still uploading when its files are deleted or another run takes the job.
+    * ``abandon()``: the run was cancelled (drain, wall-clock deadline) and must leave at once.
+      A thread cannot be cancelled, so it is told to stop and to report nothing as missing:
+      its scratch files are about to be deleted.
+    """
+
+    def __init__(self, job_id: str, stem_paths: dict) -> None:
+        self._job_id = job_id
+        self._stop = threading.Event()
+        self._task = asyncio.create_task(self._run(stem_paths))
+        # Read every error, so a cancelled run leaves no "never retrieved" report behind.
+        self._task.add_done_callback(lambda t: t.cancelled() or t.exception())
+
+    async def _run(self, stem_paths: dict) -> dict:
+        _upload_stop.set(self._stop)  # this task's own context, not the pipeline's
+        return await asyncio.to_thread(retain_stems, self._job_id, stem_paths)
+
+    async def result(self) -> dict:
+        return await self._task
+
+    async def end(self) -> dict | None:
+        self._stop.set()
+        try:
+            return await self._task
+        except Exception as exc:  # noqa: BLE001 — the failure being handled is the one to report
+            log_structured(
+                "WARN", "early_upload_failed", job_id=self._job_id, error_type=type(exc).__name__
+            )
+            return None  # what it uploaded is unknown: left to the retention sweep
+
+    def abandon(self) -> None:
+        if not self._task.done():
+            self._stop.set()
+            self._task.cancel()
+
+
 async def run_pipeline(job_id: str) -> None:
     """Run the pipeline; every scratch dir it creates is removed when it ends (retention).
     The CPU gate, once taken, is released here whatever way the pipeline ends."""
@@ -1953,6 +2018,7 @@ async def _run_pipeline(job_id: str, gates: contextlib.AsyncExitStack | None = N
     """Real pipeline. download_audio + Replicate are gated (S1 bake-off / P2-12+);
     the audio core runs against the produced stems. Typed errors set status=failed."""
     short_stem_report: dict | None = None  # #490: set only while a short stem set is failing
+    early: _EarlyUpload | None = None  # set only until its files are handed over
     try:
         row = await asyncio.to_thread(_fetch_job, job_id)
         url, requested_stems, bars, input_kind, upload_r2_key, original_filename = row
@@ -2112,6 +2178,8 @@ async def _run_pipeline(job_id: str, gates: contextlib.AsyncExitStack | None = N
                 await gates.enter_async_context(_CPU_GATE)
         await set_status(job_id, "extracting")
         await emit_event(job_id, "extracting", "started", pct=70)
+        if _song_overlap():
+            early = _EarlyUpload(job_id, stem_paths)
         # The song's parts and its beat 1, heard before the loops are laid out on the bars.
         # Off unless SONG_PARTS=1; never raises.
         heard = None
@@ -2194,7 +2262,11 @@ async def _run_pipeline(job_id: str, gates: contextlib.AsyncExitStack | None = N
         # V3-J2: retain the full-length stems for the play-along faders. After the
         # loops, so a stem-upload problem can never cost us the loops.
         async with _stage_heartbeat(job_id):
-            stem_report = await asyncio.to_thread(retain_stems, job_id, stem_paths)
+            if early is None:
+                stem_report = await asyncio.to_thread(retain_stems, job_id, stem_paths)
+            else:
+                stem_report = await early.result()
+                early = None
         # #490: if the set is short, the StemLoopsError branch below fails the job and, only
         # when THIS run marked it failed, deletes what this report uploaded (review B-1).
         short_stem_report = stem_report
@@ -2217,8 +2289,14 @@ async def _run_pipeline(job_id: str, gates: contextlib.AsyncExitStack | None = N
     except JobNoLongerActive:
         # Already terminal (failed and refunded by the reaper, or done): write nothing more.
         log_structured("WARN", "pipeline_abandoned_terminal_job", job_id=job_id)
+        if early is not None:
+            # Nothing is deleted: the files may be the other run's (review B-1). The retention
+            # sweep lists the job's whole prefix, so it finds them.
+            await early.end()
         raise
     except StemLoopsError as exc:
+        if early is not None:
+            short_stem_report = await _end_early_upload(job_id, early)
         # AUTO-RETRY (Jon, 2026-12-20): a link song YouTube blocked (or timed out) goes back in
         # the queue ONCE, held for AUTO_RETRY_DELAY_SECONDS, instead of failing. Blocks come in
         # bursts, so the same song often downloads fine minutes later. Nothing is charged or
@@ -2244,9 +2322,22 @@ async def _run_pipeline(job_id: str, gates: contextlib.AsyncExitStack | None = N
         # class is by definition something nobody anticipated. No-op if SENTRY_DSN
         # isn't configured (main.py only calls sentry_sdk.init when it's set).
         sentry_sdk.capture_exception(exc)
+        uploaded = await _end_early_upload(job_id, early) if early is not None else None
         err = InternalError(str(exc)[:200])
-        await _fail(job_id, err.error_code, err.user_message)
+        marked = await _fail(job_id, err.error_code, err.user_message)
+        if marked and uploaded is not None:
+            await asyncio.to_thread(_discard_retained_stems, job_id, uploaded)
         raise
+    finally:
+        if early is not None:
+            early.abandon()  # only a cancelled run still has files in hand here
+
+
+async def _end_early_upload(job_id: str, early: _EarlyUpload) -> dict | None:
+    """``early.end()`` for a job that is still active: heartbeated, or the reaper could requeue
+    it while the last files go up."""
+    async with _stage_heartbeat(job_id):
+        return await early.end()
 
 
 def _require_a_full_stem_set(stem_report: dict) -> None:

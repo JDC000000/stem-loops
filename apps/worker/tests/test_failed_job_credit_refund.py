@@ -289,13 +289,14 @@ def test_490_a_full_stem_set_finishes_done_and_keeps_the_credit(conn, _pipeline_
     assert _balance(conn, uid) == 19
 
 
+@pytest.mark.parametrize("overlap", ["0", "1"])
 @pytest.mark.parametrize(
     "terminal,code",
     [("done", None), ("failed", "INTERNAL_ERROR")],
     ids=["another_run_finished_done", "reaper_already_failed_it"],
 )
 def test_490_r1_b1_a_short_report_on_a_terminal_job_deletes_nothing(
-    conn, _pipeline_db, monkeypatch, terminal, code
+    conn, _pipeline_db, monkeypatch, terminal, code, overlap
 ):
     """Review B-1 (R1): a zombie run whose retention comes back short after the job was ended
     by someone else (another run wrote 'done'; the reaper failed it) must not delete the stem
@@ -303,7 +304,11 @@ def test_490_r1_b1_a_short_report_on_a_terminal_job_deletes_nothing(
     import psycopg
 
     from worker.errors import UploadFailedError
+    from worker.job_failure import JobNoLongerActive
 
+    monkeypatch.setenv("SONG_OVERLAP", overlap)
+    # An early upload ends the job before the next status write, which then finds it ended.
+    ends_as = UploadFailedError if overlap == "0" else JobNoLongerActive
     six = list(_pipeline_db.ALL_STEMS)
     uid = _user(conn)
     jid = _job(conn, uid, pred="pred_abc")
@@ -322,7 +327,7 @@ def test_490_r1_b1_a_short_report_on_a_terminal_job_deletes_nothing(
 
     monkeypatch.setattr(_pipeline_db, "retain_stems", retain)
     monkeypatch.setattr(_pipeline_db, "delete_objects", lambda keys: deleted.extend(keys))
-    with pytest.raises(UploadFailedError):
+    with pytest.raises(ends_as):
         asyncio.run(_pipeline_db._run_pipeline(str(jid)))
     assert conn.execute("SELECT status, error_code FROM jobs WHERE id=%s", (jid,)).fetchone() == (
         terminal,

@@ -1,3 +1,5 @@
+const { rmSync } = require('node:fs');
+const { join } = require('node:path');
 const { withSentryConfig } = require('@sentry/nextjs');
 
 /** @type {import('next').NextConfig} */
@@ -15,6 +17,18 @@ const nextConfig = {
   // test/next-config.test.mjs. This is the ONLY Next config file: Next loads
   // next.config.js before next.config.mjs, so a second file is dead code that looks live.
   images: { unoptimized: true },
+
+  // Vercel bills build time. Saving webpack's disk cache (over 1 GB) after each build took longer than
+  // starting from it saved, so on Vercel it is off, and the copy restored from an earlier build is
+  // removed (Vercel would save it again otherwise). Numbers: docs/ops/vercel-builds.md. Local and
+  // CI builds keep their cache.
+  webpack: (config, { dev }) => {
+    if (process.env.VERCEL && !dev) {
+      rmSync(join(__dirname, '.next/cache/webpack'), { recursive: true, force: true });
+      config.cache = false;
+    }
+    return config;
+  },
 
   // Environment variables available server-side only (never expose to browser)
   env: {},

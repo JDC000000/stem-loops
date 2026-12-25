@@ -516,3 +516,71 @@ def test_listen_hands_on_the_models_own_downbeat_curve(monkeypatch):
     monkeypatch.setattr(parts.model, "listen", lambda *_: ([_part(0, 30, verse=0.9)], curve))
     heard = parts.listen("j", {})
     assert heard.downbeats is curve and len(heard.parts) == 1
+
+
+# ------------------------------------------------------- compiled GELU, one thread an instrument
+def _fold():
+    return parts.load_folds()[0]
+
+
+def _noise(frames=700):
+    return np.abs(np.random.default_rng(3).normal(size=(4, frames, 81))).astype(np.float32)
+
+
+@pytest.fixture
+def fresh_gelu():
+    compiled = model._compiled_gelu  # a test may put another one in its place
+    compiled.cache_clear()
+    yield
+    compiled.cache_clear()
+
+
+def test_the_compiled_gelu_is_the_numpy_one(monkeypatch, fresh_gelu):
+    x = np.linspace(-9, 9, 6000, dtype=np.float32).reshape(20, 3, 100)
+    x = x.transpose(1, 0, 2)  # not contiguous, as a view can be
+    assert model._compiled_gelu() is not None
+    fast = model._gelu(x)
+    monkeypatch.setattr(model, "_compiled_gelu", lambda: None)
+    slow = model._gelu(x)
+    assert fast.dtype == slow.dtype == np.float32 and fast.shape == x.shape
+    np.testing.assert_allclose(fast, slow, atol=1e-6)
+
+
+def test_a_numba_that_cannot_compile_leaves_the_numpy_form(monkeypatch, capsys, fresh_gelu):
+    import numba
+
+    def refuse(*_a, **_k):
+        raise RuntimeError("no compiler here")
+
+    monkeypatch.setattr(numba, "njit", refuse)
+    x = np.array([-1.0, 0.0, 1.0], np.float32)
+    np.testing.assert_allclose(model._gelu(x), [-0.15865526, 0, 0.8413447], atol=1e-6)
+    model._gelu(x)
+    assert capsys.readouterr().err.count("song_parts_gelu_not_compiled") == 1
+
+
+@pytest.mark.parametrize("raw,most", [(None, 4), ("1", 1), ("2", 2), ("9", 4), ("0", 1), ("x", 4)])
+def test_the_thread_switch_changes_the_speed_and_not_one_bit_of_the_result(monkeypatch, raw, most):
+    monkeypatch.delenv("SONG_PARTS_THREADS", raising=False)
+    if raw is not None:
+        monkeypatch.setenv("SONG_PARTS_THREADS", raw)
+    pools = []
+    real = model.ThreadPoolExecutor
+    monkeypatch.setattr(model, "ThreadPoolExecutor", lambda n: pools.append(n) or real(n))
+    used = set()
+    layer = model._attend_time
+    monkeypatch.setattr(
+        model, "_attend_time", lambda *a: used.add(threading.current_thread()) or layer(*a)
+    )
+    got = model.activations(_noise(), _fold())
+    assert pools == ([] if most == 1 else [most])
+    assert (threading.current_thread() in used) is (most == 1)
+    monkeypatch.setenv("SONG_PARTS_THREADS", "1")
+    for a, b in zip(got, model.activations(_noise(), _fold()), strict=True):
+        assert np.array_equal(a, b)
+
+
+def test_an_error_in_one_instrument_is_not_lost(monkeypatch):
+    monkeypatch.setattr(model, "_attend_time", lambda *_a: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        model.activations(_noise(200), _fold())

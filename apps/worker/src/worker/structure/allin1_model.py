@@ -16,14 +16,20 @@ is other + guitar + keys, which is what those four-stem inputs contain.
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import math
-from collections.abc import Mapping
+import os
+from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import numpy as np
 import scipy.fft
 from scipy.ndimage import maximum_filter1d
 from scipy.special import erf, expit, softmax
+
+from ..logger import log_structured
 
 SAMPLE_RATE = 44100
 HOP = 441
@@ -164,8 +170,33 @@ def _elu(x: np.ndarray) -> np.ndarray:
     return np.where(x > 0, x, np.expm1(np.minimum(x, 0)))
 
 
+@functools.cache
+def _compiled_gelu() -> Callable | None:
+    """The exact GELU as one compiled loop, or None when numba (a librosa dependency) cannot
+    compile it here: the NumPy form then does the same work, slower."""
+    try:
+        import numba  # noqa: PLC0415 — slow to import, needed only when a song is heard
+
+        @numba.njit(nogil=True)
+        def run(x, out):
+            for i in range(x.size):
+                out[i] = 0.5 * x[i] * (1.0 + math.erf(x[i] * 0.7071067811865476))
+
+        run(np.ones(1, np.float32), np.empty(1, np.float32))
+        return run
+    except Exception as exc:  # noqa: BLE001
+        log_structured("WARN", "song_parts_gelu_not_compiled", error=str(exc)[:200])
+        return None
+
+
 def _gelu(x: np.ndarray) -> np.ndarray:
-    return x * 0.5 * (1.0 + erf(x / np.float32(math.sqrt(2.0))))
+    run = _compiled_gelu()
+    if run is None:
+        return x * 0.5 * (1.0 + erf(x / np.float32(math.sqrt(2.0))))
+    flat = np.ascontiguousarray(x).ravel()
+    out = np.empty_like(flat)
+    run(flat, out)
+    return out.reshape(x.shape)
 
 
 def _conv(x: np.ndarray, p: _Params, pad_time: int) -> np.ndarray:
@@ -264,17 +295,31 @@ def _pad_to(x: np.ndarray, sizes: tuple[int, ...]) -> np.ndarray:
     return np.pad(x, [*extra, (0, 0)]) if any(b for _, b in extra) else x
 
 
-def _block(x: np.ndarray, p: _Params, dilation: int) -> np.ndarray:
-    """One encoder block; x is (K, T, DIM)."""
+def _threads() -> int:
+    """SONG_PARTS_THREADS: how many instruments are worked on at once (1 = one after another)."""
+    raw = os.environ.get("SONG_PARTS_THREADS", "").strip()
+    try:
+        return max(1, min(len(INSTRUMENTS), int(raw))) if raw else len(INSTRUMENTS)
+    except ValueError:
+        log_structured("WARN", "env_int_invalid", name="SONG_PARTS_THREADS")
+        return len(INSTRUMENTS)
+
+
+def _block(x: np.ndarray, p: _Params, dilation: int, each: Callable = map) -> np.ndarray:
+    """One encoder block; x is (K, T, DIM). ``each`` maps over the instruments, which do not
+    depend on each other in the time layer."""
     t = x.shape[1]
     tp = p.at("timelayer")
     out = np.empty_like(x)
-    for a in range(len(x)):
+
+    def time_layer(a: int) -> None:
         # Padded to the wider of the two windows, as upstream does.
         h = _pad_to(_layer_norm(x[a], tp.at("layernorm_before")), (KERNEL * dilation * 2,))
         one = x[a] + _attend_time(h, tp.at("attention"), dilation)[:t]
         two = x[a] + _attend_time(h, tp.at("attention2"), dilation * 2)[:t]
         out[a] = (one + two) / 2 + _mlp(np.concatenate([one, two], axis=-1), tp)
+
+    list(each(time_layer, range(len(x))))  # list: raises what a thread raised
     ip = p.at("instlayer")
     h = _pad_to(_layer_norm(out, ip.at("layernorm_before")), (KERNEL, KERNEL))
     out = out + _attend_instruments(h, ip.at("attention"))[: len(x), :t]
@@ -285,8 +330,12 @@ def activations(spec: np.ndarray, weights: Mapping[str, np.ndarray]) -> tuple:
     """Logits of the boundary (T,), part-name (T, 10) and downbeat (T,) heads for (4, T, 81)."""
     p = _Params(weights)
     x = np.stack([_embed(s, p.at("embeddings")) for s in spec.astype(np.float32)])
-    for i in range(DEPTH):
-        x = _block(x, p.at(f"encoder.layers.{i}"), 2**i)
+    _compiled_gelu()  # compiled once, before the threads all ask for it
+    threads = _threads()
+    # NumPy releases the GIL in the heavy parts, so the threads do run at the same time.
+    with ThreadPoolExecutor(threads) if threads > 1 else contextlib.nullcontext() as pool:
+        for i in range(DEPTH):
+            x = _block(x, p.at(f"encoder.layers.{i}"), 2**i, pool.map if pool else map)
     x = _layer_norm(x, p.at("norm"))
     x = np.moveaxis(x, 0, 1).reshape(x.shape[1], -1)
     return (

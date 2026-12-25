@@ -602,3 +602,32 @@ test('a bot check refusal that arrives after "Create account" keeps the Google h
   assert.equal(f.dom.find('h1').textContent, 'Create account');
   assert.equal(f.alert(), copy.BOT_CHECK_REFUSED);
 }));
+test('a bot check refusal of the one-time link that arrives after "Forgot password?" names no Google', () => withForm(LoginForm, { botCheck: true }, async (f) => {
+  await f.press(OPEN); await f.fill(); await f.solve('t1');
+  let answer;
+  globalThis.__client.auth.signInWithOtp = () => new Promise((r) => { answer = r; });
+  await f.press('Email me a one-time link');
+  await f.press('Forgot password?');
+  await f.dom.act(async () => { answer({ error: { code: 'captcha_failed', message: 'x' } }); await new Promise((r) => setTimeout(r, 0)); });
+  assert.equal(f.alert(), copy.RESET_BOT_CHECK_REFUSED);
+}));
+test('a bot check refusal of a reset send that arrives after "Back to sign in" keeps the Google hint', () => withForm(LoginForm, { botCheck: true, initialMode: 'reset' }, async (f) => {
+  await f.fill(); await f.solve('t1');
+  let answer;
+  globalThis.__client.auth.resetPasswordForEmail = () => new Promise((r) => { answer = r; });
+  await f.submit();
+  await f.press('Back to sign in');
+  await f.dom.act(async () => { answer({ error: { code: 'captcha_failed', message: 'x' } }); await new Promise((r) => setTimeout(r, 0)); });
+  assert.equal(f.dom.find('h1').textContent, 'Sign in');
+  assert.equal(f.alert(), copy.BOT_CHECK_REFUSED);
+}));
+test('a reset refusal that arrives after "Back to sign in" keeps the Google hint', () => withForm(LoginForm, { botCheck: true }, async (f) => {
+  await f.press(OPEN); await f.press('Forgot password?'); await f.fill(); await f.solve('t1');
+  let answer;
+  globalThis.__client.auth.resetPasswordForEmail = () => new Promise((r) => { answer = r; });
+  await f.submit();
+  await f.press('Back to sign in');
+  await f.dom.act(async () => { answer({ error: { code: 'captcha_failed', message: 'x' } }); await new Promise((r) => setTimeout(r, 0)); });
+  assert.equal(f.dom.find('h1').textContent, 'Sign in');
+  assert.equal(f.alert(), copy.BOT_CHECK_REFUSED);
+}));

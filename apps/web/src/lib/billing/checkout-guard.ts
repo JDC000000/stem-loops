@@ -29,6 +29,10 @@
 
 /** The stable error code a blocked plan checkout returns (HTTP 409). */
 export const PLAN_ALREADY_ACTIVE = 'PLAN_ALREADY_ACTIVE';
+/** Two plan checkouts were opened at the same moment; this one lost. BillingButton shows the sentence. */
+export const CHECKOUT_SUPERSEDED = 'CHECKOUT_SUPERSEDED';
+export const CHECKOUT_SUPERSEDED_COPY =
+  'You opened checkout in another tab at the same time. Finish there, or press the button again to start here.';
 
 /** Every subscriptions.status (migration 013) except `canceled`. Pinned equal to
  *  pricing-plan-state.ts LIVE_SUBSCRIPTION_STATUSES by test/checkout-live-sub-block.test.mjs. */

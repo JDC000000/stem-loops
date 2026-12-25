@@ -83,7 +83,12 @@ test('A-09 sign-up form: the typo does NOT block the submit (the address as type
       });
       assert.equal(sent.length, 1, 'the typo blocked the sign-up');
       assert.equal(sent[0].body.email, 'jon@gmial.com', 'the address was changed without the person choosing the fix');
-      assert.ok(dom.find('[data-testid="email-typo"]'), 'the hint still shows after the submit');
+      // 29B round 2 A-Q1: a sent confirmation swaps the form for "Check your email", which names
+      // the address as typed, and "Use a different email" brings the form (and the hint) back.
+      assert.match(dom.find('[data-testid="signup-sent"]').textContent, /jon@gmial\.com/, 'the sent screen names the address as typed');
+      await dom.act(async () => { dom.find('[data-testid="signup-sent-change"]').click(); });
+      assert.equal(dom.find('input[type="email"]').value, 'jon@gmial.com', 'the address is kept to correct');
+      assert.ok(dom.find('[data-testid="email-typo"]'), 'the hint shows again beside the kept address');
     });
   } finally {
     globalThis.fetch = realFetch;

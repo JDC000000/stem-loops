@@ -24,7 +24,7 @@ export async function submitSignUp(page, email, password = PASSWORD) {
   await page.getByLabel('Password', { exact: true }).fill(password);
   await passBotCheck(page, { required: true });
   await page.getByRole('button', { name: 'Create account', exact: true }).click();
-  const said = page.locator('#login-email [role="status"], #login-email [role="alert"]').filter({ hasNotText: 'bot check above' });
+  const said = page.locator('[data-testid="signup-sent"] h1, [data-testid="signup-sent"] [role="status"], #login-email [role="status"], #login-email [role="alert"]').filter({ hasNotText: 'bot check above' });
   await said.first().waitFor({ timeout: 15_000 }).catch(() => {});
   return (await said.allInnerTexts()).join(' ');
 }

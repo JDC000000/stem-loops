@@ -7,7 +7,9 @@ from botocore.exceptions import ClientError
 
 from worker import cleanup
 
-REFUSED = ClientError({"Error": {"Code": "AccessDenied", "Message": "no"}}, "DeleteObject")
+REFUSED = ClientError(
+    {"Error": {"Code": "AccessDenied", "Message": "no: job-a/song title.wav"}}, "DeleteObject"
+)
 EVENT = "retention_r2_delete_failed"
 
 
@@ -39,8 +41,9 @@ def test_no_alert_before_the_third_failure(sent):
 def test_the_third_failure_alerts_with_the_error_code_and_no_job_id(sent):
     _fail("job-a", 3)
     [(message, kwargs)] = sent.calls
-    assert EVENT in message and "AccessDenied" in message
-    assert "job-a" not in message + repr(kwargs)
+    # The error's own text can name a file, so the whole event is pinned.
+    assert message == f"Expired songs are not being deleted: {EVENT} (AccessDenied)"
+    assert set(kwargs) == {"level", "fingerprint"}
     assert kwargs["level"] == "error"
     assert kwargs["fingerprint"] == [
         "retention",
@@ -67,6 +70,17 @@ def test_another_kind_of_failure_has_its_own_alert(sent):
     _fail("job-b", 3, exc=RuntimeError("no code"), event="retention_db_delete_failed")
     assert len(sent.calls) == 2
     assert "retention_db_delete_failed (RuntimeError)" in sent.calls[1][0]
+
+
+def test_another_error_code_is_not_hidden_by_the_first(sent):
+    _fail("job-a", 3)
+    _fail("job-b", 3, exc=ClientError({"Error": {"Code": "SlowDown"}}, "DeleteObject"))
+    assert [m.rsplit("(", 1)[1] for m, _ in sent.calls] == ["AccessDenied)", "SlowDown)"]
+
+
+def test_a_long_code_is_cut(sent):
+    _fail("job-a", 3, exc=ClientError({"Error": {"Code": "x" * 500}}, "DeleteObject"))
+    assert sent.calls[0][0].endswith(f"({'x' * 80})")
 
 
 def test_a_broken_alert_never_stops_the_sweep(sent, monkeypatch):

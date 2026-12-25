@@ -451,30 +451,30 @@ def _backoff_seconds(failures: int) -> float:
     return min(MAX_BACKOFF_SECONDS, 900 * (2 ** (failures - 1)))
 
 
-# Last alert per failure event (monotonic), so 200 stuck songs send one alert, not 200.
-_stuck_alerted: dict[str, float] = {}
+# Last alert per (event, error code), monotonic, so 200 stuck songs send one alert, not 200.
+_stuck_alerted: dict[tuple[str, str], float] = {}
 
 
 def _alert_stuck(event: str, exc: Exception) -> None:
     """One Sentry error when an expired song's delete has failed STUCK_AFTER_FAILURES times.
 
     Such a song is past the retention we promise and stays stored until someone acts, and a log
-    line alone is easy to miss. At most one alert per event name per MAX_BACKOFF_SECONDS per
-    process; it carries the error's code, never a job id.
+    line alone is easy to miss. At most one alert per event and error code per MAX_BACKOFF_SECONDS
+    per process; it carries the error's code, never a job id or the error's text.
     """
-    now = time.monotonic()
-    last = _stuck_alerted.get(event)
-    if last is not None and now - last < MAX_BACKOFF_SECONDS:
-        return
-    _stuck_alerted[event] = now
     with contextlib.suppress(Exception):  # telemetry is never load-bearing
         response = getattr(exc, "response", None) or {}
         code = str(response.get("Error", {}).get("Code") or type(exc).__name__)[:80]
+        now = time.monotonic()
+        last = _stuck_alerted.get((event, code))
+        if last is not None and now - last < MAX_BACKOFF_SECONDS:
+            return
         sentry_sdk.capture_message(
             f"Expired songs are not being deleted: {event} ({code})",
             level="error",
             fingerprint=["retention", "delete-stuck", event, code],
         )
+        _stuck_alerted[(event, code)] = now
 
 
 def _record_failure(job_id: str, event: str, exc: Exception) -> None:

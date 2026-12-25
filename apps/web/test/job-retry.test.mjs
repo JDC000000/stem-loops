@@ -603,7 +603,7 @@ test('(k) a free retry at quota → allowed (no quota check); the burst limit st
   const b = W0({ restore: null, jobsUsed: 5, burst: { retry_after_s: 60 } });
   const r = await post(b);
   assert.equal(r.status, 429);
-  assert.deepEqual(r.body, { error: 'too many requests', code: 'rate_limit_burst', retry_after_s: 60, error_code: 'RATE_LIMITED', message: "You're sending requests too fast. Wait a minute and try again." });
+  assert.deepEqual(r.body, { error: 'too many requests', code: 'rate_limit_burst', retry_after_s: 60, error_code: 'RATE_LIMITED', message: "You're adding songs too fast. Wait a minute, then try again." });
   assert.equal(b.st.jobs.size, 1);
   assert.equal(b.st.jobs.get(PARENT).retried_at, null);
 }));

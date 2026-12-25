@@ -19,13 +19,10 @@ import {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// Verbatim from /api/uploads and /api/jobs. A throttled stems fetch is the same
-// event to a user as a throttled upload, so it gets the same words and the same
-// { error_code: 'RATE_LIMITED' } 429 body — not a new error contract for the client
-// to learn.
-// F72: checkStemListRate is a per-client limit only, so this is error-copy.ts's
-// RATE_LIMITED_PER_CLIENT_MSG, kept as a literal so the route has no extra import;
-// test/copy-leftovers.test.mjs pins the two equal.
+// The 429 body is the one a throttled upload gets ({ error_code: 'RATE_LIMITED' }), not a new
+// error contract for the client to learn. The words differ: this route READS a song, so it says
+// "requests"; error-copy.ts RATE_LIMITED_PER_CLIENT_MSG is about ADDING songs.
+// test/copy-leftovers.test.mjs pins both.
 const RATE_LIMIT_MSG = "You're sending requests too fast. Wait a minute and try again.";
 
 // This response body is a set of bearer credentials: each `signed_url` is a presigned

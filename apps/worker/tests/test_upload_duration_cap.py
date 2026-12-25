@@ -136,13 +136,13 @@ def test_the_decode_is_bounded_at_the_cap_not_cap_plus_one(
     monkeypatch.setenv("MAX_UPLOAD_DURATION_SEC", "9")
     monkeypatch.setattr(pipeline, "_probe_raw_upload_sec", lambda _p: None)
     seen: list[list[str]] = []
-    real_run = subprocess.run
+    real_run = pipeline.run_media_tool
 
     def spy(cmd, **kw):
         seen.append(cmd)
         return real_run(cmd, **kw)
 
-    monkeypatch.setattr(pipeline.subprocess, "run", spy)
+    monkeypatch.setattr(pipeline, "run_media_tool", spy)
     _url, trim = pipeline._prepare_upload_source("j2", "uploads/k")
     assert seen[0][seen[0].index("-t") + 1] == "9.000"
     assert _wav_secs(uploaded[0]) == pytest.approx(9.0, abs=0.01)  # cap, not 14 s
@@ -173,7 +173,7 @@ def test_a_decode_that_ignored_the_trim_fails_closed(
         _wav(Path(cmd[-1]), 12.0)
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    monkeypatch.setattr(pipeline.subprocess, "run", ignores_t)
+    monkeypatch.setattr(pipeline, "run_media_tool", ignores_t)
     with pytest.raises(InternalError):
         pipeline._prepare_upload_source("j2b", "uploads/k")
     assert uploaded == []
@@ -196,7 +196,7 @@ def test_the_shipped_default_trims_at_300(
         Path(cmd[-1]).write_bytes(b"x")
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    monkeypatch.setattr(pipeline.subprocess, "run", fake_ffmpeg)
+    monkeypatch.setattr(pipeline, "run_media_tool", fake_ffmpeg)
     _url, trim = pipeline._prepare_upload_source("j2c", "uploads/k")
     assert seen[0][seen[0].index("-t") + 1] == "300.000"
     assert trim == {"trimmed": True, "source_sec": round(declared, 1), "used_sec": 300.0}
@@ -224,13 +224,13 @@ def test_ffmpeg_decode_has_a_timeout(
 
     def hang(cmd, **kw):
         seen.update(kw)
-        raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 0))
+        raise subprocess.TimeoutExpired(cmd, kw["timeout_s"])
 
-    monkeypatch.setattr(pipeline.subprocess, "run", hang)
+    monkeypatch.setattr(pipeline, "run_media_tool", hang)
     monkeypatch.setenv("FFMPEG_DECODE_TIMEOUT_SEC", "7")
     with pytest.raises(UploadInvalidError, match="timeout"):
         pipeline._prepare_upload_source("j4", "uploads/k")
-    assert seen["timeout"] == 7.0
+    assert seen["timeout_s"] == 7.0
     monkeypatch.delenv("FFMPEG_DECODE_TIMEOUT_SEC")
     assert pipeline._ffmpeg_decode_timeout_sec() == 120.0
 

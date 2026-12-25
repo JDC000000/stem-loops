@@ -11,6 +11,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
 import time
 import wave
 from pathlib import Path
@@ -348,3 +349,46 @@ def test_a_song_with_forty_cover_pictures_is_staged(tmp_path, staged):
     source["path"] = str(src)
     assert pipeline._prepare_upload_source("job", "k") == ("https://presigned", None)
     assert len(uploaded) == 1
+
+
+def _printing(tmp_path, mb: int, then: str = "") -> list[str]:
+    tool = tmp_path / "chatty.py"
+    tool.write_text(
+        "import sys\n"
+        "for f in (sys.stderr, sys.stdout):\n"
+        "    f.write('first ')\n"
+        f"    for _ in range({mb} * 16): f.write('x' * 65536)\n" + then
+    )
+    return [sys.executable, str(tool)]
+
+
+def test_what_a_tool_prints_does_not_fill_the_workers_memory(tmp_path):
+    import tracemalloc
+
+    tracemalloc.start()
+    try:
+        r = media_tool.run_media_tool(_printing(tmp_path, 100), timeout_s=60)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert r.returncode == 0
+    for kept in (r.stdout, r.stderr):
+        assert kept.startswith("first xxx")
+        assert len(kept) == media_tool.OUTPUT_KEPT_BYTES
+    assert peak < 4 * 1024 * 1024, f"{peak} bytes held for 200 MB of output"
+
+
+def test_a_tool_that_prints_until_its_time_is_up_is_stopped(tmp_path):
+    before = threading.active_count()
+    t0 = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        media_tool.run_media_tool(
+            _printing(tmp_path, 1, "while True: sys.stderr.write('x' * 65536)\n"), timeout_s=2
+        )
+    assert time.monotonic() - t0 < 10
+    assert threading.active_count() == before
+
+
+def test_a_failing_tool_keeps_its_exit_status_and_its_first_error(tmp_path):
+    r = media_tool.run_media_tool(_printing(tmp_path, 1, "sys.exit(3)\n"), timeout_s=30)
+    assert (r.returncode, r.stderr[:9]) == (3, "first xxx")

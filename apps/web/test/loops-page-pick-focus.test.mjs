@@ -59,6 +59,7 @@ async function loadLoopsModule() {
     // server environment); the page passes it as the `chordsShown` prop (A4). Kept as a mapping
     // so an import creeping back is still resolved to the REAL switch.
     .replace(/from ['"]@\/lib\/chords-claim['"]/g, `from '${real('src/lib/chords-claim.ts')}'`)
+    .replace(/from ['"]@\/lib\/demo-catalog['"]/g, `from '${real('src/lib/demo-catalog.ts')}'`)
     .replace(/from ['"]@\/lib\/song-title['"]/g, `from '${real('src/lib/song-title.ts')}'`)
     .replace(/from ['"]@\/lib\/song-state['"]/g, `from '${real('src/lib/song-state.ts')}'`)
     .replace(/from ['"]@\/lib\/job-label['"]/g, `from '${real('src/lib/job-label.ts')}'`)

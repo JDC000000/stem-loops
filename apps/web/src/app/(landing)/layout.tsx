@@ -1,7 +1,7 @@
 import { IconSprite } from '@/components/landing/Icons';
 import { SignedInHint } from '@/components/landing/SignedInHint';
 import { PICK_UP_EXPECTED_CLASS, PICK_UP_SHOWN_KEY } from '@/lib/pick-up';
-import { SWITCH_EARLY_TAP_BOOT } from '@/lib/home-switch';
+import { DEMO_EARLY_TAP_BOOT, SWITCH_EARLY_TAP_BOOT } from '@/lib/home-switch';
 import '@/styles/landing.css';
 import '@/styles/landing-color.css';
 
@@ -21,6 +21,8 @@ const INLINE_BOOT =
   "document.addEventListener('submit',function(e){if(e.target&&e.target.id==='tool')e.preventDefault()},true);" +
   // (4) 29B R11: a tap on the demo switch's Play before hydration is remembered (lib/home-switch.ts).
   SWITCH_EARLY_TAP_BOOT +
+  // (5) 29B round 2 A-Q3: the same for the demo card's "Play the full song" (lib/home-switch.ts).
+  DEMO_EARLY_TAP_BOOT +
   signedInHint();
 
 // Landing, /terms and /privacy. The job and history pages keep their own styles: this

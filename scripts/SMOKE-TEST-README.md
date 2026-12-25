@@ -238,7 +238,7 @@ Two notes for anyone extending this file:
 ## Post-merge production web smoke (read-only)
 
 `scripts/smoke_prod_web.mjs` answers one question after a merge to `v3/main`
-(Vercel rebuilds production web on every merge; J1a, Jon L9): **is production
+(Vercel rebuilds production web on every merge that touches the website; J1a, Jon L9): **is production
 web up, in the expected posture, and serving the expected build?** It is
 **read-only**: unauthenticated `GET`s only. No sign-in, no cookie, no
 Authorization header, no POST, no job creation, no spend. Zero npm dependencies
@@ -263,7 +263,18 @@ checkout session.
 
 ### How 24A runs it after each merge
 
-1. Wait about 2 minutes for the Vercel production build. Then read the GitHub
+1. First read the merge commit's Vercel status (newest line first):
+   ```
+   gh api repos/JDC000000/stem-loops/commits/<merge sha>/statuses \
+     --jq '.[] | select(.context | test("stem-loops-web")) | .description'
+   ```
+   Only if the newest line is `Canceled by Ignored Build Step` did Vercel skip
+   this merge on purpose (`docs/ops/vercel-builds.md`). Then there is no
+   deployment for the merge commit: take the newest production deployment whose
+   state is `success`, use its id as `EXPECT_DPL`, and do not expect `.sha` to be
+   the merge commit. Any other description, or no `stem-loops-web` status, is
+   not a skip: carry on as below.
+   Wait about 2 minutes for the Vercel production build. Then read the GitHub
    production deployment for the merge commit. The environment is
    `Production – stem-loops-web` (with an en dash). The older `production`
    environment is a different, stale one (last entry 61173f9, `failure`).

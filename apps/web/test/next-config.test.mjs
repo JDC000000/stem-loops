@@ -10,7 +10,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,6 +32,42 @@ test('next.config.js turns the image optimizer off', async () => {
 test('next.config.js keeps the settings the deleted next.config.mjs had', async () => {
   const cfg = await loadConfig();
   assert.deepEqual(cfg.transpilePackages, ['@stem-loops/types']);
+});
+
+test('the webpack disk cache is off in a Vercel build only (docs/ops/vercel-builds.md)', () => {
+  // Read from the file itself: withSentryConfig wraps `webpack` and needs a full build context.
+  const src = readFileSync(join(WEB, 'next.config.js'), 'utf8');
+  const body = src.match(/webpack: \((config, \{ dev \})\) => \{([\s\S]*?)\n  \},/);
+  assert.ok(body, 'the webpack option is gone from next.config.js');
+  const removed = [];
+  const run = (vercel, dev) => {
+    const config = { cache: { type: 'filesystem' } };
+    const fn = new Function('config', '{ dev }', 'process', 'rmSync', 'join', '__dirname', body[2]);
+    return fn(config, { dev }, { env: vercel ? { VERCEL: '1' } : {} }, (p) => removed.push(p), join, '/w').cache;
+  };
+  assert.deepEqual(run(false, false), { type: 'filesystem' });
+  assert.deepEqual(run(true, true), { type: 'filesystem' });
+  assert.deepEqual(removed, []);
+  assert.equal(run(true, false), false);
+  assert.deepEqual(removed, [join('/w', '.next/cache/webpack')]);
+});
+
+test('the Vercel branch removes a restored cache with the real rmSync, and does not throw when there is none', () => {
+  const src = readFileSync(join(WEB, 'next.config.js'), 'utf8');
+  assert.equal(src.match(/^\s*webpack\s*:/gm).length, 1, 'more than one webpack key: the last one wins');
+  const body = src.match(/webpack: \((config, \{ dev \})\) => \{([\s\S]*?)\n  \},/);
+  const fn = new Function('config', '{ dev }', 'process', 'rmSync', 'join', '__dirname', body[2]);
+  const dir = mkdtempSync(join(tmpdir(), 'nc-'));
+  const env = { env: { VERCEL: '1' } };
+  assert.doesNotThrow(() => fn({}, { dev: false }, env, rmSync, join, dir));
+  const cache = join(dir, '.next/cache/webpack');
+  mkdirSync(join(cache, 'client-production'), { recursive: true });
+  writeFileSync(join(cache, 'client-production/0.pack'), 'x');
+  writeFileSync(join(dir, '.next/cache/keep'), 'x');
+  fn({}, { dev: false }, env, rmSync, join, dir);
+  assert.equal(existsSync(cache), false);
+  assert.equal(existsSync(join(dir, '.next/cache/keep')), true);
+  rmSync(dir, { recursive: true, force: true });
 });
 
 test('exactly one Next config file exists (no dead next.config.mjs / .ts beside the live .js)', () => {

@@ -454,7 +454,7 @@ const NODE_ASSERT_ALLOWED = new Set(['test/helpers/dom-assert.test.mjs']);
  * removing a withDom file means changing this number in the same PR (RETRO880 M11: a floor
  * that never rises lets later deletions go unseen).
  */
-const WITHDOM_FILES_FLOOR = 86;
+const WITHDOM_FILES_FLOOR = 88; // +2 in 29B round 2: home-demo-early-tap, demo-layer-same-page-link
 
 test('[#813] the node-assert detector catches every spelling, and not the dom-assert import', () => {
   const caught = [

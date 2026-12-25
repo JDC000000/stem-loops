@@ -261,6 +261,7 @@ test('R9: a 402 without a reset date still links to Account, with no made-up dat
   await mounted({ status: 402, body: noDate }, async (dom) => {
     await submit(dom);
     assert.ok(dom.find('#quota-account'));
+    assert.match(dom.find('#job-msg').textContent, /Your allowance resets at the start of next month\. See/, 'the whole sentence stays');
     assert.doesNotMatch(dom.find('#job-msg').textContent, /You get more on/);
   });
 });

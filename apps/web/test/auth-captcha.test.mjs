@@ -350,6 +350,25 @@ test('reset on /login: reminder and refusal say nothing of Google, which that vi
   assert.equal(f.alert(), null, 'solving the check clears the line');
 }));
 
+test('solving the check clears its own line: the reset reminder, and a sign-in refusal', async () => {
+  await withForm(LoginForm, { botCheck: true, initialMode: 'reset' }, async (f) => {
+    await f.submit();
+    assert.equal(f.alert(), copy.RESET_BOT_CHECK_NEEDED);
+    await f.solve('t1');
+    assert.equal(f.alert(), null, 'reset reminder cleared');
+  });
+  await withForm(LoginForm, { botCheck: true }, async (f) => {
+    await f.press(OPEN);
+    await f.fill();
+    await f.solve('s1');
+    f.answers.push({ code: 'captcha_failed', message: 'x' });
+    await f.submit();
+    assert.equal(f.alert(), copy.BOT_CHECK_REFUSED);
+    await f.solve('s2');
+    assert.equal(f.alert(), null, 'sign-in refusal cleared');
+  });
+});
+
 test('reset with the bot check off: the sent screen and a second send carry no token', () => withForm(LoginForm, { initialMode: 'reset' }, async (f) => {
   assert.equal(f.widgets(), 0);
   await f.submit();
@@ -470,3 +489,47 @@ test('AUTH_CAPTCHA_MODE: only "supabase" turns it on', () => {
     assert.equal(copy.authCaptchaMode(), want, String(v));
   }
 });
+
+// s29b auth-copy4 (1187 R1): Reset password has no Google button, so nothing on it names Google.
+test('reset on /login with a song link waiting names no Google; Sign in still does', async () => {
+  const nonce = '0123456789abcdef0123456789abcdef';
+  await withDom(async (dom) => {
+    dom.window.localStorage.setItem('sl.pendingLink', JSON.stringify({ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', at: Date.now(), nonce }));
+    globalThis.__client = { auth: { onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }) } };
+    try {
+      await dom.mount(React.createElement(LoginForm, { initialMode: 'reset', returnTo: `/?resume=link&n=${nonce}` }));
+      assert.ok(dom.find('[data-testid="login-link-waiting"]'), 'the waiting-song note is up');
+      assert.doesNotMatch(dom.document.body.textContent, /Google/);
+      await dom.act(async () => { [...dom.document.querySelectorAll('button')].find((b) => b.textContent === 'Back to sign in').click(); });
+      assert.match(dom.find('[data-testid="login-link-waiting"]').textContent, /New here\? Google creates your free account in one step\./);
+    } finally { delete globalThis.__client; }
+  });
+});
+test('a Sign in bot check line does not carry its Google hint over to Reset password', () => withForm(LoginForm, { botCheck: true }, async (f) => {
+  await f.press(OPEN); await f.fill();
+  await f.submit(); assert.equal(f.alert(), copy.BOT_CHECK_NEEDED);
+  await f.press('Forgot password?');
+  assert.equal(f.alert(), copy.RESET_BOT_CHECK_NEEDED);
+  await f.press('Back to sign in'); await f.solve('t1');
+  f.answers.push({ code: 'captcha_failed', message: 'x' });
+  await f.submit(); assert.equal(f.alert(), copy.BOT_CHECK_REFUSED);
+  await f.press('Forgot password?');
+  assert.equal(f.alert(), copy.RESET_BOT_CHECK_REFUSED);
+}));
+test('reset on /login: solving the check clears the reminder', () => withForm(LoginForm, { botCheck: true, initialMode: 'reset' }, async (f) => {
+  await f.submit(); assert.equal(f.alert(), copy.RESET_BOT_CHECK_NEEDED);
+  await f.solve('t1'); assert.equal(f.alert(), null);
+}));
+test('a refused one-time link on Sign in keeps the Google hint', () => withForm(LoginForm, { botCheck: true }, async (f) => {
+  await f.press(OPEN); await f.fill(); await f.solve('t1');
+  f.answers.push({ code: 'captcha_failed', message: 'x' });
+  await f.press('Email me a one-time link');
+  assert.equal(f.alert(), copy.BOT_CHECK_REFUSED);
+}));
+test('reset sent screen: "Use a different email" focuses the form heading and leaves no notice', () => withForm(LoginForm, { initialMode: 'reset' }, async (f) => {
+  await f.submit(); // as in a browser, the pressed button takes focus, then goes away with the screen
+  await f.dom.act(() => f.dom.find('[data-testid="reset-sent-change"]').focus());
+  await f.press('Use a different email');
+  assert.equal(f.dom.document.activeElement, f.dom.find('h1'));
+  assert.doesNotMatch(f.dom.document.body.textContent, /on its way/); assert.equal(f.dom.find('[role="status"]'), null);
+}));

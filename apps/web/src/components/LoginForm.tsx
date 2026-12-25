@@ -57,6 +57,8 @@ export default function LoginForm({
   // (e.g. a future automatic change) deliberately does NOT move focus.
   function switchMode(next: Mode) {
     focusHeadingNext.current = true;
+    // Reset password has no Google button: a bot check line from Sign in that names it changes with the view.
+    if (next === 'reset') setError((cur) => (cur === BOT_CHECK_NEEDED ? RESET_BOT_CHECK_NEEDED : cur === BOT_CHECK_REFUSED ? RESET_BOT_CHECK_REFUSED : cur));
     setMode(next);
   }
   useEffect(() => {
@@ -507,8 +509,8 @@ export default function LoginForm({
               account's monthly songs (bumpJobsUsed / bumpJobsUsedWithinQuota; a trial song too,
               while one is left), and credits never pay for a link. */}
           <p style={{ margin: 0, fontSize: 16, color: 'var(--text-secondary)' }}>
-            Sign in and your song starts straight away. It uses 1 of your monthly songs. New here? Google creates your free
-            account in one step.
+            Sign in and your song starts straight away. It uses 1 of your monthly songs.
+            {mode !== 'reset' && ' New here? Google creates your free account in one step.'}
           </p>
           <button type="button" style={{ ...linkBtn, alignSelf: 'flex-start' }} data-testid="login-link-drop"
             onClick={() => { clearPendingLink(safeStorage()); setDropped(true); }}>

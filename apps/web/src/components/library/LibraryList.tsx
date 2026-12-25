@@ -5,7 +5,7 @@
 // "Audio expired", and one action: "Make it again" (its cost beside it, as in a set) for a link (one tap ->
 // POST /api/library/remake -> the job page) or "Upload again" for an upload. "Remove" deletes
 // an expired row's entry after a confirm; the bin on a song that still plays deletes the song
-// itself (DELETE /api/jobs/:id), after the same confirm.
+// itself (DELETE /api/library/songs/:jobId), after the same confirm.
 //
 // Brand (brief §1): no lime here (the page has no primary fill: Re-make appears once per row,
 // so it is a secondary control); no amber (amber belongs to the play screen); selected =
@@ -68,10 +68,10 @@ export const browserLibraryDeps: LibraryListDeps = {
   },
   deleteSong: async (jobId) => {
     try {
-      const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, { method: 'DELETE' });
-      // 404: already gone (deleted on another device, or just expired), which is what was asked for.
-      if (!res.ok && res.status !== 404) {
-        const body = (await res.json().catch(() => ({}))) as { message?: string };
+      const res = await fetch(`/api/library/songs/${encodeURIComponent(jobId)}`, { method: 'DELETE', signal: AbortSignal.timeout(20_000) });
+      const body = (await res.json().catch(() => ({}))) as { error_code?: string; message?: string };
+      // NOT_FOUND: already gone (deleted on another device, or just expired), which is what was asked for.
+      if (!res.ok && body.error_code !== 'NOT_FOUND') {
         return { ok: false, message: body.message ?? 'We could not delete that song. Please try again.' };
       }
     } catch {

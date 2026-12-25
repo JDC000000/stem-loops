@@ -1,5 +1,5 @@
 // Server-side SQL for the song library (Phase B, B1; migration 043). Shared by GET /api/library,
-// POST /api/library/remake and DELETE /api/library/:entryId; POST /api/jobs uses pasteHooks (#372).
+// DELETE /api/library/songs/:jobId, POST /api/library/remake and DELETE /api/library/:entryId; POST /api/jobs uses pasteHooks (#372).
 //
 // D-a (brief): an expired song is a METADATA row keyed by source, `library_entries`, with no
 // job_id. A link entry resolves by URL to the newest LIVE job of the same user and URL, where
@@ -102,18 +102,19 @@ export type DeleteSongResult = 'deleted' | 'not_found' | 'loops_running';
  *   expires_at -> created_at   the shape account deletion uses (api/users/me): it is in the past and
  *                              off the INSERT default, so no plan keeps the song (lib/retention.ts).
  *   user_id -> NULL            the sweep writes a library entry ("Audio expired") and the bandmates'
- *                              chord copies only for a song with an owner. A deleted one leaves neither.
+ *                              charts only for a song with an owner. A deleted one leaves neither.
  *   client_ip_hash,            so the row counts as nobody's signed-out song (lib/admission.ts) and no
  *   client_fingerprint         account can claim it (api/users/me/claim-jobs). NOT 'purged': the sweep
  *                              skips that mark, and the files would stay.
  * Its entry from an earlier, expired copy of the same link goes too, and with it the bandmates'
- * kept chords of that copy. The monthly song is not given back: no usage row is touched.
+ * kept charts of that copy. The monthly song is not given back: no usage row is touched.
  * Only a finished song: one in the making has no Delete, and a failed one doesn't play. A song whose
  * loops are being cut waits, or the cutter could write files after the sweep took the row.
  */
 export async function deleteOwnedSong(db: { tx: <T>(fn: (c: Queryable) => Promise<T>) => Promise<T> }, userId: string, jobId: string): Promise<DeleteSongResult> {
   return db.tx(async (c) => {
-    // FOR UPDATE also holds back a new loop_requests row (its foreign key locks this one).
+    // FOR UPDATE waits for a loop_requests INSERT under way (it holds this row), so the check below
+    // sees it; one that starts later finds the song ended (POST /api/jobs/:id/loops).
     const job = await c.query(
       `SELECT jobs.youtube_url FROM jobs
         WHERE jobs.id = $1::uuid AND jobs.user_id = $2::uuid AND jobs.status = 'done' AND NOT jobs.is_demo

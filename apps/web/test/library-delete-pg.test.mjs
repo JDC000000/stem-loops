@@ -1,5 +1,5 @@
-// "Delete song" (JON 30B-DELETE) against a REAL Postgres: the REAL DELETE and GET /api/jobs/:id and
-// GET /api/library on the migrated database in DATABASE_URL. Stubbed: getUser, R2 signing, the
+// "Delete song" (JON 30B-DELETE) against a REAL Postgres: the REAL DELETE
+// /api/library/songs/:jobId, GET /api/jobs/:id, POST /api/jobs/:id/loops and GET /api/library on the migrated database in DATABASE_URL. Stubbed: getUser, R2 signing, the
 // lifecycle emails, Sentry and next/server. What the worker's sweep then does with the row is
 // apps/worker/tests/test_library_entries_snapshot.py.
 //
@@ -25,14 +25,14 @@ else {
 }
 if (skip && process.env.CI) throw new Error(`CI=true but ${skip}`);
 
-let pool, job, library;
+let pool, job, library, songs, loops;
 if (!skip) {
   const { Pool } = require('pg');
   pool = new Pool({ connectionString: DB_URL, max: 6 });
   globalThis.__ldPool = pool;
   const graph = buildModuleGraph({
     name: 'library-delete-pg',
-    entries: ['app/api/jobs/[id]/route.ts', 'app/api/library/route.ts'],
+    entries: ['app/api/jobs/[id]/route.ts', 'app/api/jobs/[id]/loops/route.ts', 'app/api/library/route.ts', 'app/api/library/songs/[jobId]/route.ts'],
     overrides: {
       'lib/jobs/stem-artifacts.ts': 'export const hasPlayableStems = async () => true;',
       'lib/r2.ts': "export const mintSignedUrl = async () => 'https://signed.test/x';",
@@ -52,6 +52,8 @@ if (!skip) {
     },
   });
   job = await import(graph.url('app/api/jobs/[id]/route.ts'));
+  loops = await import(graph.url('app/api/jobs/[id]/loops/route.ts'));
+  songs = await import(graph.url('app/api/library/songs/[jobId]/route.ts'));
   library = await import(graph.url('app/api/library/route.ts'));
 }
 
@@ -71,7 +73,7 @@ const HOST = 'stem-loops.com';
 const req = (origin = `https://${HOST}`) => ({ headers: new Headers({ host: HOST, ...(origin ? { origin } : {}) }) });
 const del = (u, id, origin) => {
   globalThis.__ldUser = u;
-  return job.DELETE(req(origin), { params: Promise.resolve({ id }) });
+  return songs.DELETE(req(origin), { params: Promise.resolve({ jobId: id }) });
 };
 const open = async (u, id) => {
   globalThis.__ldUser = u;
@@ -184,6 +186,40 @@ test('while its loops are being cut the song waits; once they are done it goes',
   }
   await pool.query("UPDATE loop_requests SET status = 'done' WHERE job_id = $1", [id]);
   assert.equal((await del(u, id)).status, 200);
+});
+
+test('a loops request under way is waited for and seen; one that comes after the delete queues nothing', { skip }, async (t) => {
+  const u = await user();
+  const id = await song(u);
+  await pool.query("INSERT INTO loops (id, job_id, stem, section_label, energy_class, start_sec, end_sec, start_bar, bar_count, r2_key, filename) VALUES (gen_random_uuid(), $1, 'bass', 'verse', 'mid', 0, 8, 1, 4, 'k', 'f.wav')", [id]);
+  // 1. A POST has inserted its row but not committed: the delete must wait and then answer 409.
+  const c = await pool.connect();
+  t.after(() => c.release(true)); // also when an assertion fails: an open lock would hang the clean-up
+  await c.query('BEGIN');
+  await c.query('INSERT INTO loop_requests (job_id, requested_by) VALUES ($1, $2)', [id, u.user_id]);
+  const waiting = del(u, id);
+  await new Promise((r) => setTimeout(r, 300));
+  await c.query('COMMIT');
+  assert.equal((await waiting).status, 409);
+  await pool.query('DELETE FROM loop_requests WHERE job_id = $1', [id]);
+  // 2. The delete has the row while the POST, past its own check, is at its INSERT.
+  await c.query('BEGIN');
+  await c.query('SELECT 1 FROM jobs WHERE id = $1 FOR UPDATE', [id]);
+  globalThis.__ldUser = u;
+  const post = loops.POST(req(), { params: Promise.resolve({ id }) });
+  await new Promise((r) => setTimeout(r, 300));
+  await c.query('UPDATE jobs SET user_id = NULL, expires_at = created_at WHERE id = $1', [id]);
+  await c.query('COMMIT');
+  assert.equal((await post).status, 404);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM loop_requests WHERE job_id = $1', [id])).rows[0].n, 0);
+});
+
+test('a song past its end is not there to delete: the sweep keeps its library entry', { skip }, async () => {
+  const u = await user();
+  const id = await song(u);
+  await pool.query("UPDATE jobs SET created_at = now() - interval '8 days', expires_at = now() - interval '7 days' WHERE id = $1", [id]);
+  assert.equal((await del(u, id)).status, 404);
+  assert.equal((await rowOf(id)).user_id, u.user_id);
 });
 
 test('in a set of the owner and in a bandmate\'s copy the song no longer plays or shows chords', { skip }, async () => {

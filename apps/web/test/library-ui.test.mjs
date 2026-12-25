@@ -353,7 +353,7 @@ test('Delete song: asks first and says what goes; confirming deletes the song, i
       assert.equal(dom.find('[data-testid="library-remove-confirm"]').textContent, 'Delete song');
       assert.deepEqual(deletes(f), [], 'nothing deleted before the confirm');
       await confirmDelete(dom);
-      assert.deepEqual(deletes(f), [`/api/jobs/${LIVE}`]);
+      assert.deepEqual(deletes(f), [`/api/library/songs/${LIVE}`]);
       assert.equal(liveRow(dom), null, 'the row is gone');
       assert.ok(entryRow(dom, LINK) && entryRow(dom, UPLOAD), 'the other rows stay');
       assert.equal(dom.find('[data-testid="library-removed-note"]').textContent, 'Deleted “Offline cover”.');
@@ -368,7 +368,8 @@ test('Delete song: a refusal keeps the song and says why; "Keep it" sends nothin
   for (const [status, body, gone] of [
     [409, { message: 'Loops are being made from this song. Try again in a few minutes.' }, false],
     [500, {}, false],
-    [404, { message: 'That song is not in your library.' }, true],
+    [404, {}, false], // not our answer: some page's 404
+    [404, { error_code: 'NOT_FOUND', message: 'That song is not in your library.' }, true],
   ]) {
     await withDom(async (dom) => {
       globalThis.__forgotten.length = 0;

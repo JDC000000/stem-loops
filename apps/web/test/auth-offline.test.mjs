@@ -173,3 +173,4 @@ test('A-08: a wrong password still reads a plain line, never the provider\'s', a
     delete globalThis.__loginStub;
   }
 });
+test('a known code wins over a 5xx status', () => { assert.equal(authErrorMessage({ code: 'invalid_credentials', status: 500 }), AUTH_BAD_CREDENTIALS); });

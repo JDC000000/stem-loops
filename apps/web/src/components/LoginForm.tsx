@@ -101,8 +101,14 @@ export default function LoginForm({
   // way to a "Check your email" screen, as the reset page does (no form, no bot-check prompt).
   const [signupSentTo, setSignupSentTo] = useState<string | null>(null);
   const sentHeadingRef = useRef<HTMLHeadingElement>(null);
+  // Also the way back: "Use a different email" keeps mode 'signup', so the [mode] effect above does
+  // not run, and the pressed button is gone. Focus the form's heading here.
   useEffect(() => {
     if (signupSentTo) sentHeadingRef.current?.focus();
+    else if (focusHeadingNext.current) {
+      focusHeadingNext.current = false;
+      headingRef.current?.focus();
+    }
   }, [signupSentTo]);
   // Slice 1b: the sign-up route's "If you already have an account, sign in instead…" reply
   // carries `sign_in: true`; the error line then gets a Sign in link beside it.

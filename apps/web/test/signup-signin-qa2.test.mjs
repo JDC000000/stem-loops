@@ -228,3 +228,34 @@ test('A-Q5: the server line says it is on our end and never blames the connectio
   assert.match(AUTH_SERVER_ERROR, /on our end/);
   assert.doesNotMatch(AUTH_SERVER_ERROR, /connection/i);
 });
+test('A-Q1: "Use a different email" puts focus on the form heading, not nowhere', () => withSignup(async (dom, { widget }) => {
+  await dom.act(async () => { widget().onVerify('tok-1'); });
+  await submitForm(dom);
+  const change = dom.find('[data-testid="signup-sent-change"]');
+  await dom.act(async () => { change.focus(); change.click(); });
+  assert.equal(dom.document.activeElement, dom.find('h1'));
+}));
+test('A-Q4: Create account stays switched off while the sign-up is in flight', () => withSignup(async (dom, { widget }) => {
+  let release;
+  const stub = globalThis.fetch; // put back below: withDom refuses a fetch changed inside it
+  globalThis.fetch = () => new Promise((r) => { release = () => r({ ok: true, status: 200, json: async () => ({ ok: true, needs_confirmation: true }) }); });
+  await dom.act(async () => { widget().onVerify('tok-1'); });
+  await submitForm(dom);
+  const submit = dom.find('button[type="submit"]');
+  const seen = [submit.disabled, submit.getAttribute('aria-disabled')];
+  await dom.act(async () => { release(); await tick(); await tick(); });
+  globalThis.fetch = stub;
+  assert.deepEqual(seen, [true, 'true']);
+}));
+test('A-Q2: every pageshow checks again, not only the first', async () => {
+  await withDom(async (dom) => {
+    saveLink(dom);
+    await dom.mount(React.createElement(Form, { returnTo: pendingReturnTo(NONCE) }));
+    const show = () => dom.act(async () => { dom.window.dispatchEvent(new dom.window.Event('pageshow')); });
+    await show();
+    dom.window.localStorage.removeItem(PENDING_LINK_KEY);
+    await show();
+    assert.equal(dom.find('[data-testid="login-link-waiting"]'), null);
+    assert.ok(dom.find('[data-testid="login-link-gone"]'));
+  });
+});

@@ -68,7 +68,7 @@ export const browserLibraryDeps: LibraryListDeps = {
   },
   deleteSong: async (jobId) => {
     try {
-      const res = await fetch(`/api/library/songs/${encodeURIComponent(jobId)}`, { method: 'DELETE', signal: AbortSignal.timeout(20_000) });
+      const res = await fetch(`/api/library/songs/${encodeURIComponent(jobId)}`, { method: 'DELETE', signal: AbortSignal.timeout?.(20_000) });
       const body = (await res.json().catch(() => ({}))) as { error_code?: string; message?: string };
       // NOT_FOUND: already gone (deleted on another device, or just expired), which is what was asked for.
       if (!res.ok && body.error_code !== 'NOT_FOUND') {

@@ -11,13 +11,14 @@ import {
   appCopyError, authErrorMessage, isEmailNotConfirmed, loginErrorMessage,
   LINK_FAILED_CODES, LINK_FAILED_LINK_KEPT, LINK_FAILED_REPASTE,
   EMAIL_REFUSED_FALLBACK, RESEND_CAPTCHA_HINT, RESEND_CONFIRMATION_FAILED, RESEND_CONFIRMATION_LABEL, RESEND_CONFIRMATION_SENT,
+  LINK_NOT_KEPT,
 } from '@/lib/auth/login-errors';
 import { BOT_CHECK_HINT, BOT_CHECK_NEEDED, BOT_CHECK_REFUSED, isCaptchaFailed } from '@/lib/auth/captcha';
 import { forgetEmail, recallEmail, rememberEmail } from '@/lib/auth/remembered-email';
 import { sendMagicLink } from '@/lib/auth/magic-link';
 import { sendResetLink } from '@/lib/auth/reset-link';
 import { navigationGrace, trackEvent } from '@/lib/analytics';
-import { fieldStyle, buttonBase, primaryButton, secondaryButton, secondaryEmphasisButton, textButton } from '@/lib/ui/form-styles';
+import { fieldStyle, buttonBase, disabledButton, primaryButton, secondaryButton, secondaryEmphasisButton, textButton } from '@/lib/ui/form-styles';
 import { clearPendingLink, hasPendingLink, isPendingReturnTo, resumeNonce } from '@/lib/pending-link';
 import { forgetAccountStateOnInvoluntarySignOut } from '@/lib/forget-local-state';
 
@@ -71,7 +72,21 @@ export default function LoginForm({
   // song?" drops it (and the marker), so whoever signs in here does not start someone else's song.
   const [dropped, setDropped] = useState(false);
   const dest = dropped && isPendingReturnTo(rawDest) ? '/' : rawDest;
-  const linkWaiting = isPendingReturnTo(dest);
+  // 29B round 2 A-Q2: Back from /login takes the saved link out (deliberately: ToolForm settles it
+  // on every home load without the marker), and Forward then shows this page again with the marker
+  // still in return_to. So the promise below needs the saved link itself, checked once mounted
+  // (the server cannot see it) and again on every pageshow (a Forward from the back/forward cache
+  // runs no effect). Until then assume it is there, so the server and first client render agree.
+  const [linkKept, setLinkKept] = useState(true);
+  useEffect(() => {
+    if (!isPendingReturnTo(dest)) return;
+    const check = () => setLinkKept(hasPendingLink(safeStorage(), resumeNonce(dest.slice(1))));
+    check();
+    window.addEventListener('pageshow', check);
+    return () => window.removeEventListener('pageshow', check);
+  }, [dest]);
+  const linkWaiting = isPendingReturnTo(dest) && linkKept;
+  const linkGone = isPendingReturnTo(dest) && !linkKept;
   const [email, setEmail] = useState('');
   const emailRef = useRef<HTMLInputElement>(null);
   const [password, setPassword] = useState('');
@@ -82,6 +97,19 @@ export default function LoginForm({
   const busy = busyAction !== null;
   const [error, setError] = useState<string | null>(loginErrorMessage(initialError));
   const [notice, setNotice] = useState<string | null>(null);
+  // 29B round 2 A-Q1 / B-Q4: the address a sign-up confirmation went to. Once set, the form gives
+  // way to a "Check your email" screen, as the reset page does (no form, no bot-check prompt).
+  const [signupSentTo, setSignupSentTo] = useState<string | null>(null);
+  const sentHeadingRef = useRef<HTMLHeadingElement>(null);
+  // Also the way back: "Use a different email" keeps mode 'signup', so the [mode] effect above does
+  // not run, and the pressed button is gone. Focus the form's heading here.
+  useEffect(() => {
+    if (signupSentTo) sentHeadingRef.current?.focus();
+    else if (focusHeadingNext.current) {
+      focusHeadingNext.current = false;
+      headingRef.current?.focus();
+    }
+  }, [signupSentTo]);
   // Slice 1b: the sign-up route's "If you already have an account, sign in instead…" reply
   // carries `sign_in: true`; the error line then gets a Sign in link beside it.
   const [offerSignIn, setOfferSignIn] = useState(false);
@@ -292,7 +320,7 @@ export default function LoginForm({
         }
         // 2A: the account exists now (confirmed or not). No props: nothing about who.
         trackEvent('signup', {});
-        if (json.needs_confirmation) return 'Check your email to confirm your account.';
+        if (json.needs_confirmation) { setSignupSentTo(email); return null; }
         // Signed straight in: give `signup` a bounded moment (≤150 ms) before the navigation.
         await navigationGrace();
       } else {
@@ -362,6 +390,7 @@ export default function LoginForm({
     });
   }
 
+  const submitOff = busy || (mode === 'signup' && !captchaToken);
   const title = mode === 'signup' ? 'Create account' : mode === 'reset' ? 'Reset password' : 'Sign in';
 
   // Errors and notices sit under the action that caused them: inside the email options when they
@@ -399,6 +428,32 @@ export default function LoginForm({
     </>
   );
 
+  if (signupSentTo) {
+    return (
+      <div data-testid="signup-sent" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <h1 ref={sentHeadingRef} tabIndex={-1} style={{ fontSize: 'var(--text-2xl)', margin: 0, color: 'var(--text-primary)' }}>Check your email</h1>
+        <p role="status" style={{ color: 'var(--text-secondary)', margin: 0 }}>
+          We sent a link to <strong>{signupSentTo}</strong>. Open it in this browser to confirm your account.
+        </p>
+        <p style={{ color: 'var(--text-muted)', fontSize: 14, margin: 0 }}>
+          Can&apos;t find the email? Check your spam folder. Still nothing after a few minutes? Sign in with
+          this email and password, and we will offer to send it again.
+        </p>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0 8px', fontSize: 14 }}>
+          {/* A typo'd address shows here in bold; this puts the form back with it, to correct. */}
+          <button type="button" style={linkBtn} data-testid="signup-sent-change"
+            onClick={() => { setSignupSentTo(null); setPassword(''); switchMode('signup'); }}>
+            Use a different email
+          </button>
+          <button type="button" style={linkBtn} data-testid="signup-sent-sign-in"
+            onClick={() => { setSignupSentTo(null); setPassword(''); switchMode('signin'); }}>
+            Back to sign in
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <h1 ref={headingRef} tabIndex={-1} style={{ fontSize: 'var(--text-2xl)', margin: 0, color: 'var(--text-primary)' }}>{title}</h1>
@@ -426,6 +481,9 @@ export default function LoginForm({
             Not your song? Sign in without it
           </button>
         </div>
+      )}
+      {!initialError && linkGone && (
+        <p data-testid="login-link-gone" style={{ margin: 0, fontSize: 14, color: 'var(--text-secondary)' }}>{LINK_NOT_KEPT}</p>
       )}
 
       <InAppBrowserNote />
@@ -523,8 +581,8 @@ export default function LoginForm({
         )}
         {/* Lime only while the email options are open (they are hidden otherwise), so the view
             always has exactly one lime action: this, or Google above. */}
-        <button type="submit" disabled={busy || (mode === 'signup' && !captchaToken)}
-          style={{ ...btn, ...(emailOpen ? primaryButton : secondaryButton) }}>
+        <button type="submit" disabled={submitOff} aria-disabled={submitOff}
+          style={{ ...btn, ...(emailOpen ? primaryButton : secondaryButton), ...(submitOff ? disabledButton : {}) }}>
           {busyAction === 'signup' ? 'Creating account…'
             : busyAction === 'reset' ? 'Sending reset link…'
               : busyAction === 'signin' ? 'Signing in…'

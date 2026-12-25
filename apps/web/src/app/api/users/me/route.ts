@@ -28,10 +28,11 @@
 //   409 DEMO_ACCOUNT_DELETE_REFUSED — the account owns an is_demo job (Q-C, Phase B B2);
 //       nothing was read from or sent to Stripe, nothing deleted.
 //   500 DELETE_FAILED — the chord_edits erasure failed (NOTHING irreversible
-//       happened: no subscription was cancelled, safe to retry), or the
+//       happened: no subscription was cancelled, safe to retry), or a later
+//       step failed after subscriptions were cancelled: step 4 (a lock wait
+//       over ERASE_TX_LOCK_TIMEOUT; users.deleted_at is not stamped), the
 //       account_deleted audit row (QA-72 M-2) or the Supabase Admin delete
-//       failed after subscriptions were cancelled (users.deleted_at is
-//       stamped, retry is idempotent)
+//       (it is stamped). Retry is idempotent in every case
 //
 // Order of operations (each step only runs if the previous one succeeded):
 //   1. getUser() + confirm_email check + recent sign-in (lib/auth/password-change.ts)
@@ -383,11 +384,13 @@ export async function DELETE(req: NextRequest) {
           `SELECT set_config('lock_timeout', $1, true), set_config('statement_timeout', $2, true)`,
           [ERASE_TX_LOCK_TIMEOUT, ERASE_TX_STATEMENT_TIMEOUT],
         );
+        // LOCK ORDER: the mark first. Its triggers delete the user's library entries and sets, and
+        // a Re-make locks its entry before the start lock below; the other order can deadlock.
+        await client.query(`UPDATE public.users SET deleted_at = now() WHERE id = $1::uuid`, [user.user_id]);
         // The per-user start lock of claimAccountSlot (lib/admission.ts), held to COMMIT: a start
-        // that has it first commits before the UPDATEs below see the jobs; one that waits for it
+        // that has it first commits before the UPDATE below sees the jobs; one that waits for it
         // finds the mark and is refused.
         await client.query(`SELECT pg_advisory_xact_lock(hashtext($1 || ':' || $2::text))`, ['job_burst', user.user_id]);
-        await client.query(`UPDATE public.users SET deleted_at = now() WHERE id = $1::uuid`, [user.user_id]);
         await client.query(END_SONGS_SQL, [user.user_id]);
       });
     } catch (e) {

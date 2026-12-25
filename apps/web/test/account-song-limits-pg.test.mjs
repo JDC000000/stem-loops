@@ -20,7 +20,7 @@ else {
 }
 if (skip && process.env.CI) throw new Error(`CI=true but ${skip}`);
 
-const W = (globalThis.__acct = { user: null, ip: 'acct-ip', messages: [], broken: [], inFlight: null, recount: null, real: false, spend: null, beforeCommit: null, duringCancel: null });
+const W = (globalThis.__acct = { user: null, ip: 'acct-ip', messages: [], broken: [], inFlight: null, recount: null, real: false, spend: null, afterQuery: null, duringCancel: null });
 let pool, m;
 if (!skip) {
   const { Pool } = require('pg');
@@ -51,7 +51,8 @@ if (!skip) {
         };
         export const db = { query: q((t, p) => W.pool.query(t, p)),
           tx: async (fn) => { const c = await W.pool.connect();
-            try { await c.query('BEGIN'); let saves = false; const r = await fn({ query: q((t, p) => { saves ||= /^INSERT INTO jobs/.test(String(t)); return c.query(t, p); }) }); if (saves) await W.beforeCommit?.(); await c.query('COMMIT'); return r; }
+            const run = async (t, p) => { const r = await c.query(t, p); await W.afterQuery?.(String(t), c); return r; };
+            try { await c.query('BEGIN'); const r = await fn({ query: q(run) }); await c.query('COMMIT'); return r; }
             catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); } } };`,
       'lib/auth/supabase.ts': 'export const getUser = async () => globalThis.__acct.user; export const deleteAuthUser = async (id) => { await globalThis.__acct.pool.query("DELETE FROM auth.users WHERE id = $1", [id]); }; export const getVerifiedAuthClaims = async () => ({ amr: [{ method: "password", timestamp: Math.floor(Date.now() / 1000) }] });',
       'lib/billing/index.ts': `export const getBillingProvider = () => ({ name: 'stripe',
@@ -89,7 +90,7 @@ after(async () => {
   await pool.end();
 });
 beforeEach(async () => {
-  Object.assign(W, { inFlight: null, recount: null, real: false, spend: null, messages: [], broken: [], beforeCommit: null, duringCancel: null });
+  Object.assign(W, { inFlight: null, recount: null, real: false, spend: null, messages: [], broken: [], afterQuery: null, duringCancel: null });
   if (pool) await pool.query(`DELETE FROM public.upload_rate_events WHERE client_ip_hash LIKE 'spend-alert:%'`);
 });
 
@@ -453,26 +454,73 @@ test('a song started while the deletion is ending the plan is ended with the res
   await ended(late.body.id);
 });
 
-test('a song still being saved when the account is marked is waited for, then ended', { skip }, async () => {
-  const u = await account('pro');
+/** The next transaction to finish a statement matching `re` stops there. `reached(p)` waits for it (or
+ *  for `p` to end without it); `blocks(p)` waits until it holds up another one (or `p` ends). */
+function pauseAfter(re) {
+  let pid = null;
   let release;
   const held = new Promise((resolve) => { release = resolve; });
-  let going;
-  const saving = new Promise((resolve) => {
-    W.beforeCommit = async () => { W.beforeCommit = null; going = true; resolve(); await held; };
-  });
-  // Raced with its own answer, so a start that never reaches the save fails here and does not hang.
+  W.afterQuery = async (sql, client) => {
+    if (!re.test(sql)) return;
+    W.afterQuery = null;
+    pid = (await client.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+    await held;
+  };
+  const until = async (p, what, done) => {
+    let over = false;
+    p.then(() => { over = true; }, () => { over = true; });
+    for (let i = 0; i < 400; i += 1) {
+      if (await done()) return;
+      if (over) break;
+      await new Promise((resolve) => { setTimeout(resolve, 10); });
+    }
+    release();
+    assert.fail(what);
+  };
+  return {
+    release: () => release(),
+    reached: (p) => until(p, `never reached ${re}`, () => pid !== null),
+    blocks: (p) => until(p, `nothing waited behind ${re}`, async () => (await count(
+      'SELECT count(*)::int AS n FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))', [pid])) > 0),
+  };
+}
+
+test('a song still being saved when the account is marked is waited for, then ended', { skip }, async () => {
+  const u = await account('pro');
+  const save = pauseAfter(/^INSERT INTO jobs/);
   const starting = start.link(u);
-  await Promise.race([saving, starting]);
-  assert.ok(going, 'the start reached its save');
+  await save.reached(starting);
   const deletion = deleteAccount(u);
-  // Until the deletion waits for this account's start lock.
-  for (let i = 0; i < 400; i += 1) {
-    if (await count(`SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
-      AND ((classid::bigint << 32) | objid::bigint) = hashtext('job_burst:' || $1::text)::bigint`, [u.user_id]) > 0) break;
-    await new Promise((resolve) => { setTimeout(resolve, 10); });
-  }
-  release();
+  await save.blocks(deletion);
+  save.release();
+  const r = await starting;
+  assert.equal(r.status, 201);
+  assert.equal((await deletion).status, 204);
+  await ended(r.body.id);
+});
+
+test('a start that waits while the account is being marked is refused', { skip }, async () => {
+  const u = await account('pro');
+  const mark = pauseAfter(/pg_advisory_xact_lock\(hashtext\(/);
+  const deletion = deleteAccount(u);
+  await mark.reached(deletion);
+  // A demo song: it does not pass the 3 a minute limit, which takes the same lock earlier.
+  const starting = start['demo song'](u);
+  await mark.blocks(starting);
+  mark.release();
+  const r = await starting;
+  assert.deepEqual([r.status, r.body.error_code], [403, 'ACCOUNT_CLOSED']);
+  assert.equal((await deletion).status, 204);
+});
+
+test('a Re-make and the deletion of its account at the same moment: neither fails, and the song is ended', { skip }, async () => {
+  const u = await account('pro');
+  const entry = pauseAfter(/^SELECT id FROM library_entries .* FOR UPDATE/);
+  const starting = start['re-make'](u);
+  await entry.reached(starting);
+  const deletion = deleteAccount(u);
+  await entry.blocks(deletion);
+  entry.release();
   const r = await starting;
   assert.equal(r.status, 201);
   assert.equal((await deletion).status, 204);

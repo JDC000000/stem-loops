@@ -463,6 +463,18 @@ test('DELETE /api/users/me — tolerates users.deleted_at column absent (42703)'
   assert.equal(auditInserts().length, 1);
 });
 
+test('DELETE /api/users/me — a lock timeout at the mark is a 500 before the audit row and the auth delete', async () => {
+  const mod = await loadRoute({
+    subIds: ['sub_a'],
+    dbErrors: { 'UPDATE public\\.users': { code: '55P03', message: 'canceling statement due to lock timeout' } },
+  });
+  const res = await mod.DELETE(makeReq({ confirm_email: USER.email }));
+  assert.equal(res.status, 500);
+  assert.equal(res.body.code, 'DELETE_FAILED');
+  assert.ok(!names().includes('deleteAuthUser'));
+  assert.equal(auditInserts().length, 0);
+});
+
 // W1 overnight 2026-11-12: deleting the account used to leave the user's live jobs
 // (audio, stems, loops; up to 24 h) in place with user_id flipped to NULL by the
 // FK's ON DELETE SET NULL. An ownerless job is the ANONYMOUS posture: any link
@@ -505,11 +517,11 @@ test('DELETE /api/users/me — expires the user\'s live jobs inside the erase tx
   const iDel = idx((c) => c[0] === 'deleteAuthUser');
   assert.ok(iBegin < iExp && iExp < iCommit, 'job expiry must be inside the erase transaction');
   assert.ok(iExp < iDel, 'job expiry must happen before the auth user (and the FK SET NULL) goes');
-  // The second one: same tx as the mark, after the start lock (real race: account-song-limits-pg.test.mjs).
+  // The second one: same tx as the mark, under the start lock (real race: account-song-limits-pg.test.mjs).
   const iSecond = calls.findLastIndex((c) => c[0] === 'query' && /UPDATE\s+public\.jobs\b/i.test(c[1]));
   const iMark = idx((c) => c[0] === 'query' && /UPDATE\s+public\.users\s+SET\s+deleted_at/i.test(c[1]));
   const iLock = idx((c) => c[0] === 'query' && /pg_advisory_xact_lock/.test(c[1]) && c[2][0] === 'job_burst' && c[2][1] === USER.user_id);
-  assert.ok(iCommit < iLock && iLock < iMark && iMark < iSecond && iSecond < iDel, 'lock, mark, end the jobs, then delete the user');
+  assert.ok(iCommit < iMark && iMark < iLock && iLock < iSecond && iSecond < iDel, 'mark, lock, end the jobs, then delete the user');
 });
 
 test('DELETE /api/users/me — Stripe failure rolls back the job expiry too (jobs stay live, 502)', async () => {

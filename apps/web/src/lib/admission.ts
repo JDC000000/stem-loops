@@ -1,6 +1,7 @@
 import * as Sentry from '@sentry/nextjs';
 import { db } from '@/lib/db';
 import {
+  ACCOUNT_CLOSED_MSG,
   accountInFlightMessage,
   accountUploadDailyMessage,
   ANON_JOB_DAILY_MSG,
@@ -25,7 +26,9 @@ export type AdmissionResult =
   // B8: the GLOBAL in-flight cap is a different refusal from the per-client limit. The
   // user did nothing wrong — other people's songs fill the queue — so it gets its own
   // code, its own copy, and the HTTP layer answers 503 + Retry-After rather than 429.
-  | { allowed: false; error_code: 'AT_CAPACITY'; retry_after_s: number; message: string };
+  | { allowed: false; error_code: 'AT_CAPACITY'; retry_after_s: number; message: string }
+  // The account is marked as deleted (users.deleted_at). Trying again later never helps: 403.
+  | { allowed: false; error_code: 'ACCOUNT_CLOSED'; message: string; retry_after_s?: undefined };
 
 export type RateLimitReason =
   | 'per_client'
@@ -352,7 +355,8 @@ async function claimFreeShare(client: InFlightClient, jobId: string): Promise<Ad
 /** The deciding check. Call it in the jobs-INSERT tx, as its own statement right before the INSERT
  *  (lockAnonIp above says why): it takes the per-user start lock of checkBurstLimit
  *  (lib/billing/rate-limit.ts, tag 'job_burst'), held to COMMIT, so one account's starts are
- *  counted one after another. A Free start then takes the site-wide lock (claimFreeShare); a
+ *  counted one after another. An account marked as deleted starts nothing: DELETE /api/users/me
+ *  sets the mark and ends the account's songs under this same lock. A Free start then takes the site-wide lock (claimFreeShare); a
  *  paid start never does, so it never waits for other accounts. On a refusal the caller must
  *  roll back.
  *  LOCK ORDER: the trial, retry and link-dedupe locks, the per-user lock, the site-wide lock, then
@@ -366,6 +370,11 @@ export async function claimAccountSlot(
   jobId: string,
 ): Promise<AdmissionResult> {
   await client.query(`SELECT pg_advisory_xact_lock(hashtext($1 || ':' || $2::text))`, ['job_burst', userId]);
+  const closed = await client.query(
+    `SELECT 1 FROM public.users WHERE id = $1::uuid AND deleted_at IS NOT NULL`,
+    [userId],
+  );
+  if (closed.rows.length > 0) return { allowed: false, error_code: 'ACCOUNT_CLOSED', message: ACCOUNT_CLOSED_MSG };
   const own = await checkAccountInFlight(userId, paid, jobId, client);
   return own.allowed && !paid ? claimFreeShare(client, jobId) : own;
 }

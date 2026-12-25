@@ -54,6 +54,7 @@ const dbStub = dataUrl(`
       return ok([{ total: f.spend ?? '0' }]);
     // Songs in progress for one account (account-song-limits*.test.mjs): none here.
     if (/^SELECT pg_advisory_xact_lock\\(hashtext\\(\\$1 \\|\\| ':' \\|\\| \\$2::text\\)\\)$/.test(s)) return ok([{}]);
+    if (/^SELECT 1 FROM public.users WHERE id = \\$1::uuid AND deleted_at IS NOT NULL$/.test(s)) return ok([]); // not marked as deleted
     if (/^SELECT COUNT\\(\\*\\)::int AS in_flight FROM jobs WHERE user_id = \\$1::uuid/.test(s)) return ok([{ in_flight: 0 }]);
     // PR #300 MF-1/MF-2: per-IP advisory locks, the signed-out caps pre-check and the
     // presign record (write + read). Not what this file tests; answered permissively.

@@ -304,10 +304,11 @@ class SlotRefusal {
   constructor(readonly result: LinkJobResult) {}
 }
 
-/** B8: AT_CAPACITY is not the client's fault: 503 + Retry-After and its own copy. The rest are 429. */
+/** B8: AT_CAPACITY is not the client's fault: 503 + Retry-After and its own copy. An account
+ *  marked as deleted is a 403. The rest are 429. */
 function admissionRefusal(adm: Exclude<AdmissionResult, { allowed: true }>): LinkJobResult {
   return json(
-    adm.error_code === 'AT_CAPACITY' ? 503 : 429,
+    adm.error_code === 'AT_CAPACITY' ? 503 : adm.error_code === 'ACCOUNT_CLOSED' ? 403 : 429,
     { error_code: adm.error_code, message: adm.message },
     adm.retry_after_s === undefined ? undefined : { 'Retry-After': String(adm.retry_after_s) },
   );

@@ -225,6 +225,13 @@ test('1A: no stored customer: asked once, after the checkout is made; a plan ano
   assert.deepEqual([res.status, res.body.code, res.body.checkout_url], [409, 'PLAN_ALREADY_ACTIVE', undefined]);
 });
 
+test('1A: the list asked after the checkout is made fails -> 502, no address', async () => {
+  globalThis.__t.storedCustomer = null;
+  globalThis.__t.listError = new Error('Request timed out');
+  const res = await post(PLAN);
+  assert.deepEqual([res.status, res.body.code, res.body.checkout_url], [502, 'CHECKOUT_FAILED', undefined]);
+});
+
 test('1A: a provider without listLiveSubscriptions gets the DB check only', async () => {
   globalThis.__t.noList = true;
   assert.equal((await post(PLAN)).status, 200);

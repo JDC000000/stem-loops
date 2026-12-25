@@ -358,8 +358,9 @@ test('the second-subscription check failing changes nothing for Stripe', { skip 
 
 // ── 3. a cancelled plan ─────────────────────────────────────────────────────────────────────
 
-const endingMod = skip ? null : await import(dataUrl(toJs('src/lib/billing/plan-ending.ts')
-  .replace(/from ['"]@\/lib\/db['"]/g, `from '${dataUrl('export const db = { query: (...a) => globalThis.__opDb.query(...a) };')}'`)
+const withDb = (code) => code.replace(/from ['"]@\/lib\/db['"]/g, `from '${dataUrl('export const db = { query: (...a) => globalThis.__opDb.query(...a) };')}'`);
+const endingMod = skip ? null : await import(dataUrl(withDb(toJs('src/lib/billing/plan-ending.ts'))
+  .replace(/from ['"]@\/lib\/billing\/entitlements['"]/g, `from '${dataUrl(withDb(toJs('src/lib/billing/entitlements.ts')))}'`)
   .replace(/from ['"]@\/lib\/billing\/portal-eligibility['"]/g, `from '${dataUrl("export const billingProviderName = () => 'stripe';")}'`)));
 const DAY = 86400;
 const now = () => Math.floor(Date.now() / 1000);
@@ -399,15 +400,31 @@ test('no end date: a later cancel_at, a second plan that renews, a period alread
   assert.equal(await endingMod.planEndsAt(user.user_id), null);
 });
 
-test('a cancelled plan that is past_due or trialing still gets its end date; a paused one does not', { skip }, async () => {
+test('a cancelled plan that is trialing still gets its end date; a paused one does not; another provider’s neither', { skip }, async () => {
   const id = `sub_${user.user_id}`; const end = now() + 20 * DAY;
   await send(envelope('customer.subscription.created', running(id, end, { cancel_at_period_end: true, cancel_at: end })));
-  for (const status of ['past_due', 'trialing']) {
-    await pool.query('UPDATE subscriptions SET status = $2 WHERE user_id = $1', [user.user_id, status]);
-    assert.equal(await endingMod.planEndsAt(user.user_id), new Date(end * 1000).toISOString(), status);
-  }
+  assert.equal(await endingMod.planEndsAt(user.user_id, 'paddle'), null);
+  await pool.query(`UPDATE subscriptions SET status = 'trialing' WHERE user_id = $1`, [user.user_id]);
+  assert.equal(await endingMod.planEndsAt(user.user_id), new Date(end * 1000).toISOString());
   await pool.query(`UPDATE subscriptions SET status = 'paused' WHERE user_id = $1`, [user.user_id]);
   assert.equal(await endingMod.planEndsAt(user.user_id), null);
+});
+
+test('a cancelled past_due plan ends with its 7 days of grace, not with the unpaid period; none once they are over', { skip }, async () => {
+  const id = `sub_${user.user_id}`; const end = now() + 28 * DAY;
+  await send(envelope('customer.subscription.created', running(id, end, { cancel_at_period_end: true, cancel_at: end })));
+  await pool.query(`UPDATE subscriptions SET status = 'past_due' WHERE user_id = $1`, [user.user_id]);
+  assert.equal(await endingMod.planEndsAt(user.user_id), new Date((end - 23 * DAY) * 1000).toISOString());
+  await pool.query(`UPDATE subscriptions SET current_period_start = now() - interval '8 days' WHERE user_id = $1`, [user.user_id]);
+  assert.equal(await endingMod.planEndsAt(user.user_id), null);
+});
+
+test('the second look gets 15 s at most', { skip }, async () => {
+  const real = h.provider.expireOpenPlanCheckouts; const left = [];
+  h.provider.expireOpenPlanCheckouts = function (c, deadline, ...rest) { left.push(deadline - Date.now()); return real.call(this, c, deadline, ...rest); };
+  try { assert.equal((await buy({ plan_code: 'pro' })).status, 200); } finally { h.provider.expireOpenPlanCheckouts = real; }
+  assert.equal(left.length, 2);
+  assert.ok(left[1] > 12_000 && left[1] <= 15_000, String(left[1]));
 });
 
 test('what an update says about before: either field', { skip }, async () => {

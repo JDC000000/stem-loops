@@ -4,7 +4,8 @@
 // to the player), and EXPIRED songs (migration 043) whose audio is gone: title, "BPM · key",
 // "Audio expired", and one action: "Make it again" (its cost beside it, as in a set) for a link (one tap ->
 // POST /api/library/remake -> the job page) or "Upload again" for an upload. "Remove" deletes
-// an expired row's entry after a confirm.
+// an expired row's entry after a confirm; the bin on a song that still plays deletes the song
+// itself (DELETE /api/library/songs/:jobId), after the same confirm.
 //
 // Brand (brief §1): no lime here (the page has no primary fill: Re-make appears once per row,
 // so it is a secondary control); no amber (amber belongs to the play screen); selected =
@@ -14,9 +15,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Sheet } from '@/components/play/Sheet';
 import { songName } from '@/lib/song-title';
 import { StarterSongs } from '@/components/library/StarterSongs';
-import { noteStemRetention } from '@/lib/play/stem-cache';
+import { noteStemRetention, purgeStemCacheJob } from '@/lib/play/stem-cache';
+import { removeFromHistory } from '@/lib/history';
 import {
   AUDIO_EXPIRED,
+  DELETE_LABEL,
+  DELETE_NOTE,
   REMAKE_BUSY_LABEL,
   REMAKE_COST,
   REMAKE_LABEL,
@@ -34,6 +38,7 @@ import {
 export interface LibraryListDeps {
   remake: (entryId: string) => Promise<{ ok: true; id: string } | { ok: false; message: string }>;
   remove: (entryId: string) => Promise<boolean>;
+  deleteSong: (jobId: string) => Promise<{ ok: true } | { ok: false; message: string }>;
   go: (href: string) => void;
   lastOpened: () => Record<string, number>;
 }
@@ -60,6 +65,22 @@ export const browserLibraryDeps: LibraryListDeps = {
     } catch {
       return false;
     }
+  },
+  deleteSong: async (jobId) => {
+    try {
+      const res = await fetch(`/api/library/songs/${encodeURIComponent(jobId)}`, { method: 'DELETE', signal: AbortSignal.timeout?.(20_000) });
+      const body = (await res.json().catch(() => ({}))) as { error_code?: string; message?: string };
+      // NOT_FOUND: already gone (deleted on another device, or just expired), which is what was asked for.
+      if (!res.ok && body.error_code !== 'NOT_FOUND') {
+        return { ok: false, message: body.message ?? 'We could not delete that song. Please try again.' };
+      }
+    } catch {
+      return { ok: false, message: 'We couldn’t reach stem-loops. Check your connection and try again.' };
+    }
+    // Nothing of it stays on this device either: the audio kept for a quick start, and the history row.
+    removeFromHistory(jobId);
+    void purgeStemCacheJob(jobId);
+    return { ok: true };
   },
   go: (href) => window.location.assign(href),
   lastOpened: () => {
@@ -143,6 +164,7 @@ export function LibraryList({
   const [rowError, setRowError] = useState<{ entryId: string; message: string } | null>(null);
   const [confirm, setConfirm] = useState<ListedSong | null>(null);
   const [removeError, setRemoveError] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
   const note = useRef<HTMLParagraphElement | null>(null);
   const [removedNote, setRemovedNote] = useState('');
@@ -180,11 +202,11 @@ export function LibraryList({
   }, [songs]);
 
   const shown = useMemo(
-    () => sortSongs(filterSongs(songs.filter((s) => !(s.entryId && removed.has(s.entryId))), query), sort, opened),
+    () => sortSongs(filterSongs(songs.filter((s) => !removed.has(s.key)), query), sort, opened),
     [songs, removed, query, sort, opened],
   );
 
-  const libraryEmpty = useMemo(() => songs.every((s) => s.entryId && removed.has(s.entryId)), [songs, removed]);
+  const libraryEmpty = useMemo(() => songs.every((s) => removed.has(s.key)), [songs, removed]);
 
   async function remake(s: ListedSong) {
     if (!s.entryId || busy) return;
@@ -203,16 +225,33 @@ export function LibraryList({
 
   async function doRemove() {
     const s = confirm;
-    if (!s?.entryId) return;
+    if (!s || removing) return;
     setRemoveError(null);
-    if (await deps.remove(s.entryId)) {
-      setRemoved((prev) => new Set(prev).add(s.entryId as string));
-      setRemovedNote(`Removed “${s.label}” from your library.`);
+    setRemoving(true);
+    const r = s.entryId
+      ? (await deps.remove(s.entryId)) ? { ok: true as const } : { ok: false as const, message: 'We could not remove that song. Please try again.' }
+      : await deps.deleteSong(s.id as string);
+    setRemoving(false);
+    if (r.ok) {
+      setRemoved((prev) => new Set(prev).add(s.key));
+      setRemovedNote(s.entryId ? `Removed “${s.label}” from your library.` : `Deleted “${s.label}”.`);
       setConfirm(null);
     } else {
-      setRemoveError('We could not remove that song. Please try again.');
+      setRemoveError(r.message);
     }
   }
+
+  const askRemove = (s: ListedSong) => (el: HTMLElement) => {
+    opener.current = el;
+    setRemoveError(null);
+    setRemovedNote('');
+    setConfirm(s);
+  };
+  // A song being deleted keeps its sheet open until the answer: closing it would hide a failure.
+  const closeConfirm = () => {
+    if (!removing) setConfirm(null);
+  };
+  const deleting = confirm !== null && !confirm.entryId;
 
   // Removing a song does not shorten `songs`, so a typed search never disappears mid-visit.
   const showTools = songs.length >= TOOLS_FROM_SONGS;
@@ -277,15 +316,10 @@ export function LibraryList({
                 disabled={busy !== null}
                 error={rowError?.entryId === s.entryId ? rowError.message : null}
                 onRemake={() => remake(s)}
-                onRemove={(el) => {
-                  opener.current = el;
-                  setRemoveError(null);
-                  setRemovedNote('');
-                  setConfirm(s);
-                }}
+                onRemove={askRemove(s)}
               />
             ) : (
-              <LiveRow key={s.key} s={s} />
+              <LiveRow key={s.key} s={s} onDelete={askRemove(s)} />
             ),
           )}
         </ul>
@@ -293,16 +327,16 @@ export function LibraryList({
 
       <Sheet
         open={confirm !== null}
-        onClose={() => setConfirm(null)}
+        onClose={closeConfirm}
         labelledBy="library-remove-title"
         returnFocus={() => (opener.current?.isConnected ? opener.current : note.current)}
         testId="library-remove-sheet"
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '4px 4px 8px' }}>
           <h2 id="library-remove-title" style={{ fontSize: 20, margin: 0, overflowWrap: 'anywhere' }}>
-            Remove “{confirm?.label}” from your library?
+            {deleting ? `Delete “${confirm?.label}”?` : `Remove “${confirm?.label}” from your library?`}
           </h2>
-          <p style={{ color: 'var(--text-muted)', margin: 0, fontSize: 14 }}>{REMOVE_NOTE}</p>
+          <p style={{ color: 'var(--text-muted)', margin: 0, fontSize: 14 }}>{deleting ? DELETE_NOTE : REMOVE_NOTE}</p>
           {removeError ? (
             <p role="alert" style={{ color: 'var(--status-failed)', margin: 0, fontSize: 14 }}>
               {removeError}
@@ -311,12 +345,13 @@ export function LibraryList({
           <button
             type="button"
             onClick={doRemove}
+            aria-disabled={removing || undefined}
             data-testid="library-remove-confirm"
             style={{ ...secondary, borderColor: 'var(--status-failed)', color: 'var(--status-failed)' }}
           >
-            Remove
+            {deleting ? (removing ? 'Deleting…' : DELETE_LABEL) : 'Remove'}
           </button>
-          <button type="button" data-autofocus onClick={() => setConfirm(null)} style={secondary}>
+          <button type="button" data-autofocus onClick={closeConfirm} style={secondary}>
             Keep it
           </button>
         </div>
@@ -337,11 +372,13 @@ function SongMeta({ artist, facts }: { artist: string | null; facts: string | nu
   );
 }
 
-function LiveRow({ s }: { s: ListedSong }) {
+function LiveRow({ s, onDelete }: { s: ListedSong; onDelete: (el: HTMLElement) => void }) {
   const chip = stateChip(s.state);
   const name = songName(s.label);
+  // Only a song that still plays, and only the account's own (JON 30B-DELETE).
+  const canDelete = s.source === 'library' && s.state === 'ready' && !s.isDemo;
   return (
-    <li>
+    <li className={canDelete ? 'jp-with-action' : undefined}>
       <a
         href={`/jobs/${s.id}`}
         className="jp-row"
@@ -372,6 +409,20 @@ function LiveRow({ s }: { s: ListedSong }) {
           ) : null}
         </span>
       </a>
+      {canDelete ? (
+        <button
+          type="button"
+          className="jp-action"
+          onClick={(e) => onDelete(e.currentTarget)}
+          aria-label={`${DELETE_LABEL}: ${s.label}`}
+          title={DELETE_LABEL}
+          data-testid="library-delete"
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M9 7V4h6v3" />
+          </svg>
+        </button>
+      ) : null}
     </li>
   );
 }

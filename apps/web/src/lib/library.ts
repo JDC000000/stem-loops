@@ -253,6 +253,9 @@ export const REMAKE_BUSY_LABEL = 'Starting…';
 export const UPLOAD_AGAIN_LABEL = 'Upload again';
 export const UPLOAD_AGAIN_MSG = 'This song was an upload. Upload the file again to play it.';
 export const REMOVE_NOTE = 'Its link, title, BPM and key are deleted. This can’t be undone.';
+export const DELETE_LABEL = 'Delete song';
+export const DELETE_NOTE =
+  'Its files are deleted, and it stops playing in your sets and in sets you shared. You don’t get the monthly song back. This can’t be undone.';
 
 /**
  * The retention line under the page heading (design audit 2026-11-30, #1). Free's figure stays

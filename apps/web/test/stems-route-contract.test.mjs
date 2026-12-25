@@ -658,7 +658,7 @@ test('checkStemListRate BLOCKS when the atomic insert records no row', async () 
     allowed: false,
     error_code: 'RATE_LIMITED',
     reason: 'per_client',
-    message: "You're sending requests too fast. Wait a minute and try again.",
+    message: "You're adding songs too fast. Wait a minute, then try again.",
   });
   const m2 = await loadAdmission({ rowCount: 1 });
   assert.deepEqual(await m2.checkStemListRate('ip'), { allowed: true, error_code: null });

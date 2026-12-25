@@ -24,7 +24,7 @@ const hist = await import(
     toJs(read('src/lib/history.ts')).replace(/from ['"]@\/lib\/retention['"]/, `from '${retentionUrl}'`),
   ),
 );
-const { getHistoryEntries, getStoredHistoryEntries, getHistory, addToHistory, clearHistory } = hist;
+const { getHistoryEntries, getStoredHistoryEntries, getHistory, addToHistory, clearHistory, removeFromHistory } = hist;
 
 const KEY = 'stem-loops-history';
 const NOW = 1_800_000_000_000;
@@ -451,4 +451,22 @@ test('clearHistory: SSR is a no-op', () => {
   assert.doesNotThrow(() => clearHistory());
   assert.equal(ls.calls.remove.length, 0);
   assert.equal(ls.data.has(KEY), true);
+});
+
+// ---- removeFromHistory (Delete song) ----------------------------------------------------
+
+test('removeFromHistory: drops that song only, and tells the cookie mirror; an unknown id writes nothing', () => {
+  const { ls, fetches } = browser({ stored: [{ id: 'a', at: NOW }, { id: 'b', at: NOW }] });
+  removeFromHistory('zzz');
+  assert.equal(ls.calls.set.length, 0);
+  assert.equal(fetches.length, 0);
+  removeFromHistory('a');
+  assert.deepEqual(JSON.parse(ls.data.get(KEY)), [{ id: 'b', at: NOW }]);
+  assert.equal(fetches.length, 1);
+});
+
+test('removeFromHistory: SSR is a no-op', () => {
+  const { ls } = ssr();
+  assert.doesNotThrow(() => removeFromHistory('a'));
+  assert.equal(ls.calls.set.length, 0);
 });

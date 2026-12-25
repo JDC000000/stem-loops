@@ -188,7 +188,7 @@ test('S2: a burst 429 with no message (older server) gets the per-client sentenc
     const b = await waitFor(dom, '[data-testid="job-retry"]');
     await dom.act(async () => { b.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })); });
     const note = await waitFor(dom, '[data-testid="job-retry-note"]');
-    assert.equal(note?.textContent, "You're sending requests too fast. Wait a minute and try again.");
+    assert.equal(note?.textContent, "You're adding songs too fast. Wait a minute, then try again.");
     assert.ok(dom.find('[data-testid="job-retry"]'));
   });
 });

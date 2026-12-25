@@ -112,7 +112,7 @@ const ERRCOPY = await import(dataUrl(toJs(read('lib/error-copy.ts'))));
 test('F72: the two RATE_LIMITED sentences exist, differ, and do not borrow each other\'s reason', () => {
   const per = ERRCOPY.RATE_LIMITED_PER_CLIENT_MSG;
   const ceiling = ERRCOPY.RATE_LIMITED_SPEND_CEILING_MSG;
-  assert.equal(per, "You're sending requests too fast. Wait a minute and try again.");
+  assert.equal(per, "You're adding songs too fast. Wait a minute, then try again.");
   assert.notEqual(per, ceiling);
   assert.doesNotMatch(per, /capacity|busy|on our end/i);
   assert.doesNotMatch(ceiling, /too fast|going a bit fast|you've hit/i);
@@ -136,10 +136,10 @@ test('F72: no route or player still sends the old two-causes-in-one sentence', (
   }
 });
 
-test('F72: the stems route literal is the per-client sentence from error-copy.ts', () => {
+test('F72: the stems route reads a song, so its sentence is about requests, not about adding songs', () => {
   const m = read('app/api/jobs/[id]/stems/route.ts').match(/const RATE_LIMIT_MSG = "([^"]*)";/);
   assert.ok(m, 'the stems route keeps its RATE_LIMIT_MSG literal');
-  assert.equal(m[1], ERRCOPY.RATE_LIMITED_PER_CLIENT_MSG);
+  assert.equal(m[1], "You're sending requests too fast. Wait a minute and try again.");
 });
 
 test('F72: admission.ts routes the spend ceiling to its own result, not the per-client one', () => {

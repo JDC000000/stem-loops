@@ -317,9 +317,9 @@ test('projectToSelect: drops columns the SELECT does not name, leaves other SQL 
 
 const LOOPS_ROUTE = join(WEB, 'src/app/api/jobs/[id]/loops/route.ts');
 
-async function loadLoopsRoute({ job, user = null, uncut = 3, insertThrows = null, live = null } = {}) {
+async function loadLoopsRoute({ job, user = null, uncut = 3, insertThrows = null, live = null, gone = false } = {}) {
   globalThis.__sql = [];
-  const cfg = JSON.stringify({ job, uncut, insertThrows, live });
+  const cfg = JSON.stringify({ job, uncut, insertThrows, live, gone });
   let js = toJs(readFileSync(LOOPS_ROUTE, 'utf8'));
   js = js
     .replace(
@@ -329,12 +329,13 @@ async function loadLoopsRoute({ job, user = null, uncut = 3, insertThrows = null
         export const db = { query: async (text, params) => {
           const t = String(text);
           globalThis.__sql.push({ t, params });
-          if (t.includes('FROM jobs')) {
+          if (t.includes('FROM jobs') && !t.includes('INSERT INTO')) {
             return cfg.job ? { rows: [cfg.job], rowCount: 1 } : { rows: [], rowCount: 0 };
           }
           if (t.includes('cut_at IS NULL')) return { rows: [{ count: cfg.uncut }], rowCount: 1 };
           if (t.includes('INSERT INTO loop_requests')) {
             if (cfg.insertThrows) { const e = new Error('dup'); e.code = cfg.insertThrows; throw e; }
+            if (cfg.gone) return { rows: [], rowCount: 0 };
             return { rows: [{ id: 'req-1', status: 'queued', created_at: 'now' }], rowCount: 1 };
           }
           if (t.includes('FROM loop_requests')) {
@@ -397,6 +398,11 @@ test('POST on your OWN job is allowed and records you as the requester', async (
   assert.equal(res.status, 202);
   const insert = globalThis.__sql.find((c) => c.t.includes('INSERT INTO loop_requests'));
   assert.deepEqual(insert.params, [OK_ID, 'the-owner']);
+});
+
+test('POST: a song deleted after the first check queues nothing and is a 404', async () => {
+  const { POST } = await loadLoopsRoute({ user: { user_id: 'the-owner' }, job: doneJob('the-owner'), uncut: 12, gone: true });
+  assert.equal((await POST(sameOriginReq(), { params: { id: OK_ID } })).status, 404);
 });
 
 test('POST while a cut is already live returns the live request, not a duplicate', async () => {

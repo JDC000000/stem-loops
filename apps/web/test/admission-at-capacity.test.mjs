@@ -197,7 +197,7 @@ test('per-client limit returns exactly RATE_LIMITED with reason per_client and i
     allowed: false,
     error_code: 'RATE_LIMITED',
     reason: 'per_client',
-    message: "You're sending requests too fast. Wait a minute and try again.",
+    message: "You're adding songs too fast. Wait a minute, then try again.",
   });
   globalThis.__b8.recent = 4;
   assert.deepEqual(await admission.checkAdmission('iphash', true), { allowed: true, error_code: null });
@@ -293,7 +293,7 @@ test('POST /api/jobs per-client limit is still 429 RATE_LIMITED, with the per-cl
   const res = await postUploadJob();
   assert.equal(res.status, 429);
   assert.equal(res.body.error_code, 'RATE_LIMITED');
-  assert.equal(res.body.message, "You're sending requests too fast. Wait a minute and try again.");
+  assert.equal(res.body.message, "You're adding songs too fast. Wait a minute, then try again.");
   assert.equal(res.headers.get('Retry-After'), null);
 });
 
@@ -331,7 +331,7 @@ test('POST /api/uploads per-client throttle → 429 with the per-client copy', a
   const res = await presign();
   assert.equal(res.status, 429);
   assert.equal(res.body.error_code, 'RATE_LIMITED');
-  assert.equal(res.body.message, "You're sending requests too fast. Wait a minute and try again.");
+  assert.equal(res.body.message, "You're adding songs too fast. Wait a minute, then try again.");
 });
 
 test('POST /api/jobs under both limits still creates the job (201)', async () => {

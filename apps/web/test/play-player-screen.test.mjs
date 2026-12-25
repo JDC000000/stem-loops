@@ -2168,7 +2168,11 @@ test('QA F1 (29C 12-24 R3): the title button CSS: 44px box over the BPM line, th
   const b = cssBlock(css, '.titleButton');
   for (const re of [/position:\s*relative;/, /z-index:\s*1;/, /min-width:\s*44px;/, /margin:\s*-2px 0 -16px;/, /padding:\s*2px 0 16px;/, /white-space:\s*nowrap;/, /overflow:\s*hidden;/, /text-overflow:\s*ellipsis;/]) assert.match(b, re, `.titleButton ${re}`);
   assert.match(css, /\.title:has\(> \.titleButton\)\s*\{\s*overflow:\s*visible;\s*min-width:\s*0;\s*\}/);
-  assert.match(css, /\.titleButton:focus-visible\s*\{[^}]*text-decoration:\s*underline 2px currentColor/);
+  // Focus: the accent ring round the title's own line (j8 counts outlines), the reach over the BPM line dropped on both sides.
+  const fv = cssBlock(css, '.titleButton:focus-visible');
+  for (const re of [/margin-bottom:\s*0;/, /padding-bottom:\s*0;/, /outline:\s*2px solid var\(--accent\);/, /outline-offset:\s*-2px;/]) assert.match(fv, re, `focus ${re}`);
+  // Landscape row: centred 9px reach, not lifted over the chords.
+  assert.match(css, /\.titleButton\s*\{\s*position:\s*static;\s*margin:\s*-9px 0;\s*padding:\s*9px 0;\s*\}/);
   assert.match(css, /\.titles\s*\{[^}]*overflow:\s*clip visible;/);
   // The hint is announced, never drawn.
   const h = decode(ssr());

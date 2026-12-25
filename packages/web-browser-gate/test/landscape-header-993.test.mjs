@@ -144,6 +144,7 @@ async function measure(browser, built, vp, c) {
         artistInPage: !!artist,
         titleCut: ((t) => t.scrollWidth > t.clientWidth + 0.5)(title.querySelector('[data-testid="player-title-open"]') ?? title),
         title: box(title),
+        tapBox: box(title.querySelector('[data-testid="player-title-open"]')),
         back: box(head.querySelector('a')),
         more: box(q('[data-testid="player-more"]')),
       };
@@ -181,6 +182,8 @@ for (const vp of LANDSCAPE) {
       assert.ok(inside(m.meta, m.head), `${tag}: meta line ${JSON.stringify(m.meta)} is outside the header ${JSON.stringify(m.head)}`);
       assert.ok(inside(m.facts, m.head) && !m.factsCut, `${tag}: BPM . key is cut or outside the header`);
       assert.ok(inside(m.title, m.head), `${tag}: title outside the header`);
+      // QA F1: the title's 44px Song info box is the header row, never over the chords below it.
+      assert.ok(m.tapBox && inside(m.tapBox, m.head) && m.tapBox.h >= 44 - 0.01, `${tag}: title tap box ${JSON.stringify(m.tapBox)} is not the 44px header row ${JSON.stringify(m.head)}`);
       if (c.semis) assert.ok(m.badge && m.badge.w > 0 && inside(m.badge, m.head) && m.badge.r <= m.meta.r + 0.5, `${tag}: capo badge missing or outside the header ${JSON.stringify(m.badge)}`);
       for (const [k, b] of [['back', m.back], ['more', m.more]]) assert.ok(b && b.w >= 43.99 && b.h >= 43.99, `${tag}: ${k} is ${b?.w}x${b?.h}, under 44x44`);
       assert.equal(m.artistInPage, true, `${tag}: no artist element to check, the next line is vacuous`);

@@ -191,7 +191,10 @@ export async function POST(request: NextRequest) {
         );
       }
       const uStems = Array.isArray(stems) && stems.length ? stems : DEFAULT_STEMS;
-      const filenameTrim = typeof filename === 'string' ? filename.slice(0, 255) : null;
+      // A file called only ".mp3" has no name to show, and the song would be titled ".mp3".
+      const filenameTrim = typeof filename === 'string'
+        ? (/^\s*\.[^.]*$/.test(filename) ? `Your song${filename.trim()}` : filename).slice(0, 255)
+        : null;
 
       // Burst limit (3 starts / 60 s per account; records the attempt). #895 item 2: it runs
       // BEFORE the jobId lookup below, so that lookup is never an unthrottled read, and so also

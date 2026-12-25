@@ -156,9 +156,10 @@ export function errorCopy(code: string, checkoutEnabled: boolean = checkoutEnabl
 }
 
 // F72 (copy audit v1.3.1): RATE_LIMITED has two causes, and each gets its own sentence.
-// Per-client: this visitor started jobs, uploads or stem fetches too quickly (lib/admission.ts
-// gate 1, checkUploadRate, checkStemListRate, and the atomic INSERT's per-IP WHERE).
-export const RATE_LIMITED_PER_CLIENT_MSG = "You're sending requests too fast. Wait a minute and try again.";
+// Per-client: this visitor started songs or uploads too quickly (lib/admission.ts gate 1,
+// checkUploadRate, checkBurstLimit's 3 starts a minute, and the atomic INSERT's per-IP WHERE).
+// The routes that READ a song (its stems, its loops) keep their own "requests" sentence.
+export const RATE_LIMITED_PER_CLIENT_MSG = "You're adding songs too fast. Wait a minute, then try again.";
 // Spend ceiling: the rolling 24h processing budget for the whole site is used up (gate 3).
 // Not about this visitor, so it must not say they went too fast.
 export const RATE_LIMITED_SPEND_CEILING_MSG =

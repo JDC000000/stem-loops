@@ -237,6 +237,19 @@ test('the same upload sent twice at once as the last free place: one song, both 
   assert.deepEqual(rs.map((r) => r.status).sort(), [200, 201]);
 });
 
+test('a file called only ".mp3" is stored as "Your song.mp3"; any other name is stored as sent', { skip }, async () => {
+  for (const [sent, stored] of [['.mp3', 'Your song.mp3'], [' .MP3 ', 'Your song.MP3'], ['a.mp3', 'a.mp3'], ['.live.mp3', '.live.mp3'], ['..mp3', '..mp3'], [undefined, null]]) {
+    const u = await account();
+    as(u);
+    const jobId = m.ids.mintUploadJobId(u.user_id);
+    const r = await m.jobs.POST(req({ jobId, uploadKey: `${jobId}/_input.mp3`, filename: sent }));
+    assert.equal(r.status, 201, `${sent}`);
+    const { rows } = await pool.query('SELECT original_filename FROM jobs WHERE id = $1', [jobId]);
+    assert.equal(rows[0].original_filename, stored);
+    await pool.query(`UPDATE jobs SET status = 'done' WHERE id = $1`, [jobId]);
+  }
+});
+
 test('Free uses at most 70% of the places and of the 24 h budget, paid all of it; both follow the live limits', { skip }, async () => {
   const free = await account();
   const paid = await account('pro');

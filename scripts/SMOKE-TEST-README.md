@@ -263,7 +263,11 @@ checkout session.
 
 ### How 24A runs it after each merge
 
-1. Wait about 2 minutes for the Vercel production build. Then read the GitHub
+1. A merge that touches only docs, worker, scripts, tests or `.github` makes no
+   new production deployment (`docs/ops/vercel-builds.md`, since 2026-12-24):
+   the live deployment stays on an older commit, so skip the "is the merge
+   commit" checks below and test the current deployment.
+   Otherwise wait about 2 minutes for the Vercel production build. Then read the GitHub
    production deployment for the merge commit. The environment is
    `Production – stem-loops-web` (with an en dash). The older `production`
    environment is a different, stale one (last entry 61173f9, `failure`).

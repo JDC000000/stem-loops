@@ -18,7 +18,7 @@ const graph = buildModuleGraph({
   name: 'history-stem-cache-purge',
   entries: ['app/history/page.tsx', 'lib/play/stem-cache.ts'],
   overrides: {
-    'lib/history.ts': 'export const getHistoryEntries = () => globalThis.__browserHistory ?? [];',
+    'lib/history.ts': 'export const getHistoryEntries = () => globalThis.__browserHistory ?? []; export const removeFromHistory = () => {};',
     'lib/auth/supabase.ts': `export const createBrowserClient = () => ({ auth: { getSession: async () => ({ data: { session: { user: { id: '${USER}' } } } }) } });`,
   },
 });

@@ -130,11 +130,14 @@ export async function POST(request: NextRequest, props: { params: Promise<{ id: 
     const user = await getUser();
     try {
       const ins = await db.query<{ id: string; status: string; created_at: string }>(
+        // The song again, locked: it may have been deleted (DELETE /api/library/songs/:jobId) or
+        // have ended since authorize() read it, and the cutter would write files nobody owns.
         `INSERT INTO loop_requests (job_id, requested_by)
-         VALUES ($1, $2)
+         SELECT jobs.id, $2::uuid FROM jobs WHERE jobs.id = $1 AND ${JOB_RETAINED_UNTIL_SQL} > now() FOR KEY SHARE
          RETURNING id, status, created_at`,
         [params.id, user?.user_id ?? null],
       );
+      if (!ins.rows[0]) return bad('NOT_FOUND', 'Job not found', 404);
       return NextResponse.json(
         {
           status: 'queued',

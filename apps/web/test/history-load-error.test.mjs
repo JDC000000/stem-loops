@@ -12,14 +12,14 @@ import { withDom } from './helpers/dom.mjs';
 const emptyGraph = buildModuleGraph({
   name: 'history-load-error-empty',
   entries: ['app/history/page.tsx'],
-  overrides: { 'lib/history.ts': 'export const getHistoryEntries = () => [];' },
+  overrides: { 'lib/history.ts': 'export const getHistoryEntries = () => []; export const removeFromHistory = () => {};' },
 });
 const LOCAL_ID = 'cccccccc-0000-4000-8000-000000000001';
 const oneGraph = buildModuleGraph({
   name: 'history-load-error-one',
   entries: ['app/history/page.tsx'],
   overrides: {
-    'lib/history.ts': `export const getHistoryEntries = () => [{ id: '${LOCAL_ID}', at: Date.now() }];`,
+    'lib/history.ts': `export const getHistoryEntries = () => [{ id: '${LOCAL_ID}', at: Date.now() }]; export const removeFromHistory = () => {};`,
   },
 });
 const React = (await import('react')).default;

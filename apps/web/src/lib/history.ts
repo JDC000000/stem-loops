@@ -60,12 +60,30 @@ export function addToHistory(jobId: string): void {
   entries.unshift({ id: jobId, at: Date.now() });
   const trimmed = entries.slice(0, MAX);
   localStorage.setItem(HISTORY_KEY, JSON.stringify(trimmed));
-  // Best-effort: mirror the ids to a signed httpOnly cookie (tamper-evident backup).
+  mirrorToCookie(trimmed);
+}
+
+/** Best-effort: mirror the ids to a signed httpOnly cookie (tamper-evident backup). */
+function mirrorToCookie(entries: readonly HistoryEntry[]): void {
   fetch('/api/history/set-cookie', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ jobIds: trimmed.map((e) => e.id) }),
+    body: JSON.stringify({ jobIds: entries.map((e) => e.id) }),
   }).catch(() => {});
+}
+
+/** Forget one song (deleted from the library), or it would come back as this browser's own row. */
+export function removeFromHistory(jobId: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const all = readRaw();
+    const left = all.filter((e) => e.id !== jobId);
+    if (left.length === all.length) return;
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(left));
+    mirrorToCookie(left);
+  } catch {
+    // Storage blocked: the row falls out by itself after 24 hours.
+  }
 }
 
 /**

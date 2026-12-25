@@ -15,7 +15,7 @@ const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const graph = buildModuleGraph({ name: 'library-empty-focus', entries: ['components/library/LibraryList.tsx'] });
 const React = (await import('react')).default;
-const { LibraryList, TOOLS_FROM_SONGS } = await import(graph.url('components/library/LibraryList.tsx'));
+const { LibraryList, TOOLS_FROM_SONGS, DELETE_REPEAT_GUARD_MS } = await import(graph.url('components/library/LibraryList.tsx'));
 
 const song = (n, label) => ({
   key: `entry:e${n}`, id: null, entryId: `e${n}`, label, meta: null, createdAtMs: 1000 - n, expiresAtMs: null,
@@ -26,6 +26,11 @@ const TWO = [song(1, 'Never Gonna'), song(2, 'Other Tune')];
 // The search box is there from TOOLS_FROM_SONGS songs up.
 const fill = (songs) => [...songs, ...Array.from({ length: TOOLS_FROM_SONGS - songs.length }, (_, i) => song(20 + i, `Filler ${i}`))];
 
+// The sheet ignores presses just after it opens (a double tap on the bin): let that time go by.
+let skipped = 0;
+const realNow = Date.now;
+Date.now = () => realNow() + skipped;
+const pastGuard = () => { skipped += DELETE_REPEAT_GUARD_MS; };
 const tick = (dom) => dom.act(() => new Promise((r) => setTimeout(r, 0)));
 const deps = (remove) => ({ remake: async () => ({ ok: false, message: 'x' }), remove, go: () => {}, lastOpened: () => ({}) });
 const q = (dom, id) => dom.find(`[data-testid="${id}"]`);
@@ -36,6 +41,7 @@ const mount = async (dom, songs, d, extra = {}) => {
 };
 const openAndConfirm = async (dom, n) => {
   await dom.act(() => rowRemove(dom, n).click());
+  pastGuard();
   await dom.act(() => q(dom, 'library-remove-confirm').click());
   await tick(dom);
 };
@@ -163,6 +169,7 @@ test('Keep it returns focus to the row Remove button and leaves no note', async 
     const btn = rowRemove(dom, 1);
     await dom.act(() => btn.click());
     const keep = dom.find('[data-testid="library-remove-sheet"] [data-autofocus]');
+    pastGuard();
     await dom.act(() => keep.click());
     assert.equal(dom.document.activeElement === btn, true, 'focus back on Remove');
     assert.equal(q(dom, 'library-removed-note').textContent, '');
@@ -199,6 +206,7 @@ test('opening the sheet again clears the previous note', async () => {
     assert.match(q(dom, 'library-removed-note').textContent, /^Removed “Never Gonna”/);
     await dom.act(() => rowRemove(dom, 2).click());
     assert.equal(q(dom, 'library-removed-note').textContent, '', 'cleared on open');
+    pastGuard();
     await dom.act(() => q(dom, 'library-remove-confirm').click());
     await tick(dom);
     assert.equal(q(dom, 'library-removed-note').textContent, 'Removed “Other Tune” from your library.');

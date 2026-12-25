@@ -38,7 +38,7 @@ import {
 export interface LibraryListDeps {
   remake: (entryId: string) => Promise<{ ok: true; id: string } | { ok: false; message: string }>;
   remove: (entryId: string) => Promise<boolean>;
-  deleteSong: (jobId: string) => Promise<{ ok: true } | { ok: false; message: string }>;
+  deleteSong: (jobId: string) => Promise<{ ok: true } | { ok: false; message: string; signedOut?: boolean }>;
   go: (href: string) => void;
   lastOpened: () => Record<string, number>;
 }
@@ -72,7 +72,7 @@ export const browserLibraryDeps: LibraryListDeps = {
       const body = (await res.json().catch(() => ({}))) as { error_code?: string; message?: string };
       // NOT_FOUND: already gone (deleted on another device, or just expired), which is what was asked for.
       if (!res.ok && body.error_code !== 'NOT_FOUND') {
-        return { ok: false, message: body.message ?? 'We could not delete that song. Please try again.' };
+        return { ok: false, message: body.message ?? 'We could not delete that song. Please try again.', signedOut: body.error_code === 'AUTH_REQUIRED' };
       }
     } catch {
       return { ok: false, message: 'We couldn’t reach stem-loops. Check your connection and try again.' };
@@ -92,8 +92,18 @@ export const browserLibraryDeps: LibraryListDeps = {
   },
 };
 
+/**
+ * How long the confirm sheet ignores presses after it opens. It opens under the finger, so the
+ * second tap of a double tap on the bin can land on "Delete song", which can't be undone. Each
+ * ignored press starts the wait again, so a run of quick taps never gets through either.
+ */
+export const DELETE_REPEAT_GUARD_MS = 500;
+
 /** Fewer songs than this fit on one screen: a search box and a sort menu would only push them down. */
 export const TOOLS_FROM_SONGS = 8;
+
+/** Back to the library after signing in again. */
+const LIBRARY_SIGN_IN_HREF = '/login?return_to=/history';
 
 const SORTS: readonly SortMode[] = ['recent', 'az'];
 
@@ -163,9 +173,19 @@ export function LibraryList({
   const [busy, setBusy] = useState<string | null>(null);
   const [rowError, setRowError] = useState<{ entryId: string; message: string } | null>(null);
   const [confirm, setConfirm] = useState<ListedSong | null>(null);
-  const [removeError, setRemoveError] = useState<string | null>(null);
+  const [removeError, setRemoveError] = useState<{ message: string; signedOut?: boolean } | null>(null);
   const [removing, setRemoving] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
+  // When the sheet opened, or when a press on it was last ignored. Set once it is on screen, not at the tap.
+  const guardFrom = useRef(0);
+  useEffect(() => {
+    if (confirm) guardFrom.current = Date.now();
+  }, [confirm]);
+  const isRepeat = () => {
+    if (Date.now() - guardFrom.current >= DELETE_REPEAT_GUARD_MS) return false;
+    guardFrom.current = Date.now();
+    return true;
+  };
   const note = useRef<HTMLParagraphElement | null>(null);
   const [removedNote, setRemovedNote] = useState('');
   // Which Re-make is current. Going anywhere else in this tab (another song, the menu, a demo set),
@@ -225,11 +245,11 @@ export function LibraryList({
 
   async function doRemove() {
     const s = confirm;
-    if (!s || removing) return;
+    if (!s || removing || isRepeat()) return;
     setRemoveError(null);
     setRemoving(true);
     const r = s.entryId
-      ? (await deps.remove(s.entryId)) ? { ok: true as const } : { ok: false as const, message: 'We could not remove that song. Please try again.' }
+      ? (await deps.remove(s.entryId)) ? { ok: true as const } : { ok: false as const, message: 'We could not remove that song. Please try again.', signedOut: false }
       : await deps.deleteSong(s.id as string);
     setRemoving(false);
     if (r.ok) {
@@ -237,7 +257,7 @@ export function LibraryList({
       setRemovedNote(s.entryId ? `Removed “${s.label}” from your library.` : `Deleted “${s.label}”.`);
       setConfirm(null);
     } else {
-      setRemoveError(r.message);
+      setRemoveError(r);
     }
   }
 
@@ -331,15 +351,30 @@ export function LibraryList({
         labelledBy="library-remove-title"
         returnFocus={() => (opener.current?.isConnected ? opener.current : note.current)}
         testId="library-remove-sheet"
+        backdropHoldMs={DELETE_REPEAT_GUARD_MS}
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '4px 4px 8px' }}>
+        <div
+          style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '4px 4px 8px' }}
+          // A key held down on the bin must not press the button that takes focus next.
+          onKeyDown={(e) => {
+            if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
+          }}
+        >
           <h2 id="library-remove-title" style={{ fontSize: 20, margin: 0, overflowWrap: 'anywhere' }}>
             {deleting ? `Delete “${confirm?.label}”?` : `Remove “${confirm?.label}” from your library?`}
           </h2>
           <p style={{ color: 'var(--text-muted)', margin: 0, fontSize: 14 }}>{deleting ? DELETE_NOTE : REMOVE_NOTE}</p>
           {removeError ? (
             <p role="alert" style={{ color: 'var(--status-failed)', margin: 0, fontSize: 14 }}>
-              {removeError}
+              {removeError.message}
+              {removeError.signedOut ? (
+                <>
+                  {' '}
+                  <a href={LIBRARY_SIGN_IN_HREF} style={{ ...textBtn, color: 'var(--text-primary)', display: 'inline-flex', alignItems: 'center' }}>
+                    Sign in
+                  </a>
+                </>
+              ) : null}
             </p>
           ) : null}
           <button
@@ -351,7 +386,7 @@ export function LibraryList({
           >
             {deleting ? (removing ? 'Deleting…' : DELETE_LABEL) : 'Remove'}
           </button>
-          <button type="button" data-autofocus onClick={closeConfirm} style={secondary}>
+          <button type="button" data-autofocus onClick={() => { if (!isRepeat()) closeConfirm(); }} style={secondary}>
             Keep it
           </button>
         </div>

@@ -32,6 +32,12 @@ const graph = buildModuleGraph({
 });
 const React = (await import('react')).default;
 const HistoryPage = (await import(graph.url('app/history/page.tsx'))).default;
+const { DELETE_REPEAT_GUARD_MS } = await import(graph.url('components/library/LibraryList.tsx'));
+// The confirm sheet ignores presses just after it opens (a double tap on the bin): let that time go by.
+let skipped = 0;
+const realNow = Date.now;
+Date.now = () => realNow() + skipped;
+const pastGuard = () => { skipped += DELETE_REPEAT_GUARD_MS; };
 
 const NOW = Date.now();
 const D = 24 * 3600e3;
@@ -316,6 +322,7 @@ test('AC 11: Remove asks first; confirming deletes the entry and the row goes', 
       assert.match(sheet.textContent, /Remove “Never Gonna” from your library\?/);
       assert.match(sheet.textContent, /Its link, title, BPM and key are deleted\./);
       assert.equal(f.calls.filter((c) => c.method === 'DELETE').length, 0, 'nothing deleted before the confirm');
+      pastGuard();
       await dom.act(() => dom.find('[data-testid="library-remove-confirm"]').click());
       await dom.act(() => new Promise((r) => setTimeout(r, 0)));
       assert.deepEqual(f.calls.filter((c) => c.method === 'DELETE').map((c) => c.url), [`/api/library/${LINK}`]);
@@ -335,6 +342,7 @@ async function openDelete(dom) {
   return dom.find('[data-testid="library-remove-sheet"]');
 }
 const confirmDelete = async (dom) => {
+  pastGuard();
   await dom.act(() => dom.find('[data-testid="library-remove-confirm"]').click());
   await dom.act(() => new Promise((r) => setTimeout(r, 0)));
 };
@@ -391,6 +399,7 @@ test('Delete song: a refusal keeps the song and says why; "Keep it" sends nothin
     const f = stubFetch(() => [200, LIBRARY]);
     try {
       const sheet = await openDelete(dom);
+      pastGuard();
       await dom.act(() => [...sheet.querySelectorAll('button')].find((b) => b.textContent === 'Keep it').click());
       assert.deepEqual(deletes(f), []);
       assert.ok(liveRow(dom));
@@ -409,6 +418,7 @@ test('Delete song: two taps on the confirm send one request, and the sheet stays
     try {
       const sheet = await openDelete(dom);
       const yes = dom.find('[data-testid="library-remove-confirm"]');
+      pastGuard();
       await dom.act(() => yes.click());
       await dom.act(() => yes.click());
       assert.equal(yes.textContent, 'Deleting…');
@@ -1073,3 +1083,69 @@ for (const plan of ['free', 'pro']) {
     });
   });
 }
+
+test('Delete song: presses just after the sheet opens are ignored, and each one starts the wait again', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch((url, init) => (init.method === 'DELETE' ? [200, { ok: true }] : [200, LIBRARY]));
+    const press = (el) => dom.act(() => el.click());
+    const yes = () => dom.find('[data-testid="library-remove-confirm"]');
+    const real = Date.now;
+    let now = real();
+    Date.now = () => now;
+    try {
+      const sheet = await openDelete(dom);
+      now += DELETE_REPEAT_GUARD_MS - 100;
+      await press(yes());
+      now += DELETE_REPEAT_GUARD_MS - 100; // past the wait from opening, not from the last press
+      await press(yes());
+      assert.deepEqual(deletes(f), [], 'a quick run of taps deletes nothing');
+      now += DELETE_REPEAT_GUARD_MS - 100;
+      await press([...sheet.querySelectorAll('button')].find((b) => b.textContent === 'Keep it'));
+      assert.ok(yes(), 'and does not close the question before it is read');
+      now += DELETE_REPEAT_GUARD_MS;
+      await press(yes());
+      assert.deepEqual(deletes(f), [`/api/library/songs/${LIVE}`], 'a press of its own does');
+    } finally {
+      Date.now = real;
+      f.restore();
+    }
+  });
+});
+
+test('Delete song: a held key presses nothing in the sheet; a press of its own is left alone', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch(() => [200, LIBRARY]);
+    try {
+      await openDelete(dom);
+      const yes = dom.find('[data-testid="library-remove-confirm"]');
+      for (const [key, repeat, stopped] of [['Enter', true, true], [' ', true, true], ['Enter', false, false], ['a', true, false]]) {
+        const e = new dom.window.KeyboardEvent('keydown', { key, repeat, bubbles: true, cancelable: true });
+        await dom.act(() => yes.dispatchEvent(e));
+        assert.equal(e.defaultPrevented, stopped, `${JSON.stringify(key)} repeat=${repeat}`);
+      }
+    } finally {
+      f.restore();
+    }
+  });
+});
+
+test('Delete song: signed out in the meantime, the message carries a way to sign in; other refusals do not', async () => {
+  for (const [status, body, link] of [
+    [401, { error_code: 'AUTH_REQUIRED', message: 'Sign in again to delete this song.' }, true],
+    [500, { error_code: 'INTERNAL_ERROR', message: 'Something went wrong.' }, false],
+  ]) {
+    await withDom(async (dom) => {
+      const f = stubFetch((url, init) => (init.method === 'DELETE' ? [status, body] : [200, LIBRARY]));
+      try {
+        const sheet = await openDelete(dom);
+        await confirmDelete(dom);
+        const alert = sheet.querySelector('[role="alert"]');
+        assert.equal(alert.textContent, link ? `${body.message} Sign in` : body.message);
+        assert.equal(alert.querySelector('a')?.getAttribute('href') ?? null, link ? '/login?return_to=/history' : null);
+        assert.ok(liveRow(dom), 'the song stays');
+      } finally {
+        f.restore();
+      }
+    });
+  }
+});

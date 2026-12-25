@@ -122,7 +122,7 @@ test('200 with zero songs: "No songs yet" and the start link; no error, no retry
     try {
       await mountPage(dom, EmptyPage);
       assert.match(text(dom), /No songs yet\./);
-      assert.match(dom.find('[data-testid="library-empty-panel"]').textContent, /^No songs yet\.Use \+ New song to paste a link, then play along with its parts\.$/);
+      assert.match(dom.find('[data-testid="library-empty-panel"]').textContent, /^No songs yet\.Use \+ New song to paste a link or upload a file, then play along with its parts\.$/);
       const a = startLink(dom);
       assert.ok(a, 'the + New song start link shows');
       assert.equal(a, dom.find('[data-testid="history-new-song"]'), 'one start link: the header action');

@@ -48,3 +48,14 @@ export const SWITCH_EARLY_TAP_BOOT =
 
 /** HomeDemo fires this on window when it opens the full player, so the switch's loop never plays under it. */
 export const DEMO_OPEN_EVENT = 'stem-loops:demo-open';
+
+/**
+ * 29B round 2 A-Q3 (round 1 R11, for the demo card): the same early tap, for "Play the full song"
+ * (and the one-line "Try a demo song" that stands in for the card on a returning player's phone).
+ * A tap on either before HomeDemo has mounted (no data-ready) puts this class on <html>, and
+ * HomeDemo, once mounted, opens the player as if tapped. Plain ES5, no globals.
+ */
+export const DEMO_EARLY_TAP_CLASS = 'demo-early-tap';
+export const DEMO_EARLY_TAP_BOOT =
+  "document.addEventListener('click',function(e){try{var b=e.target&&e.target.closest&&e.target.closest('[data-testid=\"home-demo-play\"],[data-testid=\"home-demo-line\"]');" +
+  `if(b&&!b.hasAttribute('data-ready'))document.documentElement.classList.add('${DEMO_EARLY_TAP_CLASS}')}catch(x){}},true);`;

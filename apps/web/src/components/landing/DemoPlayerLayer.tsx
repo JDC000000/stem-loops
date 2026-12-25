@@ -7,7 +7,11 @@
 // It is portalled to <body> so the player's own <main> is not nested inside the page's,
 // and while it is open everything else on the page is `inert` and aria-hidden: one main
 // landmark, one tab order, no scrolling the page behind the player.
-import { useEffect, useState } from 'react';
+//
+// 29B round 2 A-Q6: a link inside the layer to the page it is open over (the demo's error screen offers
+// "Start a new song", a link to / , over the home page) closes the layer instead: following it would
+// change nothing, and the layer would stay up with no way out but Back.
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import JobView from '@/app/jobs/[id]/JobView';
 import type { DemoLayerProps } from './demo-loader';
@@ -16,12 +20,26 @@ import styles from './DemoPlayerLayer.module.css';
 export default function DemoPlayerLayer({ jobId, onClose, signedIn = false, backLabel, bar }: DemoLayerProps) {
   const hasBar = bar !== undefined;
   const [host, setHost] = useState<HTMLElement | null>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
 
   useEffect(() => {
     const el = document.createElement('div');
     el.className = hasBar ? `${styles.layer} ${styles.withBar}` : styles.layer;
     el.setAttribute('data-testid', 'home-demo-layer');
     document.body.appendChild(el);
+    // Native, on the layer itself: it runs before React's handlers (next/link's among them, which
+    // leaves a click whose default is already prevented alone).
+    const onClick = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = e.target instanceof Element ? e.target.closest('a[href]') : null;
+      if (!(a instanceof HTMLAnchorElement) || (a.target && a.target !== '_self')) return;
+      const to = new URL(a.href, location.href);
+      if (to.origin !== location.origin || to.pathname !== location.pathname || to.search !== location.search || to.hash !== location.hash) return;
+      e.preventDefault();
+      closeRef.current();
+    };
+    el.addEventListener('click', onClick);
     const others = Array.from(document.body.children).filter((c) => c !== el) as HTMLElement[];
     const prior = others.map((c) => [c.hasAttribute('inert'), c.getAttribute('aria-hidden')] as const);
     for (const c of others) {
@@ -39,6 +57,7 @@ export default function DemoPlayerLayer({ jobId, onClose, signedIn = false, back
         else c.setAttribute('aria-hidden', hidden);
       });
       document.body.style.overflow = overflow;
+      el.removeEventListener('click', onClick);
       el.remove();
     };
   }, [hasBar]);

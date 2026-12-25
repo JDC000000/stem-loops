@@ -27,7 +27,7 @@ import { trackEvent } from '@/lib/analytics';
 import { DEMO_ERROR, pickDemoJob, warmUp, type DemoLayerComponent, type Warm } from './demo-loader';
 import { HomeSwitch } from './HomeSwitch';
 import { Ic } from './Icons';
-import { DEMO_OPEN_EVENT } from '@/lib/home-switch';
+import { DEMO_EARLY_TAP_CLASS, DEMO_OPEN_EVENT } from '@/lib/home-switch';
 import { useBackToClose } from '@/lib/ui/back-to-close';
 
 const savesData = (): boolean =>
@@ -79,6 +79,10 @@ export function HomeDemo() {
   const attempt = useRef(0);
   const warm = useRef<Warm | null>(null);
   const cardRef = useRef<HTMLElement | null>(null);
+  const playRef = useRef<HTMLButtonElement | null>(null);
+  const lineRef = useRef<HTMLButtonElement | null>(null);
+  // 29B round 2 A-Q3: false in the server markup; the boot script treats a tap on a full-song button without data-ready as early.
+  const [ready, setReady] = useState(false);
 
   // On screen, then idle: the home page's own load always comes first.
   useEffect(() => {
@@ -128,6 +132,17 @@ export function HomeDemo() {
     }
   }, []);
 
+  // 29B round 2 A-Q3: the tap made before hydration (lib/home-switch.ts DEMO_EARLY_TAP_BOOT) counts as a tap
+  // on "Play the full song", from whichever of the two full-song buttons is on screen.
+  useEffect(() => {
+    setReady(true);
+    const html = document.documentElement;
+    if (!html.classList.contains(DEMO_EARLY_TAP_CLASS)) return;
+    html.classList.remove(DEMO_EARLY_TAP_CLASS);
+    const from = [playRef.current, lineRef.current].find((b) => b && b.getClientRects().length > 0) ?? playRef.current;
+    if (from) void open(MAIN_SONG, from);
+  }, [open]);
+
   const close = useCallback(() => {
     attempt.current++;
     restoreFocus.current = true;
@@ -165,7 +180,14 @@ export function HomeDemo() {
     <section ref={cardRef} className="hero-demo" id="demo" aria-label="Demo song" data-testid="home-demo" data-demo-state={state.kind}>
       <div className="demo-card">
         <HomeSwitch />
-        <button {...opens(MAIN_SONG)} className="btn btn-secondary btn-play demo-play" data-testid="home-demo-play" aria-busy={busy || undefined}>
+        <button
+          {...opens(MAIN_SONG)}
+          ref={playRef}
+          className="btn btn-secondary btn-play demo-play"
+          data-testid="home-demo-play"
+          data-ready={ready || undefined}
+          aria-busy={busy || undefined}
+        >
           {/* 27C PR-13 (Jon, 12-12): the form's submit button is the page's only "Play along". This
               one's accessible name starts with its visible label and names the song (WCAG 2.5.3).
               The span's text starts with a space: .sr-only is position:absolute, so Chromium adds a
@@ -182,7 +204,7 @@ export function HomeDemo() {
           ))}
         </div>
       </div>
-      <button {...opens(MAIN_SONG)} className="demo-line" data-testid="home-demo-line" aria-busy={busy || undefined}>
+      <button {...opens(MAIN_SONG)} ref={lineRef} className="demo-line" data-testid="home-demo-line" data-ready={ready || undefined} aria-busy={busy || undefined}>
         <Ic name="play" />
         {busy ? 'Opening the player…' : 'Try a demo song'}
       </button>

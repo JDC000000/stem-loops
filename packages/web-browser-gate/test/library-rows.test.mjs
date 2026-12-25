@@ -316,11 +316,30 @@ for (const [w, h, touch] of [[390, 844, true], [320, 568, true], [1280, 800, fal
         await sheet.waitFor({ state: 'detached' });
       }
 
+      // A busy phone: the second tap waits in line, and still counts as made when the finger made it.
+      await page.evaluate(() => {
+        const seen = new MutationObserver(() => {
+          if (!document.querySelector('[data-testid="library-remove-sheet"]')) return;
+          seen.disconnect();
+          setTimeout(() => { const until = performance.now() + 900; while (performance.now() < until); }, 0);
+        });
+        seen.observe(document.body, { childList: true, subtree: true });
+      });
+      await press(at);
+      await Promise.all([page.waitForTimeout(60).then(() => press(at)), page.waitForTimeout(1300)]);
+      assert.deepEqual(sent, [], 'a second press on a stalled page deleted the song');
+      assert.equal(await sheet.count(), 1, 'a stalled page: the question is still there');
+      await page.keyboard.press('Escape');
+      await sheet.waitFor({ state: 'detached' });
+
       // Playwright sends a second down without an up as a repeat, as a held key does.
       await bin.focus();
+      await page.keyboard.down('Enter');
+      await page.waitForTimeout(600); // a keyboard's own pause before it repeats
       for (let i = 0; i < 4; i++) {
         await page.keyboard.down('Enter');
-        await page.waitForTimeout(200);
+        await page.waitForTimeout(40);
+        assert.equal(await sheet.count(), 1, 'a held Enter answered the question');
       }
       await page.keyboard.up('Enter');
       assert.deepEqual(sent, [], 'a held Enter deleted the song');

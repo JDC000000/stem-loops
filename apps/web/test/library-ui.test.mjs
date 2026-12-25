@@ -37,7 +37,7 @@ const { DELETE_REPEAT_GUARD_MS } = await import(graph.url('components/library/Li
 let skipped = 0;
 const realNow = Date.now;
 Date.now = () => realNow() + skipped;
-const pastGuard = () => { skipped += DELETE_REPEAT_GUARD_MS; };
+const pastGuard = () => { skipped += DELETE_REPEAT_GUARD_MS + 50; };
 
 const NOW = Date.now();
 const D = 24 * 3600e3;
@@ -1102,7 +1102,7 @@ test('Delete song: presses just after the sheet opens are ignored, and each one 
       now += DELETE_REPEAT_GUARD_MS - 100;
       await press([...sheet.querySelectorAll('button')].find((b) => b.textContent === 'Keep it'));
       assert.ok(yes(), 'and does not close the question before it is read');
-      now += DELETE_REPEAT_GUARD_MS;
+      now += DELETE_REPEAT_GUARD_MS + 50;
       await press(yes());
       assert.deepEqual(deletes(f), [`/api/library/songs/${LIVE}`], 'a press of its own does');
     } finally {
@@ -1127,6 +1127,29 @@ test('Delete song: a held key presses nothing in the sheet; a press of its own i
       f.restore();
     }
   });
+});
+
+test('Remove: signed out in the meantime, the message carries a way to sign in; already gone counts as removed', async () => {
+  for (const [status, body, says] of [
+    [401, { error_code: 'AUTH_REQUIRED', message: 'Sign in to change your library.' }, 'Sign in to change your library. Sign in'],
+    [500, {}, 'We could not remove that song. Please try again.'],
+    [404, { error_code: 'NOT_FOUND', message: 'That song is not in your library.' }, null],
+  ]) {
+    await withDom(async (dom) => {
+      const f = stubFetch((url, init) => (init.method === 'DELETE' ? [status, body] : [200, LIBRARY]));
+      try {
+        await mountPage(dom);
+        await dom.act(() => entryRow(dom, LINK).querySelector('[data-testid="library-remove"]').click());
+        await confirmDelete(dom);
+        const alert = dom.find('[data-testid="library-remove-sheet"] [role="alert"]');
+        assert.equal(alert?.textContent ?? null, says);
+        assert.equal(alert?.querySelector('a')?.getAttribute('href') ?? null, status === 401 ? '/login?return_to=/history' : null);
+        assert.equal(entryRow(dom, LINK) === null, says === null);
+      } finally {
+        f.restore();
+      }
+    });
+  }
 });
 
 test('Delete song: signed out in the meantime, the message carries a way to sign in; other refusals do not', async () => {

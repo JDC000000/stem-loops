@@ -30,9 +30,10 @@ const fill = (songs) => [...songs, ...Array.from({ length: TOOLS_FROM_SONGS - so
 let skipped = 0;
 const realNow = Date.now;
 Date.now = () => realNow() + skipped;
-const pastGuard = () => { skipped += DELETE_REPEAT_GUARD_MS; };
+const pastGuard = () => { skipped += DELETE_REPEAT_GUARD_MS + 50; };
 const tick = (dom) => dom.act(() => new Promise((r) => setTimeout(r, 0)));
-const deps = (remove) => ({ remake: async () => ({ ok: false, message: 'x' }), remove, go: () => {}, lastOpened: () => ({}) });
+const REFUSED = { ok: false, message: 'We could not remove that song. Please try again.' };
+const deps = (remove) => ({ remake: async () => ({ ok: false, message: 'x' }), remove: async (id) => ((await remove(id)) ? { ok: true } : REFUSED), go: () => {}, lastOpened: () => ({}) });
 const q = (dom, id) => dom.find(`[data-testid="${id}"]`);
 const rowRemove = (dom, n) => dom.find(`[data-testid="library-entry"][data-entry="e${n}"] [data-testid="library-remove"]`);
 const mount = async (dom, songs, d, extra = {}) => {
@@ -184,6 +185,29 @@ test('Escape returns focus to the row Remove button', async () => {
     await dom.keydown('Escape', { target: dom.document.activeElement });
     assert.equal(dom.find('[data-testid="library-remove-sheet"] [data-autofocus]') === null, true, 'sheet closed');
     assert.equal(dom.document.activeElement === btn, true);
+  });
+});
+
+test('Remove: a press just after the sheet opens is ignored, on its button and beside the sheet', async () => {
+  await withDom(async (dom) => {
+    const removed = [];
+    await mount(dom, TWO, deps(async (id) => removed.push(id)));
+    const beside = async () => {
+      const el = q(dom, 'library-remove-sheet-backdrop');
+      await dom.pointer('pointerdown', el, { pointerType: 'touch' });
+      await dom.act(() => el.click());
+    };
+    await dom.act(() => rowRemove(dom, 1).click());
+    await dom.act(() => q(dom, 'library-remove-confirm').click());
+    await beside();
+    await tick(dom);
+    assert.deepEqual(removed, []);
+    assert.ok(q(dom, 'library-remove-confirm'), 'the question is still there');
+    pastGuard();
+    await beside();
+    assert.equal(q(dom, 'library-remove-confirm') === null, true, 'later, a tap beside it closes it');
+    await openAndConfirm(dom, 1);
+    assert.deepEqual(removed, ['e1'], 'and a press of its own removes the row');
   });
 });
 

@@ -1968,7 +1968,7 @@ test('F1: a demo whose FIRST read fails says the demo did not load, at once, in 
   for (const [serve, reason] of [
     [() => ({ status: 500 }), /on our end/],
     [() => new TypeError('Failed to fetch'), /Check your connection/],
-    [() => ({ status: 404 }), /another demo song/],
+    [() => ({ status: 404 }), /^The demo song didn’t load\.Please try again\.Try again/],
   ]) {
     await drive(serve, async (p) => {
       assert.equal(p.fetchCount, 1);
@@ -1986,7 +1986,7 @@ test('F1: a demo whose FIRST read fails says the demo did not load, at once, in 
 test('F1: a 429 on a demo says to wait and offers no Try again', async () => {
   await drive(() => ({ status: 429, headers: { 'retry-after': '30' } }), async (p) => {
     assert.ok(p.has(DEMO_FAIL), p.text());
-    assert.match(p.text(), /Wait a moment/);
+    assert.match(p.text(), /tries again by itself/);
     assert.equal(p.has(DEMO_TRY), false, 'Try again after a 429');
   }, { demo: true, signedIn: false });
 });
@@ -2007,6 +2007,58 @@ test('F1: Try again asks again at once, and an answer clears the panel; the poll
     assert.equal(p.has(DEMO_FAIL), false, 'a later good answer did not clear the panel');
     assert.ok(p.has(PLAYER));
   }, { demo: true, signedIn: false });
+});
+
+test('F1 R1: Try again keeps the panel up ("Trying again…") until the answer; a second failure leaves it up', async () => {
+  let release;
+  await drive(() => ({ status: 500 }), async (p) => {
+    p.serve(() => new Promise((r) => { release = r; }));
+    await p.click(DEMO_TRY);
+    assert.ok(p.has(DEMO_FAIL), 'the panel went away before the answer');
+    const btn = p.dom.find(DEMO_TRY);
+    assert.equal(btn.textContent, 'Trying again…');
+    assert.equal(btn.getAttribute('aria-busy'), 'true');
+    const n = p.fetchCount;
+    await p.click(DEMO_TRY);
+    assert.equal(p.fetchCount, n, 'a second press while trying asked again');
+    release({ status: 503 });
+    await p.settle();
+    assert.ok(p.has(DEMO_FAIL));
+    assert.equal(p.dom.find(DEMO_TRY).textContent, 'Try again');
+  }, { demo: true, signedIn: false });
+});
+
+test('F1 R1: signed out, a 404 stops the poll; Try again then a good answer opens the player (missing is cleared)', async () => {
+  await drive(() => ({ status: 404 }), async (p) => {
+    assert.ok(p.has(DEMO_FAIL));
+    await p.advance(10 * MIN);
+    assert.equal(p.fetchCount, 1, 'a signed-out 404 kept polling');
+    p.serve(() => ({ body: job('done') }));
+    await p.click(DEMO_TRY);
+    assert.equal(p.has(DEMO_FAIL), false);
+    assert.doesNotMatch(p.text(), /We couldn.t find/);
+    assert.ok(p.has(PLAYER), `after Try again: ${p.text()}`);
+  }, { demo: true, signedIn: false });
+});
+
+test('F1 R1: signed in, ONE demo 404 shows the demo panel at once, whatever the session probe says', async () => {
+  for (const session of [() => ({ status: 200, body: { signed_in: true } }), () => ({ status: 500 }), () => new TypeError('Failed to fetch')]) {
+    await drive(() => ({ status: 404 }), async (p) => {
+      assert.equal(p.fetchCount, 1);
+      assert.ok(p.has(DEMO_FAIL), `one signed-in 404 is not the demo panel: ${p.text()}`);
+      assert.doesNotMatch(p.text(), /Loading…/);
+    }, { demo: true, signedIn: true }, session);
+  }
+});
+
+test('F1 R1: a 500 then a 404 keeps the panel up throughout (no flicker back to Loading…)', async () => {
+  let n = 0;
+  await drive(() => (n++ === 0 ? { status: 500 } : { status: 404 }), async (p) => {
+    for (let i = 0; i < 4; i++) {
+      assert.ok(p.has(DEMO_FAIL), `poll ${p.fetchCount}: ${p.text()}`);
+      await p.advance(BACKOFF_POLL_MS);
+    }
+  }, { demo: true, signedIn: true }, () => ({ status: 200, body: { signed_in: true } }));
 });
 
 test('F1: signed in, a demo 404 gets the demo panel, not "This song isn\'t available" or sign-in', async () => {

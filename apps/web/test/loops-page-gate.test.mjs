@@ -122,3 +122,12 @@ test('F5: signed IN, the site footer follows LoopsView (with or without ?job); s
   const out = await (await loadPage(null))({ searchParams: {} });
   assert.equal(out.type.name, 'LoopsIntro', 'signed out, the page is the intro alone (its footer has the links)');
 });
+
+// QA round 3 F5 R1 (29C): with the footer after it, a short signed-in page (no songs) must not float the
+// footer mid-screen: the signed-in main is at least a screen tall, as /history is. The intro is not.
+test('F5 R1: the signed-in loops main is at least a screen tall; the signed-out intro keeps its height', () => {
+  const css = readFileSync(join(WEB, 'src/styles/loops-page.css'), 'utf8');
+  assert.match(css, /^\.lp-wrap:not\(\.lp-intro\) \{ min-height: var\(--page-min-h\); box-sizing: border-box; \}$/m);
+  assert.doesNotMatch(css.replace(/^\.lp-wrap:not\(\.lp-intro\)[^\n]*$/m, ''), /min-height:\s*var\(--page-min-h\)/, 'another rule gives the intro a screen height');
+  assert.match(readFileSync(join(WEB, 'src/app/loops/LoopsView.tsx'), 'utf8'), /<main className="lp-wrap" /);
+});

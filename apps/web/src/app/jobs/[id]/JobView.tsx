@@ -180,9 +180,9 @@ const demoBackButton: React.CSSProperties = { font: 'inherit', ...quietLink, bac
 export const DEMO_LOAD_FAILED = 'The demo song didn’t load.';
 export function demoLoadFailedReason(status: number | null): string {
   if (status === null) return 'Check your connection and try again.';
-  if (status === 429) return 'Too many tries in a short time. Wait a moment, then try again.';
+  if (status === 429) return 'Too many tries in a short time. This page tries again by itself in a moment.';
   if (status >= 500) return 'Something went wrong on our end. Please try again.';
-  return 'Please try again, or play another demo song.';
+  return 'Please try again.';
 }
 
 /** The failed page's quiet way back (29B, design jury round 1): beside its one next step, never instead. */
@@ -283,6 +283,8 @@ export default function JobView({
   // says it did not load: say so at once in the demo's own words (not "where your song is" after the
   // few tries a song being made gets). The poll keeps going behind it; any answer clears this.
   const [demoFailed, setDemoFailed] = useState<{ status: number | null } | null>(null);
+  // Try again keeps the panel (and the focus on its button) up until the next answer.
+  const [demoRetrying, setDemoRetrying] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // 1136 R1: closing the demo with no card to go back to ("Play it", "See why") must not drop the
   // focus to <body>: it goes to the heading of what is on the page now (the song's player, the failed
@@ -305,6 +307,27 @@ export default function JobView({
     if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
     target.focus();
   }, [demoOpen]);
+
+  // R1 (29C): Try again, or the poll healing by itself, replaces the demo panel with the player. A
+  // focus left on the panel's button would fall to <body>: give it to the new view's heading instead.
+  const demoPanelFocus = useRef(false);
+  useEffect(() => {
+    const main = mainRef.current;
+    if (demoFailed !== null) {
+      const onFocus = () => { demoPanelFocus.current = !!main?.querySelector('[data-testid="demo-load-failed"]')?.contains(document.activeElement); };
+      onFocus();
+      document.addEventListener('focusin', onFocus);
+      return () => document.removeEventListener('focusin', onFocus);
+    }
+    if (!demoPanelFocus.current) return;
+    demoPanelFocus.current = false;
+    const active = document.activeElement;
+    if (active && active !== document.body && document.contains(active)) return;
+    const target = main?.querySelector<HTMLElement>('h1') ?? main?.querySelector<HTMLElement>('[data-testid="demo-back"]') ?? null;
+    if (!target) return;
+    if (target.tagName === 'H1' && !target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+    target.focus();
+  }, [demoFailed]);
 
   useEffect(() => {
     if (demo) requestManifestEarly(id);
@@ -338,7 +361,16 @@ export default function JobView({
         if (stopped) return;
       }
       const step = nextPollStep(outcome, failures, Date.now(), signedIn, session, rechecked);
-      if (demo) setDemoFailed(outcome.kind === 'error' ? { status: outcome.status } : null);
+      if (demo) {
+        // Any answer but the song is a failed read: a 404 included, signed in or out (R1: a signed-in
+        // 404 used to wait for the session probe's re-checks). The song clears every panel.
+        setDemoFailed(outcome.kind === 'job' ? null : { status: outcome.kind === 'missing' ? 404 : outcome.status });
+        setDemoRetrying(false);
+        if (outcome.kind === 'job') {
+          setMissing(false);
+          setSessionLapsed(false);
+        }
+      }
       failures = step.failures;
       rechecked = step.action === 'recheck' || step.action === 'notAvailable';
       // Any other answer (or a fresh run after a new id / Try again) takes the panel down.
@@ -640,10 +672,8 @@ export default function JobView({
 
   // QA round 3 F1 (29C): a demo song with no job to show and any failed answer gets the demo's own
   // panel in place of the song panels (sign-in, not available, not found, can't get an update).
-  const demoDown = demo && !job && (demoFailed !== null || missing || notAvailable || sessionLapsed || trouble?.kind === 'unreachable');
-  const demoDownStatus: number | null = missing || notAvailable || sessionLapsed
-    ? 404
-    : (demoFailed?.status ?? (trouble?.kind === 'unreachable' ? trouble.status : null));
+  const demoDown = demo && !job && demoFailed !== null;
+  const demoDownStatus: number | null = demoFailed?.status ?? null;
 
   // Being made, as far as we know: the page below is the waiting page, with the demo on offer.
   const making = !!job && !TERMINAL.has(job.status) && !sessionLapsed && !notAvailable && !missing && !trouble;
@@ -676,16 +706,17 @@ export default function JobView({
               type="button"
               className="jp-primary"
               data-testid="demo-try-again"
-              style={{ ...actionButton, marginTop: 8 }}
+              aria-busy={demoRetrying || undefined}
+              aria-disabled={demoRetrying || undefined}
+              style={{ ...actionButton, marginTop: 8, ...(demoRetrying ? { cursor: 'progress' } : {}) }}
               onClick={() => {
-                setDemoFailed(null);
-                setMissing(false);
-                setSessionLapsed(false);
+                if (demoRetrying) return;
+                setDemoRetrying(true);
                 setTrouble(null);
                 setAttempt((n) => n + 1);
               }}
             >
-              Try again
+              {demoRetrying ? 'Trying again…' : 'Try again'}
             </button>
           )}
         </div>

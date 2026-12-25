@@ -54,6 +54,13 @@ test('F2: Escape closes the demo layer, and is marked as used', async () => {
   });
 });
 
+test('F2 R1: a held Escape (auto-repeat) never closes the layer', async () => {
+  await layer(async ({ key, closed }) => {
+    await key('Escape', { repeat: true });
+    assert.equal(closed(), 0, 'an auto-repeated Escape closed the layer');
+  });
+});
+
 test('F2: other keys leave the layer open', async () => {
   await layer(async ({ key, closed }) => {
     for (const k of ['Enter', ' ', 'Esc', 'ArrowLeft', 'Tab']) await key(k);

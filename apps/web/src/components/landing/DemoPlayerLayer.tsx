@@ -14,7 +14,8 @@
 //
 // QA round 3 F2 (29C): Escape closes the layer, as its back arrow does. Heard on window, so after every
 // handler on the document: an open menu, sheet or start card inside the player uses the key first
-// (each calls preventDefault), and a modal sheet open anywhere keeps it.
+// (each calls preventDefault), and a modal sheet open anywhere keeps it. A held key (auto-repeat)
+// never closes the layer after closing a menu.
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import JobView from '@/app/jobs/[id]/JobView';
@@ -45,7 +46,7 @@ export default function DemoPlayerLayer({ jobId, onClose, signedIn = false, back
     };
     el.addEventListener('click', onClick);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || document.querySelector('[aria-modal="true"]')) return;
+      if (e.key !== 'Escape' || e.repeat || e.defaultPrevented || e.isComposing || document.querySelector('[aria-modal="true"]')) return;
       e.preventDefault();
       closeRef.current();
     };

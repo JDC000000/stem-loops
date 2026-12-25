@@ -40,7 +40,7 @@ The TSD flags a potential ambiguity about which file is the canonical context fo
 ## Architecture
 
 ```
-apps/web/          Next.js 14 App Router → Vercel (paid team plan; production rebuilds on every v3/main merge that touches the website: `docs/ops/vercel-builds.md`) (updated 2026-12-24)
+apps/web/          Next.js 15 App Router → Vercel (paid team plan; production rebuilds on every v3/main merge that touches the website: `docs/ops/vercel-builds.md`) (updated 2026-12-24)
 apps/worker/       Python FastAPI + pipeline → Fly.io / Render
 packages/types/    Pydantic → JSON Schema → TypeScript (codegen)
 fixtures/          CI fixtures (cached audio, golden loops) — committed to git
@@ -419,7 +419,7 @@ call and do not attempt to route around a denial.
 
 **A2 status: NOT ACTIVE.** Until active, deploys are Jon's. In this file that means: web deploys are Vercel-on-merge (J1a) and no one dispatches them (updated 2026-11-29), and the worker deploy follows only the existing D-7 path in M-SA "After each merge" (main session, `target=worker`, under its existing rules). A2 does not loosen D-7, and the D-7 paragraph is unchanged whether or not A2 is active. A per-session typed Jon line can grant one session a deploy action for a stated window; it must be recorded in the ledger and named in the deploy VERIFY row (see HANDOVER-RULES v1.4 draft, "Typed per-session grants").
 
-**J1a** = Jon's 11-28 approval (LEDGER-24A L9): Vercel rebuilds production web on every v3/main merge (updated 2026-11-29). Since 2026-12-24 (Jon) a merge that touches only docs, worker, scripts, tests or `.github` is skipped, and branches build only with `[preview]` in the newest commit message: `docs/ops/vercel-builds.md`.
+**J1a** = Jon's 11-28 approval (LEDGER-24A L9): Vercel rebuilds production web on every v3/main merge (updated 2026-11-29). Since 2026-12-24 (Jon, LEDGER-30R row 1) a merge that touches only the folders listed in `docs/ops/vercel-builds.md` (docs, worker, scripts, `apps/web/test`, `.github`, ...) is skipped, and branches build only with `[preview]` in the newest commit message: `docs/ops/vercel-builds.md`.
 
 **Still Jon-only:** payments/renewals (Klangio un-cancel), Stripe live (January), secret/env values, prod DB writes and prod migrations (credit grants, demo keys), sending emails or invites, device checks, any other scheduled-task change, rulesets, CODEOWNERS.
 

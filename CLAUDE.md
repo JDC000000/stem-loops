@@ -4,7 +4,7 @@ Context for this repo lives in **AGENTS.md** at the repo root.
 
 Read AGENTS.md first. It is the single source of truth for build order, anti-goals, secret convention, and make targets.
 
-## Push once, build locally (Jon, 2026-12-24)
+## Push once, build locally (Jon, 2026-12-24, LEDGER-30R row 1)
 
 Every Vercel build costs money. These rules apply to every Claude thread:
 

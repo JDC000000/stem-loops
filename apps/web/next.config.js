@@ -18,7 +18,7 @@ const nextConfig = {
   // next.config.js before next.config.mjs, so a second file is dead code that looks live.
   images: { unoptimized: true },
 
-  // Vercel bills build time. Saving webpack's 1.2 GB disk cache after each build took longer than
+  // Vercel bills build time. Saving webpack's disk cache (over 1 GB) after each build took longer than
   // starting from it saved, so on Vercel it is off, and the copy restored from an earlier build is
   // removed (Vercel would save it again otherwise). Numbers: docs/ops/vercel-builds.md. Local and
   // CI builds keep their cache.

@@ -9,8 +9,8 @@ were branch pushes that nobody opened.
 |---|---|---|
 | Branch, normal commit | no build (previews are off) | skipped |
 | Branch, newest commit message contains `[preview]` | no build | **builds** |
-| `v3/main`, website files changed | **builds** | builds if the last staging build is 6 hours or 10 commits old, or a billing, pricing or entitlement file changed since it; otherwise skipped |
-| `v3/main`, only docs, worker, scripts, tests or `.github` changed | skipped | same as the row above |
+| `v3/main`, website files changed | **builds** | skipped only if all of these hold: the last built commit is under 6 hours old and within about 10 commits, no billing, pricing or entitlement path (or a look-alike name) changed since it, and the newest commit is under 9 minutes old. Otherwise **builds** |
+| `v3/main`, only `docs`, `claude`, `.claude`, `.github`, `scripts`, `apps/worker`, `apps/web/test`, `packages/web-browser-gate` or a root .md file starting with A, C or R changed (tests in `apps/web/src` and `apps/web/e2e` still build) | skipped | same as the row above |
 
 A skipped build shows as `Canceled` in Vercel and as a green "Canceled by Ignored Build Step" status on
 GitHub, so it does not hold up a merge.
@@ -19,8 +19,9 @@ GitHub, so it does not hold up a merge.
 
 They are in each Vercel project, not in this repo: Settings, Build and Deployment, **Ignored Build
 Step** (API field `commandForIgnoringBuildStep`, at most 256 characters). They run in `apps/web` of a
-shallow clone. Exit 0 skips the build; any other exit builds. Both are written so that an error or a
-missing commit means **build**.
+shallow clone. Exit 0 skips the build; any other exit builds. On `v3/main` both are written so that an
+error or a missing commit means **build**. On any other branch, staging skips unless the message has
+`[preview]`.
 
 Do not add an `ignoreCommand` to a `vercel.json`: it would override both project settings at once.
 
@@ -47,8 +48,9 @@ The nightly billing check (`nightly-staging-smoke.yml`) and the staging queue te
 
 ## Things to know
 
-- **A merge that skips has no new production deployment.** For a docs, worker, scripts or test merge,
-  stem-loops.com correctly stays on the older deployment.
+- **A merge that skips has no new production deployment.** For a merge that touches only the
+  folders in the last table row, stem-loops.com correctly stays on the older deployment. The merge
+  commit's `stem-loops-web` status then says `Canceled by Ignored Build Step`; anything else is not a skip.
 - **To rebuild after changing an environment variable:** redeploy the current deployment. If Vercel
   offers "Use project's Ignore Build Step", untick it.
 - **To get staging onto the newest v3/main now:** wait 10 minutes after the last merge, then create a
@@ -57,12 +59,13 @@ The nightly billing check (`nightly-staging-smoke.yml`) and the staging queue te
 
 ## What one build costs
 
-Measured 2026-12-24. Standard machine (4 CPUs, 8 GB), US$0.014 a minute, rounded up to a full minute.
+Measured 2026-12-24. The build machine setting is Elastic; every measured build ran on Standard (4 CPUs,
+8 GB), US$0.014 a minute, rounded up to a full minute.
 
 | | Before | After |
 |---|---|---|
 | Billable time | 107 to 177 s (2 to 3 minutes) | about 95 s (2 minutes) |
-| Saved build cache | about 1,000 MB | 238 MB |
+| Saved build cache, as uploaded | about 1,000 MB | 238 MB |
 | Cost by the price list | 2.8 to 4.2 cents | 2.8 cents |
 
 The slowest step is the compile (18 to 43 s). Saving the webpack cache took longer than starting from
@@ -76,7 +79,7 @@ last check before the live site. No tests run in the Vercel build.
 |---|---|
 | Skip rule, live site | Vercel, `stem-loops-web`, Settings, Build and Deployment, Ignored Build Step: Automatic |
 | Skip rule, staging | the same setting in `stem-loops-staging` |
-| Smaller cache | remove the `webpack` function from `apps/web/next.config.js` and its test |
+| Smaller cache | remove the `webpack` function from `apps/web/next.config.js` and its two tests |
 | Push rules | remove the "Push once, build locally" section from `CLAUDE.md` |
 
 If stem-loops.com does not update after a website merge, undo the first row, then redeploy `v3/main`.

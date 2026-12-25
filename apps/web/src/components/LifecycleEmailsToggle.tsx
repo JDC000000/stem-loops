@@ -18,6 +18,9 @@
 // 29B round 2 B-Q7: a 401 (the session ended with the page open) says "Sign in again to change
 // this." with "Sign in again" a link to sign-in that comes back to this switch.
 //
+// QA round 3 F6 (29C): the switch's name is the label AND its own visible text ("Song emails: On
+// Turn off"), so a voice-control user who says "click Turn off" finds it (WCAG 2.5.3).
+//
 // PHONE: the switch is >= 44x44 (--h-control) and the row wraps.
 import { useState, type CSSProperties } from 'react';
 import { buttonBase, secondaryButton } from '@/lib/ui/form-styles';
@@ -83,7 +86,8 @@ export default function LifecycleEmailsToggle({ initial, live = false }: { initi
           type="button"
           role="switch"
           aria-checked={on === true}
-          aria-labelledby="lifecycle-emails-label"
+          id="lifecycle-emails-switch"
+          aria-labelledby="lifecycle-emails-label lifecycle-emails-switch"
           disabled={on === null || busy}
           onClick={toggle}
           style={switchButton}

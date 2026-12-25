@@ -29,6 +29,7 @@ import { jobIdFrom } from '@/lib/loops/availability';
 import LoopsView from './LoopsView';
 import { chordsLineShown } from '@/lib/chords-claim';
 import LoopsIntro from '@/components/loops/LoopsIntro';
+import { SiteFooter } from '@/components/landing/SiteChrome';
 // Imported HERE rather than inside LoopsView so the client component's module
 // graph is TypeScript only and can be compiled into node by the tests. Next
 // bundles a global stylesheet imported from a page the same way. (Same choice
@@ -54,5 +55,12 @@ export default async function LoopsPage(
     redirect(`/login?return_to=${encodeURIComponent(`/loops?job=${jobId}`)}`);
   }
 
-  return <LoopsView initialJobId={jobId} chordsShown={chordsLineShown()} />;
+  // QA round 3 F5 (29C): signed in, the site footer (Help, Terms, Privacy), as on the song library.
+  // Signed out, LoopsIntro carries the same links in its own footer.
+  return (
+    <>
+      <LoopsView initialJobId={jobId} chordsShown={chordsLineShown()} />
+      <SiteFooter />
+    </>
+  );
 }

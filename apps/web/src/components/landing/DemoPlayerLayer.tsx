@@ -11,6 +11,10 @@
 // 29B round 2 A-Q6: a link inside the layer to the page it is open over (the demo's error screen offers
 // "Start a new song", a link to / , over the home page) closes the layer instead: following it would
 // change nothing, and the layer would stay up with no way out but Back.
+//
+// QA round 3 F2 (29C): Escape closes the layer, as its back arrow does. Heard on window, so after every
+// handler on the document: an open menu, sheet or start card inside the player uses the key first
+// (each calls preventDefault), and a modal sheet open anywhere keeps it.
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import JobView from '@/app/jobs/[id]/JobView';
@@ -40,6 +44,12 @@ export default function DemoPlayerLayer({ jobId, onClose, signedIn = false, back
       closeRef.current();
     };
     el.addEventListener('click', onClick);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || document.querySelector('[aria-modal="true"]')) return;
+      e.preventDefault();
+      closeRef.current();
+    };
+    window.addEventListener('keydown', onKey);
     const others = Array.from(document.body.children).filter((c) => c !== el) as HTMLElement[];
     const prior = others.map((c) => [c.hasAttribute('inert'), c.getAttribute('aria-hidden')] as const);
     for (const c of others) {
@@ -58,6 +68,7 @@ export default function DemoPlayerLayer({ jobId, onClose, signedIn = false, back
       });
       document.body.style.overflow = overflow;
       el.removeEventListener('click', onClick);
+      window.removeEventListener('keydown', onKey);
       el.remove();
     };
   }, [hasBar]);

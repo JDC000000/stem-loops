@@ -120,6 +120,7 @@ function world(o = {}) {
       assert.equal(h, 'iphash');
       return o.admission ?? { allowed: true, error_code: null };
     },
+    claimAccountSlot: async () => { log.push('claimAccountSlot'); return o.slot ?? { allowed: true, error_code: null }; },
     RATE_LIMIT: 10,
     RATE_WINDOW_MS: 60_000,
     checkBurstLimit: async () => {
@@ -253,7 +254,7 @@ test('a non-entitlement error from the gate fails open and is reported', withYou
   w.deps.enforceEntitlement = async () => { w.log.push('enforceEntitlement'); throw new Error('db down'); };
   const r = await w.tap();
   assert.equal(r.status, 201);
-  assert.deepEqual(w.log.slice(0, 3), ['enforceEntitlement', 'captureException', 'checkAdmission']);
+  assert.deepEqual(w.log.slice(0, 4), ['enforceEntitlement', 'captureException', 'getEntitlementSnapshot', 'checkAdmission']);
 }));
 
 test('admission: AT_CAPACITY → 503 + Retry-After; per-client → 429; nothing spent', withYoutube(async () => {
@@ -263,7 +264,7 @@ test('admission: AT_CAPACITY → 503 + Retry-After; per-client → 429; nothing 
   const v = world({ trialLeft: 1, admission: { allowed: false, error_code: 'RATE_LIMITED', reason: 'per_client', message: 'slow down' } });
   assert.deepEqual(await v.tap(), { status: 429, body: { error_code: 'RATE_LIMITED', message: 'slow down' } });
   assert.deepEqual(v.rows(), { jobs: 0, jobsUsed: 0, trialUsed: 0, debits: 0, burst: 0 });
-  assert.deepEqual(v.log, ['enforceEntitlement', 'checkAdmission']);
+  assert.deepEqual(v.log, ['enforceEntitlement', 'getEntitlementSnapshot', 'checkAdmission']);
 }));
 
 test('the IP hash is computed just before checkAdmission, never earlier', withYoutube(async () => {
@@ -317,15 +318,15 @@ test('Free quota exhausted → 402 quota_exceeded; capped in the tx with the rig
 
 // ── the gate order, with and without hooks (no hook after the INSERT) ───────────────────────
 
-const TRIAL_ORDER = ['enforceEntitlement', 'checkAdmission', 'getEntitlementSnapshot',
-  'BEGIN', 'consumeTrialInTx', 'beforeInsert', 'INSERT', 'bumpJobsUsed', 'recordAllowanceDebit', 'COMMIT'];
-const FREE_ORDER = ['enforceEntitlement', 'checkAdmission', 'getEntitlementSnapshot',
+const TRIAL_ORDER = ['enforceEntitlement', 'getEntitlementSnapshot', 'checkAdmission',
+  'BEGIN', 'consumeTrialInTx', 'beforeInsert', 'claimAccountSlot', 'INSERT', 'bumpJobsUsed', 'recordAllowanceDebit', 'COMMIT'];
+const FREE_ORDER = ['enforceEntitlement', 'getEntitlementSnapshot', 'checkAdmission',
   'BEGIN', 'consumeTrialInTx', 'COMMIT',
   'checkBurstLimit', 'checkMonthlyQuota',
-  'BEGIN', 'beforeInsert', 'INSERT', 'rollPeriodIfStale', 'bumpJobsUsedWithinQuota', 'recordAllowanceDebit', 'COMMIT'];
-const PAID_ORDER = ['enforceEntitlement', 'checkAdmission', 'getEntitlementSnapshot',
+  'BEGIN', 'beforeInsert', 'claimAccountSlot', 'INSERT', 'rollPeriodIfStale', 'bumpJobsUsedWithinQuota', 'recordAllowanceDebit', 'COMMIT'];
+const PAID_ORDER = ['enforceEntitlement', 'getEntitlementSnapshot', 'checkAdmission',
   'checkBurstLimit', 'checkMonthlyQuota',
-  'BEGIN', 'beforeInsert', 'INSERT', 'rollPeriodIfStale', 'bumpJobsUsed', 'recordAllowanceDebit', 'COMMIT'];
+  'BEGIN', 'beforeInsert', 'claimAccountSlot', 'INSERT', 'rollPeriodIfStale', 'bumpJobsUsed', 'recordAllowanceDebit', 'COMMIT'];
 const noHooks = (order) => order.filter((s) => s !== 'beforeInsert');
 
 for (const [name, opts, order, debit] of [

@@ -21,6 +21,7 @@ import {
   type SetListSummary,
 } from '@/lib/set-lists';
 import { mayBeSignedIn } from '@/lib/session-hint';
+import { LoadFailed, NO_ANSWER, isNoAnswer } from './LoadFailed';
 import styles from './SetLists.module.css';
 import { LibraryTabs, kit } from '@/components/ui/PageKit';
 
@@ -28,7 +29,7 @@ type State =
   | { kind: 'loading' }
   | { kind: 'ok'; lists: SetListSummary[] }
   | { kind: 'signed_out' }
-  | { kind: 'error' };
+  | { kind: 'error'; noAnswer?: boolean };
 
 const songs = (n: number) => (n === 1 ? '1 song' : `${n} songs`);
 
@@ -49,8 +50,8 @@ export function SetListsIndex() {
       if (!res.ok) return setState({ kind: 'error' });
       const body = (await res.json()) as { lists?: SetListSummary[] };
       setState({ kind: 'ok', lists: body.lists ?? [] });
-    } catch {
-      if (!signal?.aborted) setState({ kind: 'error' });
+    } catch (e) {
+      if (!signal?.aborted) setState({ kind: 'error', noAnswer: isNoAnswer(e) });
     }
   }, []);
 
@@ -102,7 +103,9 @@ export function SetListsIndex() {
       {/* UI audit 12-23: the library's header pattern (components/ui/PageKit): title with
           "+ New set list", then the Songs | Set lists switch (the way back to the songs). */}
       <div className={kit.titleRow}>
-        <h1 className={kit.title}>Set lists</h1>
+        <h1 className={`${kit.title} ${styles.focusTarget}`} tabIndex={-1}>
+          Set lists
+        </h1>
         {state.kind === 'ok' && !full ? (
           <button ref={newButton} type="button" className={kit.primary} onClick={openSheet} data-testid="sets-new">
             + New set list
@@ -150,9 +153,10 @@ export function SetListsIndex() {
           <a className={styles.textLink} href="/login?return_to=/sets">Sign in</a> to make your own set lists.
         </p>
       ) : state.kind === 'error' ? (
-        <p className={styles.error} role="status">
-          We could not load your set lists just now. This is on our end.
-        </p>
+        <LoadFailed
+          message={state.noAnswer ? NO_ANSWER : 'We could not load your set lists just now. This is on our end.'}
+          onRetry={load}
+        />
       ) : (
         <>
           {lists.length === 0 ? (

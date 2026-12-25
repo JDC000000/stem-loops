@@ -130,3 +130,11 @@ test('a long song name with no spaces breaks inside its box', () => {
   assert.equal(d['overflow-wrap'], 'anywhere');
   assert.equal(d['min-width'], '0');
 });
+
+test('a very long song title is cut at two lines on a phone and tablet, and whole on a wide screen', () => {
+  const at = CSS.match(/@media \(max-width: 1023px\) \{\s*\.lp-song-title \{([^}]*)\}\s*\}/);
+  assert.ok(at, 'the cut is for the narrow layout only');
+  assert.deepEqual(decls(at[1]), {
+    display: '-webkit-box', '-webkit-box-orient': 'vertical', '-webkit-line-clamp': '2', 'line-clamp': '2', overflow: 'hidden',
+  });
+});

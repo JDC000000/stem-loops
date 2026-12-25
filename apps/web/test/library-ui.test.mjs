@@ -398,23 +398,26 @@ test('audit #1 #11: one-line retention note; search box named "Search your songs
   });
 });
 
-// R1 (#609), both directions: only a signed-in library read shows the signed-in note. A signed-out
-// visitor (401) or a failed read (5xx, or the fetch throwing) gets the signed-out note, never the
-// signed-in one, so an anonymous song (no library row, #344) is never shown signed-in copy.
+// A signed-out visitor (401) reads what a new song would get: 7 days on Free, as /loops and Pricing
+// say. After a failed read (5xx, or the fetch throwing) nothing is said: the viewer may be paying.
 for (const [name, handler] of [
   ['signed out (401)', () => [401, { error: 'AUTH_REQUIRED' }]],
   ['library unreadable (500)', () => [500, {}]],
   ['fetch throws', () => { throw new Error('offline'); }],
 ]) {
-  test(`R1 #609: ${name} shows only the signed-out note`, async () => {
+  test(`retention note: ${name}`, async () => {
     await withDom(async (dom) => {
       const f = stubFetch(handler);
       try {
         await mountPage(dom);
         const note = dom.find('[data-testid="history-retention-note"]');
-        assert.equal(note.textContent, 'Files are deleted after 24 hours.');
-        assertShown(note, 'signed-out /history note');
-        assert.doesNotMatch(dom.window.document.body.textContent, /Download what you want to keep|re-?make any/i);
+        assert.doesNotMatch(dom.window.document.body.textContent, /24 hours|re-?make any/i);
+        if (name === 'signed out (401)') {
+          assert.equal(note.textContent, 'On Free, audio is deleted after 7 days. Download what you want to keep.');
+          assertShown(note, 'signed-out /history note');
+        } else {
+          assert.equal(note, null, 'silent after a failed read');
+        }
       } finally {
         f.restore();
       }
@@ -489,12 +492,12 @@ for (const [name, ent, want] of [
     });
   });
 }
-test('27C S3: signed out (401) with a paid plan answer still shows the signed-out note', async () => {
+test('27C S3: signed out (401) with a paid plan answer still shows the Free note', async () => {
   await withDom(async (dom) => {
     const f = stubFetch((url) => (url === '/api/entitlements' ? [200, { plan_code: 'studio' }] : [401, { error: 'AUTH_REQUIRED' }]));
     try {
       await mountPage(dom);
-      assert.equal(dom.find('[data-testid="history-retention-note"]').textContent, 'Files are deleted after 24 hours.');
+      assert.equal(dom.find('[data-testid="history-retention-note"]').textContent, 'On Free, audio is deleted after 7 days. Download what you want to keep.');
     } finally {
       f.restore();
     }
@@ -791,8 +794,8 @@ test('PR-20: first render (before any read is asked) has no retention note, cook
           assert.equal(dom.find('[data-testid="history-retention-note"]'), null);
           assert.ok(html.every((h) => !h.includes('history-retention-note')), 'a note was in the DOM at some point');
         } else {
-          // No cookie: signed out at once (QA-04), the signed-out note, unchanged.
-          assert.equal(dom.find('[data-testid="history-retention-note"]').textContent, 'Files are deleted after 24 hours.');
+          // No cookie: signed out at once (QA-04), the Free note.
+          assert.equal(dom.find('[data-testid="history-retention-note"]').textContent, 'On Free, audio is deleted after 7 days. Download what you want to keep.');
         }
       } finally {
         globalThis.fetch = real;

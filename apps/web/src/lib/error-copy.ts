@@ -159,6 +159,16 @@ export const RATE_LIMITED_PER_CLIENT_MSG = "You're sending requests too fast. Wa
 export const RATE_LIMITED_SPEND_CEILING_MSG =
   "We've reached today's processing limit on our end. It's not something you did. Please try again later.";
 
+// The Free plan's share of that budget is used up; the rest is kept for paid plans.
+export const RATE_LIMITED_FREE_SPEND_MSG =
+  "We've reached today's limit for Free songs on our end. It's not something you did. Please try again later.";
+/** Songs in progress for one account (lib/admission.ts accountMaxInFlight). */
+export const accountInFlightMessage = (max: number): string =>
+  `You already have ${max} songs being made, the most at one time on your plan. Add this one when one of them is done.`;
+/** Files one account may send in 24 hours (lib/admission.ts accountUploadDailyCap). */
+export const accountUploadDailyMessage = (max: number): string =>
+  `You've sent us ${max} files in the last 24 hours, the most we can take in a day. Please try again later.`;
+
 // QA track B, B-03: per-IP caps on signed-out link jobs (lib/admission.ts). Both are about
 // this visitor's own usage, so they say what to do, and that signing in lifts them.
 export const ANON_JOB_IN_FLIGHT_MSG =

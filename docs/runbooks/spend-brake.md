@@ -40,6 +40,11 @@ grants nothing. **Jon only** writes the brake. Sessions and subagents never writ
   once an hour per reason while it stays engaged. One **info** event "spend brake RELEASED" when
   it releases after such an event. Rate-limited per worker process (a restart re-sends), so a
   flapping brake cannot spam; the WARN log above is unchanged (`spend_gate.py`, `_report`).
+- **Before the brake: the web's spend alerts (Sentry).** "song processing spend passed 50% of the
+  24 h ceiling" (**warning**) and the same at 80% (**error**), tag `spend_alert` = `50` / `80`, each
+  at most once per 24 h (`apps/web/src/lib/admission.ts`, `alertOnSpend`). The date is in the
+  fingerprint, so each is a new issue: the Sentry web project needs an alert rule that notifies
+  when a new issue is created, at warning level and above.
 - **Long brake = refunds.** A job left `queued` past its `expires_at` (created_at + 24 h) is
   failed with a refund by the reaper (`apps/worker/src/worker/reaper.py:37-42`). Engaging for
   more than a day fails waiting jobs; it does not keep them.

@@ -347,6 +347,17 @@
   letter-spacing: -0.02em;
   overflow-wrap: anywhere;
 }
+/* A very long title is cut at two lines on a phone or tablet, so Download stays on the first screen.
+   Screen readers still read it whole. */
+@media (max-width: 1023px) {
+  .lp-song-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+  }
+}
 .lp-song-meta {
   display: flex;
   flex-wrap: wrap;

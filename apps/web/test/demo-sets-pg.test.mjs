@@ -547,11 +547,16 @@ test('two at once make one song, counted once', { skip }, async () => {
   assert.equal((await rows(`SELECT 1 FROM usage_events WHERE user_id = $1 AND kind = 'demo_song_made'`, [u.user_id])).length, 2);
 });
 
-test('all four sets opened at once: four songs start, and the user’s own next song is not "too fast"', { skip }, async () => {
+test('all four sets opened at once: all open, three songs start (the Free plan’s most in progress), and the fourth starts once one is done', { skip }, async () => {
   for (const s of DEMO_SETS) await hosted(s);
   const u = await user();
   for (const s of DEMO_SETS) assert.equal((await open(u, s.slug)).status, 201);
-  assert.deepEqual(await made(u), DEMO_SETS.map((s) => demoSetSongUrl(s.songs[0])));
+  const firsts = DEMO_SETS.map((s) => demoSetSongUrl(s.songs[0]));
+  assert.deepEqual(await made(u), firsts.slice(0, 3));
+  assert.deepEqual(await spent(u), NOTHING);
+  await pool.query(`UPDATE jobs SET status = 'done' WHERE user_id = $1 AND youtube_url = $2`, [u.user_id, firsts[0]]);
+  assert.equal((await open(u, DEMO_SETS[3].slug)).status, 200, 'the refused start was not counted, so opening it again starts it');
+  assert.deepEqual(await made(u), firsts);
   assert.deepEqual(await spent(u), NOTHING);
 });
 

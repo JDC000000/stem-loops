@@ -1,6 +1,6 @@
 // Loop-pack ZIP download (P3-6) — fetches each loop's signed URL and bundles them
 // with the canonical filenames into one zip, all client-side (no server round-trip).
-import JSZip from 'jszip';
+import { zipEntry, zipFile, type ZipEntry } from './zip-store.ts';
 
 type ZipLoop = { signed_url?: string | null; filename: string };
 
@@ -56,25 +56,63 @@ export function loopZipFilename(title: string): string {
   return name ? `${name}-loops.zip` : 'loops.zip';
 }
 
-export async function downloadLoopPack(loops: ZipLoop[], title: string): Promise<void> {
-  const zip = new JSZip();
-  await Promise.all(
-    loops
-      .filter((l) => l.signed_url)
-      .map(async (loop) => {
-        const resp = await fetch(loop.signed_url as string);
-        // An expired or forbidden signed URL answers with an XML/JSON error body. Never zip it as a .wav.
-        if (!resp.ok) throw new Error(`loop fetch failed: ${resp.status}`);
-        zip.file(loop.filename, await resp.blob());
-      }),
-  );
-  const content = await zip.generateAsync({ type: 'blob' });
+/** How many loops are fetched at a time: a phone on a slow network gets each one sooner. */
+export const FETCHES_AT_ONCE = 4;
+
+/** The ZIP of every loop with a link. Rejects on the first one that cannot be fetched, and stops the rest. */
+export async function buildLoopPack(loops: readonly ZipLoop[]): Promise<Blob> {
+  // One file per name: the last one wins.
+  const byName = new Map(loops.filter((l) => l.signed_url).map((l) => [l.filename, l.signed_url as string]));
+  const files = [...byName];
+  const entries: ZipEntry[] = new Array(files.length);
+  const stop = new AbortController();
+  let next = 0;
+  const work = async () => {
+    while (next < files.length && !stop.signal.aborted) {
+      const i = next++;
+      const [name, url] = files[i];
+      const resp = await fetch(url, { signal: stop.signal });
+      // An expired or forbidden signed URL answers with an XML/JSON error body. Never zip it as a .wav.
+      if (!resp.ok) throw new Error(`loop fetch failed: ${resp.status}`);
+      entries[i] = await zipEntry(name, await resp.blob());
+    }
+  };
+  try {
+    await Promise.all(Array.from({ length: FETCHES_AT_ONCE }, work));
+  } catch (e) {
+    stop.abort();
+    throw e;
+  }
+  return zipFile(entries);
+}
+
+/** How long a saved file's address stays good. Safari reads it after the click has returned, so taking
+ *  it back at once can fail the download. */
+export const SAVE_URL_MS = 60 * 1000;
+
+/** Hand a file to the browser's downloads. */
+export function saveFile(content: Blob, filename: string): void {
   const url = URL.createObjectURL(content);
   const a = document.createElement('a');
   a.href = url;
-  a.download = loopZipFilename(withoutMediaEnding(title));
+  a.download = filename;
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), SAVE_URL_MS);
+}
+
+/** A phone or tablet: its browser may ignore a download that did not start from a tap. */
+const needsTap = (): boolean =>
+  typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+
+/**
+ * Build the ZIP and save it. On a phone or tablet it is not saved yet: the answer is the function
+ * that saves it, to be called from a tap ("Save ZIP").
+ */
+export async function downloadLoopPack(loops: ZipLoop[], title: string): Promise<void | (() => void)> {
+  const content = await buildLoopPack(loops);
+  const save = () => saveFile(content, loopZipFilename(withoutMediaEnding(title)));
+  if (needsTap()) return save;
+  save();
 }

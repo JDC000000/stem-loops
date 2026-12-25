@@ -24,6 +24,7 @@ async function loadAdmission({ rowCount = 1 } = {}) {
     } };`);
   const errorCopy = dataUrl(toJs(readFileSync(join(WEB, 'src/lib/error-copy.ts'), 'utf8')));
   const js = toJs(readFileSync(join(WEB, 'src/lib/admission.ts'), 'utf8'))
+    .replace(/from ['"]@sentry\/nextjs['"]/g, `from '${dataUrl('export const captureException = () => {}; export const captureMessage = () => {};')}'`)
     .replace(/from ['"]@\/lib\/db['"]/g, `from '${dbRec}'`)
     .replace(/from ['"]@\/lib\/error-copy['"]/g, `from '${errorCopy}'`);
   return await import(dataUrl(js) + '#' + Math.random());

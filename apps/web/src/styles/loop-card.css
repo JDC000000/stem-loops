@@ -99,12 +99,13 @@
   box-shadow: inset 0 0 0 1px var(--border-subtle);
   cursor: pointer;
 }
-.play-btn:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--text-primary); background: var(--bg-hover); }
-.play-btn[aria-pressed="true"] {
+.play-btn:hover:not(:disabled, [aria-disabled="true"]) { box-shadow: inset 0 0 0 1px var(--text-primary); background: var(--bg-hover); }
+.play-btn[data-playing="true"] {
   box-shadow: inset 0 0 0 1px var(--stem, var(--text-primary));
   background: color-mix(in srgb, var(--stem, #fff) 14%, var(--bg-card));
 }
-.play-btn:disabled { color: var(--text-label); box-shadow: inset 0 0 0 1px var(--border-default); cursor: not-allowed; }
+.play-btn:disabled,
+.play-btn[aria-disabled="true"] { color: var(--text-label); box-shadow: inset 0 0 0 1px var(--border-default); cursor: not-allowed; }
 /* round 3 (R2 M2): the per-loop WAV is a borderless 44px icon button, muted until hover or focus */
 .btn-download-wav {
   border: 0;

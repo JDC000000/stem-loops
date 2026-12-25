@@ -226,7 +226,7 @@ function _invoiceUserId(invoice: Stripe.Invoice): string {
 // route matches it by `name`, not instanceof (it only sees the provider
 // through the BillingProvider interface).
 export class BillingProviderUnavailableError extends Error {
-  constructor(what: string, cause: unknown) {
+  constructor(readonly what: string, cause: unknown) {
     super(`${what}: ${cause instanceof Error ? cause.message : String(cause)}`);
     this.name = 'BillingProviderUnavailableError';
   }
@@ -909,6 +909,25 @@ export class StripeProvider implements BillingProvider {
           amountRefunded: charge.amount_refunded ?? 0,
         };
       }
+      // The card's bank reported the payment as fraud. A dispute often follows;
+      // a refund made before it avoids that. A human decides (runbook
+      // subscription-refunds.md, R4), so nothing changes here.
+      case 'radar.early_fraud_warning.created': {
+        const w = event.data.object as Stripe.Radar.EarlyFraudWarning;
+        const charge = typeof w.charge === 'string' ? w.charge : w.charge.id;
+        return {
+          type: 'unhandled',
+          eventType: event.type,
+          alert: 'Early fraud warning on a payment; decide on a refund before it becomes a dispute',
+          alertDetail: {
+            charge,
+            payment_intent: typeof w.payment_intent === 'string' ? w.payment_intent : (w.payment_intent?.id ?? null),
+            fraud_type: w.fraud_type,
+            actionable: w.actionable,
+          },
+          alertIssue: ['fraud-warning', charge],
+        };
+      }
       default:
         return { type: 'unhandled', eventType: event.type };
     }
@@ -1055,31 +1074,7 @@ export class StripeProvider implements BillingProvider {
   async expireOpenCheckoutSessions(customerId: string, deadlineMs: number): Promise<{ expired: string[] }> {
     const client = getClient();
     const budget = _budget(deadlineMs);
-    const open: string[] = [];
-    let startingAfter: string | undefined;
-    for (;;) {
-      budget('checkout.sessions.list');
-      let page: Stripe.ApiList<Stripe.Checkout.Session>;
-      try {
-        page = await client.checkout.sessions.list(
-          {
-            customer: customerId,
-            status: 'open',
-            limit: 100,
-            ...(startingAfter ? { starting_after: startingAfter } : {}),
-          },
-          { ...STRIPE_WEBHOOK_READ_OPTIONS },
-        );
-      } catch (e) {
-        // A customer Stripe does not have has no sessions (L-4: never when
-        // the object exists in the OTHER mode; that is a config error).
-        if (isStripeGone(e)) break;
-        throw e;
-      }
-      for (const s of page.data) if (s.status === 'open') open.push(s.id);
-      if (!page.has_more || page.data.length === 0) break;
-      startingAfter = page.data[page.data.length - 1].id;
-    }
+    const open = (await this._openCheckoutSessions(customerId, budget)).map((x) => x.id);
     const expired: string[] = [];
     for (const id of open) {
       budget('checkout.sessions.expire');
@@ -1096,6 +1091,71 @@ export class StripeProvider implements BillingProvider {
       }
     }
     return { expired };
+  }
+
+  /** Every OPEN checkout session of the customer, all pages. */
+  private async _openCheckoutSessions(
+    customerId: string,
+    budget: (step: string) => void,
+  ): Promise<Stripe.Checkout.Session[]> {
+    const open: Stripe.Checkout.Session[] = [];
+    let startingAfter: string | undefined;
+    for (;;) {
+      budget('checkout.sessions.list');
+      let page: Stripe.ApiList<Stripe.Checkout.Session>;
+      try {
+        page = await getClient().checkout.sessions.list(
+          {
+            customer: customerId,
+            status: 'open',
+            limit: 100,
+            ...(startingAfter ? { starting_after: startingAfter } : {}),
+          },
+          { ...STRIPE_WEBHOOK_READ_OPTIONS },
+        );
+      } catch (e) {
+        // A customer Stripe does not have has no sessions (L-4: never when
+        // the object exists in the OTHER mode; that is a config error).
+        if (isStripeGone(e)) break;
+        throw e;
+      }
+      open.push(...page.data.filter((x) => x.status === 'open'));
+      if (!page.has_more || page.data.length === 0) break;
+      startingAfter = page.data[page.data.length - 1].id;
+    }
+    return open;
+  }
+
+  // A plan checkout stays payable for 24 h, and the live-subscription checks
+  // run only when a checkout is OPENED, so two open ones could both be paid.
+  // The route calls this right before those checks at Stripe. Ours only:
+  // createCheckoutSession stamps metadata.plan_code (a customer cannot set
+  // session metadata); a credit pack is a mode 'payment' session.
+  // Stripe refuses to expire a session that is no longer open. The re-read
+  // tells why: completed = a plan was just bought; expired = nothing to do;
+  // still open = a real failure, thrown.
+  async expireOpenPlanCheckouts(customerId: string, deadlineMs: number): Promise<{ justCompleted: boolean }> {
+    const client = getClient();
+    const budget = _budget(deadlineMs);
+    let justCompleted = false;
+    for (const { id, mode, metadata } of await this._openCheckoutSessions(customerId, budget)) {
+      if (mode !== 'subscription' || !metadata?.plan_code) continue;
+      budget('checkout.sessions.expire');
+      try {
+        await client.checkout.sessions.expire(
+          id,
+          {},
+          { ...STRIPE_WEBHOOK_READ_OPTIONS, idempotencyKey: `plan-expire-${id}-${randomUUID()}` },
+        );
+      } catch (e) {
+        if (isStripeGone(e)) continue;
+        budget('checkout.sessions.retrieve');
+        const now = await client.checkout.sessions.retrieve(id, {}, { ...STRIPE_WEBHOOK_READ_OPTIONS });
+        if (now.status === 'open') throw e;
+        if (now.status === 'complete') justCompleted = true;
+      }
+    }
+    return { justCompleted };
   }
 
   // QA-72 layer 2 (webhook backstop). The CALLER has proven the account was

@@ -65,7 +65,8 @@ export const dynamic = 'force-dynamic';
 //   Stripe reads inside the lock (subscription + invoice), 12 s each   24 s
 //                                                              total  49 s
 // leaving 11 s for the (millisecond) statements, each capped by
-// STATEMENT_TIMEOUT, and the best-effort emails after commit.
+// STATEMENT_TIMEOUT, and what runs after commit, all best effort: the
+// second-subscription check (one read, up to 5 s for a connection) and the emails.
 export const maxDuration = 60;
 const LOCK_TIMEOUT = '8s';
 const STATEMENT_TIMEOUT = '10s';
@@ -98,12 +99,114 @@ type Queryable = { query: typeof db.query };
 
 /** Raise a money-path problem to Sentry (and the log) without failing the
  *  request: used where Stripe must get 200 but a human must look. */
-function alertBilling(message: string, extra: Record<string, unknown>): void {
+function alertBilling(message: string, extra: Record<string, unknown>, issue?: string[]): void {
   console.error(`[webhook][ALERT] ${message}`, JSON.stringify(extra));
   try {
-    Sentry.captureMessage(message, { level: 'error', tags: { route: 'api/billing/webhook' }, extra });
+    Sentry.captureMessage(message, {
+      level: 'error',
+      tags: { route: 'api/billing/webhook' },
+      extra,
+      // `issue` names the payment: one Sentry issue (one notification) each. A
+      // redelivery adds to its count; the next payment is a new issue.
+      ...(issue ? { fingerprint: ['billing-webhook', ...issue] } : {}),
+    });
   } catch {
     // never let reporting break the webhook
+  }
+}
+
+/** An error's message for a log line or an alert. A database or Stripe message
+ *  can quote a value: no email address leaves with it. */
+function safeReason(err: unknown): string {
+  const reason = err instanceof Error ? err.message : 'unknown error';
+  return reason.replace(/[^\s"'=(<,;:]+@[^\s"')>,;]+/g, '[email]').slice(0, 300);
+}
+
+/** The provider object an event is about, for an alert. Never the customer's email. */
+function eventRef(evt: BillingEvent): string {
+  switch (evt.type) {
+    case 'credit_purchase_completed':
+    case 'refund_created':
+    case 'dispute_created':
+      return evt.providerChargeId;
+    case 'invoice_paid':
+      return evt.invoice.providerInvoiceId;
+    case 'subscription_upserted':
+      return evt.subscription.providerSubscriptionId;
+    case 'subscription_canceled':
+    case 'invoice_payment_failed':
+    case 'subscription_checkout_completed':
+      return evt.providerSubscriptionId;
+    default:
+      return 'none';
+  }
+}
+
+/** An event whose handling failed (500). Stripe retries for about 3 days and then stops,
+ *  so a human must know. The answer to Stripe does not change. */
+function alertNotHandled(evt: BillingEvent, err: unknown): void {
+  const paid = evt.type === 'credit_purchase_completed' || evt.type === 'invoice_paid';
+  const ref = eventRef(evt);
+  alertBilling(
+    paid
+      ? `Customer paid but nothing was granted yet (${evt.type}); Stripe is retrying`
+      : `Billing event could not be handled (${evt.type}); Stripe is retrying`,
+    {
+      event: evt.type,
+      ref,
+      error: err instanceof Error ? err.name : 'unknown',
+      reason: safeReason(err),
+      ...(evt.type === 'credit_purchase_completed' ? { pack: evt.packCode, amount_cents: evt.amountCents, currency: evt.currency } : {}),
+      ...(evt.type === 'invoice_paid'
+        ? { subscription: evt.providerSubscriptionId, amount_cents: evt.invoice.amountCents, currency: evt.invoice.currency }
+        : {}),
+    },
+    ['not-handled', evt.type, ref],
+  );
+}
+
+/** The signature was valid, but a read back from the provider failed before the
+ *  event could be mapped (500, Stripe retries). For a credit pack the customer
+ *  has paid. `what` names the read, so each payment is its own issue. */
+function alertProviderUnavailable(err: Error): void {
+  const { what: raw } = err as Error & { what?: unknown };
+  const what = typeof raw === 'string' ? raw : 'unknown';
+  alertBilling(
+    what.startsWith('checkout.sessions.')
+      ? 'Customer paid but nothing was granted yet (their checkout could not be read); Stripe is retrying'
+      : 'Billing event could not be handled (a read from Stripe failed); Stripe is retrying',
+    { read: what, reason: safeReason(err) },
+    ['provider-unavailable', what],
+  );
+}
+
+/** Alerts when a user has two subscriptions that both bill. The checkout
+ *  refuses a second one, so this is for the cases it cannot see (two checkouts
+ *  opened within a second or two of each other, one made in the Stripe Dashboard).
+ *  Runs AFTER the subscription's transaction commits: of two written at the
+ *  same moment, the later one sees both. Every later event for the user raises
+ *  it again, so one lost alert is not the only one; the fingerprint keeps them
+ *  one Sentry issue per set of subscriptions. Comped plans (`comp_`) do not
+ *  bill. Best effort: it never changes the answer to Stripe. */
+async function alertOnSecondSubscription(userId: string, providerName: string): Promise<void> {
+  try {
+    const live = await db.query<{ id: string }>(
+      `SELECT provider_subscription_id AS id FROM subscriptions
+        WHERE user_id = $1::uuid AND provider = $2
+          AND status IN ('active','trialing','past_due','paused')
+          AND NOT starts_with(provider_subscription_id, 'comp_')
+        ORDER BY provider_subscription_id`,
+      [userId, providerName],
+    );
+    const ids = live.rows.map((r) => r.id);
+    if (ids.length < 2) return;
+    alertBilling(
+      'A user has more than one live subscription and is billed for each; cancel and refund the extra one by hand',
+      { user: userId, subscriptions: ids },
+      ['second-subscription', ...ids],
+    );
+  } catch (err) {
+    console.error('[webhook] second-subscription check failed:', safeReason(err));
   }
 }
 
@@ -545,8 +648,14 @@ async function clawBackCreditPurchase(
   );
   const purchase = found.rows[0];
   if (!purchase) {
-    // Subscription invoice or non-credit charge: nothing to claw back.
-    console.info(`[webhook] ${evt.label}: no credit purchase for charge ${evt.providerChargeId}; ignoring`);
+    // A plan payment (or a pack whose purchase is not recorded): no credits to
+    // take back, and the plan stays on until a human decides
+    // (docs/runbooks/subscription-refunds.md).
+    alertBilling(
+      `${evt.label === 'dispute_created' ? 'Dispute' : 'Refund'} on a payment that is not a recorded credit pack, so most likely a plan: the plan is still on; check it by hand`,
+      { event: evt.label, charge: evt.providerChargeId, payment_intent: evt.providerPaymentIntentId, stripe_event: evt.providerEventId },
+      [evt.label, evt.providerEventId],
+    );
     return;
   }
   // Pro-rata (M4 follow-up, Option A): total clawed back so far for this
@@ -805,7 +914,7 @@ async function handleBillingEvent(
       });
       if (!payerId) {
         console.error(
-          `[webhook][UNFULFILLED PAYMENT] credit purchase ${evt.providerChargeId} (${evt.packCode}, ${evt.amountCents} ${evt.currency}) paid but no user resolvable; customer=${evt.providerCustomerId ?? 'none'} email=${evt.customerEmail ?? 'none'}. Returning 500 so Stripe retries.`,
+          `[webhook][UNFULFILLED PAYMENT] credit purchase ${evt.providerChargeId} (${evt.packCode}, ${evt.amountCents} ${evt.currency}) paid but no user resolvable. Returning 500 so Stripe retries.`,
         );
         throw new UnresolvedPayerError('credit_purchase_completed', {
           charge: evt.providerChargeId,
@@ -992,6 +1101,7 @@ async function handleBillingEvent(
       const { subUserId, planCode } = applied;
       invalidateEntitlement(subUserId);
       if (applied.blocked) return;
+      await alertOnSecondSubscription(subUserId, providerName);
       // Emails run AFTER commit (never while holding the lock). R2, the
       // welcome, goes out only once the plan is actually active or trialing:
       // never on `incomplete`, which grants nothing (E3). It is idempotent
@@ -1385,7 +1495,7 @@ async function handleBillingEvent(
       // Review L-5: a paid session (or subscription) the provider could not
       // map carries an alert. Stripe still gets 200 (a retry cannot fix a
       // price we do not know), but a human is paged through Sentry.
-      if (evt.alert) alertBilling(evt.alert, { eventType: evt.eventType, ...(evt.alertDetail ?? {}) });
+      if (evt.alert) alertBilling(evt.alert, { eventType: evt.eventType, ...(evt.alertDetail ?? {}) }, evt.alertIssue);
       return;
     default:
       return;
@@ -1424,7 +1534,8 @@ export async function POST(req: NextRequest) {
     // a credit session's line items): 500 so Stripe retries. A 400 would
     // drop a paid purchase for good.
     if (err instanceof Error && err.name === 'BillingProviderUnavailableError') {
-      console.error('[webhook] provider read failed, asking for a retry:', err.message);
+      console.error('[webhook] provider read failed, asking for a retry:', safeReason(err));
+      alertProviderUnavailable(err);
       return NextResponse.json({ error: 'provider_unavailable' }, { status: 500 });
     }
     // Review I-1: a live event against a test key (or the reverse). Fail
@@ -1444,7 +1555,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ received: true, type: event.type }, { status: 200 });
   } catch (err) {
     // 500 so the provider retries — our DB write was the thing that broke.
-    console.error('[webhook] handler error:', err instanceof Error ? err.message : err);
+    console.error('[webhook] handler error:', safeReason(err));
+    alertNotHandled(event, err);
     return NextResponse.json({ error: 'handler_error' }, { status: 500 });
   }
 }

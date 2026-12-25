@@ -68,6 +68,9 @@ async function build() {
   // The REAL show/hide password field (Slice 1b), not a stub: the toggle is what is tested.
   const passwordField = put('PasswordField.mjs', toJs(read('src/components/PasswordField.tsx'), true));
 
+  const inApp = put('InAppBrowserNote.mjs', toJs(read('src/components/InAppBrowserNote.tsx'), true)
+    .replace(/from ['"]@\/lib\/in-app-browser['"]/g, `from '${lib('in-app-browser.mjs', 'src/lib/in-app-browser.ts')}'`));
+
   // #934: the SIGNED_OUT handler runs the shared sign-out clear. The REAL module and its whole
   // import graph (pending link, history, part names, stem cache, mixer memory), never a stub.
   const forgetGraph = buildModuleGraph({ name: 'login-form-forget', entries: ['lib/forget-local-state.ts'] });
@@ -86,6 +89,7 @@ async function build() {
     .replace(/from ['"]@\/lib\/ui\/form-styles['"]/g, `from '${formStyles}'`)
     .replace(/from ['"]@\/lib\/pending-link['"]/g, `from '${pendingLink}'`)
     .replace(/from ['"]@\/lib\/forget-local-state['"]/g, `from '${forgetLocalState}'`)
+    .replace(/from ['"]@\/components\/InAppBrowserNote['"]/g, `from '${inApp}'`)
     .replace(/from ['"]@\/components\/PasswordField['"]/g, `from '${passwordField}'`)
     .replace(/from ['"]@\/lib\/analytics['"]/g, `from '${analytics}'`);
   const file = join(dir, 'LoginForm.mjs');

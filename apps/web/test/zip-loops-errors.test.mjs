@@ -16,15 +16,17 @@ import ts from 'typescript';
 import React from 'react';
 import JSZip from 'jszip';
 import { withDom } from './helpers/dom.mjs';
-import { downloadLoopPack, loopZipFilename, safeZipName, MAX_ZIP_NAME_BYTES } from '../src/lib/zipLoops.ts';
+import { downloadLoopPack, loopZipFilename, safeZipName, FETCHES_AT_ONCE, MAX_ZIP_NAME_BYTES, SAVE_URL_MS } from '../src/lib/zipLoops.ts';
+import { zipFile } from '../src/lib/zip-store.ts';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Stub fetch / URL.createObjectURL / document.createElement('a'); returns what happened. */
 function stubBrowser(responder) {
-  const seen = { fetched: [], blobs: [], clicks: [], downloads: [] };
+  const seen = { fetched: [], blobs: [], clicks: [], downloads: [], revoked: [], later: [] };
   const saved = {
     fetch: globalThis.fetch,
+    timeout: globalThis.setTimeout,
     create: URL.createObjectURL,
     revoke: URL.revokeObjectURL,
     doc: Object.getOwnPropertyDescriptor(globalThis, 'document'),
@@ -37,7 +39,9 @@ function stubBrowser(responder) {
     seen.blobs.push(b);
     return 'blob:x';
   };
-  URL.revokeObjectURL = () => {};
+  URL.revokeObjectURL = (u) => seen.revoked.push(u);
+  // The minute the file's address stays good is recorded, not waited for.
+  globalThis.setTimeout = (fn, ms, ...rest) => (ms >= 10_000 ? seen.later.push([fn, ms]) : saved.timeout(fn, ms, ...rest));
   if (!globalThis.document) {
     Object.defineProperty(globalThis, 'document', {
       configurable: true,
@@ -60,6 +64,7 @@ function stubBrowser(responder) {
   }
   seen.restore = () => {
     globalThis.fetch = saved.fetch;
+    globalThis.setTimeout = saved.timeout;
     URL.createObjectURL = saved.create;
     URL.revokeObjectURL = saved.revoke;
     if (seen.ownDoc) delete globalThis.document;
@@ -67,8 +72,7 @@ function stubBrowser(responder) {
   return seen;
 }
 
-// jszip under node cannot read a node Blob (it can in a browser), so the fake body is bytes.
-const okResp = (body) => ({ ok: true, status: 200, blob: async () => new TextEncoder().encode(body) });
+const okResp = (body) => ({ ok: true, status: 200, blob: async () => new Blob([body]) });
 const loops = [
   { signed_url: 'https://s/a', filename: 'a.wav' },
   { signed_url: 'https://s/b', filename: 'b.wav' },
@@ -85,6 +89,89 @@ test('ok path: every signed loop is zipped under its filename and the download f
     const z = await JSZip.loadAsync(await seen.blobs[0].arrayBuffer());
     assert.deepEqual(Object.keys(z.files).sort(), ['a.wav', 'b.wav']);
     assert.equal(await z.file('a.wav').async('string'), 'wav:https://s/a');
+  } finally {
+    seen.restore();
+  }
+});
+
+test('the ZIP is a real one: another reader finds every byte, checksum and non-ASCII name', async () => {
+  const bytes = (n, seed) => Uint8Array.from({ length: n }, (_, i) => (i * 31 + seed) & 0xff);
+  const files = { 'Sigur Rós_drums_1.wav': bytes(70_001, 3), 'ダンス_bass_2.wav': bytes(1, 9), 'empty.wav': bytes(0, 0) };
+  const names = Object.keys(files);
+  const seen = stubBrowser((u) => ({ ok: true, status: 200, blob: async () => new Blob([files[names[Number(u.slice(-1))]]]) }));
+  try {
+    await downloadLoopPack(names.map((filename, i) => ({ filename, signed_url: `https://s/${i}` })), 'S');
+    const z = await JSZip.loadAsync(await seen.blobs[0].arrayBuffer(), { checkCRC32: true });
+    assert.deepEqual(Object.keys(z.files), names, 'in the order of the loops');
+    for (const n of names) assert.deepEqual(await z.file(n).async('uint8array'), files[n], n);
+    assert.equal(seen.blobs[0].type, 'application/zip');
+    const raw = new DataView(await seen.blobs[0].arrayBuffer());
+    const cd = raw.getUint32(raw.byteLength - 6, true);
+    assert.equal(raw.getUint16(6, true) & 0x0800, 0x0800, 'local header: names are UTF-8 (bit 11)');
+    assert.equal(raw.getUint16(cd + 8, true) & 0x0800, 0x0800, 'directory: names are UTF-8 (bit 11)');
+  } finally {
+    seen.restore();
+  }
+});
+
+test('files carry the local date and time they were zipped', async () => {
+  const z = zipFile([{ name: new Uint8Array([97]), crc: 0, body: new Blob([]) }], new Date(2026, 11, 24, 13, 45, 30));
+  const raw = new DataView(await z.arrayBuffer());
+  const [time, date] = [raw.getUint16(10, true), raw.getUint16(12, true)];
+  assert.deepEqual([(date >> 9) + 1980, (date >> 5) & 15, date & 31], [2026, 12, 24]);
+  assert.deepEqual([time >> 11, (time >> 5) & 63, (time & 31) * 2], [13, 45, 30]);
+});
+
+test('past a limit of the ZIP format it throws; at the limit it does not', () => {
+  // Stand-in sizes: Blob counts what it is given, so the claimed size is set on the entry only.
+  const entry = (size, nameLength = 1) => ({ name: new Uint8Array(nameLength), crc: 0, body: Object.defineProperty(new Blob([]), 'size', { value: size }) });
+  const tooBig = /too big for a ZIP/;
+  assert.throws(() => zipFile([entry(2 ** 32)]), tooBig, 'one file');
+  assert.doesNotThrow(() => zipFile([entry(2 ** 32 - 1 - 31)]), 'the directory starts at the last 32-bit offset');
+  assert.throws(() => zipFile([entry(2 ** 32 - 31)]), tooBig, 'the directory starts past it');
+  assert.throws(() => zipFile([entry(3e9), entry(3e9)]), tooBig, 'all files together');
+  assert.doesNotThrow(() => zipFile([entry(0, 0xffff)]));
+  assert.throws(() => zipFile([entry(0, 0x10000)]), tooBig, 'a name');
+  const one = entry(0);
+  assert.doesNotThrow(() => zipFile(new Array(0xffff).fill(one)));
+  assert.throws(() => zipFile(new Array(0x10000).fill(one)), tooBig, 'the number of files');
+});
+
+test('a few loops at a time: never more than FETCHES_AT_ONCE fetches are open, and a failure starts no more', async () => {
+  assert.equal(FETCHES_AT_ONCE, 4);
+  const many = Array.from({ length: 20 }, (_, i) => ({ filename: `${i}.wav`, signed_url: `https://s/${i}` }));
+  let open = 0;
+  let most = 0;
+  const seen = stubBrowser(async (u) => {
+    most = Math.max(most, ++open);
+    await new Promise((r) => setImmediate(r));
+    open -= 1;
+    return u === 'https://s/5' && seen.failing ? new Response('', { status: 403 }) : okResp('w');
+  });
+  try {
+    await downloadLoopPack(many, 'S');
+    assert.equal(seen.fetched.length, 20);
+    assert.equal(most, 4);
+    seen.failing = true;
+    seen.fetched.length = 0;
+    await assert.rejects(downloadLoopPack(many, 'S'), /403/);
+    for (let i = 0; i < 30; i += 1) await new Promise((r) => setImmediate(r));
+    assert.ok(seen.fetched.length <= 12, `stopped early, asked for ${seen.fetched.length} of 20`);
+  } finally {
+    seen.restore();
+  }
+});
+
+test('the saved file keeps its address for a minute (Safari reads it after the click has returned)', async () => {
+  const seen = stubBrowser(() => okResp('w'));
+  try {
+    await downloadLoopPack(loops, 'S');
+    assert.equal(seen.clicks.length, 1);
+    assert.deepEqual(seen.revoked, [], 'not released with the click');
+    assert.deepEqual(seen.later.map(([, ms]) => ms), [SAVE_URL_MS]);
+    assert.equal(SAVE_URL_MS, 60_000);
+    seen.later[0][0]();
+    assert.deepEqual(seen.revoked, ['blob:x'], 'then released');
   } finally {
     seen.restore();
   }
@@ -301,7 +388,8 @@ async function loadLoopResults() {
      export const loopTitles = (rows) => rows.map((r) => r.section_label || 'Loop');`,
   );
   const zipFile = join(outDir, 'zipLoops.mjs');
-  writeFileSync(zipFile, compile(readFileSync(join(WEB, 'src/lib/zipLoops.ts'), 'utf8')));
+  writeFileSync(join(outDir, 'zip-store.mjs'), compile(readFileSync(join(WEB, 'src/lib/zip-store.ts'), 'utf8')));
+  writeFileSync(zipFile, compile(readFileSync(join(WEB, 'src/lib/zipLoops.ts'), 'utf8')).replace("'./zip-store.ts'", "'./zip-store.mjs'"));
   const js = compile(readFileSync(join(WEB, 'src/components/LoopResults.tsx'), 'utf8'))
     .replace(/from ['"]@\/components\/LoopCard['"]/g, `from '${pathToFileURL(cardFile).href}'`)
     .replace(/from ['"]@\/lib\/play\/notation['"]/g, `from '${pathToFileURL(join(WEB, 'src/lib/play/notation.ts')).href}'`)
@@ -397,6 +485,94 @@ test('default seam (no deps injected): an ok fetch downloads a zip and shows no 
     });
   } finally {
     seen.restore();
+    cleanup();
+  }
+});
+
+test('phone: the ZIP waits for a tap on "Save ZIP", in the same button; "Download again" needs no second build', async () => {
+  const { mod, cleanup } = await loadLoopResults();
+  const seen = stubBrowser(() => okResp('wav'));
+  try {
+    await withDom(async (dom) => {
+      dom.window.matchMedia = (q) => ({ matches: q === '(hover: none) and (pointer: coarse)', addEventListener() {}, removeEventListener() {} });
+      const names = [];
+      dom.window.HTMLAnchorElement.prototype.click = function click() { names.push(this.download); };
+      const two = { ...job, loops: [cutLoop('a'), { ...cutLoop('b'), stem: 'bass' }] };
+      await dom.mount(React.createElement(mod.LoopResults, { job: two }));
+      const btn = dom.find('[data-testid="zip-loops"]');
+      const until = async (t) => {
+        for (let i = 0; i < 100 && btn.textContent !== t; i += 1) await dom.act(() => new Promise((r) => setTimeout(r, 5)));
+        assert.equal(btn.textContent, t);
+      };
+      btn.focus();
+      await dom.act(() => btn.click());
+      await until('Save ZIP of 2 loops');
+      assert.equal(seen.blobs.length, 0, 'nothing is saved without a tap');
+      assert.match(btn.className, /jp-primary/, 'it is the one thing to do');
+      assert.equal(btn.getAttribute('aria-disabled'), null);
+      assert.equal(dom.find('[data-testid="lp-results-announce"]').textContent, 'Your ZIP of 2 loops is ready to save.');
+      await dom.act(() => btn.click());
+      assert.equal(seen.blobs.length, 1, 'saved inside the tap');
+      assert.deepEqual(names, ['A Song-loops.zip']);
+      assert.equal(btn.textContent, 'Download again');
+      const asked = seen.fetched.length;
+      await dom.act(() => btn.click());
+      assert.deepEqual([seen.blobs.length, seen.fetched.length], [2, asked], 'the ZIP is still here');
+      assert.equal(dom.find('[data-testid="zip-loops"]'), btn, 'one button through every state: focus is kept');
+
+      // Another choice lets the waiting ZIP go.
+      const chip = dom.findAll('[data-testid="lp-chip"]')[0];
+      await dom.act(() => chip.click());
+      assert.equal(btn.textContent, 'Download 1 bass loop');
+      await dom.act(() => btn.click());
+      await until('Save ZIP of 1 bass loop');
+      await dom.act(() => chip.click());
+      assert.equal(btn.textContent, 'Download again', 'the first choice, saved before');
+      await dom.act(() => btn.click());
+      await until('Save ZIP of 2 loops');
+      delete dom.window.HTMLAnchorElement.prototype.click;
+      await dom.unmountAll();
+    });
+  } finally {
+    seen.restore();
+    cleanup();
+  }
+});
+
+test('Try again after a failed ZIP asks for fresh links first, and uses them', async () => {
+  const { mod, cleanup } = await loadLoopResults();
+  try {
+    await withDom(async (dom) => {
+      const zipped = [];
+      let reads = 0;
+      const deps = {
+        requestCut: async () => {},
+        refresh: async () => {
+          reads += 1;
+          if (reads === 1) throw new Error('offline');
+          return [{ ...cutLoop('a'), signed_url: 'https://signed/new' }];
+        },
+        zip: async (rows) => {
+          zipped.push(rows.map((r) => r.signed_url));
+          if (rows[0].signed_url !== 'https://signed/new') throw new Error('loop fetch failed: 403');
+        },
+      };
+      await dom.mount(React.createElement(mod.LoopResults, { job, deps }));
+      const press = () => dom.act(() => dom.find('[data-testid="zip-loops"]').click());
+      await press();
+      assert.equal(reads, 0, 'the first press uses the links it has');
+      assert.ok(dom.find('[data-testid="zip-error"]'));
+      await press();
+      assert.deepEqual(zipped, [['https://signed/a'], ['https://signed/a']], 'links could not be read: the old ones are tried');
+      assert.ok(dom.find('[data-testid="zip-error"]'));
+      await press();
+      assert.deepEqual(zipped[2], ['https://signed/new']);
+      assert.equal(dom.find('[data-testid="zip-error"]'), null);
+      await press();
+      assert.equal(reads, 2, 'links that worked are not read again');
+      await dom.unmountAll();
+    });
+  } finally {
     cleanup();
   }
 });

@@ -453,7 +453,7 @@ function routeStubs({ planCode, credits, quotaDenied = false, monthUsed = false 
       export const UNLIMITED_QUOTA_SENTINEL = 100000;
     `),
     admission: dataUrl(`
-      export const checkAdmission = async () => ({ allowed: true, error_code: null });
+      export const claimAccountSlot = async () => ({ allowed: true, error_code: null }); export const checkAdmission = async () => ({ allowed: true, error_code: null });
       export const RATE_WINDOW_MS = 60000;
       export const RATE_LIMIT = 5; export const IN_FLIGHT_STATUSES = ['queued']; export const anonJobMaxInFlight = () => 2; export const anonJobDailyCap = () => 10; export const anonJobCapsWhere = () => 'true'; export const checkAnonJobCaps = async () => ({ allowed: true, error_code: null }); export const lockAnonIp = async () => {}; export const hasAnonPresign = async () => true; export const presignRecordKey = (i, j) => 'presign:' + i + ':' + j; export const anonPresignedWhere = () => 'true'; export const recordAnonPresign = async () => {};
       export const checkUploadRate = async () => ({ allowed: true, error_code: null });

@@ -33,6 +33,24 @@ test('next.config.js keeps the settings the deleted next.config.mjs had', async 
   assert.deepEqual(cfg.transpilePackages, ['@stem-loops/types']);
 });
 
+test('the webpack disk cache is off in a Vercel build only (docs/ops/vercel-builds.md)', () => {
+  // Read from the file itself: withSentryConfig wraps `webpack` and needs a full build context.
+  const src = readFileSync(join(WEB, 'next.config.js'), 'utf8');
+  const body = src.match(/webpack: \((config, \{ dev \})\) => \{([\s\S]*?)\n  \},/);
+  assert.ok(body, 'the webpack option is gone from next.config.js');
+  const removed = [];
+  const run = (vercel, dev) => {
+    const config = { cache: { type: 'filesystem' } };
+    const fn = new Function('config', '{ dev }', 'process', 'rmSync', 'join', '__dirname', body[2]);
+    return fn(config, { dev }, { env: vercel ? { VERCEL: '1' } : {} }, (p) => removed.push(p), join, '/w').cache;
+  };
+  assert.deepEqual(run(false, false), { type: 'filesystem' });
+  assert.deepEqual(run(true, true), { type: 'filesystem' });
+  assert.deepEqual(removed, []);
+  assert.equal(run(true, false), false);
+  assert.deepEqual(removed, [join('/w', '.next/cache/webpack')]);
+});
+
 test('exactly one Next config file exists (no dead next.config.mjs / .ts beside the live .js)', () => {
   for (const f of ['next.config.mjs', 'next.config.ts', 'next.config.cjs']) {
     assert.equal(existsSync(join(WEB, f)), false, `${f} exists beside next.config.js; Next ignores it`);

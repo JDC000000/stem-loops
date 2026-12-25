@@ -109,6 +109,8 @@ export function HomeDemo() {
   const open = useCallback(async (song: DemoSong, from: HTMLButtonElement) => {
     // 29C: the switch pauses its loop, so two songs never play at once.
     window.dispatchEvent(new Event(DEMO_OPEN_EVENT));
+    // Any open takes the early-tap memory with it: a tap between mount and data-ready sets the class again.
+    document.documentElement.classList.remove(DEMO_EARLY_TAP_CLASS);
     opener.current = from;
     scrollAtTap.current = window.scrollY;
     if (location.hash === '#demo') dropDemoHash();

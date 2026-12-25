@@ -18,15 +18,21 @@ const graph = buildModuleGraph({ name: 'demo-layer-same-page-link', entries: ['c
           h('a', { href: '/', 'data-testid': 'start-new' }, h('span', null, 'Start a new song \u2192')),
           h('a', { href: '/#tool', 'data-testid': 'to-box' }, 'Paste a song'),
           h('a', { href: '/help', 'data-testid': 'help' }, 'Help'),
-          h('a', { href: '/', target: '_blank', 'data-testid': 'new-tab' }, 'New tab'));
+          h('a', { href: '/?x=1', 'data-testid': 'other-query' }, 'Other query'),
+          h('a', { href: '/', target: '_blank', 'data-testid': 'new-tab' }, 'New tab'),
+          h('a', { href: '/?from=ad', 'data-testid': 'other-search' }, 'Same page, other query'),
+          h('a', { href: 'https://example.com/', 'data-testid': 'other-site' }, 'Another site'));
       }`,
   } });
 after(() => { rmSync(graph.dir, { recursive: true, force: true }); });
 const React = (await import('react')).default;
 const { default: DemoPlayerLayer } = await import(graph.url('components/landing/DemoPlayerLayer.tsx'));
 
-async function layer(body) {
+async function layer(body, url = 'http://localhost:3000/') {
   await withDom(async (dom) => {
+    // happy-dom moves the URL while the click is still bubbling; a browser does not.
+    dom.window.happyDOM.settings.navigation.disableMainFrameNavigation = true;
+    dom.window.happyDOM.settings.navigation.disableFallbackToSetURL = true;
     let closed = 0;
     const followed = [];
     // Last in line: record whether the click would still navigate, then stop happy-dom doing it.
@@ -44,7 +50,7 @@ async function layer(body) {
       };
       await body({ dom, click, closed: () => closed, followed });
     } finally { dom.window.removeEventListener('click', onWin); await dom.unmountAll(); }
-  });
+  }, { url });
 }
 
 test('"Start a new song" (a link to the page under the layer) closes the layer and does not navigate', async () => {
@@ -63,7 +69,36 @@ test('links to another page, another place on this page, a new tab, or a modifie
     await click('new-tab');
     await click('start-new', { metaKey: true });
     await click('start-new', { ctrlKey: true });
+    await click('start-new', { shiftKey: true });
+    await click('start-new', { altKey: true });
+    await click('other-search');
+    await click('other-site');
     assert.equal(closed(), 0);
-    assert.deepEqual(followed.map(([, go]) => go), [true, true, true, true, true]);
+    assert.deepEqual(followed.map(([, go]) => go), [true, true, true, true, true, true, true, true, true]);
   });
+});
+
+test('another site, another query, shift/alt or middle-button, and a click already handled are left alone', async () => {
+  await layer(async ({ dom, click, closed }) => {
+    await click('other-site');
+    await click('other-query');
+    await click('start-new', { shiftKey: true });
+    await click('start-new', { altKey: true });
+    await click('start-new', { button: 1 });
+    const handled = (e) => e.preventDefault();
+    dom.window.document.addEventListener('click', handled, true);
+    await click('start-new');
+    dom.window.document.removeEventListener('click', handled, true);
+    assert.equal(closed(), 0);
+  });
+});
+
+test('"Start a new song" closes the layer when the page address carries a hash or a query', async () => {
+  for (const at of ['/#tool', '/?utm_source=newsletter']) {
+    await layer(async ({ dom, click, closed }) => {
+      assert.equal(dom.window.location.href, `http://localhost:3000${at}`);
+      await click('start-new');
+      assert.equal(closed(), 1, at);
+    }, `http://localhost:3000${at}`);
+  }
 });

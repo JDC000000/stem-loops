@@ -250,6 +250,7 @@ test('/loops intro: names the product, links sign-in with a return path to /loop
   // 29B round 2 A-Q8: the same links as every other public page's footer (SiteChrome.tsx SiteFooter).
   assert.deepEqual(links(foot).map((x) => x.href), ['/', '/history', '/loops', '/pricing', '/help', '/terms', '/privacy']);
   assert.deepEqual(links(foot).map((x) => x.text), ['Play along', 'Song library', 'Download loops', 'Pricing', 'Help', 'Terms', 'Privacy']);
+  assert.deepEqual([...foot.matchAll(/<nav aria-label="([^"]*)"/g)].map((m) => m[1]), ['Products', 'Help and legal']);
   assert.ok(!/<main[\s\S]*<footer[\s\S]*<\/main>/.test(html), 'the footer belongs outside <main>');
   // A signed-out page shows no song, no job and no API wiring.
   assert.doesNotMatch(html, /\/api\//);

@@ -35,7 +35,7 @@ export default function DemoPlayerLayer({ jobId, onClose, signedIn = false, back
       const a = e.target instanceof Element ? e.target.closest('a[href]') : null;
       if (!(a instanceof HTMLAnchorElement) || (a.target && a.target !== '_self')) return;
       const to = new URL(a.href, location.href);
-      if (to.origin !== location.origin || to.pathname !== location.pathname || to.search !== location.search || to.hash !== location.hash) return;
+      if (to.origin !== location.origin || to.pathname !== location.pathname || (to.search !== '' && to.search !== location.search) || (to.hash !== '' && to.hash !== location.hash)) return;
       e.preventDefault();
       closeRef.current();
     };

@@ -61,9 +61,13 @@ test('the landing layout runs the demo boot snippet', () => {
   assert.match(src, /__html: INLINE_BOOT/);
 });
 
-async function card(body, { early }) {
+async function card(body, { early, lineOnly = false }) {
   await withDom(async (dom) => {
     const prev = globalThis.fetch;
+    // No layout under happy-dom: say which full-song button is on screen.
+    const proto = dom.window.HTMLElement.prototype;
+    const rects = Object.getOwnPropertyDescriptor(proto, 'getClientRects');
+    if (lineOnly) proto.getClientRects = function () { return this.getAttribute('data-testid') === 'home-demo-line' ? [{}] : []; };
     const calls = [];
     globalThis.fetch = async (url) => {
       calls.push(String(url));
@@ -74,7 +78,10 @@ async function card(body, { early }) {
       await dom.mount(React.createElement(HomeDemo));
       for (let i = 0; i < 20 && !q(dom, 'demo-layer'); i++) await dom.act(() => new Promise((r) => setTimeout(r, 20)));
       await body({ dom, calls });
-    } finally { globalThis.fetch = prev; html(dom).remove(DEMO_EARLY_TAP_CLASS); await dom.unmountAll(); }
+    } finally {
+      globalThis.fetch = prev; html(dom).remove(DEMO_EARLY_TAP_CLASS); await dom.unmountAll();
+      if (lineOnly) { if (rects) Object.defineProperty(proto, 'getClientRects', rects); else delete proto.getClientRects; }
+    }
   });
 }
 
@@ -100,4 +107,42 @@ test('mounted with no early tap: nothing opens until a tap', async () => {
     assert.equal(q(dom, 'home-demo').getAttribute('data-demo-state'), 'poster');
     assert.equal(q(dom, 'home-demo-play').getAttribute('data-ready'), 'true');
   }, { early: false });
+});
+
+test('early tap with the one line on screen instead of the card (a returning player\u2019s phone): focus goes back to the line', async () => {
+  await card(async ({ dom }) => {
+    assert.ok(q(dom, 'demo-layer'));
+    await dom.act(() => { q(dom, 'demo-layer').click(); });
+    await dom.act();
+    assert.ok(dom.document.activeElement === q(dom, 'home-demo-line'), 'focus goes back to Try a demo song');
+  }, { early: true, lineOnly: true });
+});
+
+test('a tap the page handles itself leaves no early-tap memory behind', async () => {
+  await card(async ({ dom }) => {
+    // What the boot script does for a tap that lands after mount but before data-ready is on the button.
+    html(dom).add(DEMO_EARLY_TAP_CLASS);
+    await dom.act(() => { q(dom, 'home-demo-play').click(); });
+    for (let i = 0; i < 20 && !q(dom, 'demo-layer'); i++) await dom.act(() => new Promise((r) => setTimeout(r, 20)));
+    assert.ok(q(dom, 'demo-layer'));
+    assert.equal(html(dom).contains(DEMO_EARLY_TAP_CLASS), false, 'or the player would open by itself the next time this card mounts');
+  }, { early: false });
+});
+
+test('returning phone (the card is hidden, the one line shows): the early tap opens from the line, and focus returns to it', async () => {
+  await withDom(async (dom) => {
+    const proto = dom.window.Element.prototype;
+    const real = proto.getClientRects;
+    proto.getClientRects = function () { return this.dataset.testid === 'home-demo-play' ? [] : [{}]; };
+    const prev = globalThis.fetch;
+    globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ demos: [{ id: 'demo-1', slug: 'lucky-ticket' }] }) });
+    try {
+      html(dom).add(DEMO_EARLY_TAP_CLASS);
+      await dom.mount(React.createElement(HomeDemo));
+      for (let i = 0; i < 20 && !q(dom, 'demo-layer'); i++) await dom.act(() => new Promise((r) => setTimeout(r, 20)));
+      await dom.act(() => { q(dom, 'demo-layer').click(); });
+      await dom.act();
+      assert.ok(dom.document.activeElement === q(dom, 'home-demo-line'), 'focus goes back to the one line');
+    } finally { proto.getClientRects = real; globalThis.fetch = prev; html(dom).remove(DEMO_EARLY_TAP_CLASS); await dom.unmountAll(); }
+  });
 });

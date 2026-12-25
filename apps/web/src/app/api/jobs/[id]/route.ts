@@ -10,6 +10,9 @@ import { songPartsFromEvents } from '@/lib/song-parts';
 import { clientIpHashOf } from '@/lib/client-ip';
 import { admitJobRead, jobReadRetryAfterSec } from '@/lib/read-rate-limit';
 import { scheduleJobReadEmails } from '@/lib/emails/lifecycle';
+import { getUser } from '@/lib/auth/supabase';
+import { deleteOwnedSong } from '@/lib/library-server';
+import { BAD_ORIGIN, crossOriginRefusal } from '@/lib/same-origin';
 // OWNERSHIP: a job with a user_id is readable only by that user; an anonymous job
 // (user_id NULL) is readable by anyone holding its id; a DEMO song (is_demo, Slice 2a,
 // DB-12a) is readable by everyone, signed out included, and its reads are rate-limited
@@ -197,5 +200,30 @@ export async function GET(request: NextRequest, props: { params: Promise<{ id: s
     Sentry.captureException(err);
     console.error(`GET /api/jobs/${params.id} error:`, err);
     return NextResponse.json({ error_code: 'INTERNAL_ERROR', message: 'Internal server error' }, { status: 500, headers: NO_STORE });
+  }
+}
+
+// DELETE /api/jobs/:id: "Delete song" in the library (JON 30B-DELETE). For good, and only the
+// owner's: anyone else's song, a demo song, one that is not finished and one that is already gone
+// are the same 404 as a missing job. What it does: lib/library-server.ts deleteOwnedSong.
+//
+// Errors: 401 AUTH_REQUIRED · 403 BAD_ORIGIN · 404 NOT_FOUND · 409 LOOPS_RUNNING · 500 INTERNAL_ERROR
+export async function DELETE(request: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
+  const fail = (status: number, error_code: string, message: string) =>
+    NextResponse.json({ error_code, message }, { status, headers: NO_STORE });
+  const refusal = crossOriginRefusal(request);
+  if (refusal) return fail(403, BAD_ORIGIN, refusal);
+  try {
+    const user = await getUser();
+    if (!user) return fail(401, 'AUTH_REQUIRED', 'Sign in again to delete this song.');
+    const result = UUID_RE.test(params.id) ? await deleteOwnedSong(db, user.user_id, params.id) : 'not_found';
+    if (result === 'not_found') return fail(404, 'NOT_FOUND', 'That song is not in your library.');
+    if (result === 'loops_running') return fail(409, 'LOOPS_RUNNING', 'Loops are being made from this song. Try again in a few minutes.');
+    return NextResponse.json({ ok: true }, { headers: NO_STORE });
+  } catch (err) {
+    Sentry.captureException(err);
+    console.error('DELETE /api/jobs/:id error:', err instanceof Error ? err.message : 'unknown');
+    return fail(500, 'INTERNAL_ERROR', 'We could not delete that song. Please try again.');
   }
 }

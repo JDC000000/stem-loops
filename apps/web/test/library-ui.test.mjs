@@ -23,10 +23,12 @@ const SESSION_COOKIE = 'sb-test-auth-token=x';
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => readFileSync(join(WEB, p), 'utf8');
 
+/** Ids the page dropped from this browser's own history. */
+globalThis.__forgotten = [];
 const graph = buildModuleGraph({
   name: 'library-ui',
   entries: ['app/history/page.tsx'],
-  overrides: { 'lib/history.ts': 'export const getHistoryEntries = () => [];' },
+  overrides: { 'lib/history.ts': 'export const getHistoryEntries = () => []; export const removeFromHistory = (id) => { globalThis.__forgotten.push(id); };' },
 });
 const React = (await import('react')).default;
 const HistoryPage = (await import(graph.url('app/history/page.tsx'))).default;
@@ -319,6 +321,117 @@ test('AC 11: Remove asks first; confirming deletes the entry and the row goes', 
       assert.deepEqual(f.calls.filter((c) => c.method === 'DELETE').map((c) => c.url), [`/api/library/${LINK}`]);
       assert.equal(entryRow(dom, LINK), null, 'the row is gone');
       assert.ok(entryRow(dom, UPLOAD), 'the other row stays');
+    } finally {
+      f.restore();
+    }
+  });
+});
+
+const liveRow = (dom) => dom.find(`a[href="/jobs/${LIVE}"]`);
+const bin = (dom) => dom.find('[data-testid="library-delete"]');
+async function openDelete(dom) {
+  await mountPage(dom);
+  await dom.act(() => bin(dom).click());
+  return dom.find('[data-testid="library-remove-sheet"]');
+}
+const confirmDelete = async (dom) => {
+  await dom.act(() => dom.find('[data-testid="library-remove-confirm"]').click());
+  await dom.act(() => new Promise((r) => setTimeout(r, 0)));
+};
+const deletes = (f) => f.calls.filter((c) => c.method === 'DELETE').map((c) => c.url);
+
+test('Delete song: asks first and says what goes; confirming deletes the song, its row and what this device kept', async () => {
+  await withDom(async (dom) => {
+    globalThis.__forgotten.length = 0;
+    const f = stubFetch((url, init) => (init.method === 'DELETE' ? [200, { ok: true }] : [200, LIBRARY]));
+    try {
+      const sheet = await openDelete(dom);
+      assert.equal(bin(dom).getAttribute('aria-label'), 'Delete song: Offline cover');
+      assert.equal(bin(dom).closest('a'), null, 'beside the link, not inside it');
+      assert.match(sheet.textContent, /Delete “Offline cover”\?/);
+      assert.match(sheet.textContent, /Its files are deleted, and it stops playing in your sets and in sets you shared\. You don’t get the monthly song back\. This can’t be undone\./);
+      assert.equal(dom.find('[data-testid="library-remove-confirm"]').textContent, 'Delete song');
+      assert.deepEqual(deletes(f), [], 'nothing deleted before the confirm');
+      await confirmDelete(dom);
+      assert.deepEqual(deletes(f), [`/api/jobs/${LIVE}`]);
+      assert.equal(liveRow(dom), null, 'the row is gone');
+      assert.ok(entryRow(dom, LINK) && entryRow(dom, UPLOAD), 'the other rows stay');
+      assert.equal(dom.find('[data-testid="library-removed-note"]').textContent, 'Deleted “Offline cover”.');
+      assert.deepEqual(globalThis.__forgotten, [LIVE], 'or it would come back as a bare row of this browser');
+    } finally {
+      f.restore();
+    }
+  });
+});
+
+test('Delete song: a refusal keeps the song and says why; "Keep it" sends nothing; already gone counts as deleted', async () => {
+  for (const [status, body, gone] of [
+    [409, { message: 'Loops are being made from this song. Try again in a few minutes.' }, false],
+    [500, {}, false],
+    [404, { message: 'That song is not in your library.' }, true],
+  ]) {
+    await withDom(async (dom) => {
+      globalThis.__forgotten.length = 0;
+      const f = stubFetch((url, init) => (init.method === 'DELETE' ? [status, body] : [200, LIBRARY]));
+      try {
+        const sheet = await openDelete(dom);
+        await confirmDelete(dom);
+        assert.equal(liveRow(dom) === null, gone, String(status));
+        if (!gone) {
+          assert.equal(sheet.querySelector('[role="alert"]').textContent, body.message ?? 'We could not delete that song. Please try again.');
+          assert.deepEqual(globalThis.__forgotten, []);
+        }
+      } finally {
+        f.restore();
+      }
+    });
+  }
+  await withDom(async (dom) => {
+    const f = stubFetch(() => [200, LIBRARY]);
+    try {
+      const sheet = await openDelete(dom);
+      await dom.act(() => [...sheet.querySelectorAll('button')].find((b) => b.textContent === 'Keep it').click());
+      assert.deepEqual(deletes(f), []);
+      assert.ok(liveRow(dom));
+    } finally {
+      f.restore();
+    }
+  });
+});
+
+test('Delete song: two taps on the confirm send one request, and the sheet stays until the answer', async () => {
+  await withDom(async (dom) => {
+    let answer;
+    const f = stubFetch(() => [200, LIBRARY]);
+    const base = globalThis.fetch;
+    globalThis.fetch = (url, init) => (init?.method === 'DELETE' ? (base(url, init), new Promise((r) => { answer = () => r({ ok: true, status: 200, json: async () => ({}) }); })) : base(url, init));
+    try {
+      const sheet = await openDelete(dom);
+      const yes = dom.find('[data-testid="library-remove-confirm"]');
+      await dom.act(() => yes.click());
+      await dom.act(() => yes.click());
+      assert.equal(yes.textContent, 'Deleting…');
+      await dom.act(() => [...sheet.querySelectorAll('button')].find((b) => b.textContent === 'Keep it').click());
+      assert.ok(dom.find('[data-testid="library-remove-confirm"]'), 'still open');
+      assert.equal(deletes(f).length, 1);
+      await dom.act(() => answer());
+      await dom.act(() => new Promise((r) => setTimeout(r, 0)));
+      assert.equal(liveRow(dom), null);
+    } finally {
+      f.restore();
+    }
+  });
+});
+
+test('Delete song: only on a finished song of the account; not on a demo, a failed one or one in the making', async () => {
+  await withDom(async (dom) => {
+    const one = LIBRARY.songs[0];
+    const songs = [{ ...one, status: 'failed' }, { ...one, id: NEWJOB, status: 'separating' }, { ...one, id: LINK2, is_demo: true }];
+    const f = stubFetch(() => [200, { ...LIBRARY, songs }]);
+    try {
+      await mountPage(dom);
+      assert.equal(dom.window.document.querySelectorAll('a.jp-row[data-source="library"]').length, 3);
+      assert.equal(bin(dom), null);
     } finally {
       f.restore();
     }

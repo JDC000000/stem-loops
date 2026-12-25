@@ -15,7 +15,7 @@ import {
 const graph = buildModuleGraph({
   name: 'demo-sets',
   entries: ['components/library/DemoSets.tsx', 'app/history/page.tsx', 'components/setlists/SetListsIndex.tsx'],
-  overrides: { 'lib/history.ts': 'export const getHistoryEntries = () => globalThis.__browserSongs ?? [];' },
+  overrides: { 'lib/history.ts': 'export const getHistoryEntries = () => globalThis.__browserSongs ?? []; export const removeFromHistory = () => {};' },
 });
 const React = (await import('react')).default;
 const { DemoSets, DEMO_SETS_FOLD_FROM } = await import(graph.url('components/library/DemoSets.tsx'));

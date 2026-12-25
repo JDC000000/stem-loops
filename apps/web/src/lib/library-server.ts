@@ -93,6 +93,50 @@ export async function removeOwnedEntry(db: Queryable, userId: string, entryId: s
   }
 }
 
+export type DeleteSongResult = 'deleted' | 'not_found' | 'loops_running';
+
+/**
+ * Delete one of the caller's songs that still plays (JON 30B-DELETE). For good, like the end of
+ * its retention, only now: every route answers 404 at once, and the worker's retention sweep
+ * (cleanup.py, every 15 minutes) deletes the files and the row. One UPDATE does it:
+ *   expires_at -> created_at   the shape account deletion uses (api/users/me): it is in the past and
+ *                              off the INSERT default, so no plan keeps the song (lib/retention.ts).
+ *   user_id -> NULL            the sweep writes a library entry ("Audio expired") and the bandmates'
+ *                              chord copies only for a song with an owner. A deleted one leaves neither.
+ *   client_ip_hash,            so the row counts as nobody's signed-out song (lib/admission.ts) and no
+ *   client_fingerprint         account can claim it (api/users/me/claim-jobs). NOT 'purged': the sweep
+ *                              skips that mark, and the files would stay.
+ * Its entry from an earlier, expired copy of the same link goes too, and with it the bandmates'
+ * kept chords of that copy. The monthly song is not given back: no usage row is touched.
+ * Only a finished song: one in the making has no Delete, and a failed one doesn't play. A song whose
+ * loops are being cut waits, or the cutter could write files after the sweep took the row.
+ */
+export async function deleteOwnedSong(db: { tx: <T>(fn: (c: Queryable) => Promise<T>) => Promise<T> }, userId: string, jobId: string): Promise<DeleteSongResult> {
+  return db.tx(async (c) => {
+    // FOR UPDATE also holds back a new loop_requests row (its foreign key locks this one).
+    const job = await c.query(
+      `SELECT jobs.youtube_url FROM jobs
+        WHERE jobs.id = $1::uuid AND jobs.user_id = $2::uuid AND jobs.status = 'done' AND NOT jobs.is_demo
+          AND ${JOB_RETAINED_UNTIL_SQL} > now()
+        FOR UPDATE`,
+      [jobId, userId],
+    );
+    const row = job.rows[0] as { youtube_url: string | null } | undefined;
+    if (!row) return 'not_found';
+    const cutting = await c.query(`SELECT 1 FROM loop_requests WHERE job_id = $1::uuid AND status IN ('queued', 'running') LIMIT 1`, [jobId]);
+    if (cutting.rows.length) return 'loops_running';
+    await c.query(
+      `UPDATE jobs SET user_id = NULL, expires_at = LEAST(expires_at, created_at), client_ip_hash = 'deleted', client_fingerprint = 'deleted'
+        WHERE id = $1::uuid`,
+      [jobId],
+    );
+    if (row.youtube_url) {
+      await c.query(`DELETE FROM library_entries WHERE user_id = $1::uuid AND youtube_url = $2`, [userId, row.youtube_url]);
+    }
+    return 'deleted';
+  });
+}
+
 /** Thrown by Re-make's beforeInsert when the entry was removed while the request was in flight. */
 export class EntryGone extends Error {
   constructor() {

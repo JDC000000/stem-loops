@@ -105,6 +105,8 @@ export const SIGN_UP_AFTER_SEC = 15;
 export const SIGN_UP_TITLE = 'Play along with your own songs';
 export const SIGN_UP_TEXT = 'Paste a link to a song and play along with its parts, like this one.';
 export const SIGN_UP_ACTION = 'Start free';
+/** QA F1: the tail of a double tap on the title must not land on Song info's backdrop and close it. */
+const INFO_REPEAT_GUARD_MS = 400;
 /** Closing the card keeps it closed for the rest of this browser session. */
 export const SIGN_UP_DISMISSED_KEY = 'sl.play.signUpCardClosed.v1';
 /** Whether the card shows: signed out (an href), not closed, and the visitor has played a
@@ -941,6 +943,8 @@ export function PlayerScreen(props: ScreenProps) {
   const [infoOpen, setInfoOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement | null>(null);
+  /** QA F1: the title opens Song info too; focus goes back to whichever opened it. */
+  const infoOpener = useRef<HTMLElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   // #742: the control that opened "All chords" (the ⋯ button for the menu item, whose own
   // button is unmounted by the same click; the aside button otherwise).
@@ -1471,7 +1475,22 @@ export function PlayerScreen(props: ScreenProps) {
               heaviest; a long one is cut with an ellipsis (CSS) and named in full by `title`
               (the h1's own text stays whole, so a screen reader hears all of it). */}
           <h1 className={styles.title} data-testid="player-title" title={songTitle}>
-            {shownName.song}
+            {/* QA F1 (12-24): a long title is cut to one line, so a tap on it opens Song info, which
+                shows the whole name. The chords keep every pixel on every phone. */}
+            <button
+              type="button"
+              className={styles.titleButton}
+              aria-haspopup="dialog"
+              aria-describedby="player-title-hint"
+              onClick={(e) => {
+                infoOpener.current = e.currentTarget;
+                setMenuOpen(false);
+                setInfoOpen(true);
+              }}
+              data-testid="player-title-open"
+            >
+              {shownName.song}
+            </button>
           </h1>
           {facts || shownName.artist || badge ? (
             <span className={styles.sub} data-testid="player-meta">
@@ -1491,6 +1510,9 @@ export function PlayerScreen(props: ScreenProps) {
               ) : null}
             </span>
           ) : null}
+          <span id="player-title-hint" hidden>
+            Opens Song info
+          </span>
         </div>
         <div className={styles.menuWrap}>
           <button
@@ -1564,6 +1586,7 @@ export function PlayerScreen(props: ScreenProps) {
                 type="button"
                 className={styles.menuItem}
                 onClick={() => {
+                  infoOpener.current = null;
                   setMenuOpen(false);
                   setInfoOpen(true);
                 }}
@@ -1919,7 +1942,7 @@ export function PlayerScreen(props: ScreenProps) {
       <NamePart
         open={naming !== null}
         onClose={() => setNamingPart(null)}
-        returnFocus={() => menuButton.current}
+        returnFocus={() => (infoOpener.current?.isConnected ? infoOpener.current : menuButton.current)}
         current={naming === null ? '' : names[naming]}
         time={naming === null ? '' : times[naming]}
         chosen={naming === null ? null : namingSaved !== null ? (isChoice(namingSaved) ? namingSaved : null) : reliableSectionName(sections[naming])}
@@ -1931,7 +1954,7 @@ export function PlayerScreen(props: ScreenProps) {
       <RenameParts
         open={renameOpen}
         onClose={() => setRenameOpen(false)}
-        returnFocus={() => menuButton.current}
+        returnFocus={() => (infoOpener.current?.isConnected ? infoOpener.current : menuButton.current)}
         defaults={defaultNames}
         current={savedNames.map((n, i) => n ?? defaultNames[i])}
         times={times}
@@ -1943,7 +1966,7 @@ export function PlayerScreen(props: ScreenProps) {
         }}
       />
 
-      <Sheet open={infoOpen} onClose={() => setInfoOpen(false)} labelledBy="info-title" returnFocus={() => menuButton.current} testId="info-sheet">
+      <Sheet open={infoOpen} onClose={() => setInfoOpen(false)} labelledBy="info-title" returnFocus={() => infoOpener.current ?? menuButton.current} testId="info-sheet" backdropHoldMs={INFO_REPEAT_GUARD_MS}>
         <div className={styles.sheetHead}>
           <h2 id="info-title" className={styles.sheetTitle}>
             Song info

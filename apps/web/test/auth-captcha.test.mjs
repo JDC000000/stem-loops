@@ -592,3 +592,13 @@ test('Create account with a song link waiting keeps the Google sentence', async 
     } finally { delete globalThis.__client; delete globalThis.__w; }
   });
 });
+test('a bot check refusal that arrives after "Create account" keeps the Google hint', () => withForm(LoginForm, { botCheck: true }, async (f) => {
+  await f.press(OPEN); await f.fill(); await f.solve('t1');
+  let answer;
+  globalThis.__client.auth.signInWithPassword = () => new Promise((r) => { answer = r; });
+  await f.submit();
+  await f.press('New here? Create account');
+  await f.dom.act(async () => { answer({ error: { code: 'captcha_failed', message: 'x' } }); await new Promise((r) => setTimeout(r, 0)); });
+  assert.equal(f.dom.find('h1').textContent, 'Create account');
+  assert.equal(f.alert(), copy.BOT_CHECK_REFUSED);
+}));

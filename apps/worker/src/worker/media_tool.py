@@ -22,6 +22,8 @@ import os
 import resource
 import subprocess
 import sys
+import threading
+from typing import BinaryIO
 
 from .errors import InternalError
 from .logger import log_structured
@@ -34,6 +36,11 @@ MEMORY_ENV = "MEDIA_TOOL_MEMORY_MB"
 MEMORY_DEFAULT_MB = 1024
 # A typo must not refuse every upload: anything below this is treated as invalid.
 MEMORY_MIN_MB = 512
+
+# How much of the tool's stdout and of its stderr is kept, from the start. ffprobe answers with one
+# number and we log 200 characters of an error; the rest is read and thrown away, so the tool never
+# blocks on a full pipe and its messages never fill this process's memory.
+OUTPUT_KEPT_BYTES = 64 * 1024
 
 # What ffmpeg needs, and nothing else: no database, storage or provider credential.
 _ENV_ALLOWED = frozenset(
@@ -93,21 +100,44 @@ def _limited(cmd: list[str], timeout_s: float) -> list[str]:
     return ["/bin/sh", "-c", _SCRIPT, "media-tool", kib, str(cpu_s), *cmd]
 
 
+def _keep_start(pipe: BinaryIO, kept: bytearray) -> None:
+    """Read ``pipe`` to its end and keep only the first ``OUTPUT_KEPT_BYTES``."""
+    with pipe:
+        while chunk := pipe.read1(OUTPUT_KEPT_BYTES):
+            kept += chunk[: OUTPUT_KEPT_BYTES - len(kept)]
+
+
 def run_media_tool(cmd: list[str], *, timeout_s: float) -> subprocess.CompletedProcess:
-    """``subprocess.run`` for one ffmpeg / ffprobe call on an upload. Raises
-    ``subprocess.TimeoutExpired`` like it, and ``InternalError`` (ours, not the file's) when the
-    limits could not be set or the tool could not be started."""
-    proc = subprocess.run(
+    """``subprocess.run`` for one ffmpeg / ffprobe call on an upload, keeping only the start of
+    what the tool prints. Raises ``subprocess.TimeoutExpired`` like it, and ``InternalError`` (ours,
+    not the file's) when the limits could not be set or the tool could not be started."""
+    out, err = bytearray(), bytearray()
+    with subprocess.Popen(
         _limited(cmd, timeout_s),
-        capture_output=True,
-        text=True,
-        errors="replace",  # tags in the file can hold any bytes
         stdin=subprocess.DEVNULL,
-        timeout=timeout_s,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         env=media_tool_env(),
-    )
-    if proc.returncode == _LIMIT_NOT_SET:
+    ) as child:
+        readers = [
+            threading.Thread(target=_keep_start, args=pair, daemon=True)
+            for pair in ((child.stdout, out), (child.stderr, err))
+        ]
+        try:
+            for reader in readers:
+                reader.start()
+            code = child.wait(timeout=timeout_s)
+        except BaseException:
+            child.kill()
+            raise
+        finally:
+            for reader in readers:
+                if reader.ident is not None:
+                    reader.join()  # ends with the tool: it has no children to hold the pipe
+    # tags in the file can hold any bytes
+    stdout, stderr = (bytes(b).decode("utf-8", "replace") for b in (out, err))
+    if code == _LIMIT_NOT_SET:
         raise InternalError("media tool limits could not be set")
-    if proc.returncode in _NOT_STARTED:
-        raise InternalError(f"media tool did not start: {proc.stderr[:200]}")
-    return proc
+    if code in _NOT_STARTED:
+        raise InternalError(f"media tool did not start: {stderr[:200]}")
+    return subprocess.CompletedProcess(cmd, code, stdout, stderr)

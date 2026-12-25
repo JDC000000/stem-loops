@@ -295,6 +295,22 @@ test('toggle: on -> tap -> PATCH {on:false} -> Off; tap again -> On', async () =
   ]);
 });
 
+// QA round 3 F6 (29C): the switch's accessible name holds its visible text, so "click Turn off" (voice
+// control) finds it (WCAG 2.5.3 label in name). The name is built from aria-labelledby's ids, in order.
+test('F6: the switch is named by the label AND its own visible text, in every state', async () => {
+  const nameOf = (el) => (el.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(Boolean)
+    .map((id) => el.ownerDocument.getElementById(id)?.textContent ?? '').join(' ').replace(/\s+/g, ' ').trim();
+  await withToggle('on', (b) => ok(b.on), async ({ sw, click }) => {
+    assert.equal(nameOf(sw()), 'Song emails: On Turn off');
+    assert.ok(nameOf(sw()).includes(sw().textContent), 'the visible text is not in the name');
+    await click();
+    assert.equal(nameOf(sw()), 'Song emails: Off Turn on');
+  });
+  await withToggle('unavailable', () => ok(true), async ({ sw }) => {
+    assert.ok(nameOf(sw()).endsWith(sw().textContent), `name "${nameOf(sw())}" misses "${sw().textContent}"`);
+  });
+});
+
 test('toggle: a refused save does not move the switch and says why', async () => {
   await withToggle('off', () => ({ status: 401, json: async () => ({ error: 'Sign in first.' }) }), async ({ state, alert, click }) => {
     assert.equal(state(), 'Off');

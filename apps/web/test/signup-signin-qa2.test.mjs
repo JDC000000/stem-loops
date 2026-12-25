@@ -80,6 +80,31 @@ test('A-Q1: "Back to sign in" leaves the sent screen for the sign-in form, addre
   assert.equal(dom.find('input[type="password"]').value, '');
 }));
 
+test('A-Q1: the sent screen names the address that was sent, not what the field holds by then', () => withSignup(async (dom, { widget }) => {
+  let release;
+  const stub = globalThis.fetch; // put back below: withDom refuses a fetch changed inside it
+  globalThis.fetch = () => new Promise((r) => { release = () => r({ ok: true, status: 200, json: async () => ({ ok: true, needs_confirmation: true }) }); });
+  await dom.act(async () => { widget().onVerify('tok-1'); });
+  await submitForm(dom);
+  await dom.act(async () => { typeInto(dom.find('input[type="email"]'), 'someone.else@example.com'); });
+  await dom.act(async () => { release(); await tick(); await tick(); });
+  globalThis.fetch = stub;
+  assert.equal(dom.find('[data-testid="signup-sent"] strong').textContent, EMAIL);
+  assert.doesNotMatch(dom.document.body.textContent, /someone\.else@example\.com/);
+}));
+
+test('A-Q1: "Use a different email" brings the form back: address kept, password empty, bot check to do again', () => withSignup(async (dom, { widget, sent }) => {
+  await dom.act(async () => { widget().onVerify('tok-1'); });
+  await submitForm(dom);
+  await dom.act(async () => { dom.find('[data-testid="signup-sent-change"]').click(); });
+  assert.equal(dom.find('h1').textContent, 'Create account');
+  assert.equal(dom.find('input[type="email"]').value, EMAIL);
+  assert.equal(dom.find('input[autocomplete="new-password"]').value, '');
+  assert.equal(dom.find('button[type="submit"]').disabled, true, 'the spent token does not carry over');
+  assert.match(dom.document.body.textContent, BOT_PROMPT);
+  assert.equal(sent.length, 1, 'nothing more was sent');
+}));
+
 test('A-Q1: a sign-up refused by the server keeps the form and its error (no sent screen)', () => withSignup(async (dom, { widget }) => {
   await dom.act(async () => { widget().onVerify('tok-1'); });
   await submitForm(dom);
@@ -160,6 +185,14 @@ test('A-Q2: a link saved for another round trip does not count', async () => {
 test('A-Q2: no song marker, no song line of either kind', async () => {
   await withDom(async (dom) => {
     await dom.mount(React.createElement(Form, { returnTo: '/account' }));
+    assert.equal(waiting(dom), null);
+    assert.equal(gone(dom), null);
+  });
+});
+
+test('A-Q2: beside a ?error= message neither song line shows', async () => {
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(Form, { returnTo: pendingReturnTo(NONCE), initialError: 'auth_link_expired' }));
     assert.equal(waiting(dom), null);
     assert.equal(gone(dom), null);
   });

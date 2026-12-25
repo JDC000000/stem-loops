@@ -19,6 +19,9 @@ import { Journey, mintUser, newContext, sql } from './lib.mjs';
 
 export const id = 'j11-library';
 
+/** The confirm sheet ignores taps for 500 ms after it opens (LibraryList DELETE_REPEAT_GUARD_MS). */
+const DELETE_GUARD_MS = 600;
+
 const VIEWPORTS = [
   { width: 390, height: 844 },
   { width: 360, height: 800 },
@@ -120,6 +123,7 @@ async function walk(j, vp, user) {
     await up.locator('[data-testid="library-remove"]').tap();
     await page.locator('[data-testid="library-remove-sheet"]').waitFor({ timeout: 10_000 });
     await j.shot(page, `${tag}-05-remove-confirm`, { fullPage: false });
+    await page.waitForTimeout(DELETE_GUARD_MS);
     await page.locator('[data-testid="library-remove-confirm"]').tap();
     await up.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {});
     j.check(`${tag}: Remove deleted the entry`, sql(`SELECT count(*) FROM library_entries WHERE id = '${ids.upload}'`) === '0');
@@ -133,6 +137,7 @@ async function walk(j, vp, user) {
     await page.locator('[data-testid="library-remove-sheet"]').waitFor({ timeout: 10_000 });
     j.check(`${tag}: nothing is deleted before the confirm`, sql(`SELECT user_id IS NOT NULL FROM jobs WHERE id = '${playing}'`) === 't');
     await j.shot(page, `${tag}-06-delete-confirm`, { fullPage: false });
+    await page.waitForTimeout(DELETE_GUARD_MS);
     await page.locator('[data-testid="library-remove-confirm"]').tap();
     await song.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {});
     await page.reload();

@@ -40,6 +40,7 @@ const pack = React.createElement(CreditPackCheckout, { returnTo: '/pricing' }, R
 
 test('plan button: the limit sentence on 429, the general one otherwise', async () => {
   assert.equal((await answer(LIMITED, plan, ['button'])).text, SENTENCE);
+  assert.equal((await answer([409, { error: 'Finish there.', code: 'CHECKOUT_SUPERSEDED' }], plan, ['button'])).text, 'Finish there.');
   for (const other of [[502, { error: 'x', code: 'CHECKOUT_FAILED' }], [429, null]]) {
     assert.match((await answer(other, plan, ['button'])).text, /^Billing is temporarily unavailable/);
   }

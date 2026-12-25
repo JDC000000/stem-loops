@@ -69,6 +69,11 @@ export const ERROR_COPY: Record<string, { headline: string; action: string }> = 
     headline: 'You already have a plan.',
     action: 'To change or cancel it, use Manage subscription on your Account page.',
   },
+  // Mirrors lib/billing/checkout-guard.ts CHECKOUT_SUPERSEDED_COPY (HTTP 409).
+  CHECKOUT_SUPERSEDED: {
+    headline: 'Checkout was opened in two tabs at the same time.',
+    action: 'Finish it in the other tab, or press the button again to start here.',
+  },
   ENTITLEMENT_UNAVAILABLE: {
     headline: "We couldn't verify your plan right now.",
     action: 'Refresh in a moment — your access will be back as soon as billing is reachable.',

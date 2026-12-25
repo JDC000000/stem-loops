@@ -1055,7 +1055,9 @@ const NOW_E387 = {
 };
 const TITLE_M = () => {
   const h1 = document.querySelector('[data-testid="player-title"]');
-  const c = getComputedStyle(h1);
+  // QA F1 (12-24): the text sits in a button (tap = Song info); that button draws the cut.
+  const cut = h1.querySelector('[data-testid="player-title-open"]') ?? h1;
+  const c = getComputedStyle(cut);
   const lineH = Number.parseFloat(c.lineHeight);
   const now = document.querySelector('[data-testid="playhead-now-name"]');
   const box = (el) => {
@@ -1065,7 +1067,19 @@ const TITLE_M = () => {
   };
   return {
     text: h1.textContent, attr: h1.getAttribute('title'),
-    clientH: h1.clientHeight, scrollH: h1.scrollHeight, clientW: h1.clientWidth, scrollW: h1.scrollWidth,
+    // Height from the h1 (the one 26px line the header holds); a second line inside the button,
+    // whose 44px tap box is drawn past the h1 by its padding, counts too.
+    clientH: h1.clientHeight,
+    scrollH: cut === h1 ? h1.scrollHeight : Math.max(h1.clientHeight, cut.scrollHeight - Number.parseFloat(c.paddingTop) - Number.parseFloat(c.paddingBottom)),
+    clientW: cut.clientWidth, scrollW: cut.scrollWidth,
+    // QA F1 R3: how many 1px rows of the title button take a tap (on screen, not covered).
+    tap: cut === h1 ? null : (() => {
+      const r = cut.getBoundingClientRect();
+      const x = r.left + Math.min(r.width, 40) / 2;
+      let rows = 0;
+      for (let y = Math.ceil(r.top); y < r.bottom; y++) if (document.elementFromPoint(x, y)?.closest('[data-testid="player-title-open"]') === cut) rows++;
+      return { rows, h: r.height, w: r.width };
+    })(),
     lineH, fontPx: Number.parseFloat(c.fontSize), whiteSpace: c.whiteSpace, clamp: c.webkitLineClamp, overflowX: c.overflowX, textOverflow: c.textOverflow,
     nowPx: now ? Number.parseFloat(getComputedStyle(now).fontSize) : 0, nowText: now ? now.textContent : null,
     headH: document.querySelector('header').getBoundingClientRect().height,
@@ -1112,6 +1126,8 @@ for (const vp of R6_PHONES) {
         if (m.text !== title || m.attr !== title) f.push(`${t}: the h1 does not carry the full title (text "${m.text}", title "${m.attr}")`);
         if (m.fontPx !== 22) f.push(`${t}: the title is ${m.fontPx}px, not 22`);
         oneLine(m, t, f);
+        if (!m.tap) f.push(`${t}: no Song info button in the title`);
+        else if (m.tap.h < 44 - 0.01 || m.tap.w < 44 - 0.01 || m.tap.rows < 43) f.push(`${t}: the title button is ${m.tap.w.toFixed(1)}x${m.tap.h.toFixed(1)} and only ${m.tap.rows} of its rows take a tap`);
         if (title === LONG_TITLE && !(m.scrollW > m.clientW)) f.push(`${t}: the 69-char title is not cut (${m.clientW}/${m.scrollW}px), so this case does not test the cut`);
         const was = NOW_E387[tag]?.[st.name];
         if (!(was > 0)) f.push(`${t}: no e387e32 Now size recorded (measured ${m.nowPx}px)`);
@@ -1170,10 +1186,14 @@ for (const vp of [[320, 568], [390, 664]]) {
       const { ctx, page, errors } = await open(browser, built, vp, { title });
       try {
         const t = `${vp.join('x')} "${title}"`;
-        const cut = await page.evaluate(() => { const h = document.querySelector('[data-testid="player-title"]'); return h.scrollWidth > h.clientWidth || h.scrollHeight > h.clientHeight; });
+        const cut = await page.evaluate(() => { const t = document.querySelector('[data-testid="player-title"]'); const h = t.querySelector('[data-testid="player-title-open"]') ?? t; return h.scrollWidth > h.clientWidth || h.scrollHeight > h.clientHeight; });
         if (!cut) f.push(`${t}: the header title is not cut, so this case does not test what it names`);
-        await page.click('[data-testid="player-more"]');
-        await page.getByRole('button', { name: 'Song info', exact: true }).click();
+        // QA F1: the long title opens Song info by a tap on it; the other by the ⋯ menu.
+        if (title === LONG_TITLE) await page.click('[data-testid="player-title-open"]');
+        else {
+          await page.click('[data-testid="player-more"]');
+          await page.getByRole('button', { name: 'Song info', exact: true }).click();
+        }
         await page.waitForSelector('[data-testid="info-sheet"] [data-testid="song-info-title"]', { timeout: 5000 });
         await settle(page);
         const m = await page.evaluate(() => {

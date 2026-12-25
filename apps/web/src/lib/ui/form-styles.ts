@@ -72,3 +72,12 @@ export const textButton: CSSProperties = {
   display: 'inline-flex',
   alignItems: 'center',
 };
+
+/**
+ * Laid over any variant while the button is switched off (29B round 2 A-Q4 / B-Q3): a disabled
+ * lime button looked live, at full strength with a hand cursor. Dimmed, with a no-entry cursor.
+ */
+export const disabledButton: CSSProperties = {
+  opacity: 0.45,
+  cursor: 'not-allowed',
+};

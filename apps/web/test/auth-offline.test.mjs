@@ -21,6 +21,7 @@ import {
   AUTH_OFFLINE,
   AUTH_BAD_CREDENTIALS,
   AUTH_GENERIC,
+  AUTH_SERVER_ERROR,
   appCopyError,
   authErrorMessage,
   isNetworkError,
@@ -70,7 +71,8 @@ test('authErrorMessage: every browser\'s offline error reads the offline line, n
 
 test('authErrorMessage: provider text is never shown; known codes get plain copy; our own copy passes', () => {
   assert.equal(authErrorMessage({ name: 'AuthApiError', code: 'invalid_credentials', status: 400, message: 'Invalid login credentials' }), AUTH_BAD_CREDENTIALS);
-  assert.equal(authErrorMessage({ name: 'AuthApiError', status: 500, message: 'Database error querying schema' }), AUTH_GENERIC);
+  // 29B round 2 A-Q5: a 5xx reached the server, so it is "on our end", never provider text.
+  assert.equal(authErrorMessage({ name: 'AuthApiError', status: 500, message: 'Database error querying schema' }), AUTH_SERVER_ERROR);
   assert.equal(authErrorMessage(new Error('Database error querying schema'), 'Sign-in did not complete.'), 'Sign-in did not complete.');
   assert.equal(authErrorMessage(appCopyError('If you already have an account, sign in instead.')), 'If you already have an account, sign in instead.');
   assert.equal(authErrorMessage(new TypeError("Cannot read properties of undefined (reading 'error')")), AUTH_GENERIC, 'a code bug is not "offline"');

@@ -192,6 +192,10 @@ test('#887 the Sign in offer goes with the old error when the next attempt fails
 
 const NONCE = 'c'.repeat(32);
 const PENDING_DEST = `/?resume=link&n=${NONCE}`;
+// 29B round 2 A-Q2: /login shows the waiting song (and "Not your song?") only while this browser
+// still holds the saved link, so a test that needs them saves one first.
+const saveWaitingLink = (dom) => dom.window.localStorage.setItem('sl.pendingLink',
+  JSON.stringify({ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', at: Date.now(), nonce: NONCE }));
 const LINK_URL = 'http://localhost:3000/login?code=deadbeef';
 
 test('#887 the failed-link note is dropped when the next attempt shows its own error', async () => {
@@ -220,6 +224,7 @@ test('#887 after an attempt the link is no longer "failed": dropping the waiting
   try {
     await withDom(async (dom) => {
       rememberEmail(dom.window.localStorage, 'old@example.com');
+      saveWaitingLink(dom);
       await dom.mount(React.createElement(Form, { returnTo: PENDING_DEST }));
       for (let i = 0; i < 4; i++) await dom.act(async () => { await tick(); });
       assert.equal(dom.find('input[type="email"]').value, 'old@example.com', 'harness: the failed link prefilled the address');
@@ -260,13 +265,16 @@ test('#887 a late failed-link error after a clean retry carries no stale Sign in
   globalThis.__loginStub = { session: () => new Promise((r) => { releaseSession = () => r(null); }) };
   const replies = [
     { ok: false, status: 200, json: async () => ({ ok: false, error: SERVER, sign_in: true }) },
-    { ok: true, status: 200, json: async () => ({ ok: true, needs_confirmation: true }) },
+    // Signed straight in (navigation stubbed below): a confirmation would swap the form for the
+    // "Check your email" screen (A-Q1), and this test is about the form's own error line.
+    { ok: true, status: 200, json: async () => ({ ok: true, needs_confirmation: false }) },
   ];
   let n = 0;
   const realFetch = globalThis.fetch;
   globalThis.fetch = async () => replies[Math.min(n++, replies.length - 1)];
   try {
     await withDom(async (dom) => {
+      Object.defineProperty(dom.window.location, 'assign', { configurable: true, value: () => {} });
       await dom.mount(React.createElement(Form, { initialMode: 'signup' }));
       await dom.act(async () => { typeInto(dom.find('input[type="email"]'), 'jon@example.com'); });
       await dom.act(async () => { typeInto(dom.find('input[autocomplete="new-password"]'), 'correct-horse-9'); });
@@ -361,7 +369,9 @@ for (const [field, bad, rule] of [
 // it in flight, and what the screen shows once it settles.
 // 'resend' has no row: its button shows only after a refused sign-in (which itself clears the
 // notice) and hides once a resend succeeds, so it can never start with a notice on screen.
-const SIGNUP_SENT = 'Check your email to confirm your account.';
+// 29B round 2 A-Q1: a sign-up that needs confirmation now ends on the "Check your email" screen;
+// its status line names the address.
+const SIGNUP_SENT = 'We sent a link to jon@example.com. Open it in this browser to confirm your account.';
 const IN_FLIGHT = [
   { action: 'signin', mode: 'signin', label: 'Signing in…', start: submitForm,
     hold: (s, done) => { s.password = () => new Promise((r) => { done(() => r({ data: null, error: BAD_CREDS })); }); },
@@ -456,15 +466,14 @@ async function typeEmail(dom, email = 'jon@example.com') { await dom.act(async (
 async function typePassword(dom) { await dom.act(async () => { typeInto(dom.find('input[type="password"]'), 'correct-horse-9'); }); }
 const sendLink = (dom) => click(dom, byText(dom, 'Email me a one-time link'));
 const NOTICE_STATES = [
-  // F2: the four notices run() can put up, each in the mode that puts it up.
+  // F2: the three notices run() can put up, each in the mode that puts it up. 29B round 2 A-Q1: a
+  // sign-up confirmation is no longer a notice: the "Check your email" screen replaces the whole
+  // form (signup-sent.test.mjs), so no action can follow it on the same screen.
   { name: 'the one-time link notice', mode: 'signin', notice: MAGIC_LINK_SENT,
     up: async (dom) => { await openEmail(dom); await typeEmail(dom); await typePassword(dom); await sendLink(dom); } },
   { name: 'the reset link notice', mode: 'reset', notice: RESET_LINK_SENT,
     stub: (s) => { s.reset = async () => ({ error: null }); },
     up: async (dom) => { await typeEmail(dom); await submitForm(dom); } },
-  { name: 'the confirm-your-account notice', mode: 'signup', notice: SIGNUP_SENT,
-    fetch: async () => ({ ok: true, status: 200, json: async () => ({ ok: true, needs_confirmation: true }) }),
-    up: async (dom) => { await typeEmail(dom); await typePassword(dom); await submitForm(dom); } },
   { name: 'the resent-confirmation notice', mode: 'signin', notice: RESEND_CONFIRMATION_SENT, resend: true,
     stub: (s) => { s.password = async () => ({ data: null, error: NOT_CONFIRMED }); },
     fetch: async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) }),
@@ -504,19 +513,10 @@ const NOTICE_STATES = [
   // Review R1 B3 (X11, X16): the clear does not depend on where the form returns to. Sent here
   // with a song link waiting (return_to is not the default, and linkWaiting is true).
   { name: 'the one-time link notice with a song link waiting', mode: 'signin', notice: MAGIC_LINK_SENT, returnTo: PENDING_DEST,
+    before: saveWaitingLink,
     up: async (dom) => {
       assert.ok(dom.find('[data-testid="login-link-waiting"]'), 'harness: a song link is waiting');
       await openEmail(dom); await typeEmail(dom); await typePassword(dom); await sendLink(dom);
-    } },
-  // Review R1 B3 (X12): nor on the sign-up bot check being solved when the next action starts.
-  { name: 'the confirm-your-account notice with the bot check solved again', mode: 'signup', notice: SIGNUP_SENT, captcha: true, next: [],
-    fetch: async () => ({ ok: true, status: 200, json: async () => ({ ok: true, needs_confirmation: true }) }),
-    up: async (dom, widgets) => {
-      await typeEmail(dom); await typePassword(dom);
-      await dom.act(async () => { widgets.at(-1).onVerify('tok-1'); });
-      await submitForm(dom);
-      await dom.act(async () => { widgets.at(-1).onVerify('tok-2'); });
-      assert.equal(dom.find('button[type="submit"]').disabled, false, 'harness: the bot check is solved again');
     } },
   // Review 28B sonnet R1 B1 (S7): nor on a resend bot-check token solved earlier (resendToken stays set after run('magic')).
   { name: 'the one-time link notice with a resend bot check solved earlier', mode: 'signin', notice: MAGIC_LINK_SENT, captcha: true, next: [],
@@ -540,23 +540,22 @@ const NOTICE_STATES = [
 // also followed by every other action its mode offers (IN_FLIGHT already does that for the link line).
 // R3: Reset password and Create account no longer offer the one-time link, so it follows only the
 // Sign in notice.
-const AFTER_NOTICE = { [RESET_LINK_SENT]: ['reset'], [SIGNUP_SENT]: ['signup'], [RESEND_CONFIRMATION_SENT]: ['signin', 'magic'] };
+const AFTER_NOTICE = { [RESET_LINK_SENT]: ['reset'], [RESEND_CONFIRMATION_SENT]: ['signin', 'magic'] };
 const NOTICE_RUNS = NOTICE_STATES.flatMap((row) => ['google', ...(row.next ?? AFTER_NOTICE[row.notice] ?? [])].map((action) => [row, action]));
 const heldLink = (s, done) => { s.otp = () => new Promise((r) => { done(() => r({ error: null })); }); };
 
 test('#941 each notice is followed by Google and by every other action listed for it', () => {
   assert.deepEqual(NOTICE_RUNS.filter(([, a]) => a !== 'google').map(([r, a]) => `${r.name}/${a}`).sort(), [
-    'the confirm-your-account notice/signup',
     'the resent-confirmation notice/magic', 'the resent-confirmation notice/signin',
     'the reset link notice/reset',
   ]);
   assert.equal(NOTICE_RUNS.filter(([, a]) => a === 'google').length, NOTICE_STATES.length);
 });
 
-test('#941 the notice table puts up each of the four notices run() can show', () => {
+test('#941 the notice table puts up each of the three notices run() can show', () => {
   // T6: one row per notice text, so the table cannot shrink back to the one-time-link line.
   assert.deepEqual([...new Set(NOTICE_STATES.map((r) => r.notice))].sort(),
-    [MAGIC_LINK_SENT, RESEND_CONFIRMATION_SENT, RESET_LINK_SENT, SIGNUP_SENT].sort());
+    [MAGIC_LINK_SENT, RESEND_CONFIRMATION_SENT, RESET_LINK_SENT].sort());
 });
 
 for (const [row, action] of NOTICE_RUNS) {
@@ -576,6 +575,7 @@ for (const [row, action] of NOTICE_RUNS) {
     try {
       await withDom(async (dom) => {
         Object.defineProperty(dom.window.location, 'assign', { configurable: true, value: () => {} });
+        row.before?.(dom);
         await dom.mount(React.createElement(Form, { initialMode: row.mount ?? row.mode, returnTo: row.returnTo }));
         await row.up(dom, widgets);
         assert.deepEqual(statuses(dom).filter((t) => t !== RESEND_CAPTCHA_HINT), [row.notice], 'harness: the notice is shown first');

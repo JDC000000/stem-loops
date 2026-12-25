@@ -513,6 +513,7 @@
 .main[data-coming] > .stage { position: static; } /* .loading is placed in .main */
 .main[data-coming] > fieldset,
 .main[data-coming] > [data-testid='transport'] { visibility: hidden; }
+.main[data-coming] > [data-finishing=''] { visibility: hidden; } /* one line on screen at a time */
 .loading {
   position: absolute;
   z-index: 1;
@@ -813,7 +814,8 @@
   .fromStart { top: 6px; right: 16px; }
   .notice,
   .error { grid-column: 2; grid-row: 1; margin: 6px 16px 0; }
-  .main > fieldset { grid-column: 2; grid-row: 2; align-self: end; }
+  .main > fieldset,
+  .main > [data-finishing] { grid-column: 2; grid-row: 2; align-self: end; }
   .main > [data-testid='transport'] { grid-column: 2; grid-row: 3 / span 2; }
 }
 

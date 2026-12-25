@@ -35,7 +35,7 @@ const graph = buildModuleGraph({
         }, [props.onHasChords]);
         if (props.view === 'stage' && globalThis.__noChords)
           return typeof props.emptyStage === 'function' ? props.emptyStage(globalThis.__noChordsReason ?? null) : props.emptyStage;
-        return createElement('div', { 'data-testid': 'chord-overlay', 'data-view': String(props.view), 'data-position': String(props.positionSec), 'data-simplify': String(props.simplify), 'data-transpose': String(props.transpose), 'data-key': String(props.musicalKey), 'data-playing': String(props.playing) });
+        return createElement('div', { 'data-testid': 'chord-overlay', 'data-view': String(props.view), 'data-position': String(props.positionSec), 'data-simplify': String(props.simplify), 'data-transpose': String(props.transpose), 'data-key': String(props.musicalKey), 'data-playing': String(props.playing), 'data-held': String(!props.beatGrid && !props.sections?.length) });
       };
       export default ChordOverlay;`,
     'lib/play/report-failure.ts': 'export function reportDegradedLoad() {} export function reportStemFetchFailure() {}',
@@ -1740,6 +1740,7 @@ test('QA S8: moreMenuLabel lists what the ⋯ menu holds, in menu order', async 
   const { moreMenuLabel: L } = await import(graph.url('components/play/PlayerScreen.tsx'));
   assert.equal(L({ hasChords: false }), 'More: count-in, add to set list, song info, send feedback');
   assert.equal(L({ hasChords: true }), 'More: all chords, capo, count-in, add to set list, song info, send feedback');
+  assert.equal(L({ hasChords: true, countIn: false }), 'More: all chords, capo, add to set list, song info, send feedback');
 });
 
 test('#487: ⋯ → Send feedback is the beta feedback mailto (same as /account), last in the menu, and the ⋯ name says so', async () => {
@@ -2092,4 +2093,123 @@ test('QA F2 (29C 12-24): the ⋯ menu closes when keyboard focus leaves it, and 
     assert.ok(dom.find('#player-menu'), 'still open');
     await dom.unmountAll();
   });
+});
+
+// ═══ "Play sooner": a song that opened before it was done ════════════════════
+
+const GRID = { beatsSec: [0, 1, 2, 3, 4], downbeatsSec: [0, 4], timeSignature: 4 };
+const NOTE = { text: 'Tempo and song parts are on the way.' };
+const UNFINISHED = { finishing: NOTE, bpm: null, musicalKey: null, sections: [], beatGrid: null };
+const DONE = { finishing: null, beatGrid: GRID };
+
+test('play sooner: one quiet line where the strip will be, nothing that needs what is missing, and no dead button', async () => {
+  await withDom(async (dom) => {
+    setMedia(false);
+    await dom.mount(React.createElement(EngineEcho, { calls: [], ...UNFINISHED }));
+    const line = dom.find('[data-testid="player-finishing"]');
+    assert.equal(line.textContent, NOTE.text);
+    assert.equal(line.closest('[aria-live], [role="status"], [role="alert"]'), null, 'JobView announces it, once');
+    assert.equal(line.nextElementSibling.getAttribute('data-testid'), 'transport', 'not in the strip\'s place');
+    assert.equal(dom.find('[data-testid="section-strip"]'), null);
+    assert.equal(dom.find('[data-testid="transport-loop"]'), null, 'a Loop button with nothing to loop');
+    // Its room is kept, so Play does not move; it is nothing to a screen reader or a finger.
+    const room = dom.find('.toolRoom');
+    assert.ok(room, 'Play will move when Loop comes');
+    assert.equal(room.getAttribute('aria-hidden'), 'true');
+    assert.equal(room.tagName, 'SPAN');
+    assert.equal(dom.find('[data-testid="player-facts"]'), null);
+    assert.equal(dom.find('[data-testid="player-meta"]').textContent, '\u00a0', 'the title will move when the tempo comes');
+    const more = dom.find('[data-testid="player-more"]');
+    assert.doesNotMatch(more.getAttribute('aria-label'), /count-in/);
+    await dom.act(() => more.click());
+    assert.equal(dom.find('[data-testid="count-in-item"]'), null, 'the menu says there is no tempo while it is on its way');
+    await dom.unmountAll();
+  });
+});
+
+test('play sooner: a song without the note is as before: no line, no room, count-in in the menu', () => {
+  const h = ssr({ sections: [], bpm: null, musicalKey: null });
+  assert.doesNotMatch(h, /player-finishing|toolRoom|player-meta/);
+  assert.match(h, /aria-label="More: count-in/);
+  assert.equal(ssr({ finishing: null }), ssr(), 'a finished song reads differently');
+});
+
+test('play sooner: at done the header and strip come at once, but the chords wait until the music stops or jumps', async () => {
+  const held = (dom) => [...dom.window.document.querySelectorAll('[data-testid="chord-overlay"]')].map((e) => `${e.dataset.held} ${e.dataset.key}`);
+  const HELD = 'true null';
+  const FREE = 'false A# major';
+  const show = (over) => React.createElement(EngineEcho, { calls: [], status: 'playing', ...over });
+  const all = (dom, want, why) => {
+    const got = held(dom);
+    assert.ok(got.length > 0);
+    for (const g of got) assert.equal(g, want, why);
+  };
+  for (const [what, release] of [
+    ['a pause', async (dom, host) => dom.rerender(host, show({ ...DONE, positionSec: 22, status: 'paused' }))],
+    ['a loop starting over', async (dom, host) => dom.rerender(host, show({ ...DONE, positionSec: 10 }))],
+    ['a tap on a section', async (dom) => dom.act(() => dom.find('[data-testid="section-strip"] button').click())],
+  ]) {
+    await withDom(async (dom) => {
+      setMedia(false);
+      // It opens paused, and is played.
+      const host = await dom.mount(show({ ...UNFINISHED, positionSec: 20, status: 'ready' }));
+      await dom.rerender(host, show({ ...UNFINISHED, positionSec: 20 }));
+      // The tempo is known a moment early: still held.
+      await dom.rerender(host, show({ ...UNFINISHED, beatGrid: GRID, musicalKey: 'A# major', positionSec: 20.5 }));
+      all(dom, HELD, 'changed before the song was done');
+      await dom.rerender(host, show({ ...DONE, positionSec: 21 }));
+      assert.equal(dom.find('[data-testid="player-finishing"]'), null, 'the line stayed');
+      assert.ok(dom.find('[data-testid="section-strip"]'));
+      assert.ok(dom.find('[data-testid="transport-loop"]'));
+      assert.match(dom.find('[data-testid="player-facts"]').textContent, /102 BPM/);
+      all(dom, HELD, 'the chords changed under someone reading them');
+      await dom.rerender(host, show({ ...DONE, positionSec: 22 }));
+      all(dom, HELD, 'the chords changed under someone reading them');
+      await release(dom, host);
+      all(dom, FREE, `still without bars after ${what}`);
+      await dom.rerender(host, show({ ...DONE, positionSec: 23 }));
+      all(dom, FREE, 'held again');
+      await dom.unmountAll();
+    });
+  }
+});
+
+test('play sooner: a song that is done while paused, or opened when done and playing, has its bars at once', async () => {
+  const held = (dom) => dom.find('[data-testid="chord-overlay"]').getAttribute('data-held');
+  await withDom(async (dom) => {
+    setMedia(false);
+    const host = await dom.mount(React.createElement(EngineEcho, { calls: [], ...UNFINISHED }));
+    assert.equal(held(dom), 'true');
+    await dom.rerender(host, React.createElement(EngineEcho, { calls: [], ...DONE }));
+    assert.equal(held(dom), 'false');
+    await dom.unmountAll();
+  });
+  await withDom(async (dom) => {
+    setMedia(false);
+    await dom.mount(React.createElement(EngineEcho, { calls: [], ...DONE, status: 'playing' }));
+    assert.equal(held(dom), 'false');
+    await dom.unmountAll();
+  });
+});
+
+test('play sooner: a failure is an alert in the player with one way on, also when the audio did not load', async () => {
+  for (const phase of [{ kind: 'ready' }, { kind: 'load-error', message: 'x', retryable: false }]) {
+    await withDom(async (dom) => {
+      setMedia(false);
+      let asked = 0;
+      const failed = { heading: 'We couldn’t finish “Lucky Ticket”', action: 'What you can do', onAction: () => { asked += 1; } };
+      await dom.mount(React.createElement(EngineEcho, { calls: [], ...UNFINISHED, phase, finishing: { text: 'Something broke.', failed } }));
+      const box = dom.find('[data-testid="player-finishing"]');
+      assert.ok(box, `nothing says it failed (${phase.kind})`);
+      assert.equal(box.querySelector('[role="alert"]').textContent, `${failed.heading} Something broke.`);
+      await dom.act(() => dom.find('[data-testid="player-finishing-next"]').click());
+      assert.equal(asked, 1);
+      await dom.unmountAll();
+    });
+  }
+});
+
+test('play sooner: signed out, the line has the way back in', () => {
+  const h = decode(ssr({ ...UNFINISHED, finishing: { text: 'You\'ve been signed out.', link: { href: '/login?return_to=%2Fjobs%2F1', label: 'Sign in again' } } }));
+  assert.match(h, /You've been signed out\. <a[^>]*href="\/login\?return_to=%2Fjobs%2F1"[^>]*>Sign in again<\/a>/);
 });

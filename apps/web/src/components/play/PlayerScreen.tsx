@@ -67,6 +67,7 @@ import { MixSheet } from './MixSheet';
 import { PartLine } from './PartLine';
 import { PartSheet } from './PartSheet';
 import { SectionLoop } from './SectionLoop';
+import { FinishingLine } from './FinishingLine';
 import { SpeedSheet } from './SpeedSheet';
 import { StartCard, showStartCard, withoutLabel } from './StartCard';
 import { END_CARD_DELAY_MS, EndCard, NextCard, type NextCardProps } from './EndCard';
@@ -154,11 +155,11 @@ export const PART_NAME_KEPT = 'This section was renamed somewhere else. We kept 
  *  (#496). Speed is on the screen, in the transport. Send feedback (#487, QA S4) is always last. The chord
  *  view (Simple / Detailed) is in the All chords sheet and Rename parts is in
  *  Song info, so neither is named here. */
-export function moreMenuLabel(o: { hasChords: boolean }): string {
+export function moreMenuLabel(o: { hasChords: boolean; countIn?: boolean }): string {
   const items = [
     o.hasChords ? 'all chords' : null,
     o.hasChords ? 'capo' : null,
-    'count-in',
+    o.countIn === false ? null : 'count-in',
     'add to set list',
     'song info',
     'send feedback',
@@ -176,6 +177,8 @@ export function readSetParam(search: string | null | undefined): string | null {
     return null;
   }
 }
+
+const NO_SECTIONS: readonly LoopRegion[] = [];
 
 interface ScreenProps extends PlayerViewProps {
   readonly playable: boolean;
@@ -252,6 +255,7 @@ export function PlayerScreen(props: ScreenProps) {
     snapshot,
     sections: rawSections,
     partFixes = null,
+    finishing = null,
     beatGrid = null,
     lightAudio = false,
     onPlay,
@@ -291,6 +295,7 @@ export function PlayerScreen(props: ScreenProps) {
   const onSeek = useCallback(
     (positionSec: number) => {
       trainerSeek();
+      setChordsHeldFor(null);
       seekEngine(positionSec);
     },
     [trainerSeek, seekEngine],
@@ -518,6 +523,26 @@ export function PlayerScreen(props: ScreenProps) {
     };
     // jobId: a count that is running belongs to its song and does not start the next one.
   }, [bpmNum, jobId]);
+  // ── the song opened before it was done ("play sooner") ─────────────────────
+  // The tempo, the key and the sections come while the player may be reading along, and each can change the
+  // chords on screen: the key respells them (A♯ to B♭), the tempo decides which short ones Simple leaves
+  // out, bars take the place of the row of chords. So the header and the strip have them at once, and the
+  // chords stay exactly as they were until the music stops or jumps, when nobody is reading the next one.
+  // The id of the song they are held for, or null; decided while rendering, so they never change for a frame.
+  const [chordsHeldFor, setChordsHeldFor] = useState<string | null>(finishing ? jobId : null);
+  const holdChords = !!finishing || (chordsHeldFor === jobId && (playingNow || countBeat !== null));
+  if (holdChords !== (chordsHeldFor === jobId)) setChordsHeldFor(holdChords ? jobId : null);
+  const chordGrid = holdChords ? null : beatGrid;
+  const chordKey = holdChords ? null : musicalKey;
+  const chordSections = holdChords ? NO_SECTIONS : namedSections;
+  // A jump: a seek, a tap on a section, or a loop starting over.
+  const lastPos = useRef(0);
+  useEffect(() => {
+    if (snapshot.positionSec < lastPos.current - 0.05) setChordsHeldFor(null);
+    lastPos.current = snapshot.positionSec;
+  }, [snapshot.positionSec]);
+  /** No tempo yet, but there may be one soon: no switch that says there is none. */
+  const noCountYet = !!finishing && bpmNum === null;
   const toggleCountIn = () => {
     if (bpmNum === null) return;
     const next = !countInOn;
@@ -1289,8 +1314,8 @@ export function PlayerScreen(props: ScreenProps) {
       : null;
   // The tapped chord as it reads now: a capo picked in the sheet moves it.
   const shapeChord = useMemo(
-    () => shape && (shape.semis === transpose ? shape.chord : moveShapeChord(shape.chord, shape.semis, transpose, musicalKey ?? null)),
-    [shape, transpose, musicalKey],
+    () => shape && (shape.semis === transpose ? shape.chord : moveShapeChord(shape.chord, shape.semis, transpose, chordKey ?? null)),
+    [shape, transpose, chordKey],
   );
   const shapeNow = useMemo(() => (nowNext?.nowLabel ? { label: nowNext.nowLabel, name: nowNext.now, spoken: nowNext.nowSpoken, at: nowNext.nowAt } : null), [nowNext]);
   const shapeNext = useMemo(() => (nowNext?.nextLabel ? { label: nowNext.nextLabel, name: nowNext.next, spoken: nowNext.nextSpoken } : null), [nowNext]);
@@ -1361,7 +1386,7 @@ export function PlayerScreen(props: ScreenProps) {
       }
       loopName={runOn && shown.run ? runName(names, shown.run) : null}
       loopSpoken={runOn && shown.run ? runName(names, shown.run, true) : null}
-      loopState={sections.length === 0 ? 'disabled' : shown.on ? 'on' : 'off'}
+      loopState={sections.length === 0 ? (finishing ? 'coming' : 'disabled') : shown.on ? 'on' : 'off'}
       onToggleLoop={onToggleLoop}
       playButtonRef={coming ? undefined : playButtonRef}
       playLabel={saidPart ? withoutLabel(saidPart) : null}
@@ -1473,7 +1498,7 @@ export function PlayerScreen(props: ScreenProps) {
           <h1 className={styles.title} data-testid="player-title" title={songTitle}>
             {shownName.song}
           </h1>
-          {facts || shownName.artist || badge ? (
+          {facts || shownName.artist || badge || finishing ? (
             <span className={styles.sub} data-testid="player-meta">
               {/* ONE quiet line under the title: "<artist> · <BPM> BPM · <key>". A long artist is cut,
                   the facts never are. One source: jobs.bpm / jobs.musical_key. */}
@@ -1483,6 +1508,9 @@ export function PlayerScreen(props: ScreenProps) {
                   <span className={styles.sr}>Detected: </span>
                   {facts.text}
                 </span>
+              ) : finishing ? (
+                // The tempo's line keeps its height, so the title does not move when it comes.
+                <span aria-hidden="true">{'\u00a0'}</span>
               ) : null}
               {badge ? (
                 <span className={styles.capoBadge} data-testid="capo-indicator">
@@ -1497,7 +1525,7 @@ export function PlayerScreen(props: ScreenProps) {
             ref={menuButton}
             type="button"
             className={styles.more}
-            aria-label={moreMenuLabel({ hasChords })}
+            aria-label={moreMenuLabel({ hasChords, countIn: !noCountYet })}
             aria-haspopup="true"
             aria-expanded={menuOpen}
             aria-controls="player-menu"
@@ -1535,6 +1563,7 @@ export function PlayerScreen(props: ScreenProps) {
               {hasChords ? <TransposeMenuItem value={transpose} onChange={pickTranspose} easiest={easiest} /> : null}
               {/* The first play always counts, so the toggle says "every time" and the
                   note says the rest; with no tempo it says why there is no count. */}
+              {noCountYet ? null : (
               <div className={styles.countInItem} data-testid="count-in-item">
                 <button
                   type="button"
@@ -1553,6 +1582,7 @@ export function PlayerScreen(props: ScreenProps) {
                   {bpmNum === null ? COUNT_IN_NEEDS_BPM : COUNT_IN_NOTE}
                 </span>
               </div>
+              )}
               {/* D6: one set-list entry. The quick "Add to <last list>" is the first
                   thing in the sheet it opens (AddToSetList.tsx). */}
               <SetListMenuItem
@@ -1718,14 +1748,14 @@ export function PlayerScreen(props: ScreenProps) {
                 retryKey={retryCount}
                 view="stage"
                 positionSec={chordPosition}
-                beatGrid={beatGrid}
-                sections={namedSections}
+                beatGrid={chordGrid}
+                sections={chordSections}
                 loop={snapshot.loop}
                 emptyStage={emptyStage}
                 onNowNext={onNowNext}
                 simplify={simplify}
                 transpose={transpose}
-                musicalKey={musicalKey}
+                musicalKey={chordKey}
                 onHasChords={onHasChords}
                 onEasiestCapo={setCapoAdvice}
                 playing={playing}
@@ -1737,6 +1767,8 @@ export function PlayerScreen(props: ScreenProps) {
             </div>
           </div>
 
+          {/* A song that could not be finished says so whatever else is wrong. */}
+          {finishing && (finishing.failed || ((playable || coming) && !toolsAway)) ? <FinishingLine note={finishing} /> : null}
           {playable || coming ? (
             <>
               {/* Under an end card there is nothing to jump to: its own button offers the sections. */}
@@ -1890,12 +1922,12 @@ export function PlayerScreen(props: ScreenProps) {
             retryKey={retryCount}
             view="chart"
             positionSec={chordPosition}
-            beatGrid={beatGrid}
-            sections={namedSections}
+            beatGrid={chordGrid}
+            sections={chordSections}
             loop={snapshot.loop}
             simplify={simplify}
             transpose={transpose}
-            musicalKey={musicalKey}
+            musicalKey={chordKey}
             onJump={onSheetJump}
           />
         </div>

@@ -153,6 +153,7 @@ async function loadRoute({
     // the REAL modules, inlined — the logic under test, not a stub of it
     .replace(/from ['"]@\/lib\/stem-keys['"]/g, `from '${dataUrl(toJs(readFileSync(KEYS, 'utf8')))}'`)
     .replace(/from ['"]@\/lib\/retention['"]/g, `from '${dataUrl(toJs(readFileSync(RETENTION, 'utf8')))}'`)
+    .replace(/from ['"]@\/lib\/song-playable['"]/g, `from '${dataUrl(toJs(readFileSync(join(WEB, 'src/lib/song-playable.ts'), 'utf8')))}'`)
     .replace(/from ['"]@aws-sdk\/client-s3['"]/g, `from '${s3Stub()}'`)
     .replace(/from ['"]@sentry\/nextjs['"]/g, `from '${sentryStub()}'`)
     .replace(/from ['"]next\/server['"]/g, `from '${nextStub()}'`);

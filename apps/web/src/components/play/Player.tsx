@@ -415,6 +415,17 @@ const IDLE_SNAPSHOT: EngineSnapshot = Object.freeze({
   error: null,
 });
 
+/**
+ * The song opened before it was done ("play sooner"): what to say about the rest, in the section strip's
+ * place (FinishingLine.tsx). Tempo, key, sections and loops are absent until it goes away.
+ */
+export interface FinishingNote {
+  readonly text: string;
+  readonly link?: { readonly href: string; readonly label: string };
+  /** The song could not be finished: `text` is the reason, as on the page of a failed song. */
+  readonly failed?: { readonly heading: string; readonly action: string; readonly onAction: () => void };
+}
+
 export interface PlayerProps {
   readonly jobId: string;
   /** The job row's is_demo (isDemoRow): only feeds the practice events' demo flag. */
@@ -428,9 +439,10 @@ export interface PlayerProps {
   readonly songParts?: unknown;
   /** The owner's saved part names (`part_fixes` of GET /api/jobs/:id); not a list = names stay on this device. */
   readonly partFixes?: unknown;
+  /** Set while a song that opened early is still being made (or could not be finished). */
+  readonly finishing?: FinishingNote | null;
   /**
-   * False until the job reaches `done`. The stems route 404s for a job that is
-   * not complete, so nothing is fetched before then.
+   * False until the job reaches `done` or is playable early. The stems route 404s before that, so nothing is fetched before then.
    */
   readonly enabled?: boolean;
   /** Shown on the lock screen / notification (Media Session), and as the player's h1. */
@@ -488,6 +500,7 @@ export default function Player({
   loops,
   songParts,
   partFixes,
+  finishing = null,
   enabled = true,
   title,
   bpm,
@@ -862,6 +875,14 @@ export default function Player({
     if (engine.canChangeSpeed === false) setSpeedAvailable(false);
   }, []);
 
+  // Opened early and the audio did not load (the song had just gone back in the queue): it is there now.
+  const wasFinishing = useRef(false);
+  const audioFailed = phase.kind === 'load-error' || phase.kind === 'no-stems';
+  useEffect(() => {
+    if (wasFinishing.current && !finishing && audioFailed) setAttempt((n) => n + 1);
+    wasFinishing.current = !!finishing;
+  }, [finishing, audioFailed]);
+
   // P1.2 — Screen Wake Lock for as long as the player page is visible, playing
   // or paused (Phase A: a guitarist pauses to work out a shape and the screen
   // must not dim). Released when the page is hidden, re-taken when it is
@@ -889,6 +910,7 @@ export default function Player({
       snapshot={snapshot}
       sections={sections}
       partFixes={partFixes}
+      finishing={finishing}
       beatGrid={beatGrid}
       lightAudio={lightAudio}
       chordLatencySec={chordLatencySec}
@@ -936,6 +958,8 @@ export interface PlayerViewProps {
   readonly sections: readonly LoopRegion[];
   /** See PlayerProps.partFixes. */
   readonly partFixes?: unknown;
+  /** See PlayerProps.finishing. */
+  readonly finishing?: FinishingNote | null;
   /** The job's beat grid, for the phone chord view's bars. */
   readonly beatGrid?: BeatGrid | null;
   /** True on the phone / low-memory path: LIGHT_AUDIO_NOTE in Song info (no notice bar, design audit #4). */

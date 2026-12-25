@@ -14,7 +14,6 @@ import {
   RESEND_CAPTCHA_HINT, RESEND_CONFIRMATION_LABEL, RESEND_CONFIRMATION_SENT,
 } from '../src/lib/auth/login-errors.ts';
 import { MAGIC_LINK_SENT } from '../src/lib/auth/magic-link.ts';
-import { RESET_LINK_SENT } from '../src/lib/auth/reset-link.ts';
 import { rememberEmail } from '../src/lib/auth/remembered-email.ts';
 import { validatePassword, validateSignupEmail } from '../src/lib/auth/password-rules.ts';
 
@@ -371,7 +370,10 @@ for (const [field, bad, rule] of [
 // notice) and hides once a resend succeeds, so it can never start with a notice on screen.
 // 29B round 2 A-Q1: a sign-up that needs confirmation now ends on the "Check your email" screen;
 // its status line names the address.
-const SIGNUP_SENT = 'We sent a link to jon@example.com. Open it in this browser to confirm your account.';
+// s29b auth-copy4 (Jon 2026-12-25): the link works on any device; a reset ends on its own "Check your
+// email" screen too, whose status line says "If ... has an account" for every address.
+const SIGNUP_SENT = 'We sent a link to jon@example.com. Open the link to confirm your account. It works on any device.';
+const RESET_SENT = 'If jon@example.com has an account, a reset link is on its way. Open the link to set a new password.';
 const IN_FLIGHT = [
   { action: 'signin', mode: 'signin', label: 'Signing in…', start: submitForm,
     hold: (s, done) => { s.password = () => new Promise((r) => { done(() => r({ data: null, error: BAD_CREDS })); }); },
@@ -383,7 +385,7 @@ const IN_FLIGHT = [
     alerts: [], statuses: [SIGNUP_SENT] },
   { action: 'reset', mode: 'reset', label: 'Sending reset link…', start: submitForm,
     hold: (s, done) => { s.reset = () => new Promise((r) => { done(() => r({ error: null })); }); },
-    alerts: [], statuses: [RESET_LINK_SENT] },
+    alerts: [], statuses: [RESET_SENT] },
   { action: 'magic', mode: 'signin', label: 'Sending link…', start: (dom) => click(dom, byText(dom, 'Email me a one-time link')),
     // The first one-time link (the one that puts the notice up) answers at once; the second is held.
     hold: (s, done) => {
@@ -398,8 +400,9 @@ const IN_FLIGHT = [
 // #941 (#940 residue F1): Google runs in every mode, so a guard that skips the clear for it outside
 // sign-in mode must fail too. One row per mode. R3 (Jon 2026-12-24): the one-time link is offered
 // on Sign in only, so it has no sign-up or reset row (login-form.test.mjs pins that it is gone there).
+// s29b auth-copy4 (Jon 2026-12-25): Reset password offers no Google button, so no reset row either.
 for (const base of IN_FLIGHT.filter((r) => r.action === 'google')) {
-  for (const mode of ['signup', 'reset']) IN_FLIGHT.push({ ...base, mode, issue: '#941' });
+  for (const mode of ['signup']) IN_FLIGHT.push({ ...base, mode, issue: '#941' });
 }
 
 for (const row of IN_FLIGHT) {
@@ -446,7 +449,7 @@ test('#941 the in-flight table covers every action that can start with a notice 
   // action left out (see the next tests); sign-up and reset only start in their own mode, and the
   // one-time link only on Sign in (R3).
   assert.deepEqual(IN_FLIGHT.map((r) => `${r.action}/${r.mode}`).sort(), [
-    'google/reset', 'google/signin', 'google/signup', 'magic/signin',
+    'google/signin', 'google/signup', 'magic/signin',
     'reset/reset', 'signin/signin', 'signup/signup',
   ]);
 });
@@ -466,14 +469,12 @@ async function typeEmail(dom, email = 'jon@example.com') { await dom.act(async (
 async function typePassword(dom) { await dom.act(async () => { typeInto(dom.find('input[type="password"]'), 'correct-horse-9'); }); }
 const sendLink = (dom) => click(dom, byText(dom, 'Email me a one-time link'));
 const NOTICE_STATES = [
-  // F2: the three notices run() can put up, each in the mode that puts it up. 29B round 2 A-Q1: a
+  // F2: the notices run() can put up, each in the mode that puts it up. 29B round 2 A-Q1: a
   // sign-up confirmation is no longer a notice: the "Check your email" screen replaces the whole
-  // form (signup-sent.test.mjs), so no action can follow it on the same screen.
+  // form (signup-sent.test.mjs), so no action can follow it on the same screen. s29b auth-copy4:
+  // the same now holds for a sent reset link (login-reset-neutral.test.mjs).
   { name: 'the one-time link notice', mode: 'signin', notice: MAGIC_LINK_SENT,
     up: async (dom) => { await openEmail(dom); await typeEmail(dom); await typePassword(dom); await sendLink(dom); } },
-  { name: 'the reset link notice', mode: 'reset', notice: RESET_LINK_SENT,
-    stub: (s) => { s.reset = async () => ({ error: null }); },
-    up: async (dom) => { await typeEmail(dom); await submitForm(dom); } },
   { name: 'the resent-confirmation notice', mode: 'signin', notice: RESEND_CONFIRMATION_SENT, resend: true,
     stub: (s) => { s.password = async () => ({ data: null, error: NOT_CONFIRMED }); },
     fetch: async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) }),
@@ -540,22 +541,23 @@ const NOTICE_STATES = [
 // also followed by every other action its mode offers (IN_FLIGHT already does that for the link line).
 // R3: Reset password and Create account no longer offer the one-time link, so it follows only the
 // Sign in notice.
-const AFTER_NOTICE = { [RESET_LINK_SENT]: ['reset'], [RESEND_CONFIRMATION_SENT]: ['signin', 'magic'] };
+const AFTER_NOTICE = { [RESEND_CONFIRMATION_SENT]: ['signin', 'magic'] };
 const NOTICE_RUNS = NOTICE_STATES.flatMap((row) => ['google', ...(row.next ?? AFTER_NOTICE[row.notice] ?? [])].map((action) => [row, action]));
 const heldLink = (s, done) => { s.otp = () => new Promise((r) => { done(() => r({ error: null })); }); };
 
 test('#941 each notice is followed by Google and by every other action listed for it', () => {
   assert.deepEqual(NOTICE_RUNS.filter(([, a]) => a !== 'google').map(([r, a]) => `${r.name}/${a}`).sort(), [
     'the resent-confirmation notice/magic', 'the resent-confirmation notice/signin',
-    'the reset link notice/reset',
   ]);
   assert.equal(NOTICE_RUNS.filter(([, a]) => a === 'google').length, NOTICE_STATES.length);
 });
 
-test('#941 the notice table puts up each of the three notices run() can show', () => {
+test('#941 the notice table puts up each of the two notices run() can show', () => {
   // T6: one row per notice text, so the table cannot shrink back to the one-time-link line.
+  // s29b auth-copy4: the reset line is no longer a notice; the "Check your email" screen replaces
+  // the form (login-reset-neutral.test.mjs), as sign-up's does.
   assert.deepEqual([...new Set(NOTICE_STATES.map((r) => r.notice))].sort(),
-    [MAGIC_LINK_SENT, RESEND_CONFIRMATION_SENT, RESET_LINK_SENT].sort());
+    [MAGIC_LINK_SENT, RESEND_CONFIRMATION_SENT].sort());
 });
 
 for (const [row, action] of NOTICE_RUNS) {

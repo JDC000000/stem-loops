@@ -67,6 +67,11 @@ test('A-Q1: a sent confirmation swaps the form for "Check your email", with the 
   assert.match(screen.querySelector('strong').textContent, new RegExp(EMAIL.replace(/\./g, '\\.')));
   assert.match(screen.textContent, /Check your spam folder\./);
   assert.match(screen.textContent, /we will offer to send it again/, 'the way to a resend is named');
+  // s29b auth-copy4 (Jon 2026-12-25): the confirmation link works on any device (it is a
+  // token_hash link, lib/auth/confirm-link.ts), so the screen no longer asks for this browser.
+  assert.equal(screen.querySelector('[role="status"]').textContent,
+    `We sent a link to ${EMAIL}. Open the link to confirm your account. It works on any device.`);
+  assert.doesNotMatch(screen.textContent, /this browser/);
   assert.equal(dom.find('form'), null, 'the filled form is gone');
   assert.equal(dom.find('input[type="password"]'), null, 'no password field left on screen');
 }));

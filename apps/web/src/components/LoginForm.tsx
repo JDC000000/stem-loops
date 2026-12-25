@@ -16,7 +16,7 @@ import {
 import { BOT_CHECK_HINT, BOT_CHECK_NEEDED, BOT_CHECK_REFUSED, isCaptchaFailed } from '@/lib/auth/captcha';
 import { forgetEmail, recallEmail, rememberEmail } from '@/lib/auth/remembered-email';
 import { sendMagicLink } from '@/lib/auth/magic-link';
-import { sendResetLink } from '@/lib/auth/reset-link';
+import { ASK_AGAIN_WAIT, sendResetLink } from '@/lib/auth/reset-link';
 import { navigationGrace, trackEvent } from '@/lib/analytics';
 import { fieldStyle, buttonBase, disabledButton, primaryButton, secondaryButton, secondaryEmphasisButton, textButton } from '@/lib/ui/form-styles';
 import { clearPendingLink, hasPendingLink, isPendingReturnTo, resumeNonce } from '@/lib/pending-link';
@@ -100,16 +100,21 @@ export default function LoginForm({
   // 29B round 2 A-Q1 / B-Q4: the address a sign-up confirmation went to. Once set, the form gives
   // way to a "Check your email" screen, as the reset page does (no form, no bot-check prompt).
   const [signupSentTo, setSignupSentTo] = useState<string | null>(null);
+  // s29b auth-copy4 (Jon 2026-12-25): a reset request ends on the same "Check your email" screen.
+  // It is set for every answer that used to show the neutral "If that email has an account" line
+  // (sendResetLink resolves the same way for a known address, an unknown one and the per-address
+  // send limit), so the screen never says whether the address has an account.
+  const [resetSentTo, setResetSentTo] = useState<string | null>(null);
   const sentHeadingRef = useRef<HTMLHeadingElement>(null);
-  // Also the way back: "Use a different email" keeps mode 'signup', so the [mode] effect above does
+  // Also the way back: "Use a different email" keeps the mode, so the [mode] effect above does
   // not run, and the pressed button is gone. Focus the form's heading here.
   useEffect(() => {
-    if (signupSentTo) sentHeadingRef.current?.focus();
+    if (signupSentTo || resetSentTo) sentHeadingRef.current?.focus();
     else if (focusHeadingNext.current) {
       focusHeadingNext.current = false;
       headingRef.current?.focus();
     }
-  }, [signupSentTo]);
+  }, [signupSentTo, resetSentTo]);
   // Slice 1b: the sign-up route's "If you already have an account, sign in instead…" reply
   // carries `sign_in: true`; the error line then gets a Sign in link beside it.
   const [offerSignIn, setOfferSignIn] = useState(false);
@@ -299,7 +304,11 @@ export default function LoginForm({
     void run(mode, async () => {
       const supabase = createBrowserClient();
       if (mode === 'reset') {
-        return sendResetLink(supabase, email, recoveryUrl(), captchaToken);
+        // Resolves only with the neutral answer (lib/auth/reset-link.ts); any other answer throws
+        // and stays on the form as an error, as before.
+        await sendResetLink(supabase, email, recoveryUrl(), captchaToken);
+        setResetSentTo(email);
+        return null;
       }
       if (mode === 'signup') {
         // Signup goes through the server route so the hCaptcha token is
@@ -433,7 +442,7 @@ export default function LoginForm({
       <div data-testid="signup-sent" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <h1 ref={sentHeadingRef} tabIndex={-1} style={{ fontSize: 'var(--text-2xl)', margin: 0, color: 'var(--text-primary)' }}>Check your email</h1>
         <p role="status" style={{ color: 'var(--text-secondary)', margin: 0 }}>
-          We sent a link to <strong>{signupSentTo}</strong>. Open it in this browser to confirm your account.
+          We sent a link to <strong>{signupSentTo}</strong>. Open the link to confirm your account. It works on any device.
         </p>
         <p style={{ color: 'var(--text-muted)', fontSize: 14, margin: 0 }}>
           Can&apos;t find the email? Check your spam folder. Still nothing after a few minutes? Sign in with
@@ -447,6 +456,31 @@ export default function LoginForm({
           </button>
           <button type="button" style={linkBtn} data-testid="signup-sent-sign-in"
             onClick={() => { setSignupSentTo(null); setPassword(''); switchMode('signin'); }}>
+            Back to sign in
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (resetSentTo) {
+    // The same screen for every address: "If ... has an account", never "we sent" outright.
+    return (
+      <div data-testid="reset-sent" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <h1 ref={sentHeadingRef} tabIndex={-1} style={{ fontSize: 'var(--text-2xl)', margin: 0, color: 'var(--text-primary)' }}>Check your email</h1>
+        <p role="status" style={{ color: 'var(--text-secondary)', margin: 0 }}>
+          If <strong>{resetSentTo}</strong> has an account, a reset link is on its way. Open the link to set a new password.
+        </p>
+        <p style={{ color: 'var(--text-muted)', fontSize: 14, margin: 0 }}>
+          Can&apos;t find the email? Check your spam folder. {ASK_AGAIN_WAIT}
+        </p>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0 8px', fontSize: 14 }}>
+          <button type="button" style={linkBtn} data-testid="reset-sent-change"
+            onClick={() => { setResetSentTo(null); switchMode('reset'); }}>
+            Use a different email
+          </button>
+          <button type="button" style={linkBtn} data-testid="reset-sent-sign-in"
+            onClick={() => { setResetSentTo(null); switchMode('signin'); }}>
             Back to sign in
           </button>
         </div>
@@ -486,15 +520,19 @@ export default function LoginForm({
         <p data-testid="login-link-gone" style={{ margin: 0, fontSize: 14, color: 'var(--text-secondary)' }}>{LINK_NOT_KEPT}</p>
       )}
 
-      <InAppBrowserNote />
+      {/* s29b auth-copy4 (Jon 2026-12-25): Reset password offers no Google button (nothing to reset
+          there), so no note about Google either. Sign in and Create account keep both. */}
+      {mode !== 'reset' && <InAppBrowserNote />}
       {/* Google first and largest. It is the one lime action on the view while the email options
           are folded; once they are open the email form's own button takes the lime, and Google
           steps down to a plain secondary (still first and largest), so there is still exactly one
           lime action, and "New here? Create account" stays the one emphasised secondary. */}
-      <button type="button" onClick={google} disabled={busy} data-testid="login-google"
-        style={{ ...btn, ...(emailOpen ? secondaryButton : primaryButton), minHeight: 56, fontSize: 17 }}>
-        {busyAction === 'google' ? 'Opening Google…' : 'Continue with Google'}
-      </button>
+      {mode !== 'reset' && (
+        <button type="button" onClick={google} disabled={busy} data-testid="login-google"
+          style={{ ...btn, ...(emailOpen ? secondaryButton : primaryButton), minHeight: 56, fontSize: 17 }}>
+          {busyAction === 'google' ? 'Opening Google…' : 'Continue with Google'}
+        </button>
+      )}
       {!emailOpen && messages}
 
       {/* R3 (Jon 2026-12-24, pictures R3-create-account-*): Create account and Reset password show the
@@ -633,7 +671,6 @@ export default function LoginForm({
           </button>
           <p style={{ margin: 0, fontSize: 13, color: 'var(--text-muted)' }}>
             The one-time link signs you in to an account you already have. It does not create one.
-            {' New here? Use Create account.'}
           </p>
         </>
       )}

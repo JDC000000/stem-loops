@@ -313,7 +313,37 @@ test('one-time link, reset, sign-up and resend carry the token too', () => withF
   assert.deepEqual(f.log, [
     ['otp', 'otp1'], ['password', 'pw1'], ['/api/auth/resend-confirmation', 'resend1'], ['reset', 'reset1'], ['/api/auth/signup', 'signup1'],
   ]);
-  assert.equal(f.w.resets, 5);
+  // s29b auth-copy4: a sent reset now ends on the "Check your email" screen, which takes the widget
+  // away before run() resets it. The token is dropped all the same, and the widget that comes back
+  // with the form is a new one (the next test proves a fresh solve is needed).
+  assert.equal(f.w.resets, 4);
+}));
+
+// s29b auth-copy4: the reset "Check your email" screen unmounts the widget; coming back to the form
+// must still need a fresh token for the next send, with the bot check on.
+test('reset: after the sent screen, the next send needs a fresh token', () => withForm(LoginForm, { botCheck: true, initialMode: 'reset' }, async (f) => {
+  assert.equal(f.widgets(), 1);
+  await f.solve('r1');
+  await f.submit();
+  assert.ok(f.dom.find('[data-testid="reset-sent"]'), 'the sent screen is up');
+  assert.equal(f.widgets(), 0, 'no widget on the sent screen');
+  await f.press('Use a different email');
+  assert.equal(f.widgets(), 1, 'the form is back with a widget');
+  await f.submit();
+  assert.equal(f.alert(), copy.BOT_CHECK_NEEDED, 'the spent token is not reused');
+  assert.deepEqual(f.log, [['reset', 'r1']]);
+  await f.solve('r2');
+  await f.submit();
+  assert.deepEqual(f.log, [['reset', 'r1'], ['reset', 'r2']]);
+}));
+
+test('reset with the bot check off: the sent screen and a second send carry no token', () => withForm(LoginForm, { initialMode: 'reset' }, async (f) => {
+  assert.equal(f.widgets(), 0);
+  await f.submit();
+  assert.ok(f.dom.find('[data-testid="reset-sent"]'), 'the sent screen is up');
+  await f.press('Use a different email');
+  await f.submit();
+  assert.deepEqual(f.log, [['reset', undefined], ['reset', undefined]]);
 }));
 
 test('a widget that cannot load holds back one press, not the person: Supabase decides', () => withForm(LoginForm, { botCheck: true }, async (f) => {

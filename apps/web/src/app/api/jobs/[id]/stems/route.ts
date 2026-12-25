@@ -167,7 +167,17 @@ export async function GET(request: NextRequest, props: { params: Promise<{ id: s
       return NextResponse.json({ error_code: 'NOT_FOUND', message: 'Job not found' }, { status: 404, headers: NO_STORE });
     }
     // Not done, but its owner may already play it (lib/song-playable.ts).
-    if (job.status !== 'done' && !(await readPlayableEarly((q, p) => db.query(q, p), job.id, job))) {
+    // Reported like the list failure below: it takes the owner's own song to get here, and one fixed
+    // fingerprint keeps an outage to one issue.
+    const report = (err: unknown) => {
+      Sentry.captureMessage('stems route: playable read failed (PLAYABLE_READ_FAILED)', {
+        level: 'error',
+        fingerprint: ['stems-route', 'PLAYABLE_READ_FAILED'],
+        extra: { cause: errLabel(err) },
+      });
+      console.error('GET /api/jobs/[id]/stems: playable read failed:', errLabel(err));
+    };
+    if (job.status !== 'done' && !(await readPlayableEarly((q, p) => db.query(q, p), job.id, job, report))) {
       return NextResponse.json({ error_code: 'NOT_READY', message: 'Job not yet complete' }, { status: 404, headers: NO_STORE });
     }
 

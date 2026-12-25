@@ -817,6 +817,13 @@
   .main > fieldset,
   .main > [data-finishing] { grid-column: 2; grid-row: 2; align-self: end; }
   .main > [data-testid='transport'] { grid-column: 2; grid-row: 3 / span 2; }
+  /* The box of a song that opened early and then failed is too tall for the right column: it takes a low
+     row of its own across the top, and the rest moves down by one. */
+  .main:has(> [data-finishing='failed']) { grid-template-rows: auto auto 1fr auto auto; }
+  .main > [data-finishing='failed'] { grid-column: 1 / -1; grid-row: 1; }
+  .main:has(> [data-finishing='failed']) .chords { grid-row: 2 / span 4; }
+  .main:has(> [data-finishing='failed']) :is(.notice, .error) { grid-row: 2; }
+  .main:has(> [data-finishing='failed']) > [data-testid='transport'] { grid-row: 4 / span 2; }
 }
 
 /* #922 part 2 (Jon's option A', 28C): landscape under 640px wide (568x320 is a
@@ -958,6 +965,9 @@
     clip: rect(0, 0, 0, 0);
     white-space: nowrap;
   }
+  /* The box of a song that opened early and then failed (FinishingLine.tsx) has a margin and a border of
+     its own, and needs the room. */
+  .main:has(> [data-finishing='failed']) > .stage { padding-top: 2px; padding-bottom: 2px; }
 }
 
 /* A very narrow phone with a capo on: the facts and the badge share the line. */

@@ -92,9 +92,13 @@ export const FINISHING_ANNOUNCEMENT = `You can play your song now. ${FINISHING_L
 export const FINISHING_SLOW_LINE = 'Tempo and song parts are taking longer than usual.';
 export const FINISHING_NO_UPDATE_LINE = 'We can\'t get an update right now. You can keep playing.';
 export const FINISHING_SIGNED_OUT_LINE = 'You\'ve been signed out.';
-export const FINISHING_GONE_LINE = 'This song may have been deleted.';
+/** Gone, or not this account's: the page's heading, and the line of a song that opened early. */
+export const NOT_AVAILABLE_LINE = 'This song isn\'t available.';
 /** From the player of a song that failed to the page that says what can be done about it. */
 export const FAILED_NEXT_LABEL = 'What you can do';
+/** While a song plays early, a poll with no news keeps the job as it is, so the player does no work for it. */
+const withNews = (next: Job) => (cur: Job | null): Job =>
+  cur && (next as Job & { playable?: boolean }).playable === true && JSON.stringify(cur) === JSON.stringify(next) ? cur : next;
 /** Visually hidden but read aloud; inline because landing.css (.sr-only) does not load here. */
 const SR_ONLY = {
   position: 'absolute',
@@ -401,7 +405,7 @@ export default function JobView({
           timer.current = setTimeout(poll, SLOW_POLL_MS);
           return;
         case 'continue':
-          setJob(step.job);
+          setJob(withNews(step.job));
           setTrouble(null);
           timer.current = setTimeout(poll, POLL_MS);
           return;
@@ -463,15 +467,14 @@ export default function JobView({
     focusHeading.current = true;
     setOpenedEarly(null);
   };
-  const failedText = job?.status === 'failed' ? failedJobMessage(job) + linksOffStep(failedJobMessage(job), retryInfo?.options) : '';
   const finishing: FinishingNote | null = !playingEarly
     ? null
     : job?.status === 'failed'
-      ? { text: failedText, failed: { heading: failedHeading(job), action: FAILED_NEXT_LABEL, onAction: leaveFailedPlayer } }
+      ? { text: failedJobMessage(job), failed: { heading: failedHeading(job), action: FAILED_NEXT_LABEL, onAction: leaveFailedPlayer } }
       : sessionLapsed
         ? { text: FINISHING_SIGNED_OUT_LINE, link: { href: `/login?return_to=${encodeURIComponent(`/jobs/${id}`)}`, label: 'Sign in again' } }
-        : notAvailable
-          ? { text: FINISHING_GONE_LINE }
+        : notAvailable || missing
+          ? { text: NOT_AVAILABLE_LINE }
           : trouble
             ? { text: trouble.kind === 'stalled' ? FINISHING_SLOW_LINE : FINISHING_NO_UPDATE_LINE }
             : { text: FINISHING_LINE };
@@ -693,7 +696,7 @@ export default function JobView({
           data-testid="job-not-available"
           style={{ width: '100%', maxWidth: 560, display: 'flex', flexDirection: 'column', gap: 8 }}
         >
-          <h1 style={{ margin: 0, fontSize: 'var(--text-xl)', color: 'var(--text-primary)' }}>This song isn&apos;t available.</h1>
+          <h1 style={{ margin: 0, fontSize: 'var(--text-xl)', color: 'var(--text-primary)' }}>{NOT_AVAILABLE_LINE}</h1>
           <p style={{ margin: 0, color: 'var(--text-muted)' }}>
             It may have been deleted, or the link may be wrong or for another account.
           </p>
@@ -757,7 +760,8 @@ export default function JobView({
           <div role="alert" data-testid="job-failed-alert">
             <h1 style={{ margin: '0 0 8px', fontSize: 'var(--text-xl)' }}>{failedHeading(job)}</h1>
             <p style={{ margin: 0 }}>
-              {failedText}
+              {failedJobMessage(job)}
+              {linksOffStep(failedJobMessage(job), retryInfo?.options)}
             </p>
           </div>
           <RetryOfLine retryOf={retryInfo?.retry_of ?? null} />

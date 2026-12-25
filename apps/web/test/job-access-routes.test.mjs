@@ -59,6 +59,7 @@ const dbStub = dataUrl(`
       return { rows: [row], rowCount: 1 };
     }
     if (/FROM job_events/.test(t)) {
+      if (globalThis.__sec.eventsThrow) throw new Error('events read failed');
       const cols = /SELECT([\\s\\S]*?)FROM job_events/.exec(t)[1];
       const rows = (globalThis.__sec.events ?? []).map((e) => Object.fromEntries(Object.entries(e).filter(([k]) => new RegExp('\\\\b' + k + '\\\\b').test(cols))));
       return { rows, rowCount: rows.length };
@@ -73,7 +74,7 @@ const nextStub = dataUrl(`
     static json(body, init = {}) { return { status: init.status ?? 200, body, headers: init.headers ?? {} }; }
   }
 `);
-const sentryStub = dataUrl(`export const captureException = () => {}; export const captureMessage = () => {};`);
+const sentryStub = dataUrl(`const seen = (x) => { globalThis.__sec.reported = [...(globalThis.__sec.reported ?? []), x]; }; export const captureException = seen; export const captureMessage = (m, c) => seen(c);`);
 
 async function loadRoute(file) {
   const access = dataUrl(
@@ -403,3 +404,23 @@ test('play sooner: GET /api/jobs/:id says nothing new about any other song, and 
   const playable = await body(making(), [...RUN, PLAYABLE]);
   assert.equal(playable.events.some((e) => 'detail' in e), false);
 });
+
+for (const name of ['GET /api/jobs/:id/stems', 'GET /api/jobs/:id/play-chords']) {
+  test(`play sooner, ${name}: when the early signal cannot be read the song is not ready yet, and it is reported once`, async (t) => {
+    const log = t.mock.method(console, 'error', () => {});
+    globalThis.__sec = { job: making(), events: RUN, user: asOwner, queries: [] };
+    const mod = await loadRoute(ROUTES[name]);
+    const notReady = await call(mod);
+    assert.equal(notReady.body.error_code, 'NOT_READY', 'setup');
+    assert.equal(globalThis.__sec.reported, undefined);
+
+    globalThis.__sec.eventsThrow = true;
+    assert.deepEqual(await call(mod), notReady);
+    assert.equal(globalThis.__sec.reported?.length, 1);
+    assert.equal(log.mock.callCount(), 1);
+    // A song that is done does not ask for the signal, so it does not need it.
+    globalThis.__sec.job = making({ status: 'done' });
+    assert.equal((await call(mod)).status, 200);
+    assert.equal(globalThis.__sec.reported.length, 1);
+  });
+}

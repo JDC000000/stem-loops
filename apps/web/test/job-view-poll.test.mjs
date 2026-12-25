@@ -62,9 +62,10 @@ const put = (name, code) => {
 const playerMod = put(
   'Player.mjs',
   `import { createElement } from 'react';
-   export const seen = { props: null };
+   export const seen = { props: null, renders: 0 };
    export default function Player(props) {
      seen.props = props;
+     seen.renders += 1;
      // data-back: the back arrow's label (1136 R1: the waiting page's demo calls it "Back to your song").
      // The h1 stands in for the real player's title (1136 R1: the focus goes there after "Play it").
      return createElement('div', { 'data-testid': 'player', 'data-job-id': String(props.jobId), 'data-back': String(props.back?.label) },
@@ -2104,7 +2105,46 @@ test('play sooner: when nothing is heard, or the wait is too long, the line stop
     p.session(LIVE);
     await p.advance(POLL_MS);
     await p.advance(NOT_AVAILABLE_RECHECK_MS);
-    await says(p, 'This song may have been deleted.');
+    await says(p, 'This song isn\'t available.');
+  });
+  // The page itself is signed out now, and the song answers 404: it stops asking, so it must stop promising.
+  await drive(() => ({ body: early() }), async (p) => {
+    p.serve(NF);
+    await p.dom.rerender(p.host, React.createElement(JobView, { id: 'job-poll-1', signedIn: false }));
+    await p.settle();
+    const n = p.fetchCount;
+    await p.advance(10 * SLOW_POLL_MS);
+    assert.equal(p.fetchCount, n, 'setup: it still asks');
+    await says(p, 'This song isn\'t available.');
+  });
+});
+
+test('play sooner: a poll with no news does not render the player again', async () => {
+  await drive(() => ({ body: early() }), async (p) => {
+    await p.advance(POLL_MS);
+    const [renders, polls] = [PlayerStub.seen.renders, p.fetchCount];
+    await p.advance(5 * POLL_MS);
+    assert.ok(p.fetchCount >= polls + 5, 'setup: no polls');
+    assert.equal(PlayerStub.seen.renders, renders);
+    p.serve(() => ({ body: job('done', FOUND) }));
+    await p.advance(POLL_MS);
+    assert.equal(player().bpm, 120, 'news did not reach the player');
+  }, { backLabel: 'Back to your songs' });
+});
+
+test('play sooner: the box in the player leaves the next step to "What you can do"', async () => {
+  const REASON = 'Something broke on our end.';
+  const STEP = /YouTube links are off right now/;
+  const link = { youtube_url: 'https://www.youtube.com/watch?v=aaaaaaaaaaa' };
+  const retry = { action: 'none', options: { links: 'off', upload: 'free', upload_helps: true } };
+  const serve = (body) => () => (fetches.at(-1).endsWith('/retry') ? { body: retry } : { body });
+  await drive(serve(early(link)), async (p) => {
+    p.serve(serve(job('failed', { ...link, error_message_user: REASON })));
+    await p.advance(POLL_MS);
+    await p.settle();
+    assert.equal(player().finishing.text, REASON);
+    await p.dom.act(async () => player().finishing.failed.onAction());
+    assert.match(p.dom.find('[data-testid="job-failed"]').textContent, STEP);
   });
 });
 

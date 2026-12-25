@@ -43,12 +43,20 @@ export function playableEarly(job: PlayableJob, events: readonly EventRow[]): bo
 
 type Query = (text: string, params: unknown[]) => Promise<{ rows: EventRow[] }>;
 
-/** The same answer for a route that has not read the events. Asks the database only when the job could be playable. */
-export async function readPlayableEarly(query: Query, jobId: string, job: PlayableJob): Promise<boolean> {
+/**
+ * The same answer for a route that has not read the events. Asks the database only when the job could be
+ * playable. If that read fails the song is not playable yet, as for any unfinished song; `report` hears why.
+ */
+export async function readPlayableEarly(query: Query, jobId: string, job: PlayableJob, report: (err: unknown) => void): Promise<boolean> {
   if (!maybePlayable(job)) return false;
-  const { rows } = await query(
-    `SELECT id, stage, phase, detail FROM job_events WHERE job_id = $1 AND stage IN ('downloading', 'extracting')`,
-    [jobId],
-  );
-  return playableEarly(job, rows);
+  try {
+    const { rows } = await query(
+      `SELECT id, stage, phase, detail FROM job_events WHERE job_id = $1 AND stage IN ('downloading', 'extracting')`,
+      [jobId],
+    );
+    return playableEarly(job, rows);
+  } catch (err) {
+    report(err);
+    return false;
+  }
 }

@@ -12,27 +12,27 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.600.0",
-    "@aws-sdk/s3-request-presigner": "^3.600.0",
+    "@aws-sdk/client-s3": "^3.1195.0",
+    "@aws-sdk/s3-request-presigner": "^3.1195.0",
     "@hcaptcha/react-hcaptcha": "^1.12.0",
     "@sentry/nextjs": "^10.75.2",
     "@soundtouchjs/audio-worklet": "2.1.1",
     "@stem-loops/types": "workspace:*",
     "@supabase/ssr": "^0.12.7",
-    "@supabase/supabase-js": "~2.117.0",
+    "@supabase/supabase-js": "~2.121.0",
     "@vercel/analytics": "^2.0.1",
     "next": "15.5.31",
-    "onnxruntime-web": "1.18.0",
+    "onnxruntime-web": "1.31.1",
     "opus-decoder": "^0.7.12",
-    "pg": "^8.12.0",
+    "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "stripe": "^23.0.0",
+    "stripe": "^23.4.0",
     "wavesurfer.js": "^7.8.0"
   },
   "devDependencies": {
     "@types/node": "^20.14.0",
-    "@types/pg": "^8.11.6",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@typescript-eslint/eslint-plugin": "^7.18.0",
@@ -40,7 +40,7 @@
     "eslint": "^8.57.0",
     "eslint-config-next": "15.5.31",
     "happy-dom": "^21.0.4",
-    "jszip": "^3.10.1",
+    "jszip": "^3.10.2",
     "typescript": "^5.4.5"
   }
 }

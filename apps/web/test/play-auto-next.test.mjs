@@ -953,14 +953,38 @@ test('P1: with no signal the countdown opens nothing, says why, and the next tap
   });
 });
 
-test('P1: the green "Next song" of the countdown card opens nothing without a signal', async () => {
+test('P1: without a signal the green button of the countdown does not load the page either', async () => {
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  await scene({ sets: [listOf(song(1), song(2))] }, async (t) => {
+    const loads = [];
+    Object.defineProperty(globalThis, 'location', { configurable: true, value: { assign: (h) => loads.push(h) } });
+    try {
+      await played(t);
+      await t.end();
+      signal(false);
+      assert.ok(t.q('next-card'), 'the countdown card is up');
+      await t.tap('transport-play');
+      await t.settle();
+      assert.deepEqual(loads, [], 'the green button must not load the page');
+      assert.deepEqual(t.rig.went, []);
+      assert.equal(t.status(), 'ended', 'the song is not started again by that tap');
+      assert.ok(t.q('set-next'), 'the link is there to try again');
+    } finally {
+      if (real) Object.defineProperty(globalThis, 'location', real); else delete globalThis.location;
+      signal(true);
+    }
+  });
+});
+
+test('P1: signal lost while the next page is opening: the request is taken back', async () => {
   await scene({ sets: [listOf(song(1), song(2))] }, async (t) => {
     await played(t);
     await t.end();
+    await t.tap('transport-play');
+    assert.equal(auto.willStart('job-2'), true);
     signal(false);
     await t.tap('transport-play');
-    await t.settle();
-    assert.deepEqual(t.rig.went, []);
-    assert.equal(t.text(), 'No connection. Try again.');
+    assert.equal(auto.willStart('job-2'), false);
+    signal(true);
   });
 });

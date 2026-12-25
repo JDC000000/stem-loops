@@ -1471,7 +1471,7 @@ test('P2: signed out, Download offers Sign in instead of a "Try again" that cann
   const loops = [loop('a', 'drums', false)];
   const real = globalThis.fetch;
   // [answer to the cut, answer to "who am I", offered Sign in?]
-  for (const [cut, me, signIn] of [[404, 401, true], [404, 200, false], [404, 'fail', false], [500, 401, false]]) {
+  for (const [cut, me, signIn] of [[404, 401, true], [404, 200, false], [404, 'fail', false], [404, 500, false], [500, 401, false]]) {
     const asked = [];
     await withDom(async (dom) => {
       globalThis.fetch = async (url, init) => {
@@ -1504,15 +1504,11 @@ test('P2: signed out, Download offers Sign in instead of a "Try again" that cann
   }
 });
 
-test('P5: "ready to save" is not said any more once other parts are chosen, or once the next ZIP fails', async () => {
+test('P5: "ready to save" is not said any more once other parts are chosen', async () => {
   const { LoopResults } = await loadLoopResults();
   const loops = [loop('a', 'drums', true), loop('b', 'bass', true)];
   await withDom(async (dom) => {
-    let fail = false;
-    const deps = {
-      requestCut: async () => {}, refresh: async () => {},
-      zip: async () => { if (fail) throw new Error('no signal'); return () => {}; },
-    };
+    const deps = { requestCut: async () => {}, refresh: async () => {}, zip: async () => () => {} };
     await dom.mount(React.createElement(LoopResults, { job: job(loops), deps }));
     const said = () => dom.find('[data-testid="lp-results-announce"]').textContent;
     const press = async () => {
@@ -1523,13 +1519,28 @@ test('P5: "ready to save" is not said any more once other parts are chosen, or o
     assert.match(said(), /ready to save/);
     await dom.act(() => dom.find('button[aria-pressed]').click());
     assert.equal(said(), '', 'other parts');
+    await dom.unmountAll();
+  });
+});
+
+test('P5: a ZIP that fails takes the line of the earlier download away', async () => {
+  const { LoopResults } = await loadLoopResults();
+  const loops = [loop('a', 'drums', true), loop('b', 'bass', true)];
+  await withDom(async (dom) => {
+    let fail = false;
+    const deps = { requestCut: async () => {}, refresh: async () => {}, zip: async () => { if (fail) throw new Error('no signal'); } };
+    await dom.mount(React.createElement(LoopResults, { job: job(loops), deps }));
+    const said = () => dom.find('[data-testid="lp-results-announce"]').textContent;
+    const press = async () => {
+      await dom.act(() => dom.find('[data-testid="zip-loops"]').click());
+      await dom.act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    };
     await press();
-    assert.match(said(), /ready to save/);
-    await dom.act(() => dom.find('button[aria-pressed]').click());
+    assert.notEqual(said(), '', 'the first download is said');
     fail = true;
     await press();
     assert.ok(dom.find('[data-testid="zip-error"]'));
-    assert.equal(said(), '', 'the failed ZIP');
+    assert.equal(said(), '', 'nothing stale is said beside the error');
     await dom.unmountAll();
   });
 });

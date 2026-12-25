@@ -378,7 +378,7 @@ const UNNAMED_SONG = 'Your song';
 export function splitSongName(label: string): { title: string; artist: string | null } {
   const ours = ` — ${DEMO_ARTIST}`;
   const own = label.trim();
-  if (own.endsWith(ours) && own.length > ours.length) return { title: own.slice(0, -ours.length).trim(), artist: DEMO_ARTIST };
+  if (own.endsWith(ours)) return { title: own.slice(0, -ours.length).trim(), artist: DEMO_ARTIST };
   const { song, artist } = songName(label);
   return { title: song, artist };
 }

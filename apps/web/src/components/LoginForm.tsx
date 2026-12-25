@@ -52,6 +52,8 @@ export default function LoginForm({
   // new form would not be announced. After a mode change the person asked for, focus the heading
   // (not the email field: on a phone that opens the keyboard). Never on mount or any other render.
   const headingRef = useRef<HTMLHeadingElement>(null);
+  // The view on screen now: a refusal can arrive after the person has changed it.
+  const modeRef = useRef<Mode>(initialMode);
   const focusHeadingNext = useRef(false);
   // Every mode change the person asks for must go through switchMode: a bare setMode elsewhere
   // (e.g. a future automatic change) deliberately does NOT move focus.
@@ -59,6 +61,7 @@ export default function LoginForm({
     focusHeadingNext.current = true;
     // Reset password has no Google button: a bot check line from Sign in that names it changes with the view.
     if (next === 'reset') setError((cur) => (cur === BOT_CHECK_NEEDED ? RESET_BOT_CHECK_NEEDED : cur === BOT_CHECK_REFUSED ? RESET_BOT_CHECK_REFUSED : cur));
+    modeRef.current = next;
     setMode(next);
   }
   useEffect(() => {
@@ -278,7 +281,7 @@ export default function LoginForm({
       // QA A-08: never e.message from fetch or supabase-js ("Failed to fetch"): one copy map.
       const refused = isCaptchaFailed(e);
       if (refused) { setBotCheckAsked(true); setEmailOpen(true); }
-      setError(refused ? (action === 'reset' ? RESET_BOT_CHECK_REFUSED : BOT_CHECK_REFUSED) : authErrorMessage(e, action === 'signin' ? LOGIN_FAILED : action === 'resend' ? RESEND_CONFIRMATION_FAILED : undefined));
+      setError(refused ? (modeRef.current === 'reset' ? RESET_BOT_CHECK_REFUSED : BOT_CHECK_REFUSED) : authErrorMessage(e, action === 'signin' ? LOGIN_FAILED : action === 'resend' ? RESEND_CONFIRMATION_FAILED : undefined));
       setOfferSignIn(e instanceof Error && (e as Error & { signIn?: boolean }).signIn === true);
       if (action === 'signin' && isEmailNotConfirmed(e)) setOfferResend(true);
     } finally {

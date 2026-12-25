@@ -533,3 +533,62 @@ test('reset sent screen: "Use a different email" focuses the form heading and le
   assert.equal(f.dom.document.activeElement, f.dom.find('h1'));
   assert.doesNotMatch(f.dom.document.body.textContent, /on its way/); assert.equal(f.dom.find('[role="status"]'), null);
 }));
+// 1187 R3: the two Google lines stay as they were on Sign in and Create account.
+test('a Sign in bot check line keeps its Google hint on Create account', () => withForm(LoginForm, { botCheck: true }, async (f) => {
+  await f.press(OPEN); await f.fill();
+  await f.submit(); assert.equal(f.alert(), copy.BOT_CHECK_NEEDED);
+  await f.press('New here? Create account');
+  assert.equal(f.alert(), copy.BOT_CHECK_NEEDED);
+}));
+test('the waiting-song note keeps its Google sentence, after a space, on Sign in and Create account', async () => {
+  const nonce = '0123456789abcdef0123456789abcdef';
+  for (const initialMode of ['signin', 'signup']) {
+    await withDom(async (dom) => {
+      dom.window.localStorage.setItem('sl.pendingLink', JSON.stringify({ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', at: Date.now(), nonce }));
+      globalThis.__client = { auth: { onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }), getSession: async () => ({ data: { session: null } }) } };
+      globalThis.__w = { mounted: 0, resets: 0, props: null }; // Create account always draws the widget
+      try {
+        await dom.mount(React.createElement(LoginForm, { initialMode, returnTo: `/?resume=link&n=${nonce}` }));
+        assert.match(dom.find('[data-testid="login-link-waiting"]').textContent, /It uses 1 of your monthly songs\. New here\? Google creates your free account in one step\./, initialMode);
+        await dom.unmountAll();
+      } finally { delete globalThis.__client; delete globalThis.__w; }
+    });
+  }
+});
+test('only Reset password rewrites a bot check line: Create account keeps the Google hint', () => withForm(LoginForm, { botCheck: true }, async (f) => {
+  await f.press(OPEN); await f.fill();
+  await f.submit(); assert.equal(f.alert(), copy.BOT_CHECK_NEEDED);
+  await f.press('New here? Create account');
+  assert.equal(f.alert(), copy.BOT_CHECK_NEEDED);
+}));
+test('another error line stays as it is when the view changes to Reset password', () => withForm(LoginForm, { botCheck: true }, async (f) => {
+  await f.press(OPEN); await f.fill(); await f.solve('t1');
+  f.answers.push({ name: 'AuthApiError', status: 500, code: 'unexpected_failure', message: 'x' });
+  await f.submit();
+  const line = f.alert();
+  assert.ok(line);
+  await f.press('Forgot password?');
+  assert.equal(f.alert(), line);
+}));
+test('a bot check refusal that arrives after "Forgot password?" names no Google', () => withForm(LoginForm, { botCheck: true }, async (f) => {
+  await f.press(OPEN); await f.fill(); await f.solve('t1');
+  let answer;
+  globalThis.__client.auth.signInWithPassword = () => new Promise((r) => { answer = r; });
+  await f.submit();
+  await f.press('Forgot password?');
+  await f.dom.act(async () => { answer({ error: { code: 'captcha_failed', message: 'x' } }); await new Promise((r) => setTimeout(r, 0)); });
+  assert.equal(f.dom.find('h1').textContent, 'Reset password');
+  assert.equal(f.alert(), copy.RESET_BOT_CHECK_REFUSED);
+}));
+test('Create account with a song link waiting keeps the Google sentence', async () => {
+  const nonce = '0123456789abcdef0123456789abcdef';
+  await withDom(async (dom) => {
+    dom.window.localStorage.setItem('sl.pendingLink', JSON.stringify({ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', at: Date.now(), nonce }));
+    globalThis.__w = { mounted: 0, resets: 0, props: null };
+    globalThis.__client = { auth: { onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }) } };
+    try {
+      await dom.mount(React.createElement(LoginForm, { initialMode: 'signup', returnTo: `/?resume=link&n=${nonce}` }));
+      assert.match(dom.find('[data-testid="login-link-waiting"]').textContent, /New here\? Google creates your free account in one step\./);
+    } finally { delete globalThis.__client; delete globalThis.__w; }
+  });
+});

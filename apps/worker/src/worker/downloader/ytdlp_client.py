@@ -53,9 +53,8 @@ PROXY_URL = os.environ.get("PROXY_URL", "")  # e.g. http://user:pass@geo.iproyal
 # (false DOWNLOAD_TIMEOUT), so give proxied fetches real headroom.
 TIMEOUT = 10 if not PROXY_URL else 30
 # QK-1: TIMEOUT bounds the WHOLE yt-dlp run (extractor + full media download + ffmpeg WAV
-# conversion), not a socket read. A long video is fetched in full on purpose (see
-# downloader._fetch), and both the bytes (~1 MB/min) and the conversion (~0.4 s/min measured)
-# grow with its length, so a flat 30 s failed long videos that were downloading fine.
+# conversion), not a socket read. For a video fetched in full, both the bytes (~1 MB/min) and the
+# conversion (~0.4 s/min measured) grow with its length, so a flat 30 s failed long videos that were downloading fine.
 # The per-attempt bound therefore grows with the length gate 0c read from metadata:
 # TIMEOUT + TIMEOUT_PER_DECLARED_MIN_S per declared minute, never above TIMEOUT_CEILING_S.
 # Unknown length -> TIMEOUT, exactly as before. The link stage (fetch + trim + R2 staging) is
@@ -70,6 +69,33 @@ TIMEOUT_CEILING_S = 120.0
 # over length (Jon 2026-11-18: "No refund for over length."), repeatable at will and read as
 # a proxy outage. That case, and an unknown length, stay DOWNLOAD_TIMEOUT exactly as before.
 DOWNLOAD_TIMEOUT_CAUSE = "download_timeout"
+
+# CUT LONG VIDEOS AT DOWNLOAD. On (the default), every video declared longer than the cap fetches
+# only the part we use (``--download-sections``), as #491 already does past ~36 min. ``0`` / ``off``
+# puts back the full fetch for videos up to ~36 min: read per fetch, so changing the setting is
+# enough, no new code needed. FETCH_SONG_BUDGET_SEC is separate: set both to 0 for the fetch as it
+# was before them.
+CUT_LONG_VIDEOS_ENV = "FETCH_CUT_LONG_VIDEOS"
+# Bound for the cut run of a video whose full fetch fits under the ceiling. It shows no progress,
+# so a dead exit cannot be told from a slow one and costs this whole bound: 75 s leaves a song two
+# more tries after one. Move it once the ``ytdlp_media_run`` logs show how long a cut takes through
+# the proxy.
+CUT_TIMEOUT_S = 75.0
+
+# ONE SONG'S FETCH TIME. Links are fetched one at a time (pipeline._DOWNLOAD_GATE), so everything
+# one song does in the downloader (length probe, every attempt) must end within this many seconds.
+# ``0`` = no limit; other values are clamped to [120, 900].
+#   * An attempt starts only with MIN_ATTEMPT_S left; a run never lasts past the song's time.
+#   * With less than MIN_ATTEMPT_S + FINAL_ATTEMPT_RESERVE_S left, an attempt counts as the final
+#     one (never stopped by the first-byte check), so a stall is never a song's last error.
+#   * A cut run shows no progress, so one with another attempt after it leaves the reserve free.
+SONG_BUDGET_ENV = "FETCH_SONG_BUDGET_SEC"
+SONG_BUDGET_DEFAULT_S = 240.0
+SONG_BUDGET_MIN_S = 120.0
+SONG_BUDGET_MAX_S = 900.0
+FINAL_ATTEMPT_RESERVE_S = 50.0
+MIN_ATTEMPT_S = 40.0
+LIVE_CHECK_TIMEOUT_S = 15.0
 
 # #320: first-byte stall deadline. A NON-FINAL attempt whose media download has received NO
 # media byte this many seconds after the download subprocess started is cut (whole process
@@ -220,6 +246,69 @@ def set_declared_duration(duration_sec: float | None, max_sec: float | None = No
     into the next."""
     _attempt.declared_sec = duration_sec
     _attempt.max_sec = max_sec
+    _attempt.cut_failed = False
+
+
+def _cut_failed() -> bool:
+    """True once a cut run of the current song failed in a way a YouTube block does not explain."""
+    return bool(getattr(_attempt, "cut_failed", False))
+
+
+def cut_long_videos() -> bool:
+    return os.environ.get(CUT_LONG_VIDEOS_ENV, "").strip().lower() not in (
+        "0",
+        "off",
+        "false",
+        "no",
+    )
+
+
+def song_budget_s() -> float | None:
+    """``FETCH_SONG_BUDGET_SEC``: default 240; ``0`` -> None (no limit); else clamped to
+    [120, 900]; unparseable, negative or NaN -> 180 with a WARN."""
+    raw = os.environ.get(SONG_BUDGET_ENV, "").strip()
+    try:
+        value = float(raw) if raw else SONG_BUDGET_DEFAULT_S
+    except ValueError:
+        value = -1.0
+    if not value >= 0:
+        log_structured("WARN", "env_float_invalid", name=SONG_BUDGET_ENV)
+        return SONG_BUDGET_DEFAULT_S
+    if value == 0:
+        return None
+    return min(max(value, SONG_BUDGET_MIN_S), SONG_BUDGET_MAX_S)
+
+
+def start_song_clock() -> None:
+    """Start this song's fetch time. ``clear_song_clock`` ends it, so a pooled thread never
+    carries one song's deadline into the next."""
+    budget = song_budget_s()
+    _attempt.song_deadline = None if budget is None else time.monotonic() + budget
+
+
+def clear_song_clock() -> None:
+    _attempt.song_deadline = None
+
+
+def song_time_left() -> float | None:
+    """Seconds left of this song's fetch time (never negative), or None when there is no limit."""
+    deadline = getattr(_attempt, "song_deadline", None)
+    return None if deadline is None else max(0.0, deadline - time.monotonic())
+
+
+def time_for_an_attempt() -> bool:
+    left = song_time_left()
+    return left is None or left >= MIN_ATTEMPT_S
+
+
+def time_for_two_attempts() -> bool:
+    left = song_time_left()
+    return left is None or left >= MIN_ATTEMPT_S + FINAL_ATTEMPT_RESERVE_S
+
+
+def _bounded_by_song(timeout_s: float, keep_s: float = 0.0) -> float:
+    left = song_time_left()
+    return timeout_s if left is None else max(1.0, min(timeout_s, left - keep_s))
 
 
 def _declared(declared_sec: float | None) -> float:
@@ -259,12 +348,12 @@ def download_trim_sec(
 ) -> float | None:
     """#491: the length to cut a video to AT DOWNLOAD, or None to fetch it in full.
 
-    Only a video whose full fetch cannot fit the per-attempt ceiling (declared length KNOWN,
-    over the cap, and ``bound_is_fit`` False: past 36 min at the shipped values) is cut at
-    download. Its full fetch failed DOWNLOAD_TIMEOUT every time, against Jon's rule (a long song
-    is converted from its first 5 minutes, never refused). Every other video keeps the proven
-    full fetch + ``pipeline._trim_link_source``. None for no cap, or a cap that is not a
-    positive finite number.
+    Every video declared longer than the cap is cut, so no data is fetched that we then throw
+    away. With ``FETCH_CUT_LONG_VIDEOS`` off, only a video whose full fetch cannot fit the
+    per-attempt ceiling (``bound_is_fit`` False: past 36 min at the shipped values) is: its full
+    fetch failed DOWNLOAD_TIMEOUT every time, against Jon's rule (a long song is converted from
+    its first 5 minutes, never refused). A video at or under the cap keeps the full fetch. None
+    for no cap, or a cap that is not a positive finite number.
 
     #511: an UNKNOWN length (gate 0c's probe timed out or read nothing) with a cap set is cut
     too. Before, it got the full fetch inside the flat TIMEOUT, so a long video whose probe
@@ -282,7 +371,7 @@ def download_trim_sec(
         return None
     if not d:
         return cap
-    if d <= cap or bound_is_fit(d):
+    if d <= cap or (bound_is_fit(d) and not cut_long_videos()):
         return None
     return cap
 
@@ -403,7 +492,12 @@ def _reject_if_live(youtube_url: str, proxy: str) -> None:
     # `--` ends option parsing (QA track B, B-09): the URL can never be read as a flag.
     cmd += ["--", youtube_url]
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+        r = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=_bounded_by_song(LIVE_CHECK_TIMEOUT_S),
+        )
     except subprocess.TimeoutExpired:
         return
     if r.returncode == 0 and r.stdout.strip().splitlines()[:1] == ["True"]:
@@ -558,7 +652,8 @@ class DownloadRun:
     byte within the first-byte deadline; process group killed) or ``timed_out`` (the overall
     ``TIMEOUT``; process group killed). ``first_byte_at``: ``time.monotonic()`` when the first
     progress line with ``downloaded_bytes > 0`` was read, else None. ``reaped``: the process
-    was waited for (no zombie left behind), on every path.
+    was waited for (no zombie left behind), on every path. ``media_bytes``: the last
+    ``downloaded_bytes`` yt-dlp reported (a cut run reports it once, at its end), else None.
     """
 
     ended: str
@@ -566,6 +661,7 @@ class DownloadRun:
     stderr: str
     first_byte_at: float | None
     reaped: bool = True
+    media_bytes: int | None = None
 
 
 def _kill_group(proc: subprocess.Popen) -> None:
@@ -605,16 +701,17 @@ def _run_download(
         start_new_session=True,
     )
     first: list[float] = []
+    received: list[int] = [0]
     err_chunks: list[str] = []
 
     def read_stdout() -> None:
         with contextlib.suppress(Exception):
             for line in proc.stdout:  # type: ignore[union-attr]
-                if first:
-                    continue  # keep draining; only the first byte matters
                 m = _PROGRESS_LINE.match(line.strip())
                 if m and int(m.group(1)) > 0:
-                    first.append(time.monotonic())
+                    received[0] = int(m.group(1))
+                    if not first:
+                        first.append(time.monotonic())
 
     def read_stderr() -> None:
         with contextlib.suppress(Exception):
@@ -656,6 +753,7 @@ def _run_download(
         stderr="".join(err_chunks),
         first_byte_at=first[0] if first else None,
         reaped=proc.returncode is not None,
+        media_bytes=received[0] or None,
     )
 
 
@@ -805,7 +903,7 @@ def fetch_audio_file(youtube_url: str) -> str:
         "--break-match-filters",
         "!is_live",
     ]
-    # #491: a video too long for its full fetch to fit the ceiling is cut AT DOWNLOAD to its
+    # #491: a video longer than the cap is cut AT DOWNLOAD (see download_trim_sec) to its
     # first ``trim_sec`` seconds. It stays ONE yt-dlp run with the SAME ``--proxy`` string:
     # yt-dlp hands that string to its ffmpeg sub-download (as http_proxy), and the sticky
     # session id lives in the string, so every request of the attempt keeps one exit IP.
@@ -817,6 +915,10 @@ def fetch_audio_file(youtube_url: str) -> str:
         # so a normal song whose probe failed can never do worse than before, while the
         # section path is still unproven through the proxy. A known >36-min video is cut on
         # every attempt, as since #504.
+        trim_sec = None
+    if trim_sec is not None and _cut_failed() and bound_is_fit():
+        # Fallback: the cut itself failed on this song (not a YouTube block, which hits both ways
+        # the same), so the rest of its attempts fetch in full, for a video short enough to fit.
         trim_sec = None
     if trim_sec is not None:
         cmd += ["--download-sections", f"*0-{trim_sec:g}"]
@@ -833,12 +935,31 @@ def fetch_audio_file(youtube_url: str) -> str:
     # the ceiling for such a video, and bound_is_fit() is False for it: a timeout stays
     # DOWNLOAD_TIMEOUT exactly as before (no new refund route).
     deadline = first_byte_deadline_s() if stall_cut and trim_sec is None else None
-    # #511: a cut run always gets the ceiling. For a known >36-min video attempt_timeout_s()
-    # already is the ceiling; for an unknown length it would be the flat TIMEOUT, too short
-    # for the extraction of a long video plus a section download that shows no progress.
-    timeout_s = attempt_timeout_s() if trim_sec is None else max(float(TIMEOUT), TIMEOUT_CEILING_S)
-    ours_if_cut = bound_is_fit()
+    left = song_time_left()
+    if deadline is not None and left is not None and left < deadline + MIN_ATTEMPT_S + 5:
+        deadline = None  # no time for another attempt after a stall: let this one run
+    # A cut run of a longer video, or of one with an unknown length, keeps the ceiling (#491, #511):
+    # attempt_timeout_s() would be the flat TIMEOUT there, too short for the extraction of a long
+    # video plus a section download that shows no progress.
+    cut_bound = CUT_TIMEOUT_S if bound_is_fit() else TIMEOUT_CEILING_S
+    full_bound = attempt_timeout_s() if trim_sec is None else max(float(TIMEOUT), cut_bound)
+    # Never past this song's fetch time (see SONG_BUDGET_ENV).
+    keep_s = FINAL_ATTEMPT_RESERVE_S if stall_cut and trim_sec is not None else 0.0
+    timeout_s = _bounded_by_song(full_bound, keep_s)
+    # A cut run shows no progress, so nothing says media was flowing: DOWNLOAD_TIMEOUT. A full fetch
+    # that fits is ours also when the song's fetch time shortened it: that limit is ours too.
+    ours_if_cut = bound_is_fit() and trim_sec is None
     r = _run_download(cmd, timeout_s, deadline)
+    log_structured(
+        "INFO",
+        "ytdlp_media_run",
+        path="full" if trim_sec is None else "cut",
+        declared_sec=round(_declared(None), 1) or None,
+        ended=r.ended,
+        returncode=r.returncode,
+        media_bytes=r.media_bytes,
+        timeout_s=round(timeout_s, 1),
+    )
     if r.first_byte_at is not None:
         _attempt.ms_first_byte = max(0, int((r.first_byte_at - _attempt.t0) * 1000))
 
@@ -853,6 +974,7 @@ def fetch_audio_file(youtube_url: str) -> str:
             raise FetchProxyFailedError(FIRST_BYTE_STALL)
         raise DownloadTimeoutError("yt-dlp: no first byte", failure_reason=FIRST_BYTE_STALL)
     if r.ended == TIMED_OUT:
+        _attempt.cut_failed = trim_sec is not None or _cut_failed()
         # The final attempt is never cut (B-1): if it never got a byte, it fails exactly as
         # before (DOWNLOAD_TIMEOUT), with the stall recorded as the reason for observability.
         # A cut-at-download run shows no progress by design: not a first-byte stall (#491).
@@ -882,9 +1004,11 @@ def fetch_audio_file(youtube_url: str) -> str:
         for kw, exc_cls in _STDERR_MAP:
             if kw in lower:
                 raise exc_cls(f"yt-dlp: {kw}")
+        _attempt.cut_failed = trim_sec is not None or _cut_failed()
         raise DownloadBlockedError("yt-dlp download failed")
 
     for f in os.listdir(tmpdir):
         if f.endswith(".wav"):
             return os.path.join(tmpdir, f)
+    _attempt.cut_failed = trim_sec is not None or _cut_failed()
     raise DownloadBlockedError("yt-dlp produced no output")

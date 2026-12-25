@@ -116,6 +116,7 @@ def test_over_limit_is_trimmed_not_refused(
     source, uploaded = staged
     # 12 s at a 9 s cap: the trimmed 9 s still clears the 7.68 s "too short" floor.
     source["path"] = _wav(tmp_path / "long.wav", 12.0)
+    monkeypatch.setattr(pipeline, "_probe_raw_upload_sec", _wav_secs)  # CI has no ffprobe
     monkeypatch.setenv("MAX_UPLOAD_DURATION_SEC", "9")
     url, trim = pipeline._prepare_upload_source("j1", "uploads/k")
     assert url == "https://presigned"
@@ -133,12 +134,7 @@ def test_the_decode_is_bounded_at_the_cap_not_cap_plus_one(
     source, uploaded = staged
     source["path"] = _wav(tmp_path / "long.wav", 14.0)
     monkeypatch.setenv("MAX_UPLOAD_DURATION_SEC", "9")
-    real_probe = pipeline._probe_duration_sec
-    monkeypatch.setattr(
-        pipeline,
-        "_probe_duration_sec",
-        lambda p: None if p.endswith("raw_input") else real_probe(p),
-    )
+    monkeypatch.setattr(pipeline, "_probe_raw_upload_sec", lambda _p: None)
     seen: list[list[str]] = []
     real_run = subprocess.run
 
@@ -151,6 +147,18 @@ def test_the_decode_is_bounded_at_the_cap_not_cap_plus_one(
     assert seen[0][seen[0].index("-t") + 1] == "9.000"
     assert _wav_secs(uploaded[0]) == pytest.approx(9.0, abs=0.01)  # cap, not 14 s
     assert trim == {"trimmed": True, "source_sec": None, "used_sec": 9.0}
+
+
+def test_a_song_under_the_cap_is_not_called_trimmed_because_of_an_estimated_length(
+    staged, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """ffprobe estimates the length of an MP3 with no length header and can overshoot."""
+    source, uploaded = staged
+    source["path"] = _wav(tmp_path / "ok.wav", 9.0)
+    monkeypatch.setenv("MAX_UPLOAD_DURATION_SEC", "10")
+    monkeypatch.setattr(pipeline, "_probe_raw_upload_sec", lambda _p: 11.5)
+    assert pipeline._prepare_upload_source("j2d", "uploads/k") == ("https://presigned", None)
+    assert _wav_secs(uploaded[0]) == pytest.approx(9.0, abs=0.01)
 
 
 def test_a_decode_that_ignored_the_trim_fails_closed(
@@ -178,11 +186,8 @@ def test_the_shipped_default_trims_at_300(
     source, uploaded = staged
     source["path"] = _wav(tmp_path / "long.wav", 1.0)
     monkeypatch.delenv("MAX_UPLOAD_DURATION_SEC", raising=False)
-    monkeypatch.setattr(
-        pipeline,
-        "_probe_duration_sec",
-        lambda p: declared if p.endswith("raw_input") else 300.0,
-    )
+    monkeypatch.setattr(pipeline, "_probe_raw_upload_sec", lambda _p: declared)
+    monkeypatch.setattr(pipeline, "_probe_duration_sec", lambda _p: 300.0)
     monkeypatch.setattr(pipeline, "_reject_unusable_upload", lambda *a: None)
     seen: list[list[str]] = []
 
@@ -239,6 +244,7 @@ def test_over_length_upload_is_trimmed_and_the_job_event_says_so(
     # CI sets STUB_MODE=true; _run_pipeline would then skip the real path entirely.
     monkeypatch.delenv("STUB_MODE", raising=False)
     source["path"] = _wav(tmp_path / "long.wav", 12.0)
+    monkeypatch.setattr(pipeline, "_probe_raw_upload_sec", _wav_secs)  # CI has no ffprobe
     monkeypatch.setenv("MAX_UPLOAD_DURATION_SEC", "9")
     monkeypatch.setattr(
         pipeline,

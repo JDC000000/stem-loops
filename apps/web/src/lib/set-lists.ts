@@ -386,3 +386,14 @@ export const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID
 
 /** A `?set=` value worth acting on: the Demo set, or a list id. */
 export const isSetId = (v: unknown): v is string => v === DEMO_SET_ID || isUuid(v);
+
+/**
+ * The sign-in link for /jobs/<id>: back to that page after signing in, with its `?set=` kept when
+ * it names a set (the first value, as the player reads it), so "Next song" still works. Nothing
+ * else from the query comes along.
+ */
+export function jobSignInHref(jobId: string, set: unknown): string {
+  const first = Array.isArray(set) ? set[0] : set;
+  const page = isSetId(first) ? `/jobs/${jobId}?set=${encodeURIComponent(first)}` : `/jobs/${jobId}`;
+  return `/login?return_to=${encodeURIComponent(page)}`;
+}

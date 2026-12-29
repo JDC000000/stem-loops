@@ -3,7 +3,8 @@
 import type { Metadata } from 'next';
 import SignedInChrome from '@/components/chrome/SignedInChrome';
 
-export const metadata: Metadata = { title: 'Set lists', robots: { index: false, follow: false } };
+// No title here: a plain one would drop the site's name from the titles of the pages below.
+export const metadata: Metadata = { robots: { index: false, follow: false } };
 
 // The bar is session-aware: never prerender this segment (see app/history/layout.tsx).
 export const dynamic = 'force-dynamic';

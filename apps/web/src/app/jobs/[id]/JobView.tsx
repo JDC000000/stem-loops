@@ -59,6 +59,7 @@ import {
   WAIT_MSG,
 } from '@/lib/error-copy';
 import { jobAutoRetryNote, jobTrimNote } from '@/lib/input-trim';
+import { usePageTitle } from '@/lib/use-page-title';
 import type { FailedSongOptions } from '@/lib/jobs/retry-policy';
 import { DEMO_ARTIST, demoForJobId } from '@/lib/demo-catalog';
 import {
@@ -69,6 +70,7 @@ import {
   QUEUED_STALL_MS,
   SESSION_PROBE_URL,
   SLOW_POLL_MS,
+  POLL_FETCH_TIMEOUT_MS,
   nextPollStep,
   readPoll,
   readSessionProbe,
@@ -173,6 +175,12 @@ export function shownSongName(job: Job): string | null {
   return h.isSource || h.text === 'Your song' ? null : songName(h.text).song;
 }
 
+/** The browser tab's name for the song; a demo song's stored title is its file's name, so its own is used. */
+function tabName(job: Job | null): string | null {
+  if (!job) return null;
+  return isDemoRow(job) ? playerLabels(job).title : shownSongName(job);
+}
+
 /** Which song it was: with a full library, "Something went wrong" did not say which one. */
 export function failedHeading(job: Job): string {
   const name = shownSongName(job);
@@ -260,14 +268,25 @@ export function playerLabels(job: Job): { title: string; artist: string | null }
   return { title: jobLabel(job), artist: null };
 }
 
+/** 1183 follow-up, the demo panel's focus: after a focusout, forget the remembered control only
+ *  when the person moved the focus off it while it is still on the page (a click on an empty part
+ *  of the page). A control that was removed is kept, so the focus is put back; one that is still
+ *  focused (another tab or window took the focus) is kept too. */
+export function forgetsDemoFocus(from: Element | null, kept: Element | null, active: Element | null): boolean {
+  return !!from && from === kept && from.isConnected && active !== from;
+}
+
 export default function JobView({
   id,
   signedIn = true,
   onBack,
   backLabel,
   demo = false,
+  signInHref = `/login?return_to=${encodeURIComponent(`/jobs/${id}`)}`,
 }: {
   id: string;
+  /** "Sign in again": the page's own sign-in link (page.tsx keeps the set it was opened from). */
+  signInHref?: string;
   /** The page already knows this is a demo song: ask for its stem list at once (early-manifest.ts). */
   demo?: boolean;
   signedIn?: boolean;
@@ -295,6 +314,8 @@ export default function JobView({
   const [sessionLapsed, setSessionLapsed] = useState(false);
   // A signed-in 404 with a live session (#800): gone or not yours, never which.
   const [notAvailable, setNotAvailable] = useState(false);
+  // The demo pages (and the demo over the home page) keep the titles they are found by.
+  usePageTitle(demo || missing || sessionLapsed || notAvailable ? null : tabName(job));
   // 30C R1: a demo song is open over this page. The song's own player waits until it is closed.
   const [demoOpen, setDemoOpen] = useState(false);
   // The id of the song whose player opened before it was done. From then on the player stays, whatever the
@@ -334,23 +355,41 @@ export default function JobView({
   // R1/R2 (29C): Try again, a 429 answer to it, or the poll healing by itself, takes away the control that
   // had the focus (Try again, or the demo's Back row). A focus that fell to <body> goes to the heading of
   // what is there now (the panel's, or the player's), else to Back. A focus elsewhere is left alone.
-  const demoFocusInside = useRef(false);
+  // 1183 follow-up: the control itself is kept, not a yes/no, so the focus is moved only when that
+  // control has left the page. A click on an empty part of the page also drops the focus to <body>
+  // (with no focusin), and must not have it pulled back on the next poll or when the panel goes.
+  const demoFocusInside = useRef<Element | null>(null);
   useEffect(() => {
     if (!demo) return;
     const main = mainRef.current;
     const active = document.activeElement;
-    if (demoFocusInside.current && (!active || active === document.body || !document.contains(active))) {
+    const left = demoFocusInside.current;
+    if (left && !left.isConnected && (!active || active === document.body || !document.contains(active))) {
       const target = main?.querySelector<HTMLElement>('h1') ?? main?.querySelector<HTMLElement>('[data-testid="demo-back"]') ?? null;
       if (target?.tagName === 'H1' && !target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
       target?.focus();
     }
     const noteFocus = () => {
       const a = document.activeElement;
-      demoFocusInside.current = !!(a && main?.contains(a) && a.closest('[data-testid="demo-load-failed"], [data-testid="demo-back"]'));
+      demoFocusInside.current = a && main?.contains(a) && a.closest('[data-testid="demo-load-failed"], [data-testid="demo-back"]') ? a : null;
+    };
+    // Focus that leaves the control while it is still on the page (a click on an empty part of the
+    // page, which fires no focusin) was moved by the person: forget it. A control that was removed
+    // is gone by the time this runs, so it is kept and the focus is put back on the next render.
+    // A focusout that leaves the control focused (switching tab or window) changes nothing.
+    const noteBlur = (e: FocusEvent) => {
+      const from = e.target as Element | null;
+      queueMicrotask(() => {
+        if (forgetsDemoFocus(from, demoFocusInside.current, document.activeElement)) demoFocusInside.current = null;
+      });
     };
     noteFocus();
     document.addEventListener('focusin', noteFocus);
-    return () => document.removeEventListener('focusin', noteFocus);
+    document.addEventListener('focusout', noteBlur);
+    return () => {
+      document.removeEventListener('focusin', noteFocus);
+      document.removeEventListener('focusout', noteBlur);
+    };
   }, [demo, demoFailed, demoRetrying, job]);
 
   useEffect(() => {
@@ -364,11 +403,38 @@ export default function JobView({
     let rechecked = false;
     // #892: the panel now outlives failed polls, so a new id / Check again takes it down here.
     setNotAvailable(false);
+    // 1183 follow-up: each read gives up after POLL_FETCH_TIMEOUT_MS, and a read still open when the
+    // page closes (or the id / Try again starts a new run) is cancelled with its timer.
+    let inflight: AbortController | null = null;
+    let readCap: ReturnType<typeof setTimeout> | null = null;
+    // The cap covers the whole read, body included (R1: a body that stalls after the headers).
+    // An abort always throws (the race below settles on it first: its listener is added before the
+    // fetch's own), so it lands in the caller's catch as an ordinary failed read, never as the
+    // "bad body" readPoll makes of a failed json().
+    async function timedRead<T>(url: string, read: (res: Response) => T | Promise<T>): Promise<T> {
+      const ctrl = new AbortController();
+      inflight = ctrl;
+      const aborted = new Promise<never>((_, reject) => {
+        ctrl.signal.addEventListener('abort', () => reject(new DOMException('The read gave up.', 'AbortError')), { once: true });
+      });
+      // Nobody may be racing it when the cap fires after the read finished: no unhandled rejection.
+      aborted.catch(() => undefined);
+      readCap = setTimeout(() => ctrl.abort(), POLL_FETCH_TIMEOUT_MS);
+      try {
+        const res = await Promise.race([fetch(url, { cache: 'no-store', signal: ctrl.signal }), aborted]);
+        return await Promise.race([read(res), aborted]);
+      } finally {
+        if (readCap) clearTimeout(readCap);
+        readCap = null;
+        if (inflight === ctrl) inflight = null;
+      }
+    }
 
     async function poll() {
       let outcome: PollOutcome;
       try {
-        outcome = await readPoll(await fetch(`/api/jobs/${id}`, { cache: 'no-store' }));
+        // A timed-out read lands in the catch below: an ordinary failed poll, tried again.
+        outcome = await timedRead(`/api/jobs/${id}`, (res) => readPoll(res));
       } catch {
         outcome = { kind: 'error', status: null };
       }
@@ -378,7 +444,7 @@ export default function JobView({
       let session: SessionProbe | undefined;
       if (outcome.kind === 'missing' && signedIn) {
         try {
-          session = readSessionProbe(await fetch(SESSION_PROBE_URL, { cache: 'no-store' }));
+          session = await timedRead(SESSION_PROBE_URL, readSessionProbe);
         } catch {
           session = { kind: 'unknown', status: null };
         }
@@ -463,6 +529,8 @@ export default function JobView({
     return () => {
       stopped = true;
       if (timer.current) clearTimeout(timer.current);
+      if (readCap) clearTimeout(readCap);
+      inflight?.abort();
     };
   }, [id, attempt, signedIn, demo]);
 
@@ -519,7 +587,7 @@ export default function JobView({
     : job?.status === 'failed'
       ? { text: failedJobMessage(job), failed: { heading: failedHeading(job), action: FAILED_NEXT_LABEL, onAction: leaveFailedPlayer } }
       : sessionLapsed
-        ? { text: FINISHING_SIGNED_OUT_LINE, link: { href: `/login?return_to=${encodeURIComponent(`/jobs/${id}`)}`, label: 'Sign in again' } }
+        ? { text: FINISHING_SIGNED_OUT_LINE, link: { href: signInHref, label: 'Sign in again' } }
         : notAvailable || missing
           ? { text: NOT_AVAILABLE_LINE }
           : trouble
@@ -711,7 +779,7 @@ export default function JobView({
           bpm={known?.bpm ?? null}
           musicalKey={known?.musical_key ?? null}
           {...(labels.artist ? { artist: labels.artist } : {})}
-          back={backLabel ? { ...backLink(signedIn), label: backLabel } : backLink(signedIn)}
+          back={demoBack}
           songInfo={songInfoLines(job)}
           // Design P3.1: no "Download loops" for a demo song — loop cutting is denied
           // to everyone but the demo system account, so the link would only 404.
@@ -783,7 +851,7 @@ export default function JobView({
           <p style={{ margin: 0, color: 'var(--text-muted)' }}>
             Sign in again to see this song. If it&apos;s still processing, it keeps going while you&apos;re signed out.
           </p>
-          <a href={`/login?return_to=${encodeURIComponent(`/jobs/${id}`)}`}>Sign in again</a>
+          <a href={signInHref}>Sign in again</a>
         </div>
       ) : notAvailable ? (
         <div

@@ -20,7 +20,7 @@ else {
 }
 if (skip && process.env.CI) throw new Error(`CI=true but ${skip}`);
 
-const W = (globalThis.__acct = { user: null, ip: 'acct-ip', messages: [], broken: [], inFlight: null, recount: null, real: false, spend: null, afterQuery: null, duringCancel: null });
+const W = (globalThis.__acct = { user: null, ip: 'acct-ip', messages: [], broken: [], inFlight: null, recount: null, real: false, spend: null, afterQuery: null, duringCancel: null, beforeUserDelete: null });
 let pool, m;
 if (!skip) {
   const { Pool } = require('pg');
@@ -54,7 +54,7 @@ if (!skip) {
             const run = async (t, p) => { const r = await c.query(t, p); await W.afterQuery?.(String(t), c); return r; };
             try { await c.query('BEGIN'); const r = await fn({ query: q(run) }); await c.query('COMMIT'); return r; }
             catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); } } };`,
-      'lib/auth/supabase.ts': 'export const getUser = async () => globalThis.__acct.user; export const deleteAuthUser = async (id) => { await globalThis.__acct.pool.query("DELETE FROM auth.users WHERE id = $1", [id]); }; export const getVerifiedAuthClaims = async () => ({ amr: [{ method: "password", timestamp: Math.floor(Date.now() / 1000) }] });',
+      'lib/auth/supabase.ts': 'export const getUser = async () => globalThis.__acct.user; export const deleteAuthUser = async (id) => { await globalThis.__acct.beforeUserDelete?.(); await globalThis.__acct.pool.query("DELETE FROM auth.users WHERE id = $1", [id]); }; export const getVerifiedAuthClaims = async () => ({ amr: [{ method: "password", timestamp: Math.floor(Date.now() / 1000) }] });',
       'lib/billing/index.ts': `export const getBillingProvider = () => ({ name: 'stripe',
         expireOpenCheckoutSessions: async () => ({ expired: [] }),
         cancelAllForAccountDeletion: async () => { await globalThis.__acct.duringCancel?.(); return { cancelled: [], voidedInvoices: [] }; } });`,
@@ -90,7 +90,7 @@ after(async () => {
   await pool.end();
 });
 beforeEach(async () => {
-  Object.assign(W, { inFlight: null, recount: null, real: false, spend: null, messages: [], broken: [], afterQuery: null, duringCancel: null });
+  Object.assign(W, { inFlight: null, recount: null, real: false, spend: null, messages: [], broken: [], afterQuery: null, duringCancel: null, beforeUserDelete: null });
   if (pool) await pool.query(`DELETE FROM public.upload_rate_events WHERE client_ip_hash LIKE 'spend-alert:%'`);
 });
 
@@ -502,13 +502,18 @@ test('a song still being saved when the account is marked is waited for, then en
 test('a start that waits while the account is being marked is refused', { skip }, async () => {
   const u = await account('pro');
   const mark = pauseAfter(/pg_advisory_xact_lock\(hashtext\(/);
+  // The deletion's last step removes the user's row. It waits until the start has its answer, so the
+  // start always meets a marked account here.
+  let answered;
+  const answer = new Promise((resolve) => { answered = resolve; });
+  W.beforeUserDelete = () => answer;
   const deletion = deleteAccount(u);
   await mark.reached(deletion);
   // A demo song: it does not pass the 3 a minute limit, which takes the same lock earlier.
   const starting = start['demo song'](u);
   await mark.blocks(starting);
   mark.release();
-  const r = await starting;
+  const r = await starting.finally(answered);
   assert.deepEqual([r.status, r.body.error_code], [403, 'ACCOUNT_CLOSED']);
   assert.equal((await deletion).status, 204);
 });

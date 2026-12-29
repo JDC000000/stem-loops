@@ -150,3 +150,66 @@ test('the note is centred on the full width and a long email wraps', async () =>
     assert.equal(note.querySelector('span').style.overflowWrap, 'anywhere');
   });
 });
+
+test('sign out waits for the answer and then goes home, also when the request fails', async () => {
+  for (const outcome of ['answered', 'failed']) {
+    let calls = 0;
+    let finish;
+    const pending = () => new Promise((resolve, reject) => {
+      finish = () => (outcome === 'failed' ? reject(new TypeError('offline')) : resolve(new Response(null, { status: 200 })));
+    });
+    const answer = () => (calls++ === 0 ? json(200, ME) : pending());
+    await mountNote({ cookie: `${SIGNED_IN_NOTE_COOKIE}=1; path=/`, answer }, async (dom) => {
+      const went = [];
+      const realAssign = dom.window.location.assign;
+      dom.window.location.assign = (to) => { went.push(to); };
+      try {
+        const form = dom.find('[data-testid="signed-in-note"] form');
+        await dom.act(async () => {
+          form.dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
+          await settle();
+        });
+        assert.deepEqual(went, [], `${outcome}: leaving before the answer can cancel the sign-out request`);
+        await dom.act(async () => { finish(); await settle(); });
+        assert.deepEqual(went, ['/'], outcome);
+      } finally {
+        dom.window.location.assign = realAssign;
+      }
+    });
+  }
+});
+
+test('the note spans both edges and centres itself with auto margins', async () => {
+  await mountNote({ cookie: `${SIGNED_IN_NOTE_COOKIE}=1; path=/` }, async (dom) => {
+    const { style } = dom.find('[data-testid="signed-in-note"]');
+    assert.equal(style.left, '0px');
+    assert.equal(style.right, '0px');
+    assert.equal(style.marginLeft, 'auto');
+    assert.equal(style.marginRight, 'auto');
+  });
+});
+
+test('"Not you? Sign out" goes home once the route has answered, and also when it cannot be reached', async () => {
+  for (const reply of [() => json(200, {}), () => { throw new Error('down'); }]) {
+    let answer = () => json(200, ME);
+    await mountNote({ cookie: `${SIGNED_IN_NOTE_COOKIE}=1; path=/`, answer: () => answer() }, async (dom) => {
+      const went = [];
+      Object.defineProperty(window.location, 'assign', { configurable: true, value: (to) => went.push(to) });
+      let release;
+      const held = new Promise((r) => { release = r; });
+      answer = () => held.then(reply);
+      const form = dom.find('[data-testid="signed-in-note"] form');
+      await dom.act(async () => { form.dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true })); await settle(); });
+      assert.deepEqual(went, [], 'leaving before the answer can cancel the sign-out');
+      await dom.act(async () => { release(); await settle(); await settle(); });
+      assert.deepEqual(went, ['/']);
+    });
+  }
+});
+
+test('the note spans both edges with auto side margins, which is what centres it', async () => {
+  await mountNote({ cookie: `${SIGNED_IN_NOTE_COOKIE}=1; path=/` }, async (dom) => {
+    const { left, right, marginLeft, marginRight } = dom.find('[data-testid="signed-in-note"]').style;
+    assert.deepEqual([parseFloat(left), parseFloat(right), marginLeft, marginRight], [0, 0, 'auto', 'auto']);
+  });
+});

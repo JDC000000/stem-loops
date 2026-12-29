@@ -1177,6 +1177,11 @@ test("a video YouTube doesn't have gets no retry, and an upload still gets round
     assert.equal(policy.decideRetry(failedLink({ error_message_user: m }), USER, NOW).kind, 'none', m);
   }
   assert.equal(policy.decideRetry(failedLink({ error_message_user: 'YouTube is busy.' }), USER, NOW).kind, 'eligible');
+  // Also at the retry cap: the reason is the video, not the count.
+  assert.equal(policy.decideRetry(failedLink({ error_message_user: stored, retry_depth: policy.RETRY_CAP }), USER, NOW).kind, 'none');
+  // The fake database returns every column, so the real one is pinned: the row carries the sentence.
+  const readJob = read('src/app/api/jobs/[id]/retry/route.ts').split('async function readJob')[1].split('FROM jobs')[0];
+  assert.ok(readJob.includes('error_message_user'));
   const w = W0({ parent: { error_message_user: stored } });
   const r = await get(w);
   assert.deepEqual([r.body.action, r.body.options.upload_helps], ['none', true]);

@@ -6,6 +6,8 @@ here may reach the network or the proxy.
 
 from __future__ import annotations
 
+import threading
+import time
 import types
 
 import httpx
@@ -29,13 +31,16 @@ JOB = "00000000-0000-4000-8000-0000000d3009"
 @pytest.fixture
 def oembed(monkeypatch):
     """``answers``: video id -> status, or an exception. ``asked``: (video id, proxy) in order."""
-    box = types.SimpleNamespace(answers={GONE: 404, KNOWN: 200}, asked=[])
+    box = types.SimpleNamespace(answers={GONE: 404, KNOWN: 200}, asked=[], requests=[])
 
     def client(proxy):
         def handle(request):
             vid = request.url.params["url"].rsplit("=", 1)[1]
             box.asked.append((vid, proxy))
+            box.requests.append(request)
             answer = box.answers[vid]
+            if isinstance(answer, list):  # one after the other
+                answer = answer.pop(0)
             if isinstance(answer, Exception):
                 raise answer
             return httpx.Response(answer)
@@ -95,6 +100,9 @@ def fetch_error(meta=None):
         (200, 200, False),
         (404, 404, False),  # the endpoint changed, or we are refused with a 404
         (404, 429, False),
+        (404, 302, False),
+        (404, 204, False),
+        ([404, 200], 200, False),  # one odd answer
         (404, httpx.ConnectError("x"), False),
         (httpx.ConnectError("x"), 200, False),
     ],
@@ -103,6 +111,44 @@ def test_gone_needs_a_no_for_this_video_and_a_yes_for_a_known_one(oembed, answer
     oembed.answers = {GONE: answer, KNOWN: known}
     assert title_lookup.video_is_gone(GONE) is gone
     assert all(proxy is None for _vid, proxy in oembed.asked)
+
+
+def test_what_is_asked_and_where(oembed):
+    assert title_lookup.video_is_gone(GONE) is True
+    seen = [
+        (r.method, r.url.scheme, r.url.host, r.url.path, dict(r.url.params))
+        for r in oembed.requests
+    ]
+    assert seen == [
+        (
+            "GET",
+            "https",
+            "www.youtube.com",
+            "/oembed",
+            {"url": f"https://www.youtube.com/watch?v={vid}", "format": "json"},
+        )
+        for vid in (GONE, KNOWN, GONE)
+    ]
+
+
+def test_the_known_video_is_the_configured_one(oembed, monkeypatch):
+    monkeypatch.setenv("CANARY_YOUTUBE_ID", "abcdefghijk")
+    oembed.answers["abcdefghijk"] = 200
+    assert title_lookup.video_is_gone("abcdefghijk") is False
+    assert oembed.asked == []
+    assert title_lookup.video_is_gone(GONE) is True
+    assert [vid for vid, _p in oembed.asked] == [GONE, "abcdefghijk", GONE]
+
+
+def test_a_lookup_that_never_ends_does_not_hold_the_song(monkeypatch):
+    assert title_lookup.GONE_WALL_S == 12.0
+    monkeypatch.setattr(title_lookup, "GONE_WALL_S", 0.1)
+    let_go = threading.Event()
+    monkeypatch.setattr(title_lookup, "_status", lambda _v: let_go.wait(20) and 404)
+    started = time.monotonic()
+    assert title_lookup.video_is_gone(GONE) is False
+    assert time.monotonic() - started < 5
+    let_go.set()
 
 
 def test_the_known_video_and_a_bad_id_are_never_asked_about(oembed):
@@ -120,7 +166,7 @@ def test_a_missing_video_stops_after_one_attempt(rig, first):
     err = fetch_error()
     assert type(err) is VideoGoneError
     assert rig.fetches == 1
-    assert [vid for vid, _p in rig.oembed.asked] == [GONE, KNOWN]
+    assert [vid for vid, _p in rig.oembed.asked] == [GONE, KNOWN, GONE]
     assert rig.burst == []  # not a sign of an outage
     assert err.error_code == "DOWNLOAD_BLOCKED"  # so the give-back rule is the one it was
     assert err.error_code in job_failure.LINK_GIVEBACK_CODES
@@ -142,6 +188,11 @@ def test_a_video_the_probe_saw_is_not_asked_about(rig, probe):
     assert rig.fetches == 3 and rig.oembed.asked == []
 
 
+def test_without_a_length_limit_there_is_no_probe_and_the_video_is_asked_about(rig):
+    with pytest.raises(VideoGoneError):
+        downloader.download_audio(URL, JOB)
+
+
 def test_our_own_proxy_failing_does_not_ask(rig):
     rig.errors = [FetchProxyFailedError("proxy_connect")] * 3
     assert type(fetch_error()) is FetchProxyFailedError
@@ -160,6 +211,10 @@ def test_a_missing_video_during_an_outage_is_not_called_our_outage(rig, monkeypa
 
 
 # ---------------------------------------------------------------- the self-check asks again
+
+
+def test_the_pause_between_exits():
+    assert fetch_canary.FULL_CHECK_PAUSE_S == 2.0
 
 
 def result(cause):
@@ -219,6 +274,17 @@ def test_a_song_changes_nothing_when_the_self_check_did_not_fail(rig, monkeypatc
     downloader.download_audio(URL, JOB, 300.0)
     assert recorded == []
     assert fetch_canary.canary_state()["youtube"]["ok"] is None
+
+
+def test_a_song_that_downloaded_is_kept_when_clearing_the_check_fails(rig, monkeypatch):
+    fetch_canary.run_full_check(lambda: result(WALL))
+
+    def boom(*_a):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(fetch_canary, "_record", boom)
+    rig.errors = []
+    assert downloader.download_audio(URL, JOB, 300.0) == ("/tmp/song.wav", "ytdlp")
 
 
 def test_a_song_from_the_other_fetcher_says_nothing_about_youtube(monkeypatch):

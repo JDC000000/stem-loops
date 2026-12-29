@@ -144,6 +144,7 @@ const jobViewJs = toJs(read('src/app/jobs/[id]/JobView.tsx'))
   .replace(/from ['"]@\/lib\/retention['"]/g, `from '${retentionMod}'`)
   .replace(/from ['"]@\/lib\/job-poll['"]/g, `from '${jobPollMod}'`)
   .replace(/from ['"]@\/lib\/error-copy['"]/g, `from '${errorCopyMod}'`)
+  .replace(/from ['"]@\/lib\/use-page-title['"]/g, `from '${put('use-page-title.mjs', toJs(read('src/lib/use-page-title.ts')))}'`)
   .replace(/from ['"]@\/lib\/input-trim['"]/g, `from '${inputTrimMod}'`)
   .replace(/from ['"]@\/lib\/job-label['"]/g, `from '${jobLabelMod}'`)
   .replace(/from ['"]@\/lib\/job-retry-info['"]/g, `from '${jobRetryInfoMod}'`)
@@ -1198,6 +1199,19 @@ test('default props, LAPSED session (probe 401): "Sign in again" at the first 40
       assert.doesNotMatch(p.text(), /\bjob\b|track/);
     },
     {},
+    NO_SESSION,
+  );
+});
+
+test('LAPSED session with the page\'s sign-in link: "Sign in again" keeps the set the song was opened from', async () => {
+  const signInHref = '/login?return_to=%2Fjobs%2Fjob-poll-1%3Fset%3Ddemo';
+  await drive(
+    NF,
+    async (p) => {
+      assert.ok(p.has(LAPSED), 'no sign-in prompt after a 404 with no session');
+      assert.equal(p.dom.find(`${LAPSED} a`).getAttribute('href'), signInHref);
+    },
+    { signInHref },
     NO_SESSION,
   );
 });
@@ -2529,6 +2543,13 @@ test('play sooner: when nothing is heard, or the wait is too long, the line stop
     await says(p, 'You\'ve been signed out.');
     assert.deepEqual(player().finishing.link, { href: '/login?return_to=%2Fjobs%2Fjob-poll-1', label: 'Sign in again' });
   });
+  // Signed out, opened from a set: the page's own sign-in link, set kept.
+  await drive(() => ({ body: early() }), async (p) => {
+    p.serve(NF);
+    p.session(NO_SESSION);
+    await p.advance(POLL_MS);
+    assert.deepEqual(player().finishing.link, { href: '/login?return_to=%2Fjobs%2Fjob-poll-1%3Fset%3Ddemo', label: 'Sign in again' });
+  }, { signInHref: '/login?return_to=%2Fjobs%2Fjob-poll-1%3Fset%3Ddemo' });
   // Deleted somewhere else.
   await drive(() => ({ body: early() }), async (p) => {
     p.serve(NF);
@@ -2604,4 +2625,41 @@ test('play sooner: someone playing the demo is told the song is ready, and stays
     assert.ok(p.has(PLAYER), '"Play it" did not open the song');
     assert.equal(focused(p), p.dom.find('[data-testid="player-title"]'));
   });
+});
+
+// ─── the browser tab (lib/use-page-title.ts) ─────────────────────────────────
+
+const PLAIN = 'Play along · stem-loops';
+const tabAfter = (serve, props, session, ms = 0) => {
+  let tab;
+  return drive(serve, async (p) => {
+    if (ms) await p.advance(ms);
+    tab = document.title;
+  }, { ...props }, session).then(() => tab);
+};
+/** Every page starts with the server's plain title. */
+const withPlainTitle = (serve) => (...a) => {
+  if (document.title !== PLAIN) document.title = PLAIN;
+  return serve(...a);
+};
+
+test('the tab names the open song, song first', async () => {
+  const serve = withPlainTitle(() => ({ body: job('separating', { title: 'Ann Lee - Born Down (Official Audio)' }) }));
+  assert.equal(await tabAfter(serve), 'Born Down · stem-loops');
+});
+
+test('the demo pages keep their own title; a demo song opened by its link has its real name', async () => {
+  const { DEMO_SONGS } = await import(pathToFileURL(join(dir, 'demo-catalog.mjs')).href);
+  const demo = { ...DEMO_SONGS[0], id: `${DEMO_SONGS[0].idPrefix}-0000-4000-8000-000000000001` };
+  const serve = withPlainTitle(() => ({ body: job('done', { id: demo.id, title: 'MASTERED_v3 file', is_demo: true }) }));
+  assert.equal(await tabAfter(serve, { id: demo.id, demo: true }), PLAIN);
+  assert.equal(await tabAfter(serve, { id: demo.id, signedIn: false }), `${demo.title} · stem-loops`);
+});
+
+test('the tab stops naming a song the page says is not there', async () => {
+  const gone = () => withPlainTitle((n) => (n === 1 ? { body: job('separating', { title: 'Born Down' }) } : { status: 404 }));
+  const long = SLOW_POLL_MS + NOT_AVAILABLE_RECHECK_MS;
+  assert.equal(await tabAfter(gone(), {}, () => ({ status: 200 }), long), PLAIN, 'not available');
+  assert.equal(await tabAfter(gone(), {}, () => ({ status: 401 }), long), PLAIN, 'the session ended');
+  assert.equal(await tabAfter(gone(), { signedIn: false }, undefined, long), PLAIN, 'missing');
 });

@@ -111,7 +111,10 @@ export function spokenSymbol(run: Pick<OverlayRun, 'kind' | 'label'>): string {
  * glyphs (WCAG 2.5.3: a speech user says "C sharp minor", not "C ♯ m").
  */
 export function phoneSlotLabel(run: Pick<OverlayRun, 'kind' | 'label'>, beats: number | null, editable = true): string {
-  const held = beats === null ? '' : `, ${fmtBeats(beats)} beat${Math.abs(beats - 1) < 0.05 ? '' : 's'}`;
+  // Singular by what is SAID, not by the raw value: 0.8 and 1.2 beats are both said "1" (whole and
+  // half beats only), so they must read "1 beat", never "1 beats" (WebKit QA, 12-25).
+  const said = beats === null ? '' : fmtBeats(beats);
+  const held = beats === null ? '' : `, ${said} beat${said === '1' ? '' : 's'}`;
   // " — edit" only on a cell that opens the chord editor (none does unless an
   // edit handler is wired: ChordOverlay's header).
   return `${spokenSymbol(run)}${held}${editable ? ' — edit' : ''}`;

@@ -17,7 +17,8 @@
 //   * free / entitlements 503 with the plan answering LAST: notes seen = { Free note } and the
 //     first row never moves (UI audit 12-23: the note is a footnote under the song list, so
 //     inserting it late moves nothing above it; it used to push the rows down once);
-//   * no session cookie: notes seen = { Free note }.
+//   * no session cookie, one song on this browser: notes seen = { Free note };
+//   * no session cookie, empty library: no note.
 // It FAILS (never skips) when Chromium or the page is missing.
 
 import { test } from 'node:test';
@@ -103,13 +104,15 @@ const frames = (page, n = 3) => page.evaluate((k) => new Promise((r) => {
  * Loads /history with `ent` = [status, body] for GET /api/entitlements, answering the reads in
  * `order` ('plan-last': library, rows painted, then the plan; 'plan-first': the reverse).
  */
-async function load([w, h], { ent, order, cookie = true }) {
+async function load([w, h], { ent, order, cookie = true, song = false }) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, isMobile: true, hasTouch: true });
   if (cookie) await ctx.addCookies([{ name: 'sb-gate-auth-token', value: 'x', url: 'http://gate.test/' }]);
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.addInitScript(SAMPLER);
+  // Signed out, this browser has one song: the note is for a library with songs in it.
+  if (song) await page.addInitScript(() => localStorage.setItem('stem-loops-history', JSON.stringify([{ id: 'cccccccc-0000-4000-8000-000000000001', at: Date.now() }])));
   const gates = {};
   const held = (name) => new Promise((r) => { gates[name] = r; });
   const waits = { lib: held('lib'), ent: held('ent') };
@@ -141,7 +144,8 @@ async function load([w, h], { ent, order, cookie = true }) {
     await frames(page);
     if (!cookie) {
       gates.lib(); gates.ent();
-      await page.waitForSelector('[data-testid="history-retention-note"]', { timeout: 10000 });
+      await page.waitForSelector(song ? '[data-testid="history-retention-note"]' : '[data-testid="history-sign-in"]', { timeout: 10000 });
+      await frames(page, 5);
     } else {
       // Both reads are asked before either is answered.
       for (let i = 0; i < 100 && asked.length < 2; i++) await new Promise((r) => setTimeout(r, 20));
@@ -197,12 +201,19 @@ for (const vp of VIEWPORTS) {
       assert.equal(m.tops.length, 1, `${tag} ${plan}: the first row moved when the note came in: ${JSON.stringify(m.tops)}`);
     });
   }
-  test(`${tag} no session cookie: the Free note only, no request`, async () => {
+  test(`${tag} no session cookie, one song on this browser: the Free note only, no request`, async () => {
+    assert.ok(browser && built, 'setup test did not run or failed');
+    const m = await load(vp, { ent: [200, { plan_code: 'pro' }], cookie: false, song: true });
+    assert.deepEqual(m.errors, [], 'the page threw');
+    assert.deepEqual(m.asked, []);
+    assert.deepEqual(m.notes, [FREE_NOTE]);
+  });
+  test(`${tag} no session cookie, empty library: no retention note, no request`, async () => {
     assert.ok(browser && built, 'setup test did not run or failed');
     const m = await load(vp, { ent: [200, { plan_code: 'pro' }], cookie: false });
     assert.deepEqual(m.errors, [], 'the page threw');
     assert.deepEqual(m.asked, []);
-    assert.deepEqual(m.notes, [FREE_NOTE]);
+    assert.deepEqual(m.notes, []);
   });
 }
 

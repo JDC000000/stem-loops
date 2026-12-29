@@ -122,7 +122,13 @@ for (const [w, h] of [[390, 844], [360, 800]]) {
           const ph = a.querySelector('[data-testid="song-thumb-placeholder"]');
           const meta = a.querySelector('[data-testid="song-meta"]');
           // One entry per line of text, by its top edge; `cut` when any part is clipped or runs out of its box.
-          const lines = (el) => { const r = document.createRange(); r.selectNodeContents(el); return new Set([...r.getClientRects()].map((c) => Math.round(c.top))).size; };
+          // The letters' own boxes only: an inline-block's box starts a few px above its letters on the same line.
+          const lines = (el) => {
+            const tops = new Set();
+            const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            for (let n = walk.nextNode(); n; n = walk.nextNode()) { const r = document.createRange(); r.selectNodeContents(n); for (const c of r.getClientRects()) if (c.width > 1) tops.add(Math.round(c.top)); }
+            return tops.size;
+          };
           const cut = (el) => [el, ...el.querySelectorAll('*')].some((e) => getComputedStyle(e).textOverflow === 'ellipsis' || (e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1) || e.getBoundingClientRect().right > a.getBoundingClientRect().right);
           const tcs = getComputedStyle(t);
           const lh = parseFloat(tcs.lineHeight) || parseFloat(tcs.fontSize) * 1.2; // 'normal' -> ~1.2em

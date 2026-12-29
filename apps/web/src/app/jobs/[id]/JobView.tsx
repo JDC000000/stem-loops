@@ -59,6 +59,7 @@ import {
   WAIT_MSG,
 } from '@/lib/error-copy';
 import { jobAutoRetryNote, jobTrimNote } from '@/lib/input-trim';
+import { usePageTitle } from '@/lib/use-page-title';
 import type { FailedSongOptions } from '@/lib/jobs/retry-policy';
 import { DEMO_ARTIST, demoForJobId } from '@/lib/demo-catalog';
 import {
@@ -171,6 +172,12 @@ export const RETRY_PENDING_HINT = 'Checking whether this song can be retried…'
 export function shownSongName(job: Job): string | null {
   const h = processingHeading(job as Parameters<typeof processingHeading>[0]);
   return h.isSource || h.text === 'Your song' ? null : songName(h.text).song;
+}
+
+/** The browser tab's name for the song; a demo song's stored title is its file's name, so its own is used. */
+function tabName(job: Job | null): string | null {
+  if (!job) return null;
+  return isDemoRow(job) ? playerLabels(job).title : shownSongName(job);
 }
 
 /** Which song it was: with a full library, "Something went wrong" did not say which one. */
@@ -298,6 +305,8 @@ export default function JobView({
   const [sessionLapsed, setSessionLapsed] = useState(false);
   // A signed-in 404 with a live session (#800): gone or not yours, never which.
   const [notAvailable, setNotAvailable] = useState(false);
+  // The demo pages (and the demo over the home page) keep the titles they are found by.
+  usePageTitle(demo || missing || sessionLapsed || notAvailable ? null : tabName(job));
   // 30C R1: a demo song is open over this page. The song's own player waits until it is closed.
   const [demoOpen, setDemoOpen] = useState(false);
   // The id of the song whose player opened before it was done. From then on the player stays, whatever the

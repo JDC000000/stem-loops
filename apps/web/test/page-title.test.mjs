@@ -72,8 +72,7 @@ test('an open set is named in the tab', () =>
     }
   }));
 
-test('the song page names its song, and the ending is the one every page has', () => {
-  assert.match(read('src/app/jobs/[id]/JobView.tsx'), /usePageTitle\(job \? shownSongName\(job\) : null\);/);
+test('the ending is the one every page has', () => {
   assert.match(read('src/lib/use-page-title.ts'), /TITLE_END = ' · stem-loops'/);
   assert.match(read('src/app/layout.tsx'), /template: '%s · stem-loops'/);
   // A plain title in this layout would drop the ending from the set pages under it.

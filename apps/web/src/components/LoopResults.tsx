@@ -22,7 +22,7 @@
  *   3. One quiet line: "24-bit WAV, bar-length loops." plus, for an unmade song, "Takes about a minute
  *      the first time." The drag sentence shows only while a loop row is on screen, and never on
  *      touch screens (loops-page.css `.lp-drag-hint`).
- *   4. The loops, grouped by part under h2 headings that stick under the dock, chosen parts only.
+ *   4. The loops, grouped by part under headings that stick under the dock, chosen parts only.
  * The parts and the primary stick to the top while the loops scroll (`.lp-dock`). When stuck it
  * collapses (phone: one line with the song name and a "Parts: Drums" summary, then the primary;
  * desktop: the song name replaces the "Choose parts" line, and a hairline edge appears). The space it
@@ -263,6 +263,7 @@ export function LoopResults({
   closed = null,
   now = Date.now,
   songName,
+  partHeading: PartHeading = 'h2',
   onLoopsChange,
   onMakingChange,
 }: {
@@ -278,6 +279,8 @@ export function LoopResults({
   now?: () => number;
   /** The song's short name, shown in the dock once it is stuck. Absent: the job title. */
   songName?: string;
+  /** One level under the song's own heading, which is an h1 on a phone and an h2 beside the list. */
+  partHeading?: 'h2' | 'h3';
   /** Told the loop rows whenever they change (the page's list row knows once all are cut). */
   onLoopsChange?: (loops: readonly LoopRow[]) => void;
   /** Told when making starts or stops (the page's list row says "Making loops…"). */
@@ -813,11 +816,11 @@ export function LoopResults({
         if (!cut.length) return null;
         return (
           <section key={s} className="lp-group" data-stem={s} aria-labelledby={`lp-g-${s}`} data-testid="lp-group">
-            <h2 className="lp-group-h" id={`lp-g-${s}`}>
+            <PartHeading className="lp-group-h" id={`lp-g-${s}`}>
               <span className="lp-group-mark" aria-hidden="true" />
               {STEM_LABEL[s]}
               <span className="lp-group-n">{plural(cut.length, 'loop', 'loops')}</span>
-            </h2>
+            </PartHeading>
             <ul className="loop-grid">
               {rows.map((loop, i) => (isCut(loop) ? <LoopCard key={loop.id} loop={loop} n={i + 1} title={titles[i]} /> : null))}
             </ul>

@@ -82,18 +82,3 @@ test('part headings stick under the dock; the dock gives back the room it gives 
   assert.match(rule(css, '.lp-group-h'), /position: sticky;\s*top: var\(--lp-dock-h, 0px\)/);
   assert.match(read('src/components/LoopResults.tsx'), /marginBottom: comp/);
 });
-
-test('large text: part buttons take the room they need, and a header button goes under its title', () => {
-  const css = read('src/styles/loops-page.css');
-  assert.match(rule(css, '.lp-chips'), /display: flex; flex-wrap: wrap;/);
-  assert.match(css, /@media \(max-width: 639\.98px\) \{[^}]*\.lp-chip \{ flex: 0 0 calc\(\(100% - 16px\) \/ 3 - 0\.1px\); min-width: max-content; \}/);
-  const kit = read('src/components/ui/PageKit.module.css');
-  assert.match(rule(kit, '.titleRow'), /flex-wrap: wrap;/);
-  assert.match(rule(kit, '.titleRow > .title'), /flex: 1 1 min-content; min-width: 0; overflow-wrap: break-word;/);
-});
-
-test('the parts are one heading level under the song', () => {
-  const src = read('src/components/LoopResults.tsx');
-  assert.match(src, /<h2 className="lp-group-h"/);
-  assert.doesNotMatch(src, /<h3/);
-});

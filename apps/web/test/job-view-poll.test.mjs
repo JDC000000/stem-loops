@@ -2370,3 +2370,40 @@ test('play sooner: someone playing the demo is told the song is ready, and stays
     assert.equal(focused(p), p.dom.find('[data-testid="player-title"]'));
   });
 });
+
+// ─── the browser tab (lib/use-page-title.ts) ─────────────────────────────────
+
+const PLAIN = 'Play along · stem-loops';
+const tabAfter = (serve, props, session, ms = 0) => {
+  let tab;
+  return drive(serve, async (p) => {
+    if (ms) await p.advance(ms);
+    tab = document.title;
+  }, { ...props }, session).then(() => tab);
+};
+/** Every page starts with the server's plain title. */
+const withPlainTitle = (serve) => (...a) => {
+  if (document.title !== PLAIN) document.title = PLAIN;
+  return serve(...a);
+};
+
+test('the tab names the open song, song first', async () => {
+  const serve = withPlainTitle(() => ({ body: job('separating', { title: 'Ann Lee - Born Down (Official Audio)' }) }));
+  assert.equal(await tabAfter(serve), 'Born Down · stem-loops');
+});
+
+test('the demo pages keep their own title; a demo song opened by its link has its real name', async () => {
+  const { DEMO_SONGS } = await import(pathToFileURL(join(dir, 'demo-catalog.mjs')).href);
+  const demo = { ...DEMO_SONGS[0], id: `${DEMO_SONGS[0].idPrefix}-0000-4000-8000-000000000001` };
+  const serve = withPlainTitle(() => ({ body: job('done', { id: demo.id, title: 'MASTERED_v3 file', is_demo: true }) }));
+  assert.equal(await tabAfter(serve, { id: demo.id, demo: true }), PLAIN);
+  assert.equal(await tabAfter(serve, { id: demo.id, signedIn: false }), `${demo.title} · stem-loops`);
+});
+
+test('the tab stops naming a song the page says is not there', async () => {
+  const gone = () => withPlainTitle((n) => (n === 1 ? { body: job('separating', { title: 'Born Down' }) } : { status: 404 }));
+  const long = SLOW_POLL_MS + NOT_AVAILABLE_RECHECK_MS;
+  assert.equal(await tabAfter(gone(), {}, () => ({ status: 200 }), long), PLAIN, 'not available');
+  assert.equal(await tabAfter(gone(), {}, () => ({ status: 401 }), long), PLAIN, 'the session ended');
+  assert.equal(await tabAfter(gone(), { signedIn: false }, undefined, long), PLAIN, 'missing');
+});

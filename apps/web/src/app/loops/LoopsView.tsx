@@ -975,6 +975,7 @@ export default function LoopsView({
                 job={{ ...view.job, title: view.job.title || view.job.original_filename || undefined }}
                 closed={knownWindowClosed(list, jobId, libraryKind, now) ? 'expired' : view.closed}
                 songName={songTitle}
+                partHeading={wide ? 'h3' : 'h2'}
                 onLoopsChange={onLoopsChange}
                 onMakingChange={onMakingChange}
               />

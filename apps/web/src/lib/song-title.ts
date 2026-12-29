@@ -33,8 +33,9 @@ const LAST_PIECES = new Set(['full performance', 'full song', 'full video', 'ful
 
 /** "Wonderwall - Acoustic", "Hotel California - Live 1977": the second half names a version of the song, not the song. */
 const VERSION = /^(?:live|acoustic|unplugged|demo|cover|karaoke|instrumental|remix(?:ed)?|remaster(?:ed)?|backing track|(?:radio|single|album|extended) (?:edit|version|mix)|(?:live|acoustic|unplugged|demo|karaoke|instrumental|cover) version|(?:guitar|piano|bass|drum|acoustic) cover|(?:live|acoustic) session|take \d+)(?: (?:19|20)\d\d)?$/i;
-/** "MASTERED BL_v2", "Final Mix 3": a band's own file, named after the step it is at. */
-const STUDIO_STEP = /^(?:(?:re)?mastered\b|(?:final|rough) (?:mix|master)\b)/i;
+/** "MASTERED BL_v2", "Final Mix 3": a band's own file, named after the step it is at. Only file-style
+ *  words may follow: "Death - Mastered by Fear" is a song. */
+const STUDIO_STEP = /^(?:(?:re)?mastered|(?:final|rough) (?:mix|master))(?:\s+\S*[\d_]\S*)*$/i;
 /** "Live at Wembley": a version too, but the place is worth reading, so the title stays whole. */
 const LIVE_SOMEWHERE = /^(?:recorded )?live (?:at|from|in|on)\b/i;
 /** A song can be called "Video" (India Arie); two words, or a word like "HD", cannot be mistaken. */
@@ -61,8 +62,8 @@ function dropEndings(song: string): string {
 export function songName(title: string): SongName {
   const stored = title.trim();
   const whole: SongName = { song: stored, artist: null };
-  const ours = OUR_SONG.exec(stored);
-  if (ours) return { song: ours[1], artist: DEMO_ARTIST };
+  const ours = OUR_SONG.exec(dropEndings(stored));
+  if (ours && !/^\d+$/.test(ours[1])) return { song: dropEndings(ours[1]), artist: DEMO_ARTIST };
   let full = stored;
   // Brackets blanked to the same length, so a place found here is the same place in the title.
   const outside = full.replace(/\([^()]*\)|\[[^[\]]*\]/g, (m) => '_'.repeat(m.length));

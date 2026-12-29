@@ -174,6 +174,12 @@ export function shownSongName(job: Job): string | null {
   return h.isSource || h.text === 'Your song' ? null : songName(h.text).song;
 }
 
+/** The browser tab's name for the song; a demo song's stored title is its file's name, so its own is used. */
+function tabName(job: Job | null): string | null {
+  if (!job) return null;
+  return isDemoRow(job) ? playerLabels(job).title : shownSongName(job);
+}
+
 /** Which song it was: with a full library, "Something went wrong" did not say which one. */
 export function failedHeading(job: Job): string {
   const name = shownSongName(job);
@@ -278,7 +284,6 @@ export default function JobView({
   backLabel?: string;
 }) {
   const [job, setJob] = useState<Job | null>(null);
-  usePageTitle(job ? shownSongName(job) : null);
   const [missing, setMissing] = useState(false);
   // Appended AFTER the two above on purpose: test/job-page-render.test.mjs seeds
   // `useState` positionally as [job, missing].
@@ -297,6 +302,8 @@ export default function JobView({
   const [sessionLapsed, setSessionLapsed] = useState(false);
   // A signed-in 404 with a live session (#800): gone or not yours, never which.
   const [notAvailable, setNotAvailable] = useState(false);
+  // The demo pages (and the demo over the home page) keep the titles they are found by.
+  usePageTitle(demo || missing || sessionLapsed || notAvailable ? null : tabName(job));
   // 30C R1: a demo song is open over this page. The song's own player waits until it is closed.
   const [demoOpen, setDemoOpen] = useState(false);
   // The id of the song whose player opened before it was done. From then on the player stays, whatever the

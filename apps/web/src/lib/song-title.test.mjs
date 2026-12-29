@@ -78,6 +78,11 @@ test('our own demo songs: the song stands before the artist, whatever the dash',
   is('The Royal Sundowners - Sunrises', 'Sunrises', 'The Royal Sundowners');
   is('Sunrises - Not The Royal Sundowners', 'Not The Royal Sundowners', 'Sunrises');
   is('- The Royal Sundowners', '- The Royal Sundowners', null);
+  is('Sunrises - The Royal Sundowners (Official Video)', 'Sunrises', 'The Royal Sundowners');
+  is('Sunrises (Official Video) - The Royal Sundowners', 'Sunrises', 'The Royal Sundowners');
+  is('Sunrises - The Royal Sundowners Tribute', 'The Royal Sundowners Tribute', 'Sunrises');
+  is('Anti-The Royal Sundowners', 'Anti-The Royal Sundowners', null);
+  is('01 - The Royal Sundowners', '01 - The Royal Sundowners', null);
 });
 
 test("a band's own file named after its mix or master is the song, not the mix", () => {
@@ -85,4 +90,5 @@ test("a band's own file named after its mix or master is the song, not the mix",
   is('Metallica - Master of Puppets', 'Master of Puppets', 'Metallica');
   is('Europe - The Final Countdown', 'The Final Countdown', 'Europe');
   is('Pearl Jam - Final Mixtape', 'Final Mixtape', 'Pearl Jam');
+  for (const real of ['Mastered by Fear', 'Masterpiece', 'Masteredx', 'Not Mastered', 'Final Mix of the Night', 'Remastered Hits', 'Final Master Plan', 'Rough Mix (Interlude)']) is(`Death - ${real}`, real, 'Death');
 });

@@ -405,7 +405,7 @@ function SongMeta({ artist, facts }: { artist: string | null; facts: string | nu
     <span data-testid="song-meta" style={{ minWidth: 0, maxWidth: '100%', overflowWrap: 'anywhere' }}>
       {artist}
       {artist && facts ? ' \u00b7 ' : null}
-      {facts ? <span style={{ display: 'inline-block', maxWidth: '100%' }}>{facts}</span> : null}
+      {facts ? <span style={{ display: 'inline-block' }}>{facts}</span> : null}
     </span>
   );
 }

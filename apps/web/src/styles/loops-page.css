@@ -512,8 +512,8 @@
   white-space: nowrap;
 }
 .lp-chip:hover { background: var(--bg-hover); }
-/* the smallest phones: three to a row still, at the normal text size */
-@media (max-width: 359.98px) {
+/* phones: close enough for three to a row with the loop counts showing */
+@media (max-width: 639.98px) {
   .lp-chip { gap: 6px; padding: 0 8px; }
 }
 /* the mark is the chip's checkbox, in its stem hue: hollow off, filled with a tick on */

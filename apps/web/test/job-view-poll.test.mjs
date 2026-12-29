@@ -172,6 +172,7 @@ const {
   BACKOFF_POLL_MS,
   SLOW_POLL_MS,
   QUEUED_STALL_MS,
+  POLL_FETCH_TIMEOUT_MS,
 } =
   await import(pathToFileURL(join(dir, 'job-poll.mjs')).href);
 
@@ -192,6 +193,8 @@ let sessionAnswer = () => ({ status: 200 });
 let probes = [];
 /** The `init` each probe was sent with (retro of #870, N2: the probe must not be cached). */
 let probeInits = [];
+/** The `init` each job poll was sent with (1183 follow-up: it carries an abort signal). */
+let fetchInits = [];
 /** Virtual milliseconds since mount, for `date` headers that move with the clock. */
 let clockRef = { now: 0 };
 
@@ -204,8 +207,18 @@ globalThis.fetch = async (url, init) => {
   const n = (isProbe ? probes : fetches).length + 1;
   (isProbe ? probes : fetches).push(String(url));
   if (isProbe) probeInits.push(init);
-  // Awaited, so a test can hold the session probe open (a Promise answer).
-  const a = await (isProbe ? sessionAnswer(n, clockRef.now) : answer(n, clockRef.now));
+  else fetchInits.push(init);
+  // Awaited, so a test can hold the session probe open (a Promise answer). Like a real fetch, an
+  // aborted signal rejects the read (1183 follow-up: the read cap and the cleanup both abort).
+  const signal = init?.signal;
+  const aborted = new Promise((_, reject) => {
+    if (!signal) return;
+    const fail = () => reject(new DOMException('The operation was aborted.', 'AbortError'));
+    if (signal.aborted) fail();
+    else signal.addEventListener('abort', fail, { once: true });
+  });
+  aborted.catch(() => {});
+  const a = await Promise.race([isProbe ? sessionAnswer(n, clockRef.now) : answer(n, clockRef.now), aborted]);
   if (a instanceof Error) throw a;
   const status = a.status ?? 200;
   return {
@@ -213,6 +226,8 @@ globalThis.fetch = async (url, init) => {
     ok: status >= 200 && status < 300,
     headers: OK_HEADERS(clockRef.now, a.headers),
     json: async () => {
+      // A body that never arrives after the headers (1183 R1); a real body read rejects on abort too.
+      if (a.stallBody) return new Promise(() => {});
       if (a.badJson) throw new SyntaxError('Unexpected token');
       return a.body ?? { error_code: 'INTERNAL_ERROR', message: 'boom' };
     },
@@ -240,7 +255,7 @@ const job = (status, over = {}) => ({
 // queue the test drives. React is loaded BEFORE the swap (see `start`), because
 // the scheduler captures `setTimeout` at module evaluation.
 
-function makeClock() {
+function makeClock(tick) {
   let seq = 0;
   const queue = new Map();
   const ref = { now: 0 };
@@ -268,8 +283,11 @@ function makeClock() {
         queue.delete(next[0]);
         // `poll` is async; awaiting it, then draining on a real macrotask, is
         // what makes a scenario deterministic instead of racing the next step.
+        // 1183 follow-up: a poll whose read never answers (until its cap fires, which is itself in
+        // this queue) is not waited for past one real macrotask, or the clock could never reach the cap.
         await dom.act(async () => {
-          await next[1].fn();
+          const ran = next[1].fn();
+          if (ran && typeof ran.then === 'function') await Promise.race([ran, new Promise((r) => tick(r))]);
         });
         await settle();
       }
@@ -291,11 +309,12 @@ async function drive(serve, body, props = {}, session = () => ({ status: 200 }))
     // evaluation) while the REAL timers are still installed.
     await dom.act(() => {});
 
-    const clock = makeClock();
+    const clock = makeClock((r) => realSetTimeout(r, 0));
     clockRef = clock.ref;
     fetches = [];
     probes = [];
     probeInits = [];
+    fetchInits = [];
     answer = serve;
     sessionAnswer = session;
 
@@ -332,6 +351,9 @@ async function drive(serve, body, props = {}, session = () => ({ status: 200 }))
         },
         get probeInits() {
           return probeInits;
+        },
+        get fetchInits() {
+          return fetchInits;
         },
         text: () => host.textContent ?? '',
         has: (sel) => dom.find(sel) !== null,
@@ -1492,6 +1514,124 @@ test('unmounting cancels the timer: no poll survives the page', async () => {
   );
 });
 
+// ─── 1183 follow-up: a read that never answers ─────────────────────────────────
+// Before, a poll whose fetch never settled stopped the page for good: no timer was armed until
+// it answered. Each read now gives up after POLL_FETCH_TIMEOUT_MS and is an ordinary failed poll.
+
+const never = () => new Promise(() => {});
+
+test('1183: a read that never answers gives up at the cap and is tried again, as a failed poll', async () => {
+  await drive(never, async (p) => {
+    assert.equal(p.fetchCount, 1);
+    assert.ok(p.fetchInits[0]?.signal, 'the poll was sent without an abort signal');
+    assert.equal(p.fetchInits[0]?.cache, 'no-store');
+    await p.advance(POLL_FETCH_TIMEOUT_MS - 1);
+    assert.equal(p.fetchInits[0].signal.aborted, false, 'the read gave up before the cap');
+    await p.advance(1);
+    assert.equal(p.fetchInits[0].signal.aborted, true, 'the read did not give up at the cap');
+    assert.match(p.text(), /Loading…/, 'a timed-out first read must not be rendered as a job');
+    assert.equal(p.has(UNREACHABLE), false, 'one timed-out read is not an outage');
+    await p.advance(BACKOFF_POLL_MS);
+    assert.equal(p.fetchCount, 2, 'a timed-out read was not tried again at the failed-poll pace');
+  });
+});
+
+test('1183: timed-out reads count towards the outage panel, never a failed song, and a later answer heals it', async () => {
+  await drive(never, async (p) => {
+    for (let i = 0; i < 4; i++) await p.advance(POLL_FETCH_TIMEOUT_MS + BACKOFF_POLL_MS);
+    await p.advance(POLL_FETCH_TIMEOUT_MS);
+    assert.equal(p.fetchCount, 5);
+    assert.ok(p.has(UNREACHABLE), 'five timed-out reads did not reach "We can\'t get an update"');
+    assert.doesNotMatch(p.text(), /failed|didn.t work|went wrong with (?:your|this) song/i, `a timed-out read read as a failed song: ${p.text()}`);
+    p.serve(() => ({ body: job('done') }));
+    await p.advance(SLOW_POLL_MS);
+    assert.ok(p.has(PLAYER), 'the page did not heal once the server answered');
+    assert.equal(p.has(UNREACHABLE), false);
+  });
+});
+
+test('1183: a timed-out read of a song on screen keeps the song and just tries again', async () => {
+  await drive((n) => (n === 1 ? { body: job('separating') } : n === 2 ? never() : { body: job('separating') }), async (p) => {
+    assert.ok(p.has(PROGRESS));
+    await p.advance(POLL_MS + POLL_FETCH_TIMEOUT_MS);
+    assert.ok(p.has(PROGRESS), 'the song left the page after one timed-out read');
+    assert.equal(p.has(UNREACHABLE), false);
+    await p.advance(BACKOFF_POLL_MS);
+    assert.equal(p.fetchCount, 3, 'no new read after the timed-out one');
+  });
+});
+
+test('1183 R1: the cap covers the body too: headers then a body that never arrives is a failed read, tried again', async () => {
+  await drive((n) => (n === 1 ? { stallBody: true } : { body: job('separating') }), async (p) => {
+    assert.equal(p.fetchCount, 1);
+    await p.advance(POLL_FETCH_TIMEOUT_MS - 1);
+    assert.equal(p.fetchCount, 1, 'setup');
+    assert.match(p.text(), /Loading…/);
+    await p.advance(1);
+    assert.equal(p.fetchInits[0].signal.aborted, true, 'the stalled body was not given up on at the cap');
+    assert.equal(p.has(UNREACHABLE), false, 'one failed read is not an outage');
+    await p.advance(BACKOFF_POLL_MS);
+    assert.equal(p.fetchCount, 2, 'the page stopped polling after a stalled body');
+    assert.ok(p.has(PROGRESS), 'the next good read did not show the song');
+  });
+});
+
+test('1183 R1: a timed-out body is a failed read like a network error, not a "bad body" from the server', async () => {
+  // Five stalled bodies reach the outage panel with the connection wording, never "on our end"
+  // (which a 200 with a bad body would get).
+  const net = await drive(() => new TypeError('Failed to fetch'), async (q) => {
+    for (let i = 0; i < 4; i++) await q.advance(BACKOFF_POLL_MS);
+    return q.dom.find(UNREACHABLE)?.textContent;
+  });
+  const bad = await drive(() => ({ badJson: true }), async (q) => {
+    for (let i = 0; i < 4; i++) await q.advance(BACKOFF_POLL_MS);
+    return q.dom.find(UNREACHABLE)?.textContent;
+  });
+  assert.ok(net && bad && net !== bad, `setup: a network failure and a bad body must read differently (${net} / ${bad})`);
+  await drive(() => ({ stallBody: true }), async (p) => {
+    for (let i = 0; i < 4; i++) await p.advance(POLL_FETCH_TIMEOUT_MS + BACKOFF_POLL_MS);
+    await p.advance(POLL_FETCH_TIMEOUT_MS);
+    assert.equal(p.fetchCount, 5);
+    assert.ok(p.has(UNREACHABLE), p.text());
+    assert.equal(p.dom.find(UNREACHABLE)?.textContent, net, 'a timed-out read is not worded as a network failure');
+  });
+});
+
+test('1183 R1: closing the page while a body is still arriving cancels it and its cap', async () => {
+  await drive(() => ({ stallBody: true }), async (p) => {
+    await p.settle();
+    await p.dom.unmountAll();
+    assert.equal(p.fetchInits[0].signal.aborted, true, 'the body read was not cancelled');
+    assert.equal(p.clock.pending, 0, 'the read cap was left armed after the page closed');
+    await p.advance(2 * SLOW_POLL_MS);
+    assert.equal(p.fetchCount, 1);
+  });
+});
+
+test('1183: closing the page with a read open cancels the read and its cap', async () => {
+  await drive(never, async (p) => {
+    assert.equal(p.fetchCount, 1);
+    await p.dom.unmountAll();
+    assert.equal(p.fetchInits[0].signal.aborted, true, 'the open read was not cancelled');
+    assert.equal(p.clock.pending, 0, 'the read cap was left armed after the page closed');
+    await p.advance(2 * SLOW_POLL_MS);
+    assert.equal(p.fetchCount, 1, 'the page polled after it closed');
+  });
+});
+
+test('1183: the session probe has the same cap: a probe that never answers is an unknown session, tried again', async () => {
+  await drive(() => ({ status: 404 }), async (p) => {
+    assert.equal(p.probeCount, 1);
+    assert.ok(p.probeInits[0]?.signal, 'the probe was sent without an abort signal');
+    await p.advance(POLL_FETCH_TIMEOUT_MS);
+    assert.equal(p.probeInits[0].signal.aborted, true, 'the probe did not give up at the cap');
+    assert.equal(p.has(LAPSED), false, 'an unanswered probe was read as a lapsed session');
+    const at = p.fetchCount;
+    await p.advance(SLOW_POLL_MS);
+    assert.ok(p.fetchCount > at, 'the poll stopped after a probe that never answered');
+  }, {}, never);
+});
+
 // ─── #939: the two post-await `if (stopped) return;` guards ─────────────────────────────
 // An answer still in flight when the page unmounts or moves to another id must change nothing:
 // no state for the old id, no timer armed by the old run, no later fetch of the old id.
@@ -2164,6 +2304,102 @@ test('F1 R2: a focus elsewhere on the page is left alone when the player arrives
     assert.ok(p.has(PLAYER));
     assert.equal(focused(p), other, 'the focus was taken from outside the demo');
     other.remove();
+  }, { demo: true, signedIn: false });
+});
+
+test('1183: a click on an empty part of the page (focus to <body>, Try again still there) is left alone by the next poll and by the player arriving', async () => {
+  await drive(() => ({ status: 500 }), async (p) => {
+    const tryAgain = p.dom.find(DEMO_TRY);
+    tryAgain.focus();
+    assert.equal(focused(p), tryAgain, 'setup');
+    // What a click on blank space does: the focus leaves to <body>, and no focusin follows.
+    await p.dom.act(async () => {
+      tryAgain.blur();
+    });
+    await p.settle();
+    assert.equal(focused(p), p.dom.window.document.body, 'setup: the focus is on <body>');
+    await p.advance(BACKOFF_POLL_MS);
+    assert.ok(p.has(DEMO_FAIL), 'setup: the panel is still up after a second failed read');
+    assert.equal(focused(p), p.dom.window.document.body, 'the next poll pulled the focus back after a click on the page');
+    p.serve(() => ({ body: job('done') }));
+    await p.advance(SLOW_POLL_MS);
+    assert.ok(p.has(PLAYER), p.text());
+    assert.equal(focused(p), p.dom.window.document.body, 'the player arriving pulled the focus after the person had moved it');
+  }, { demo: true, signedIn: false });
+});
+
+test('1183 R1: a click on the page, then the player as the very next answer: the focus stays where the person put it', async () => {
+  await drive(() => ({ status: 500 }), async (p) => {
+    const tryAgain = p.dom.find(DEMO_TRY);
+    tryAgain.focus();
+    await p.dom.act(async () => {
+      tryAgain.blur();
+    });
+    await p.settle();
+    p.serve(() => ({ body: job('done') }));
+    await p.advance(BACKOFF_POLL_MS);
+    assert.ok(p.has(PLAYER), p.text());
+    assert.equal(focused(p), p.dom.window.document.body, `the player arriving took the focus to ${focused(p)?.tagName}`);
+  }, { demo: true, signedIn: false });
+});
+
+test('1183 R1: switching tab or window (a focusout that leaves Try again focused) is not a move: the player still gets the focus', async () => {
+  await drive(() => ({ status: 500 }), async (p) => {
+    const tryAgain = p.dom.find(DEMO_TRY);
+    tryAgain.focus();
+    // What another tab or window taking the focus looks like to the page: focusout, no relatedTarget,
+    // and the control is still document.activeElement.
+    await p.dom.act(async () => {
+      tryAgain.dispatchEvent(new p.dom.window.FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+    });
+    await p.settle();
+    assert.equal(focused(p), tryAgain, 'setup: Try again is still the focused control');
+    p.serve(() => ({ body: job('done') }));
+    await p.advance(BACKOFF_POLL_MS);
+    assert.ok(p.has(PLAYER), p.text());
+    assert.equal(focused(p), p.dom.find('[data-testid="player-title"]'), `focus is on ${focused(p)?.tagName}`);
+  }, { demo: true, signedIn: false });
+});
+
+test('1183 R1: forgetsDemoFocus forgets only a control the person left while it is still on the page', async () => {
+  const { forgetsDemoFocus } = JobViewMod;
+  await withDom(async (dom) => {
+    const doc = dom.window.document;
+    const kept = doc.createElement('button');
+    doc.body.appendChild(kept);
+    const other = doc.createElement('button');
+    doc.body.appendChild(other);
+    assert.equal(forgetsDemoFocus(kept, kept, doc.body), true, 'a click on the page');
+    assert.equal(forgetsDemoFocus(kept, kept, other), true, 'the focus moved to another control');
+    assert.equal(forgetsDemoFocus(kept, kept, kept), false, 'another tab or window took the focus');
+    assert.equal(forgetsDemoFocus(other, kept, doc.body), false, 'a focusout from another control');
+    assert.equal(forgetsDemoFocus(null, kept, doc.body), false);
+    kept.remove();
+    assert.equal(forgetsDemoFocus(kept, kept, doc.body), false, 'a control that was removed is kept, so the focus is put back');
+    other.remove();
+  });
+});
+
+test('1183: a focus moved to the panel heading takes tabindex -1 (out of the tab order), and the Try again it replaces is busy, not disabled, while it asks', async () => {
+  let release;
+  await drive((n) => (n === 1 ? { status: 500 } : new Promise((r) => { release = r; })), async (p) => {
+    const tryAgain = p.dom.find(DEMO_TRY);
+    tryAgain.focus();
+    await p.click(DEMO_TRY);
+    assert.equal(tryAgain.textContent, 'Trying again…');
+    assert.equal(tryAgain.getAttribute('aria-busy'), 'true');
+    assert.equal(tryAgain.getAttribute('aria-disabled'), 'true');
+    assert.equal(tryAgain.hasAttribute('disabled'), false, 'a disabled button would drop the focus');
+    assert.equal(focused(p), tryAgain, 'the busy button lost the focus');
+    const asked = polls(p);
+    await p.click(DEMO_TRY);
+    assert.equal(polls(p), asked, 'a press while busy asked again');
+    release({ status: 429, headers: { 'retry-after': '30' } });
+    await p.settle();
+    assert.equal(p.has(DEMO_TRY), false, 'setup: the 429 takes Try again away');
+    const h = p.dom.find(`${DEMO_FAIL} h1`);
+    assert.equal(focused(p), h, `focus is on ${focused(p)?.tagName}`);
+    assert.equal(h.getAttribute('tabindex'), '-1', 'the focused heading joined the tab order');
   }, { demo: true, signedIn: false });
 });
 

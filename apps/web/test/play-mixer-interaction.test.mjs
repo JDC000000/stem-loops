@@ -86,6 +86,7 @@ async function mounted(dom, props = {}) {
       onMute: (s, m) => calls.mute.push([s, m]),
       onSolo: (s, v) => calls.solo.push([s, v]),
       jobId: props.jobId,
+      headed: props.headed,
     }),
   );
   return { host, calls };
@@ -265,6 +266,26 @@ test('the mixer has a real heading in the document outline', async () => {
     assert.equal(h2.textContent.trim(), 'Mixer');
     assert.equal(dom.find('section').getAttribute('aria-label'), 'Mixer', 'one name for the region and its heading');
   });
+});
+
+test('QA F7: under a caller\'s own heading ("Mix"), the mixer adds no second heading and keeps its name', async () => {
+  await withDom(async (dom) => {
+    await mounted(dom, { headed: true });
+    assert.equal(dom.findAll('section h2').length, 0, 'one panel, one heading: no hidden "Mixer" under "Mix"');
+    const section = dom.find('section');
+    // The region name stays: the journeys and screen readers find the mixer by it.
+    assert.equal(section.getAttribute('aria-label'), 'Mixer');
+    assert.equal(section.hasAttribute('aria-labelledby'), false);
+  });
+});
+
+test('QA F7: both callers show a "Mix" heading and say so', () => {
+  const screen = readFileSync(new URL('../src/components/play/PlayerScreen.tsx', import.meta.url), 'utf8');
+  const sheet = readFileSync(new URL('../src/components/play/MixSheet.tsx', import.meta.url), 'utf8');
+  assert.match(screen, /<h2 id="mix-h"[^>]*>\s*Mix\s*<\/h2>/);
+  assert.match(screen, /<Mixer [^>]*\bheaded \/>/);
+  assert.match(sheet, /<h2 id="mix-title"/);
+  assert.match(sheet, /<Mixer [^>]*\bheaded \/>/);
 });
 
 // ─── the envelope ────────────────────────────────────────────────────────────

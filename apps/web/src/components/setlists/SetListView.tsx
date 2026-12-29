@@ -1315,11 +1315,13 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
                       className={kit.secondary}
                       aria-disabled={asked?.busy || undefined}
                       aria-describedby={`again-${it.item_id}`}
+                      // QA F4: the name is one string, as in the library ("Make it again: <title>"). A hidden
+                      // ": <title>" span after the text was read with a space before the colon.
+                      aria-label={`${asked?.busy ? REMAKE_BUSY_LABEL : MAKE_AGAIN}: ${it.title}`}
                       onClick={() => void makeAgain(it)}
                       data-testid="set-make-again"
                     >
                       {asked?.busy ? REMAKE_BUSY_LABEL : MAKE_AGAIN}
-                      <span className={styles.srOnly}>: {it.title}</span>
                     </button>
                     <span className={styles.againNote} id={`again-${it.item_id}`} data-testid="set-make-again-cost">
                       {isDemoSetSongTitle(it.title) ? DEMO_PLAY_NOTE : MAKE_AGAIN_COST}

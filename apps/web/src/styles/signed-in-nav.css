@@ -195,7 +195,9 @@ main[tabindex="-1"]:focus { outline: none; }
 @media (max-width: 359px) {
   .sin-inner { flex-wrap: wrap; }
   .sin-wordmark { padding-right: 0; }
-  .sin-nav { gap: 0; }
+  /* QA F8 (29C 12-24): with no gap the three signed-in items touched edge to edge at 320 px. 2px apart
+     still fits one row (the first item moves 4px left; the wordmark keeps 2px clearance). */
+  .sin-nav { gap: 2px; }
   .sin-item { padding: 0 6px; }
   .sin-item.sin-outlined { margin-left: 0; }
 }

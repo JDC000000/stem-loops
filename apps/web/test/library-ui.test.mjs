@@ -28,9 +28,18 @@ globalThis.__forgotten = [];
 const graph = buildModuleGraph({
   name: 'library-ui',
   entries: ['app/history/page.tsx'],
-  overrides: { 'lib/history.ts': 'export const getHistoryEntries = () => []; export const removeFromHistory = (id) => { globalThis.__forgotten.push(id); };' },
+  overrides: { 'lib/history.ts': 'export const getHistoryEntries = () => globalThis.__browserSongs ?? []; export const removeFromHistory = (id) => { globalThis.__forgotten.push(id); };' },
 });
 const React = (await import('react')).default;
+/** One song this browser made (anonymous history), while `body` runs: a signed-out library that is not empty. */
+async function withBrowserSong(body) {
+  globalThis.__browserSongs = [{ id: 'cccccccc-0000-4000-8000-000000000001', at: Date.now() }];
+  try {
+    return await body();
+  } finally {
+    delete globalThis.__browserSongs;
+  }
+}
 const HistoryPage = (await import(graph.url('app/history/page.tsx'))).default;
 const { DELETE_REPEAT_GUARD_MS } = await import(graph.url('components/library/LibraryList.tsx'));
 // The confirm sheet ignores presses just after it opens (a double tap on the bin): let that time go by.
@@ -533,7 +542,7 @@ for (const [name, handler] of [
     await withDom(async (dom) => {
       const f = stubFetch(handler);
       try {
-        await mountPage(dom);
+        await withBrowserSong(() => mountPage(dom));
         const note = dom.find('[data-testid="history-retention-note"]');
         assert.doesNotMatch(dom.window.document.body.textContent, /24 hours|re-?make any/i);
         if (name === 'signed out (401)') {
@@ -620,7 +629,7 @@ test('27C S3: signed out (401) with a paid plan answer still shows the Free note
   await withDom(async (dom) => {
     const f = stubFetch((url) => (url === '/api/entitlements' ? [200, { plan_code: 'studio' }] : [401, { error: 'AUTH_REQUIRED' }]));
     try {
-      await mountPage(dom);
+      await withBrowserSong(() => mountPage(dom));
       assert.equal(dom.find('[data-testid="history-retention-note"]').textContent, 'On Free, audio is deleted after 7 days. Download what you want to keep.');
     } finally {
       f.restore();
@@ -911,8 +920,10 @@ test('PR-20: first render (before any read is asked) has no retention note, cook
         const html = [];
         const mo = new dom.window.MutationObserver(() => html.push(dom.window.document.body.innerHTML));
         mo.observe(dom.window.document, { subtree: true, childList: true, characterData: true });
-        await dom.mount(React.createElement(HistoryPage));
-        await dom.act(() => new Promise((r) => setTimeout(r, 0)));
+        await withBrowserSong(async () => {
+          await dom.mount(React.createElement(HistoryPage));
+          await dom.act(() => new Promise((r) => setTimeout(r, 0)));
+        });
         mo.disconnect();
         if (cookie) {
           assert.equal(dom.find('[data-testid="history-retention-note"]'), null);
@@ -1171,4 +1182,88 @@ test('Delete song: signed out in the meantime, the message carries a way to sign
       }
     });
   }
+});
+
+// An empty library has nothing to download: no Free note until there is a song. Signed in on
+// Free (or with the plan read failed) and signed out alike; the note comes back with a song.
+const EMPTY_LIBRARY = { songs: [], entries: [], truncated: false };
+for (const [name, cookie, handler] of [
+  ['signed in, Free', true, (url) => (url === '/api/entitlements' ? [200, { plan_code: 'free' }] : [200, EMPTY_LIBRARY])],
+  ['signed in, plan read failed', true, (url) => (url === '/api/entitlements' ? [503, {}] : [200, EMPTY_LIBRARY])],
+  ['signed out (401)', true, () => [401, { error: 'AUTH_REQUIRED' }]],
+  ['signed out (no session cookie)', false, () => [401, { error: 'AUTH_REQUIRED' }]],
+]) {
+  test(`empty library, ${name}: no retention note`, async () => {
+    await withDom(async (dom) => {
+      const f = stubFetch(handler);
+      try {
+        if (cookie) await mountPage(dom);
+        else {
+          await dom.mount(React.createElement(HistoryPage));
+          await dom.act(() => new Promise((r) => setTimeout(r, 0)));
+          await dom.act();
+        }
+        assert.equal(dom.find('[data-testid="history-retention-note"]'), null);
+        assert.doesNotMatch(dom.window.document.body.textContent, /deleted after 7 days/);
+      } finally {
+        f.restore();
+      }
+    });
+  });
+}
+test('signed in on Free, one song: the retention note is back', async () => {
+  await withDom(async (dom) => {
+    const one = { songs: LIBRARY.songs, entries: [], truncated: false };
+    const f = stubFetch((url) => (url === '/api/entitlements' ? [200, { plan_code: 'free' }] : [200, one]));
+    try {
+      await mountPage(dom);
+      assert.equal(dom.find('[data-testid="history-retention-note"]').textContent, FREE_NOTE);
+    } finally {
+      f.restore();
+    }
+  });
+});
+
+test('signed in on Free, only songs whose audio is gone: the retention note still shows (they are listed songs)', async () => {
+  await withDom(async (dom) => {
+    const gone = { songs: [], entries: LIBRARY.entries, truncated: false };
+    const f = stubFetch((url) => (url === '/api/entitlements' ? [200, { plan_code: 'free' }] : [200, gone]));
+    try {
+      await mountPage(dom);
+      assert.equal(dom.find('[data-testid="history-retention-note"]').textContent, FREE_NOTE);
+    } finally {
+      f.restore();
+    }
+  });
+});
+
+test('signed in on Free, the last song deleted: the retention note goes with it', async () => {
+  await withDom(async (dom) => {
+    const one = { songs: LIBRARY.songs, entries: [], truncated: false };
+    const f = stubFetch((url, init) => (init.method === 'DELETE' ? [200, { ok: true }] : url === '/api/entitlements' ? [200, { plan_code: 'free' }] : [200, one]));
+    try {
+      await openDelete(dom);
+      assert.equal(dom.find('[data-testid="history-retention-note"]').textContent, FREE_NOTE);
+      await confirmDelete(dom);
+      assert.ok(dom.find('[data-testid="library-empty"]'), 'the library is empty');
+      assert.equal(dom.find('[data-testid="history-retention-note"]'), null);
+    } finally {
+      f.restore();
+    }
+  });
+});
+
+test('signed in on Free, one of several songs deleted: the retention note stays', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch((url, init) => (init.method === 'DELETE' ? [200, { ok: true }] : url === '/api/entitlements' ? [200, { plan_code: 'free' }] : [200, LIBRARY]));
+    try {
+      await openDelete(dom);
+      await confirmDelete(dom);
+      assert.equal(deletes(f).length, 1, 'one song was deleted');
+      assert.equal(dom.find('[data-testid="library-empty"]'), null, 'songs remain');
+      assert.equal(dom.find('[data-testid="history-retention-note"]').textContent, FREE_NOTE);
+    } finally {
+      f.restore();
+    }
+  });
 });

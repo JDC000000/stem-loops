@@ -97,6 +97,7 @@ import { practiceEvents } from '@/lib/practice-events';
 import { SHARE_COPY_NOTE } from '@/lib/set-share';
 import { REMAKE_BUSY_LABEL, REMAKE_COST, REMAKE_LABEL } from '@/lib/library';
 import { songName } from '@/lib/song-title';
+import { usePageTitle } from '@/lib/use-page-title';
 import { ShareSet } from './ShareSet';
 import { AddSongs, noRepeat, type AddResult, type AddableSong } from './AddSongs';
 import { BandmateSet } from '@/components/set-share/BandmateSet';
@@ -219,6 +220,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const isDemo = id === DEMO_SET_ID;
   const api = isDemo ? '/api/set-lists/demo' : `/api/set-lists/${encodeURIComponent(id)}`;
   const [state, setState] = useState<State>({ kind: 'loading' });
+  usePageTitle(state.kind === 'ok' ? state.list.name : null);
   // A bandmate's copy opens on its own view (29C S5); "Edit" shows the usual controls.
   const [editCopy, setEditCopy] = useState(false);
   const [backFromEdit, setBackFromEdit] = useState(false);
@@ -1313,11 +1315,13 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
                       className={kit.secondary}
                       aria-disabled={asked?.busy || undefined}
                       aria-describedby={`again-${it.item_id}`}
+                      // QA F4: the name is one string, as in the library ("Make it again: <title>"). A hidden
+                      // ": <title>" span after the text was read with a space before the colon.
+                      aria-label={`${asked?.busy ? REMAKE_BUSY_LABEL : MAKE_AGAIN}: ${it.title}`}
                       onClick={() => void makeAgain(it)}
                       data-testid="set-make-again"
                     >
                       {asked?.busy ? REMAKE_BUSY_LABEL : MAKE_AGAIN}
-                      <span className={styles.srOnly}>: {it.title}</span>
                     </button>
                     <span className={styles.againNote} id={`again-${it.item_id}`} data-testid="set-make-again-cost">
                       {isDemoSetSongTitle(it.title) ? DEMO_PLAY_NOTE : MAKE_AGAIN_COST}

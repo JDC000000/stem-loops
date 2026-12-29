@@ -7,10 +7,16 @@
 // The rule is careful on purpose: only a title with exactly ONE " - " is split (a longer dash with
 // spaces counts too; a last piece about the upload, " - Full Performance", is dropped first; a second half that only names a version, "Wonderwall - Acoustic", leaves the song; one inside brackets, "(Live at the Forum - 1977)", is not a split). Anything else is shown as it is, whole.
 //
+// The app's own demo songs are named the other way round, "Sunrises - The Royal Sundowners": there
+// the artist is known, so the song is what stands before it.
+//
 // Pure and dependency-free, so src/lib/song-title.test.mjs loads it directly.
 
 export type SongName = { readonly song: string; readonly artist: string | null };
 
+/** lib/demo-catalog.ts DEMO_ARTIST; song-title.test.mjs keeps the two the same. */
+const DEMO_ARTIST = 'The Royal Sundowners';
+const OUR_SONG = new RegExp(`^(.*\\S)\\s+[-\u2013\u2014]\\s+${DEMO_ARTIST}$`);
 const SEPARATOR = /\s+[-\u2013\u2014]\s+/g;
 
 /** Words that say what kind of upload it is, never what the song is. */
@@ -27,11 +33,15 @@ const LAST_PIECES = new Set(['full performance', 'full song', 'full video', 'ful
 
 /** "Wonderwall - Acoustic", "Hotel California - Live 1977": the second half names a version of the song, not the song. */
 const VERSION = /^(?:live|acoustic|unplugged|demo|cover|karaoke|instrumental|remix(?:ed)?|remaster(?:ed)?|backing track|(?:radio|single|album|extended) (?:edit|version|mix)|(?:live|acoustic|unplugged|demo|karaoke|instrumental|cover) version|(?:guitar|piano|bass|drum|acoustic) cover|(?:live|acoustic) session|take \d+)(?: (?:19|20)\d\d)?$/i;
+/** "MASTERED BL_v2", "Final Mix 3": a band's own file, named after the step it is at. Only file-style
+ *  words may follow: "Death - Mastered by Fear" is a song. The first digit or _ of a word is the one that
+ *  counts, so a long title is read in one pass. */
+const STUDIO_STEP = /^(?:(?:re)?mastered|(?:final|rough) (?:mix|master))(?:\s+[^\s\d_]*[\d_]\S*)*$/i;
 /** "Live at Wembley": a version too, but the place is worth reading, so the title stays whole. */
 const LIVE_SOMEWHERE = /^(?:recorded )?live (?:at|from|in|on)\b/i;
 /** A song can be called "Video" (India Arie); two words, or a word like "HD", cannot be mistaken. */
 const isVersion = (text: string): boolean =>
-  VERSION.test(text) || LAST_PIECES.has(text.toLowerCase()) || (aboutUpload(text) && !/^(?:video|audio|lyrics?|visuali[sz]ation)$/i.test(text));
+  VERSION.test(text) || STUDIO_STEP.test(text) || LAST_PIECES.has(text.toLowerCase()) || (aboutUpload(text) && !/^(?:video|audio|lyrics?|visuali[sz]ation)$/i.test(text));
 
 function aboutUpload(text: string): boolean {
   const words = text.toLowerCase().split(/[\s,|/]+/).filter(Boolean);
@@ -53,6 +63,8 @@ function dropEndings(song: string): string {
 export function songName(title: string): SongName {
   const stored = title.trim();
   const whole: SongName = { song: stored, artist: null };
+  const ours = OUR_SONG.exec(dropEndings(stored));
+  if (ours && !/^\d+$/.test(ours[1])) return { song: dropEndings(ours[1]), artist: DEMO_ARTIST };
   let full = stored;
   // Brackets blanked to the same length, so a place found here is the same place in the title.
   const outside = full.replace(/\([^()]*\)|\[[^[\]]*\]/g, (m) => '_'.repeat(m.length));

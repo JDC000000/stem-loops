@@ -191,10 +191,8 @@ test('A5/M19: no link, selected state or progress is lime', () => {
   const a = globals.match(/(^|\n)\s*a\s*\{([^}]*)\}/);
   assert.ok(a, 'globals.css styles links');
   assert.doesNotMatch(a[2], /--accent/, 'the global link colour is not lime (M19)');
-  // Billing pages are out of this PR's scope (they need Jon's approval by number), so their
-  // lime text links are a named exception until a [billing] PR moves them.
-  const BILLING_DEFERRED = new Set(['src/app/success/page.tsx']);
-  for (const f of CODE_FILES.filter((p) => p.endsWith('.tsx') && !BILLING_DEFERRED.has(relative(WEB, p)))) {
+  // No exceptions left: the thank-you page's lime "Sign in" link is now a button.
+  for (const f of CODE_FILES.filter((p) => p.endsWith('.tsx'))) {
     assert.doesNotMatch(uncomment(readFileSync(f, 'utf8')), /\bcolor:\s*'var\(--accent\)'/, `${relative(WEB, f)}: lime text`);
   }
   const section = uncomment(read('src/components/play/SectionLoop.module.css'));

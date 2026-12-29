@@ -96,6 +96,7 @@ from .structure.parts import enabled as song_parts_enabled
 from .structure.parts import listen as listen_for_parts
 from .structure.parts import song_parts
 from .tagger.bpm_key import detect_bpm_and_key
+from .tagger.key_from_chords import key_that_fits
 from .title_lookup import LOOKUP_WALL_S, lookup_title
 from .titles import upload_title
 
@@ -1216,7 +1217,12 @@ def _choose_chord_input(stem_paths: dict, preferred: str = HARMONIC_MIX) -> tupl
 
 
 def _existing_play_chords(job_id: str) -> bool:
-    """True if a VALID ``jobs/<job_id>/play.chords.json`` already exists in R2.
+    """See ``_stored_chord_segments``: any list there, an empty one too, is a finished result."""
+    return _stored_chord_segments(job_id) is not None
+
+
+def _stored_chord_segments(job_id: str) -> list | None:
+    """The ``segments`` list of ``jobs/<job_id>/play.chords.json`` in R2; None without a VALID one.
 
     Makes chord recognition idempotent per job: a reaper requeue (OOM in extract/upload)
     re-runs the whole pipeline, and Klangio has no idempotency key, so without this every
@@ -1229,7 +1235,7 @@ def _existing_play_chords(job_id: str) -> bool:
     (``{"status": "unavailable", ...}``) has no ``segments`` and still counts as absent.
     Anything else is treated as absent and regenerated (overwrites in place; bounded by the
     reaper's attempt cap; a recorded Klangio job id makes the regeneration free). A missing key is the normal first-run case. Any other R2 error fails
-    OPEN (returns False, logged): a transient R2 blip then costs at most one request,
+    OPEN (returns None, logged): a transient R2 blip then costs at most one request,
     whereas failing closed would silently drop chords.
     """
     import json as _json  # noqa: PLC0415
@@ -1244,14 +1250,13 @@ def _existing_play_chords(job_id: str) -> bool:
         code = getattr(exc, "response", {}).get("Error", {}).get("Code", "")
         if code not in ("NoSuchKey", "404", "NotFound"):
             log_structured("WARN", "chords_reuse_check_failed", job_id=job_id, error=str(exc)[:200])
-        return False
+        return None
     try:
         payload = _json.loads(raw)
         segments = payload.get("segments") if isinstance(payload, dict) else None
-        valid = isinstance(segments, list)
     except (ValueError, TypeError):
-        valid = False
-    if not valid:
+        segments = None
+    if not isinstance(segments, list):
         log_structured(
             "WARN",
             "chords_existing_artifact_invalid",
@@ -1259,7 +1264,27 @@ def _existing_play_chords(job_id: str) -> bool:
             r2_key=key,
             bytes=len(raw) if isinstance(raw, (bytes, bytearray)) else -1,
         )
-    return valid
+        return None
+    return segments
+
+
+def _fit_key_to_chords(job_id: str, tags: dict, chords_outcome: object) -> dict:
+    """``tags`` with the key put right when this song's chords contradict it
+    (tagger/key_from_chords.py), and the job row with it. Read back from storage, so a rerun
+    that kept the chords of the first run gets the same key. Best-effort: never fails the job."""
+    try:
+        if not isinstance(chords_outcome, dict) or chords_outcome.get("chords") != CHORDS_OK:
+            return tags
+        key = key_that_fits(tags["musical_key"], _stored_chord_segments(job_id))
+        if key is None:
+            return tags
+        fixed = {**tags, "musical_key": key}
+        _update_job_tags(job_id, fixed)
+        log_structured("INFO", "key_fit_to_chords", job_id=job_id, was=tags["musical_key"], now=key)
+        return fixed
+    except Exception as exc:  # noqa: BLE001 - a wrong key is cosmetic, a failed song is not
+        log_structured("WARN", "key_fit_failed", job_id=job_id, error_type=type(exc).__name__)
+        return tags
 
 
 CHORDS_MAX_AUDIO_SEC_DEFAULT = 300.0
@@ -2334,6 +2359,10 @@ async def _run_pipeline(job_id: str, gates: contextlib.AsyncExitStack | None = N
                     requested_stems,
                     shadow_out=shadow,
                 )
+
+        # Before the loops are recorded: each one carries the key.
+        async with _stage_heartbeat(job_id):
+            tags = await asyncio.to_thread(_fit_key_to_chords, job_id, tags, chords_outcome)
 
         # B5: say WHY there are no loops, so the job page can explain it.
         extracting_detail = None if loops else {"loops": 0, "reason": "no_reliable_beat"}

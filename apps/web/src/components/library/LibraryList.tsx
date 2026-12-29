@@ -151,7 +151,7 @@ const textBtn: React.CSSProperties = {
   WebkitTapHighlightColor: 'transparent',
 };
 const metaLine: React.CSSProperties = {
-  display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, minHeight: 18, lineHeight: '18px', color: 'var(--text-muted)', fontSize: 13,
+  display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, minHeight: 18, lineHeight: 18 / 13, color: 'var(--text-muted)', fontSize: 13,
 };
 
 export function LibraryList({
@@ -404,14 +404,15 @@ export function LibraryList({
   );
 }
 
-/** "Creedence Clearwater Revival · A major": whole, on two lines where one is too short. The key is never split. */
+/** "Creedence Clearwater Revival · A major": whole, on two lines where one is too short. The key is
+ *  split only where it does not fit a line of its own (very large text). */
 function SongMeta({ artist, facts }: { artist: string | null; facts: string | null | undefined }) {
   if (!artist && !facts) return null;
   return (
     <span data-testid="song-meta" style={{ minWidth: 0, maxWidth: '100%', overflowWrap: 'anywhere' }}>
       {artist}
       {artist && facts ? ' \u00b7 ' : null}
-      {facts ? <span style={{ whiteSpace: 'nowrap' }}>{facts}</span> : null}
+      {facts ? <span style={{ display: 'inline-block' }}>{facts}</span> : null}
     </span>
   );
 }

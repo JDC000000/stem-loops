@@ -348,6 +348,7 @@ const stubs = {
   '@/lib/retention': put('retention.mjs', `export const formatExpiresIn = () => ''; export const isDemoRow = () => false;`),
   '@/lib/job-poll': put('job-poll.mjs', toJs(read('src/lib/job-poll.ts'))),
   '@/lib/error-copy': put('error-copy.mjs', toJs(read('src/lib/error-copy.ts'))),
+  '@/lib/use-page-title': put('use-page-title.mjs', toJs(read('src/lib/use-page-title.ts'))),
   '@/lib/input-trim': put('input-trim.mjs', toJs(read('src/lib/input-trim.ts'))),
   '@/lib/job-label': put('job-label.mjs', toJs(read('src/lib/job-label.ts'))),
   '@/lib/demo-catalog': put('demo-catalog.mjs', toJs(read('src/lib/demo-catalog.ts'))),

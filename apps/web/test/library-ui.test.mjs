@@ -1223,3 +1223,32 @@ test('signed in on Free, one song: the retention note is back', async () => {
     }
   });
 });
+
+test('signed in on Free, only songs whose audio is gone: the retention note still shows (they are listed songs)', async () => {
+  await withDom(async (dom) => {
+    const gone = { songs: [], entries: LIBRARY.entries, truncated: false };
+    const f = stubFetch((url) => (url === '/api/entitlements' ? [200, { plan_code: 'free' }] : [200, gone]));
+    try {
+      await mountPage(dom);
+      assert.equal(dom.find('[data-testid="history-retention-note"]').textContent, FREE_NOTE);
+    } finally {
+      f.restore();
+    }
+  });
+});
+
+test('signed in on Free, the last song deleted: the retention note goes with it', async () => {
+  await withDom(async (dom) => {
+    const one = { songs: LIBRARY.songs, entries: [], truncated: false };
+    const f = stubFetch((url, init) => (init.method === 'DELETE' ? [200, { ok: true }] : url === '/api/entitlements' ? [200, { plan_code: 'free' }] : [200, one]));
+    try {
+      await openDelete(dom);
+      assert.equal(dom.find('[data-testid="history-retention-note"]').textContent, FREE_NOTE);
+      await confirmDelete(dom);
+      assert.ok(dom.find('[data-testid="library-empty"]'), 'the library is empty');
+      assert.equal(dom.find('[data-testid="history-retention-note"]'), null);
+    } finally {
+      f.restore();
+    }
+  });
+});

@@ -240,7 +240,7 @@ test('signed OUT from a set: return_to is this job with its ?set=, so Next song 
 });
 
 test('signed OUT: a ?set= that is not a set id, or none, is dropped; nothing else from the query comes along', async () => {
-  for (const sp of [{ set: 'nope' }, { set: '//evil.com' }, { set: ['nope', SET] }, { other: SET }, {}, undefined]) {
+  for (const sp of [{ set: 'nope' }, { set: '//evil.com' }, { set: ['nope', SET] }, { other: SET }, {}, undefined, { set: `${SET}&x=1` }, { set: `${SET}/../x` }, { set: `${SET}#f` }, { set: ` ${SET}` }, { set: `${SET}\n` }, { set: 'demo&return_to=//evil.com' }, { set: 'demo/' }]) {
     const mod = await loadPage(null);
     await mod.default({ params: { id: 'abc-123' }, searchParams: Promise.resolve(sp) }).catch(() => {});
     assert.equal(globalThis.__redirects[0], '/login?return_to=%2Fjobs%2Fabc-123', JSON.stringify(sp));

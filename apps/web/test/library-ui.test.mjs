@@ -1252,3 +1252,18 @@ test('signed in on Free, the last song deleted: the retention note goes with it'
     }
   });
 });
+
+test('signed in on Free, one of several songs deleted: the retention note stays', async () => {
+  await withDom(async (dom) => {
+    const f = stubFetch((url, init) => (init.method === 'DELETE' ? [200, { ok: true }] : url === '/api/entitlements' ? [200, { plan_code: 'free' }] : [200, LIBRARY]));
+    try {
+      await openDelete(dom);
+      await confirmDelete(dom);
+      assert.equal(deletes(f).length, 1, 'one song was deleted');
+      assert.equal(dom.find('[data-testid="library-empty"]'), null, 'songs remain');
+      assert.equal(dom.find('[data-testid="history-retention-note"]').textContent, FREE_NOTE);
+    } finally {
+      f.restore();
+    }
+  });
+});

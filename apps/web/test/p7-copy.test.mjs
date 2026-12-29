@@ -179,6 +179,6 @@ test('no implementation names on the home page, /help, /terms or in the footer',
 test('Help says only what was tested about browsers: Chrome, a first check of Safari on a computer, no iPhone yet (29C prep)', () => {
   const help = flatten(HELP.html);
   assert.match(help, /tested in Chrome\./);
-  assert.match(help, /Safari on a computer passed a first check\. iPhones and other browsers are not tested yet\./);
-  assert.doesNotMatch(help, /tested (?:on|in) (?:an )?iPhone/);
+  assert.match(help, /Safari on a computer has had a first check\. iPhones and other browsers are not tested yet\./);
+  assert.doesNotMatch(help, /tested (?:on|in) (?:an )?iPhone|works on (?:an )?iPhone|Safari (?:is|was) tested/i);
 });

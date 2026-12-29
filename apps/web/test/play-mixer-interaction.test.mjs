@@ -86,7 +86,7 @@ async function mounted(dom, props = {}) {
       onMute: (s, m) => calls.mute.push([s, m]),
       onSolo: (s, v) => calls.solo.push([s, v]),
       jobId: props.jobId,
-      titledBy: props.titledBy,
+      headed: props.headed,
     }),
   );
   return { host, calls };
@@ -268,23 +268,24 @@ test('the mixer has a real heading in the document outline', async () => {
   });
 });
 
-test('QA F7: under a caller\'s own heading ("Mix"), the mixer adds none and is named by it', async () => {
+test('QA F7: under a caller\'s own heading ("Mix"), the mixer adds no second heading and keeps its name', async () => {
   await withDom(async (dom) => {
-    await mounted(dom, { titledBy: 'mix-h' });
+    await mounted(dom, { headed: true });
     assert.equal(dom.findAll('section h2').length, 0, 'one panel, one heading: no hidden "Mixer" under "Mix"');
     const section = dom.find('section');
-    assert.equal(section.getAttribute('aria-labelledby'), 'mix-h');
-    assert.equal(section.hasAttribute('aria-label'), false, 'the region takes the caller\'s heading as its name');
+    // The region name stays: the journeys and screen readers find the mixer by it.
+    assert.equal(section.getAttribute('aria-label'), 'Mixer');
+    assert.equal(section.hasAttribute('aria-labelledby'), false);
   });
 });
 
-test('QA F7: both callers pass the id of the "Mix" heading they show', () => {
+test('QA F7: both callers show a "Mix" heading and say so', () => {
   const screen = readFileSync(new URL('../src/components/play/PlayerScreen.tsx', import.meta.url), 'utf8');
   const sheet = readFileSync(new URL('../src/components/play/MixSheet.tsx', import.meta.url), 'utf8');
   assert.match(screen, /<h2 id="mix-h"[^>]*>\s*Mix\s*<\/h2>/);
-  assert.match(screen, /<Mixer [^>]*titledBy="mix-h"/);
+  assert.match(screen, /<Mixer [^>]*\bheaded \/>/);
   assert.match(sheet, /<h2 id="mix-title"/);
-  assert.match(sheet, /<Mixer [^>]*titledBy="mix-title"/);
+  assert.match(sheet, /<Mixer [^>]*\bheaded \/>/);
 });
 
 // ─── the envelope ────────────────────────────────────────────────────────────

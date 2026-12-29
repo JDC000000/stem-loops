@@ -885,6 +885,7 @@ test('make it again: the cost before the tap, one request for two fast taps, the
     await dom.act(async () => { b.click(); b.click(); });
     await tap(dom, b);
     assert.equal(b.firstChild.textContent, 'Starting…');
+    assert.equal(b.getAttribute('aria-label'), 'Starting…: Creep', 'the name follows the busy label');
     assert.deepEqual([b.getAttribute('aria-disabled'), b.hasAttribute('disabled')], ['true', false]);
     g.open([201, { id: JOB(9), status: 'queued' }]);
     await settle(dom);

@@ -746,13 +746,13 @@ export interface MixerComponentProps extends MixerProps {
   readonly onTouch?: () => void;
   /** See MixerLayout. Default 'columns' (the layout every earlier caller got). */
   readonly layout?: MixerLayout;
-  /** The id of a heading the caller already shows over the mixer ("Mix" in the desktop panel and the
-   *  phone sheet). The region is then named by it and the mixer adds no heading of its own: one
-   *  panel, one heading (QA F7: "Mix", then a hidden "Mixer", read as two). */
-  readonly titledBy?: string;
+  /** The caller already shows a heading over the mixer ("Mix" in the desktop panel and the phone
+   *  sheet), so the mixer adds no hidden heading of its own: one panel, one heading (QA F7: "Mix",
+   *  then a hidden "Mixer", read as two). The region keeps its "Mixer" name either way. */
+  readonly headed?: boolean;
 }
 
-export default function Mixer({ stems, onGain, onMute, onSolo, onTouch, jobId, layout = 'columns', titledBy }: MixerComponentProps) {
+export default function Mixer({ stems, onGain, onMute, onSolo, onTouch, jobId, layout = 'columns', headed = false }: MixerComponentProps) {
   const rows = useMemo(() => mixerRows(stems), [stems]);
 
   // One figure per stem, for THIS song. Memoised on the song key alone, so a
@@ -866,16 +866,16 @@ export default function Mixer({ stems, onGain, onMute, onSolo, onTouch, jobId, l
   return (
     <section
       className={layout === 'rows' ? styles.mixerRows : styles.mixer}
-      aria-label={titledBy ? undefined : 'Mixer'}
-      aria-labelledby={titledBy}
+      aria-label="Mixer"
       data-layout={layout === 'rows' ? 'rows' : undefined}
     >
       {/* A six-channel control surface was an unlabelled region in the document
           outline: `aria-label` names it for a screen reader that has already
           landed on it, but nothing put it in the heading list a keyboard user
           navigates by. The `aria-label` stays as the region's name (it is the
-          more specific of the two) and this is the outline entry. */}
-      {titledBy ? null : <h2 className={styles.rowsSr}>Mixer</h2>}
+          more specific of the two) and this is the outline entry, unless the caller
+          already shows one (headed). */}
+      {headed ? null : <h2 className={styles.rowsSr}>Mixer</h2>}
       <div className={layout === 'rows' ? styles.rowsRail : styles.rail}>
         {rows.map((row) => {
           const held = draft[row.stem.name];

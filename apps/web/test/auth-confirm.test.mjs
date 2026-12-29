@@ -367,6 +367,20 @@ test('the signed-in note is not set for sign-up or reset links, nor when a one-t
   assert.equal((await post({ type: 'magiclink' })).cookies.get(NOTE), undefined, 'no token');
 });
 
+test('the signed-in note cookie is Secure in production and only there', async () => {
+  const before = process.env.NODE_ENV;
+  try {
+    process.env.NODE_ENV = 'production';
+    assert.equal((await post(good({ type: 'magiclink' }))).cookies.get(NOTE).secure, true, 'production');
+    for (const env of ['development', 'test', undefined]) {
+      if (env === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = env;
+      assert.ok(!(await post(good({ type: 'magiclink' }))).cookies.get(NOTE).secure, String(env));
+    }
+  } finally {
+    if (before === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = before;
+  }
+});
+
 test('a used or expired reset or one-time link says so and how to get a new one, never "your account was created"', async () => {
   answer = { status: 403, body: { code: 'otp_expired', message: 'x' } };
   assert.equal(loc(await post(good({ type: 'recovery', next: '/jobs/a' }))), failedAt('auth_reset_link_failed', '/account/reset-password'));

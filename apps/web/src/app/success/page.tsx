@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 
 const PACKS = new Set(['20', '60', '180']);
 // The page's one action, signed in ("Go to your account") or out ("Sign in"): a full-size button
-// either way (QA F9: signed out it was a 51x20 text link).
+// either way.
 const primaryAction: CSSProperties = {
   display: 'inline-flex',
   alignItems: 'center',

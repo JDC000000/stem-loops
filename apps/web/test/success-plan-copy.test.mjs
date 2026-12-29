@@ -84,6 +84,7 @@ test('QA F9: signed out, "Sign in" is the same full-size button as "Go to your a
   assert.ok(account, `no account button: ${inn}`);
   assert.equal(signIn[1], '/login?return_to=/account', 'the return address changed');
   assert.equal(signIn[2], account[1], 'Sign in does not look like the page\'s main button');
-  assert.match(signIn[2], /min-height:44px/);
-  assert.doesNotMatch(signIn[2], /^color:var\(--accent\)$/);
+  // Pinned whole, so a change to the shared style (back to a text link, lime text on the fill)
+  // is seen here too.
+  assert.equal(signIn[2], 'display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:8px;background:var(--btn-primary-bg, var(--accent));color:var(--btn-primary-text, #000);text-decoration:none;font-weight:600');
 });

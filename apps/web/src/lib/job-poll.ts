@@ -22,12 +22,14 @@ export const BACKOFF_POLL_MS = POLL_MS * 2;
 /**
  * Consecutive failed polls (non-OK, network error, or a body that is not a job)
  * before the page stops and says so. 5 at 4 s back-off is ~16 s of silence after
- * the first failure: past a deploy blip, well short of a user giving up.
+ * the first failure (reads that hang until POLL_FETCH_TIMEOUT_MS: about 116 s): past a
+ * deploy blip, well short of a user giving up.
  */
 /**
  * Consecutive failed polls (non-OK, network error, or a body that is not a job)
  * before the page SAYS SO. 5 at 4 s back-off is ~16 s of silence after the first
- * failure: past a deploy blip, well short of a user giving up.
+ * failure (reads that hang until POLL_FETCH_TIMEOUT_MS: about 116 s): past a deploy
+ * blip, well short of a user giving up.
  *
  * It is the threshold for the PANEL, not for stopping. The page keeps asking at
  * SLOW_POLL_MS afterwards, so a backend that comes back heals the page without a

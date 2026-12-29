@@ -208,7 +208,7 @@ globalThis.fetch = async (url, init) => {
   if (isProbe) probeInits.push(init);
   else fetchInits.push(init);
   // Awaited, so a test can hold the session probe open (a Promise answer). Like a real fetch, an
-  // aborted signal rejects the read (1183 follow-up: the 15 s cap and the cleanup both abort).
+  // aborted signal rejects the read (1183 follow-up: the read cap and the cleanup both abort).
   const signal = init?.signal;
   const aborted = new Promise((_, reject) => {
     if (!signal) return;
@@ -225,6 +225,8 @@ globalThis.fetch = async (url, init) => {
     ok: status >= 200 && status < 300,
     headers: OK_HEADERS(clockRef.now, a.headers),
     json: async () => {
+      // A body that never arrives after the headers (1183 R1); a real body read rejects on abort too.
+      if (a.stallBody) return new Promise(() => {});
       if (a.badJson) throw new SyntaxError('Unexpected token');
       return a.body ?? { error_code: 'INTERNAL_ERROR', message: 'boom' };
     },
@@ -1545,6 +1547,53 @@ test('1183: a timed-out read of a song on screen keeps the song and just tries a
   });
 });
 
+test('1183 R1: the cap covers the body too: headers then a body that never arrives is a failed read, tried again', async () => {
+  await drive((n) => (n === 1 ? { stallBody: true } : { body: job('separating') }), async (p) => {
+    assert.equal(p.fetchCount, 1);
+    await p.advance(POLL_FETCH_TIMEOUT_MS - 1);
+    assert.equal(p.fetchCount, 1, 'setup');
+    assert.match(p.text(), /Loading…/);
+    await p.advance(1);
+    assert.equal(p.fetchInits[0].signal.aborted, true, 'the stalled body was not given up on at the cap');
+    assert.equal(p.has(UNREACHABLE), false, 'one failed read is not an outage');
+    await p.advance(BACKOFF_POLL_MS);
+    assert.equal(p.fetchCount, 2, 'the page stopped polling after a stalled body');
+    assert.ok(p.has(PROGRESS), 'the next good read did not show the song');
+  });
+});
+
+test('1183 R1: a timed-out body is a failed read like a network error, not a "bad body" from the server', async () => {
+  // Five stalled bodies reach the outage panel with the connection wording, never "on our end"
+  // (which a 200 with a bad body would get).
+  const net = await drive(() => new TypeError('Failed to fetch'), async (q) => {
+    for (let i = 0; i < 4; i++) await q.advance(BACKOFF_POLL_MS);
+    return q.dom.find(UNREACHABLE)?.textContent;
+  });
+  const bad = await drive(() => ({ badJson: true }), async (q) => {
+    for (let i = 0; i < 4; i++) await q.advance(BACKOFF_POLL_MS);
+    return q.dom.find(UNREACHABLE)?.textContent;
+  });
+  assert.ok(net && bad && net !== bad, `setup: a network failure and a bad body must read differently (${net} / ${bad})`);
+  await drive(() => ({ stallBody: true }), async (p) => {
+    for (let i = 0; i < 4; i++) await p.advance(POLL_FETCH_TIMEOUT_MS + BACKOFF_POLL_MS);
+    await p.advance(POLL_FETCH_TIMEOUT_MS);
+    assert.equal(p.fetchCount, 5);
+    assert.ok(p.has(UNREACHABLE), p.text());
+    assert.equal(p.dom.find(UNREACHABLE)?.textContent, net, 'a timed-out read is not worded as a network failure');
+  });
+});
+
+test('1183 R1: closing the page while a body is still arriving cancels it and its cap', async () => {
+  await drive(() => ({ stallBody: true }), async (p) => {
+    await p.settle();
+    await p.dom.unmountAll();
+    assert.equal(p.fetchInits[0].signal.aborted, true, 'the body read was not cancelled');
+    assert.equal(p.clock.pending, 0, 'the read cap was left armed after the page closed');
+    await p.advance(2 * SLOW_POLL_MS);
+    assert.equal(p.fetchCount, 1);
+  });
+});
+
 test('1183: closing the page with a read open cancels the read and its cap', async () => {
   await drive(never, async (p) => {
     assert.equal(p.fetchCount, 1);
@@ -2263,6 +2312,58 @@ test('1183: a click on an empty part of the page (focus to <body>, Try again sti
     assert.ok(p.has(PLAYER), p.text());
     assert.equal(focused(p), p.dom.window.document.body, 'the player arriving pulled the focus after the person had moved it');
   }, { demo: true, signedIn: false });
+});
+
+test('1183 R1: a click on the page, then the player as the very next answer: the focus stays where the person put it', async () => {
+  await drive(() => ({ status: 500 }), async (p) => {
+    const tryAgain = p.dom.find(DEMO_TRY);
+    tryAgain.focus();
+    await p.dom.act(async () => {
+      tryAgain.blur();
+    });
+    await p.settle();
+    p.serve(() => ({ body: job('done') }));
+    await p.advance(BACKOFF_POLL_MS);
+    assert.ok(p.has(PLAYER), p.text());
+    assert.equal(focused(p), p.dom.window.document.body, `the player arriving took the focus to ${focused(p)?.tagName}`);
+  }, { demo: true, signedIn: false });
+});
+
+test('1183 R1: switching tab or window (a focusout that leaves Try again focused) is not a move: the player still gets the focus', async () => {
+  await drive(() => ({ status: 500 }), async (p) => {
+    const tryAgain = p.dom.find(DEMO_TRY);
+    tryAgain.focus();
+    // What another tab or window taking the focus looks like to the page: focusout, no relatedTarget,
+    // and the control is still document.activeElement.
+    await p.dom.act(async () => {
+      tryAgain.dispatchEvent(new p.dom.window.FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+    });
+    await p.settle();
+    assert.equal(focused(p), tryAgain, 'setup: Try again is still the focused control');
+    p.serve(() => ({ body: job('done') }));
+    await p.advance(BACKOFF_POLL_MS);
+    assert.ok(p.has(PLAYER), p.text());
+    assert.equal(focused(p), p.dom.find('[data-testid="player-title"]'), `focus is on ${focused(p)?.tagName}`);
+  }, { demo: true, signedIn: false });
+});
+
+test('1183 R1: forgetsDemoFocus forgets only a control the person left while it is still on the page', async () => {
+  const { forgetsDemoFocus } = JobViewMod;
+  await withDom(async (dom) => {
+    const doc = dom.window.document;
+    const kept = doc.createElement('button');
+    doc.body.appendChild(kept);
+    const other = doc.createElement('button');
+    doc.body.appendChild(other);
+    assert.equal(forgetsDemoFocus(kept, kept, doc.body), true, 'a click on the page');
+    assert.equal(forgetsDemoFocus(kept, kept, other), true, 'the focus moved to another control');
+    assert.equal(forgetsDemoFocus(kept, kept, kept), false, 'another tab or window took the focus');
+    assert.equal(forgetsDemoFocus(other, kept, doc.body), false, 'a focusout from another control');
+    assert.equal(forgetsDemoFocus(null, kept, doc.body), false);
+    kept.remove();
+    assert.equal(forgetsDemoFocus(kept, kept, doc.body), false, 'a control that was removed is kept, so the focus is put back');
+    other.remove();
+  });
 });
 
 test('1183: a focus moved to the panel heading takes tabindex -1 (out of the tab order), and the Try again it replaces is busy, not disabled, while it asks', async () => {

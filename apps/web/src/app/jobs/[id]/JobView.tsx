@@ -68,7 +68,8 @@ import {
   POLL_MS,
   QUEUED_STALL_MS,
   SESSION_PROBE_URL,
-  SLOW_POLL_MS, POLL_FETCH_TIMEOUT_MS,
+  SLOW_POLL_MS,
+  POLL_FETCH_TIMEOUT_MS,
   nextPollStep,
   readPoll,
   readSessionProbe,
@@ -260,6 +261,14 @@ export function playerLabels(job: Job): { title: string; artist: string | null }
   return { title: jobLabel(job), artist: null };
 }
 
+/** 1183 follow-up, the demo panel's focus: after a focusout, forget the remembered control only
+ *  when the person moved the focus off it while it is still on the page (a click on an empty part
+ *  of the page). A control that was removed is kept, so the focus is put back; one that is still
+ *  focused (another tab or window took the focus) is kept too. */
+export function forgetsDemoFocus(from: Element | null, kept: Element | null, active: Element | null): boolean {
+  return !!from && from === kept && from.isConnected && active !== from;
+}
+
 export default function JobView({
   id,
   signedIn = true,
@@ -355,11 +364,11 @@ export default function JobView({
     // Focus that leaves the control while it is still on the page (a click on an empty part of the
     // page, which fires no focusin) was moved by the person: forget it. A control that was removed
     // is gone by the time this runs, so it is kept and the focus is put back on the next render.
+    // A focusout that leaves the control focused (switching tab or window) changes nothing.
     const noteBlur = (e: FocusEvent) => {
       const from = e.target as Element | null;
-      if (e.relatedTarget) return;
       queueMicrotask(() => {
-        if (from && from.isConnected && demoFocusInside.current === from) demoFocusInside.current = null;
+        if (forgetsDemoFocus(from, demoFocusInside.current, document.activeElement)) demoFocusInside.current = null;
       });
     };
     noteFocus();
@@ -386,12 +395,22 @@ export default function JobView({
     // page closes (or the id / Try again starts a new run) is cancelled with its timer.
     let inflight: AbortController | null = null;
     let readCap: ReturnType<typeof setTimeout> | null = null;
-    async function timedFetch(url: string): Promise<Response> {
+    // The cap covers the whole read, body included (R1: a body that stalls after the headers).
+    // An abort always throws (the race below settles on it first: its listener is added before the
+    // fetch's own), so it lands in the caller's catch as an ordinary failed read, never as the
+    // "bad body" readPoll makes of a failed json().
+    async function timedRead<T>(url: string, read: (res: Response) => T | Promise<T>): Promise<T> {
       const ctrl = new AbortController();
       inflight = ctrl;
+      const aborted = new Promise<never>((_, reject) => {
+        ctrl.signal.addEventListener('abort', () => reject(new DOMException('The read gave up.', 'AbortError')), { once: true });
+      });
+      // Nobody may be racing it when the cap fires after the read finished: no unhandled rejection.
+      aborted.catch(() => undefined);
       readCap = setTimeout(() => ctrl.abort(), POLL_FETCH_TIMEOUT_MS);
       try {
-        return await fetch(url, { cache: 'no-store', signal: ctrl.signal });
+        const res = await Promise.race([fetch(url, { cache: 'no-store', signal: ctrl.signal }), aborted]);
+        return await Promise.race([read(res), aborted]);
       } finally {
         if (readCap) clearTimeout(readCap);
         readCap = null;
@@ -403,7 +422,7 @@ export default function JobView({
       let outcome: PollOutcome;
       try {
         // A timed-out read lands in the catch below: an ordinary failed poll, tried again.
-        outcome = await readPoll(await timedFetch(`/api/jobs/${id}`));
+        outcome = await timedRead(`/api/jobs/${id}`, (res) => readPoll(res));
       } catch {
         outcome = { kind: 'error', status: null };
       }
@@ -413,7 +432,7 @@ export default function JobView({
       let session: SessionProbe | undefined;
       if (outcome.kind === 'missing' && signedIn) {
         try {
-          session = readSessionProbe(await timedFetch(SESSION_PROBE_URL));
+          session = await timedRead(SESSION_PROBE_URL, readSessionProbe);
         } catch {
           session = { kind: 'unknown', status: null };
         }

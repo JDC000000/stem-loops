@@ -28,20 +28,24 @@ _MINOR_KEY = {
 }
 
 MIN_CHORD_SEC = 30.0  # less than this is too little to overrule anything
+MIN_READABLE = 0.5  # nor is a song whose chords were mostly not made out
 WRONG_BELOW = 0.25
 RIGHT_ABOVE = 0.80
 
 
-def _chord(label: object) -> tuple[int, bool] | None:
-    """(root 0-11, minor?) of a label such as "C#:min7" or "Bb"; None for no chord or a
-    diminished, augmented or unreadable one."""
+def _chord(label: object) -> tuple[int, bool | None] | None:
+    """(root 0-11, minor?) of a label such as "C#:min7" or "Bb". minor is None for a chord with
+    no third ("E:5", "D:sus4"): it says nothing about major or minor. The whole answer is None for
+    no chord, an unreadable one, or a diminished or augmented one."""
     if not isinstance(label, str) or not label or label[0] not in _PITCH:
         return None
     root, _, kind = label.partition("/")[0].partition(":")
-    pitch = _PITCH[root[0]] + root.count("#") - root[1:].count("b")
+    pitch = (_PITCH[root[0]] + root.count("#") - root[1:].count("b")) % 12
     if kind.startswith(("dim", "hdim", "aug")):
         return None
-    return pitch % 12, kind.startswith("min")
+    if kind.startswith("sus") or kind in ("5", "1"):
+        return pitch, None
+    return pitch, kind.startswith("min")
 
 
 def _parse_key(key: object) -> tuple[int, str] | None:
@@ -55,35 +59,48 @@ def key_that_fits(detected: object, segments: object) -> str | None:
     parsed = _parse_key(detected)
     if parsed is None or not isinstance(segments, list):
         return None
-    seconds: dict[tuple[int, bool], float] = {}
+    seconds: dict[tuple[int, bool | None], float] = {}
+    unread = 0.0
     for seg in segments:
-        chord = _chord(seg.get("label"))
         length = float(seg.get("end_sec") or 0) - float(seg.get("start_sec") or 0)
-        if chord is not None and length > 0:
+        if length <= 0 or seg.get("label") == "N":  # N: nothing is played
+            continue
+        chord = _chord(seg.get("label"))
+        if chord is None:
+            unread += length
+        else:
             seconds[chord] = seconds.get(chord, 0.0) + length
     total = sum(seconds.values())
-    if total < MIN_CHORD_SEC:
+    if total < MIN_CHORD_SEC or total < MIN_READABLE * (total + unread):
         return None
 
     def explained(tonic: int, mode: str) -> float:
         fits = _MAJOR_KEY if mode == "major" else _MINOR_KEY
-        return sum(s for (r, m), s in seconds.items() if ((r - tonic) % 12, m) in fits) / total
+        either = {(step, None) for step, _ in fits}
+        return (
+            sum(s for (r, m), s in seconds.items() if ((r - tonic) % 12, m) in fits | either)
+            / total
+        )
+
+    def at_home(tonic: int, mode: str) -> float:
+        return (
+            seconds.get((tonic, mode == "minor"), 0.0) + seconds.get((tonic, None), 0.0)
+        ) / total
 
     if explained(*parsed) >= WRONG_BELOW:
         return None
     # Keys that share their chords (C major, A minor) are told apart by which home chord is
-    # played longest.
+    # played longest; if neither is, the major one. The same note as before is not a new key:
+    # major or minor on one note is a finer question than this can settle.
     best = max(
         (
-            (
-                explained(tonic, mode) + seconds.get((tonic, mode == "minor"), 0.0) / total,
-                tonic,
-                mode,
-            )
+            (explained(tonic, mode) + at_home(tonic, mode), mode == "major", tonic)
             for tonic in range(12)
             for mode in ("major", "minor")
-            if explained(tonic, mode) >= RIGHT_ABOVE and seconds.get((tonic, mode == "minor"))
+            if explained(tonic, mode) >= RIGHT_ABOVE and at_home(tonic, mode) > 0
         ),
         default=None,
     )
-    return f"{_NOTES[best[1]]} {best[2]}" if best else None
+    if best is None or best[2] == parsed[0]:
+        return None
+    return f"{_NOTES[best[2]]} {'major' if best[1] else 'minor'}"

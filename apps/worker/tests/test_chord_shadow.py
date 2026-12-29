@@ -439,7 +439,9 @@ def test_flag_off_is_the_exact_old_call_and_detail(monkeypatch):
     assert all("chords_shadow" not in (d or {}) for _s, _p, d in seen["events"])
 
 
-def test_the_loops_are_recorded_with_the_key_that_fits_the_chords(monkeypatch):
+@pytest.mark.parametrize("sooner", ["0", "1"])
+def test_the_loops_are_recorded_with_the_key_that_fits_the_chords(monkeypatch, sooner):
+    monkeypatch.setenv("PLAY_SOONER", sooner)
     fixed = {"bpm": 120.0, "musical_key": "A major"}
     asked, recorded = [], []
 

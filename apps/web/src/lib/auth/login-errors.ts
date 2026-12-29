@@ -97,7 +97,7 @@ export const AUTH_SERVER_ERROR = 'Something went wrong on our end. Please try ag
 // never tells them apart (no account enumeration).
 export const RESEND_CONFIRMATION_LABEL = 'Resend confirmation email';
 export const RESEND_CONFIRMATION_SENT =
-  'If that address has an account waiting for confirmation, a new link is on its way. Open it in this browser, and check spam if it is not there in a minute.';
+  'If that address has an account waiting for confirmation, a new link is on its way. Open it to confirm your account, and check spam if it is not there in a minute.';
 export const RESEND_CONFIRMATION_FAILED = 'We couldn’t send that just now. Wait a minute and try again.';
 export const RESEND_CAPTCHA_HINT = 'Complete the bot check above to resend the email.';
 // #938: shown in place of the browser's bubble when the email field is folded away (the bubble

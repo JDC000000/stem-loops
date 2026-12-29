@@ -254,6 +254,8 @@ test('QW-7 resend posts email + token + return_to to the route and shows the no-
       assert.equal(calls[0].init.method, 'POST');
       assert.deepEqual(JSON.parse(calls[0].init.body), { email: 'new@example.com', hcaptcha_token: 'tok-1', return_to: '/jobs/abc' });
       assert.ok(dom.findAll('[role="status"]').some((n) => n.textContent === RESEND_CONFIRMATION_SENT));
+      // The link opens /auth/confirm, which works in any browser: the line does not tie it to this one.
+      assert.equal(RESEND_CONFIRMATION_SENT, 'If that address has an account waiting for confirmation, a new link is on its way. Open it to confirm your account, and check spam if it is not there in a minute.');
       assert.deepEqual(dom.findAll('[role="alert"]').map((n) => n.textContent), [], 'the not-confirmed error goes once the confirmation is resent');
       assert.equal(dom.find('[data-testid="login-resend"]'), null, 'the control goes once sent');
     });

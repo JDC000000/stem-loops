@@ -85,6 +85,16 @@ test('our own demo songs: the song stands before the artist, whatever the dash',
   is('01 - The Royal Sundowners', '01 - The Royal Sundowners', null);
 });
 
+test('a long title is read at once, whatever is in it', () => {
+  for (const words of [' 111', ' a_1', ' v2_', ' x'])
+    for (const start of ['mastered', 'Final Mix', 'Take 2', 'Live', '(HD) mastered']) {
+      const title = `Song - ${start}${words.repeat(60)} x`.slice(0, 300);
+      const from = performance.now();
+      songName(title);
+      assert.ok(performance.now() - from < 200, `${title.slice(0, 30)}… took too long`);
+    }
+});
+
 test("a band's own file named after its mix or master is the song, not the mix", () => {
   for (const v of ['MASTERED BL_TRS 24bit', 'mastered', 'Remastered v2', 'Final Mix 3', 'rough mix', 'Final Master']) is(`Groove With You - ${v}`, 'Groove With You', null);
   is('Metallica - Master of Puppets', 'Master of Puppets', 'Metallica');

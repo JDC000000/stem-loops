@@ -94,6 +94,11 @@ test('the root layout renders SiteAnalytics inside <body>, after the page', asyn
     import { jsx } from '${bare('react/jsx-runtime')}';
     export default function SignOutTabSync() { return jsx('i', { 'data-testid': 'sign-out-tab-sync' }); }
   `);
+  // The one-time "Signed in as" note (test/signed-in-note.test.mjs).
+  const note = dataUrl(`
+    import { jsx } from '${bare('react/jsx-runtime')}';
+    export default function SignedInNote() { return jsx('i', { 'data-testid': 'signed-in-note' }); }
+  `);
   const font = dataUrl(`export default function localFont() { return { variable: 'font-jbm' }; }`);
   const site = dataUrl(`export const siteDescription = () => 'd';`);
   const js = withReact(toJs(read('src/app/layout.tsx')))
@@ -102,6 +107,7 @@ test('the root layout renders SiteAnalytics inside <body>, after the page', asyn
     .replace(/from ['"]@\/components\/FlashBanner['"]/, `from '${nothing}'`)
     .replace(/from ['"]@\/components\/SiteAnalytics['"]/, `from '${marker}'`)
     .replace(/from ['"]@\/components\/SignOutTabSync['"]/, `from '${tabSync}'`)
+    .replace(/from ['"]@\/components\/SignedInNote['"]/, `from '${note}'`)
     // 29B (migration 050): the sign-up source capture renders nothing (test/signup-source.test.mjs).
     .replace(/from ['"]@\/components\/SignupSourceCapture['"]/, `from '${nothing}'`)
     .replace(/from ['"]@\/lib\/seo\/site['"]/, `from '${site}'`);
@@ -117,6 +123,8 @@ test('the root layout renders SiteAnalytics inside <body>, after the page', asyn
   assert.equal(html.match(/site-analytics/g).length, 1, 'mounted exactly once');
   assert.ok(body.includes('data-testid="sign-out-tab-sync"'), '#945: SignOutTabSync is not rendered in <body>');
   assert.equal(html.match(/sign-out-tab-sync/g).length, 1, '#945: SignOutTabSync mounted exactly once');
+  assert.ok(body.includes('data-testid="signed-in-note"'), 'SignedInNote is not rendered in <body>');
+  assert.equal(html.match(/signed-in-note/g).length, 1, 'SignedInNote mounted exactly once');
 });
 
 test('the installed @vercel/analytics supports this Next/React (peer ranges)', () => {

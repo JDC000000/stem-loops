@@ -7,7 +7,9 @@
 // Response:
 //   • 303 to the sanitized `next` (default /history), session cookies set. A recovery token always
 //     goes to /account/reset-password: the sign-in is fresh, so that page shows the new-password
-//     form for 15 minutes (lib/auth/password-change-gate.ts)
+//     form for 15 minutes (lib/auth/password-change-gate.ts). A one-time link also sets the
+//     short-lived `sl-signed-in-note` cookie, so the page it lands on says once which account
+//     this is (lib/auth/signed-in-note.ts)
 //   • 303 to /login?error=<code>&return_to=<next> on a failure (copy: lib/auth/login-errors.ts):
 //       auth_confirm_incomplete  the token or type is missing or malformed
 //       auth_confirm_retry       Supabase was unreachable, failing or rate limiting, so the token
@@ -28,6 +30,7 @@ import * as Sentry from '@sentry/nextjs';
 import { createServerClient } from '@/lib/auth/supabase';
 import { readConfirmToken, SET_PASSWORD_PATH, type ConfirmType } from '@/lib/auth/confirm-link';
 import { AFTER_SIGN_IN, sanitizeReturnTo } from '@/lib/auth/return-to';
+import { SIGNED_IN_NOTE_COOKIE, SIGNED_IN_NOTE_MAX_AGE_S } from '@/lib/auth/signed-in-note';
 import { safeAuthCode } from '@/lib/auth/signup-errors';
 import { BAD_ORIGIN, crossOriginRefusal } from '@/lib/same-origin';
 
@@ -72,7 +75,18 @@ export async function POST(request: NextRequest) {
   } catch (err) {
     error = err ?? new Error('verifyOtp threw');
   }
-  if (!error) return go(next);
+  if (!error) {
+    const res = go(next);
+    if (token.type === 'magiclink') {
+      res.cookies.set(SIGNED_IN_NOTE_COOKIE, '1', {
+        path: '/',
+        maxAge: SIGNED_IN_NOTE_MAX_AGE_S,
+        sameSite: 'lax',
+        secure: process.env.NODE_ENV === 'production',
+      });
+    }
+    return res;
+  }
 
   const { code, status } = error as { code?: unknown; status?: unknown };
   Sentry.captureMessage('confirm: verifyOtp failed', {

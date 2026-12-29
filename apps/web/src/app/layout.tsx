@@ -4,6 +4,7 @@ import './globals.css';
 import FlashBanner from '@/components/FlashBanner';
 import SiteAnalytics from '@/components/SiteAnalytics';
 import SignOutTabSync from '@/components/SignOutTabSync';
+import SignedInNote from '@/components/SignedInNote';
 import SignupSourceCapture from '@/components/SignupSourceCapture';
 import { siteDescription } from '@/lib/seo/site';
 
@@ -59,6 +60,8 @@ export default function RootLayout({
     <html lang="en" className={jetbrainsMono.variable} suppressHydrationWarning>
       <body>
         <FlashBanner />
+        {/* "Signed in as", once, after a one-time link sign-in (lib/auth/signed-in-note.ts). */}
+        <SignedInNote />
         {children}
         {/* Vercel Web Analytics (2A): anonymous page views, no cookies; see lib/analytics.ts. */}
         <SiteAnalytics />

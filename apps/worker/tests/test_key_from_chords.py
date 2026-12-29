@@ -172,7 +172,7 @@ def test_thirty_seconds_is_enough_and_less_is_not():
     assert key_that_fits("C# major", song(("A", 15), ("D", 10), ("E", 4.9))) is None
 
 
-@pytest.mark.parametrize("unread", ["X", "B:dim", "B:hdim7", "D:aug", "?", "", None])
+@pytest.mark.parametrize("unread", ["X", "B:dim", "B:hdim7", "D:aug", "?", "", None, 7])
 def test_a_song_whose_chords_were_mostly_not_made_out_keeps_its_key(unread):
     chords = [("A", 15), ("D", 10), ("E", 6)]
     assert key_that_fits("F minor", song(*chords, (unread, 31))) == "A major"
@@ -185,6 +185,52 @@ def test_a_tie_between_keys_with_the_same_chords_goes_to_the_major_one():
     assert key_that_fits("F# major", segments) == "C major"
 
 
+@pytest.mark.parametrize(
+    ("chords", "want"),
+    [
+        ("C G A:min F", "C major"),
+        ("D A B:min G", "D major"),
+        ("A D E", "A major"),
+        ("A D E D", "A major"),
+        ("G D C E:min", "G major"),
+        ("F C D:min Bb", "F major"),
+    ],
+)
+@pytest.mark.parametrize("last", [29, 30, 31])
+def test_even_bars_of_the_commonest_chords_give_the_home_key(chords, want, last):
+    # The chord a fifth up may last a little longer: it must not take the key with it.
+    segments = song(*[(c, last if i == 1 else 30) for i, c in enumerate(chords.split())])
+    far = NAMES[(NAMES.index(want.split()[0]) + 6) % 12]
+    assert key_that_fits(f"{far} major", segments) == want
+
+
+def test_a_song_on_the_keys_own_note_keeps_its_key():
+    riff = [("G", 38), ("A", 6), ("C", 4)]
+    assert key_that_fits("E minor", song(("E", 152), *riff)) is None
+    assert key_that_fits("E minor", song(("E", 48), *riff)) is None  # exactly half: E still wins
+    assert key_that_fits("E minor", song(("E:7", 152), *riff)) is None
+
+
+def test_another_key_may_win_while_the_old_key_note_is_only_common():
+    segments = song(("C:min", 40), ("G#", 45), ("D#", 15))
+    assert key_that_fits("C major", segments) == "G# major"
+
+
+def test_the_parallel_key_is_no_answer_even_when_its_note_is_not_most_of_the_song():
+    segments = song(("C", 45), ("A:min", 30), ("E:min", 25))
+    assert key_that_fits("F# major", segments) == "C major"
+    assert key_that_fits("C minor", segments) is None
+
+
+# D is in A major's chords and only borrowed in E major. The share of the chords and the share of
+# the home chord count the same.
+@pytest.mark.parametrize(
+    ("a", "e", "d", "want"), [(30, 45, 25, "A major"), (25, 52, 23, "E major")]
+)
+def test_the_share_of_chords_and_the_home_chord_count_the_same(a, e, d, want):
+    assert key_that_fits("D# major", song(("A", a), ("E", e), ("D", d))) == want
+
+
 def test_the_home_chord_must_be_played():
     # C major would explain all of it, but is never heard; G major is.
     segments = song(("G:maj", 60), ("D:min", 5), ("A:min", 20), ("E:min", 20))
@@ -193,9 +239,14 @@ def test_the_home_chord_must_be_played():
 
 def test_an_odd_segment_is_skipped_not_fatal():
     odd = [{"label": "A"}, {"start_sec": None, "end_sec": None, "label": "A"}]
-    backwards = [{"start_sec": 90.0, "end_sec": 0.0, "label": "C"}]
+    backwards = [
+        {"start_sec": 90.0, "end_sec": 0.0, "label": "C"},
+        {"start_sec": 0.0, "end_sec": float("nan"), "label": "X"},
+    ]
     short = song(("A", 15), ("D", 10), ("E", 5))
     assert key_that_fits("C# major", odd + backwards + short) == "A major"
+    # A time that is no number does not switch off the rule about unread chords.
+    assert key_that_fits("C# major", backwards + short + song(("X", 40))) is None
 
 
 # ------------------------------------------------------------------ in the pipeline

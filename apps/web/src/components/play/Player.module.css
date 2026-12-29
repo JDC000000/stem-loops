@@ -124,7 +124,10 @@
 .title:has(> .titleButton) { overflow: visible; min-width: 0; } /* min-width: as when it clipped, so a long title still gives way */
 /* Keyboard focus: the accent ring (j8), round the title's own line only: while focused the box
    drops its 16px reach over the BPM line (margin and padding both, so nothing moves). */
-.titleButton:focus-visible { margin-bottom: 0; padding-bottom: 0; outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-sm, 4px); }
+.titleButton:focus-visible { margin-bottom: 0; padding-bottom: 0; outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--radius-sm, 4px); }
+/* 1166 follow-up: the ring sits 3px off the letters (it touched them at -2px), and a tap shows it was
+   taken before Song info opens: the title dims while pressed. */
+.titleButton:active { opacity: 0.6; }
 
 /* One line under the title: "<BPM> BPM · <key>" and the capo / transpose badge, never cut. On a phone it
    is read from a music stand (addendum v2.4 B3): 20px, white. The artist is in the library and in Song
@@ -813,6 +816,9 @@
   /* QA F1: in the 44px row the title's 26px line is centred, so its 44px box is 9px above and below:
      the whole header height, never over the chords under it, and nothing to lift over. */
   .titleButton { position: static; margin: -9px 0; padding: 9px 0; }
+  /* 1166 follow-up: the row clips sideways, so give the focus ring (3px off the letters) 6px of room on
+     the left without moving the title: padding inside the clip, the same margin outside. */
+  .titles { padding-left: 6px; margin-left: -6px; }
   /* The sign-up card (29C PR-2) sits over the chord column only, under the 44px header,
      so it never covers the section strip or the transport in the right column (review R1). */
   .signUp { top: calc(52px + env(safe-area-inset-top, 0px)); right: auto; width: calc(55% - 24px); max-width: calc(100% - 300px); margin: 0; }

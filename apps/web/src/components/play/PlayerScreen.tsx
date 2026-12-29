@@ -1825,7 +1825,7 @@ export function PlayerScreen(props: ScreenProps) {
             <div className={styles.asideMixer}>
               {/* Story 2.7: `jobId` is what makes the Mixer remember this job's
                   fader positions, mutes and solos for the session. */}
-              <Mixer stems={snapshot.stems} onGain={setGain} onMute={setMute} onSolo={setSolo} onTouch={touch} jobId={jobId} />
+              <Mixer stems={snapshot.stems} onGain={setGain} onMute={setMute} onSolo={setSolo} onTouch={touch} jobId={jobId} titledBy="mix-h" />
             </div>
             {/* #498: gated like the ⋯ chord items (#496): no chords, no empty chord sheet. */}
             {hasChords ? (

@@ -2171,7 +2171,11 @@ test('QA F1 (29C 12-24 R3): the title button CSS: 44px box over the BPM line, th
   assert.match(css, /\.title:has\(> \.titleButton\)\s*\{\s*overflow:\s*visible;\s*min-width:\s*0;\s*\}/);
   // Focus: the accent ring round the title's own line (j8 counts outlines), the reach over the BPM line dropped on both sides.
   const fv = cssBlock(css, '.titleButton:focus-visible');
-  for (const re of [/margin-bottom:\s*0;/, /padding-bottom:\s*0;/, /outline:\s*2px solid var\(--accent\);/, /outline-offset:\s*-2px;/]) assert.match(fv, re, `focus ${re}`);
+  for (const re of [/margin-bottom:\s*0;/, /padding-bottom:\s*0;/, /outline:\s*2px solid var\(--accent\);/, /outline-offset:\s*3px;/]) assert.match(fv, re, `focus ${re}`);
+  // 1166 follow-up: the ring stands off the letters, the landscape row leaves it room on the clipped left side,
+  // and a press shows.
+  assert.match(css, /\.titles\s*\{\s*padding-left:\s*6px;\s*margin-left:\s*-6px;\s*\}/);
+  assert.match(cssBlock(css, '.titleButton:active'), /opacity:\s*0\.6;/);
   // Landscape row: centred 9px reach, not lifted over the chords.
   assert.match(css, /\.titleButton\s*\{\s*position:\s*static;\s*margin:\s*-9px 0;\s*padding:\s*9px 0;\s*\}/);
   assert.match(css, /\.titles\s*\{[^}]*overflow:\s*clip visible;/);

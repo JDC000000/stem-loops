@@ -22,7 +22,7 @@
  *   3. One quiet line: "24-bit WAV, bar-length loops." plus, for an unmade song, "Takes about a minute
  *      the first time." The drag sentence shows only while a loop row is on screen, and never on
  *      touch screens (loops-page.css `.lp-drag-hint`).
- *   4. The loops, grouped by part under h3 headings that stick under the dock, chosen parts only.
+ *   4. The loops, grouped by part under h2 headings that stick under the dock, chosen parts only.
  * The parts and the primary stick to the top while the loops scroll (`.lp-dock`). When stuck it
  * collapses (phone: one line with the song name and a "Parts: Drums" summary, then the primary;
  * desktop: the song name replaces the "Choose parts" line, and a hairline edge appears). The space it
@@ -813,11 +813,11 @@ export function LoopResults({
         if (!cut.length) return null;
         return (
           <section key={s} className="lp-group" data-stem={s} aria-labelledby={`lp-g-${s}`} data-testid="lp-group">
-            <h3 className="lp-group-h" id={`lp-g-${s}`}>
+            <h2 className="lp-group-h" id={`lp-g-${s}`}>
               <span className="lp-group-mark" aria-hidden="true" />
               {STEM_LABEL[s]}
               <span className="lp-group-n">{plural(cut.length, 'loop', 'loops')}</span>
-            </h3>
+            </h2>
             <ul className="loop-grid">
               {rows.map((loop, i) => (isCut(loop) ? <LoopCard key={loop.id} loop={loop} n={i + 1} title={titles[i]} /> : null))}
             </ul>

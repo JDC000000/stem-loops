@@ -65,3 +65,24 @@ test('a last piece about the upload goes; any other second dash leaves the title
   is('Queen - Radio Ga Ga (Official Video) - HD', 'Radio Ga Ga', 'Queen');
   for (const t of ['CCR - Proud Mary - Live', 'Queen - Radio Ga Ga - Acoustic - HD']) is(t, t, null);
 });
+
+test('the demo artist is the catalog\'s', async () => {
+  const { DEMO_ARTIST } = await import('./demo-catalog.ts');
+  is(`Sunrises - ${DEMO_ARTIST}`, 'Sunrises', DEMO_ARTIST);
+});
+
+test('our own demo songs: the song stands before the artist, whatever the dash', () => {
+  for (const dash of ['-', '\u2013', '\u2014']) is(`Sunrises ${dash} The Royal Sundowners`, 'Sunrises', 'The Royal Sundowners');
+  is('Sunrises - Take 2 - The Royal Sundowners', 'Sunrises - Take 2', 'The Royal Sundowners');
+  // The usual way round still works, and a name that only ends alike is somebody else.
+  is('The Royal Sundowners - Sunrises', 'Sunrises', 'The Royal Sundowners');
+  is('Sunrises - Not The Royal Sundowners', 'Not The Royal Sundowners', 'Sunrises');
+  is('- The Royal Sundowners', '- The Royal Sundowners', null);
+});
+
+test("a band's own file named after its mix or master is the song, not the mix", () => {
+  for (const v of ['MASTERED BL_TRS 24bit', 'mastered', 'Remastered v2', 'Final Mix 3', 'rough mix', 'Final Master']) is(`Groove With You - ${v}`, 'Groove With You', null);
+  is('Metallica - Master of Puppets', 'Master of Puppets', 'Metallica');
+  is('Europe - The Final Countdown', 'The Final Countdown', 'Europe');
+  is('Pearl Jam - Final Mixtape', 'Final Mixtape', 'Pearl Jam');
+});

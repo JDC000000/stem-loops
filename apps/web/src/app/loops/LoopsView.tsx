@@ -57,7 +57,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Job } from '@stem-loops/types';
 import { LoopResults } from '@/components/LoopResults';
 import { getStoredHistoryEntries } from '@/lib/history';
-import { DEMO_ARTIST } from '@/lib/demo-catalog';
 import { jobLabel } from '@/lib/job-label';
 import { UPLOAD_AGAIN_LABEL, failedJobMessage, linksOffStep, otherWaysActions, uploadCostNote } from '@/lib/error-copy';
 import { loadRetryInfo } from '@/lib/job-retry-info';
@@ -370,15 +369,8 @@ export const addedAtLabel = (ms: number): string => new Date(ms).toLocaleDateStr
 /** A song with nothing to name it by. Never a slice of its id (design audit #12). */
 const UNNAMED_SONG = 'Your song';
 
-/**
- * "Offline — The Royal Sundowners" → { title: 'Offline', artist: 'The Royal Sundowners' }.
- * That is the form our own demo songs have. A video title, "Artist - Song (Official Video)" with any
- * dash, follows the rule every other list uses (lib/song-title.ts); anything else is all title.
- */
+/** The song first, the artist small, by the rule every other list uses (lib/song-title.ts). */
 export function splitSongName(label: string): { title: string; artist: string | null } {
-  const ours = ` — ${DEMO_ARTIST}`;
-  const own = label.trim();
-  if (own.endsWith(ours)) return { title: own.slice(0, -ours.length).trim(), artist: DEMO_ARTIST };
   const { song, artist } = songName(label);
   return { title: song, artist };
 }

@@ -59,6 +59,7 @@ import {
   WAIT_MSG,
 } from '@/lib/error-copy';
 import { jobAutoRetryNote, jobTrimNote } from '@/lib/input-trim';
+import { usePageTitle } from '@/lib/use-page-title';
 import type { FailedSongOptions } from '@/lib/jobs/retry-policy';
 import { DEMO_ARTIST, demoForJobId } from '@/lib/demo-catalog';
 import {
@@ -277,6 +278,7 @@ export default function JobView({
   backLabel?: string;
 }) {
   const [job, setJob] = useState<Job | null>(null);
+  usePageTitle(job ? shownSongName(job) : null);
   const [missing, setMissing] = useState(false);
   // Appended AFTER the two above on purpose: test/job-page-render.test.mjs seeds
   // `useState` positionally as [job, missing].

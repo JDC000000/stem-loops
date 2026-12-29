@@ -97,6 +97,7 @@ import { practiceEvents } from '@/lib/practice-events';
 import { SHARE_COPY_NOTE } from '@/lib/set-share';
 import { REMAKE_BUSY_LABEL, REMAKE_COST, REMAKE_LABEL } from '@/lib/library';
 import { songName } from '@/lib/song-title';
+import { usePageTitle } from '@/lib/use-page-title';
 import { ShareSet } from './ShareSet';
 import { AddSongs, noRepeat, type AddResult, type AddableSong } from './AddSongs';
 import { BandmateSet } from '@/components/set-share/BandmateSet';
@@ -219,6 +220,7 @@ export function SetListView({ id, schedule = timeoutSchedule }: SetListViewProps
   const isDemo = id === DEMO_SET_ID;
   const api = isDemo ? '/api/set-lists/demo' : `/api/set-lists/${encodeURIComponent(id)}`;
   const [state, setState] = useState<State>({ kind: 'loading' });
+  usePageTitle(state.kind === 'ok' ? state.list.name : null);
   // A bandmate's copy opens on its own view (29C S5); "Edit" shows the usual controls.
   const [editCopy, setEditCopy] = useState(false);
   const [backFromEdit, setBackFromEdit] = useState(false);

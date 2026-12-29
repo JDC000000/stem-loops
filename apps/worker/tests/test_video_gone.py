@@ -144,11 +144,25 @@ def test_a_lookup_that_never_ends_does_not_hold_the_song(monkeypatch):
     assert title_lookup.GONE_WALL_S == 12.0
     monkeypatch.setattr(title_lookup, "GONE_WALL_S", 0.1)
     let_go = threading.Event()
-    monkeypatch.setattr(title_lookup, "_status", lambda _v: let_go.wait(20) and 404)
+    monkeypatch.setattr(title_lookup, "_status", lambda _v: let_go.wait(20) and None)
     started = time.monotonic()
     assert title_lookup.video_is_gone(GONE) is False
     assert time.monotonic() - started < 5
+    asking = [t for t in threading.enumerate() if t.name == "video-gone"]
+    assert [t.daemon for t in asking] == [True]  # it can never hold up a shutdown
     let_go.set()
+    for t in asking:  # over before the next test puts the real lookup back
+        t.join(5)
+        assert not t.is_alive()
+
+
+def test_without_a_thread_the_song_carries_on(oembed, monkeypatch):
+    def no_thread(_self):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", no_thread)
+    assert title_lookup.video_is_gone(GONE) is False
+    assert oembed.asked == []
 
 
 def test_the_known_video_and_a_bad_id_are_never_asked_about(oembed):

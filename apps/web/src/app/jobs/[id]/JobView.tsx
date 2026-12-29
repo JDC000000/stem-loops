@@ -68,7 +68,7 @@ import {
   POLL_MS,
   QUEUED_STALL_MS,
   SESSION_PROBE_URL,
-  SLOW_POLL_MS,
+  SLOW_POLL_MS, POLL_FETCH_TIMEOUT_MS,
   nextPollStep,
   readPoll,
   readSessionProbe,
@@ -334,23 +334,41 @@ export default function JobView({
   // R1/R2 (29C): Try again, a 429 answer to it, or the poll healing by itself, takes away the control that
   // had the focus (Try again, or the demo's Back row). A focus that fell to <body> goes to the heading of
   // what is there now (the panel's, or the player's), else to Back. A focus elsewhere is left alone.
-  const demoFocusInside = useRef(false);
+  // 1183 follow-up: the control itself is kept, not a yes/no, so the focus is moved only when that
+  // control has left the page. A click on an empty part of the page also drops the focus to <body>
+  // (with no focusin), and must not have it pulled back on the next poll or when the panel goes.
+  const demoFocusInside = useRef<Element | null>(null);
   useEffect(() => {
     if (!demo) return;
     const main = mainRef.current;
     const active = document.activeElement;
-    if (demoFocusInside.current && (!active || active === document.body || !document.contains(active))) {
+    const left = demoFocusInside.current;
+    if (left && !left.isConnected && (!active || active === document.body || !document.contains(active))) {
       const target = main?.querySelector<HTMLElement>('h1') ?? main?.querySelector<HTMLElement>('[data-testid="demo-back"]') ?? null;
       if (target?.tagName === 'H1' && !target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
       target?.focus();
     }
     const noteFocus = () => {
       const a = document.activeElement;
-      demoFocusInside.current = !!(a && main?.contains(a) && a.closest('[data-testid="demo-load-failed"], [data-testid="demo-back"]'));
+      demoFocusInside.current = a && main?.contains(a) && a.closest('[data-testid="demo-load-failed"], [data-testid="demo-back"]') ? a : null;
+    };
+    // Focus that leaves the control while it is still on the page (a click on an empty part of the
+    // page, which fires no focusin) was moved by the person: forget it. A control that was removed
+    // is gone by the time this runs, so it is kept and the focus is put back on the next render.
+    const noteBlur = (e: FocusEvent) => {
+      const from = e.target as Element | null;
+      if (e.relatedTarget) return;
+      queueMicrotask(() => {
+        if (from && from.isConnected && demoFocusInside.current === from) demoFocusInside.current = null;
+      });
     };
     noteFocus();
     document.addEventListener('focusin', noteFocus);
-    return () => document.removeEventListener('focusin', noteFocus);
+    document.addEventListener('focusout', noteBlur);
+    return () => {
+      document.removeEventListener('focusin', noteFocus);
+      document.removeEventListener('focusout', noteBlur);
+    };
   }, [demo, demoFailed, demoRetrying, job]);
 
   useEffect(() => {
@@ -364,11 +382,28 @@ export default function JobView({
     let rechecked = false;
     // #892: the panel now outlives failed polls, so a new id / Check again takes it down here.
     setNotAvailable(false);
+    // 1183 follow-up: each read gives up after POLL_FETCH_TIMEOUT_MS, and a read still open when the
+    // page closes (or the id / Try again starts a new run) is cancelled with its timer.
+    let inflight: AbortController | null = null;
+    let readCap: ReturnType<typeof setTimeout> | null = null;
+    async function timedFetch(url: string): Promise<Response> {
+      const ctrl = new AbortController();
+      inflight = ctrl;
+      readCap = setTimeout(() => ctrl.abort(), POLL_FETCH_TIMEOUT_MS);
+      try {
+        return await fetch(url, { cache: 'no-store', signal: ctrl.signal });
+      } finally {
+        if (readCap) clearTimeout(readCap);
+        readCap = null;
+        if (inflight === ctrl) inflight = null;
+      }
+    }
 
     async function poll() {
       let outcome: PollOutcome;
       try {
-        outcome = await readPoll(await fetch(`/api/jobs/${id}`, { cache: 'no-store' }));
+        // A timed-out read lands in the catch below: an ordinary failed poll, tried again.
+        outcome = await readPoll(await timedFetch(`/api/jobs/${id}`));
       } catch {
         outcome = { kind: 'error', status: null };
       }
@@ -378,7 +413,7 @@ export default function JobView({
       let session: SessionProbe | undefined;
       if (outcome.kind === 'missing' && signedIn) {
         try {
-          session = readSessionProbe(await fetch(SESSION_PROBE_URL, { cache: 'no-store' }));
+          session = readSessionProbe(await timedFetch(SESSION_PROBE_URL));
         } catch {
           session = { kind: 'unknown', status: null };
         }
@@ -463,6 +498,8 @@ export default function JobView({
     return () => {
       stopped = true;
       if (timer.current) clearTimeout(timer.current);
+      if (readCap) clearTimeout(readCap);
+      inflight?.abort();
     };
   }, [id, attempt, signedIn, demo]);
 
@@ -711,7 +748,7 @@ export default function JobView({
           bpm={known?.bpm ?? null}
           musicalKey={known?.musical_key ?? null}
           {...(labels.artist ? { artist: labels.artist } : {})}
-          back={backLabel ? { ...backLink(signedIn), label: backLabel } : backLink(signedIn)}
+          back={demoBack}
           songInfo={songInfoLines(job)}
           // Design P3.1: no "Download loops" for a demo song — loop cutting is denied
           // to everyone but the demo system account, so the link would only 404.

@@ -50,6 +50,10 @@ export const MAX_CONSECUTIVE_FAILURES = 5;
  * that a recovery is on screen before a user who stepped away comes back.
  */
 export const SLOW_POLL_MS = 30_000;
+/** One poll's read gives up after this long (1183 follow-up): a read that never answers would
+ *  otherwise stop the poll for good. A timed-out read is an ordinary failed poll: it counts towards
+ *  the unreachable budget and is tried again; it never says the song failed. */
+export const POLL_FETCH_TIMEOUT_MS = 20_000;
 
 // ── where the stall thresholds come from ─────────────────────────────────────
 // Every input below is a number the worker already defines. The separation

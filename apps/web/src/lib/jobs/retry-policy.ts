@@ -36,6 +36,13 @@ export const NEVER_RETRY_CODES: readonly string[] = [
   'DOWNLOAD_AGE_RESTRICTED',
 ];
 
+/**
+ * The worker's sentence for a video YouTube says does not exist (errors.py VideoGoneError). It is
+ * stored as DOWNLOAD_BLOCKED, so only the sentence tells it from a block that can clear. Pinned
+ * to errors.py by test/job-retry.test.mjs.
+ */
+export const VIDEO_GONE_MESSAGE = "We couldn't find that video on YouTube.";
+
 /** RATE_LIMITED: shown again only once this long has passed since the job last changed. */
 export const RATE_LIMITED_COOLDOWN_S = 60;
 
@@ -46,6 +53,7 @@ export interface RetryCandidate {
   input_kind: string | null | undefined;
   status: string;
   error_code: string | null | undefined;
+  error_message_user?: string | null;
   retry_depth: number | null | undefined;
   retried_at: string | Date | null | undefined;
   updated_at: string | Date | null | undefined;
@@ -70,6 +78,7 @@ export function decideRetry(job: RetryCandidate, callerId: string | null, nowMs:
   const code = job.error_code ?? '';
   const rateLimited = code === 'RATE_LIMITED';
   if (!rateLimited && !RETRYABLE_CODES.includes(code)) return { kind: 'none' };
+  if ((job.error_message_user ?? '').startsWith(VIDEO_GONE_MESSAGE)) return { kind: 'none' };
   if (job.retried_at !== null && job.retried_at !== undefined) return { kind: 'already_retried' };
   const depth = Number(job.retry_depth ?? 0);
   if (!(depth < RETRY_CAP)) return { kind: 'cap_reached' };

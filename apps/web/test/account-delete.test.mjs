@@ -76,14 +76,19 @@ const sentryStub = () =>
 
 // Records tx lifecycle as ['tx','begin'|'commit'|'rollback'] so tests can assert
 // that a failure inside the erase+cancel transaction rolls it back.
-// opts.errors maps a statement regex source -> { code, message } to throw.
+// opts.errors maps a statement regex source -> { code, message, times? } to throw (every time, or
+// only the first `times` matches).
 function dbStub(subIds, errors = {}, customerId = null, demoOwned = false) {
   return dataUrl(`
     const errors = ${JSON.stringify(errors)};
+    const thrown = {};
     const run = async (text, params) => {
       globalThis.__ad.calls.push(['query', text, params]);
       for (const [re, e] of Object.entries(errors)) {
-        if (new RegExp(re).test(text)) throw Object.assign(new Error(e.message), { code: e.code });
+        if (new RegExp(re).test(text) && (e.times === undefined || (thrown[re] ?? 0) < e.times)) {
+          thrown[re] = (thrown[re] ?? 0) + 1;
+          throw Object.assign(new Error(e.message), { code: e.code });
+        }
       }
       if (${demoOwned} && /FROM public\\.jobs WHERE user_id = [$]1::uuid AND is_demo = true/.test(text)) {
         return { rows: [{ '?column?': 1 }], rowCount: 1 };
@@ -100,7 +105,7 @@ function dbStub(subIds, errors = {}, customerId = null, demoOwned = false) {
     export const db = {
       query: run,
       tx: async (fn) => {
-        globalThis.__ad.calls.push(['tx', 'begin']);
+        globalThis.__ad.calls.push(['tx', 'begin', Date.now()]);
         try {
           // Statements issued on the TRANSACTION's client are also noted in __ad.txq, so a test
           // can tell them from a pool query (db.query) made while the tx is open: that one runs
@@ -473,6 +478,91 @@ test('DELETE /api/users/me — a lock timeout at the mark is a 500 before the au
   assert.equal(res.body.code, 'DELETE_FAILED');
   assert.ok(!names().includes('deleteAuthUser'));
   assert.equal(auditInserts().length, 0);
+});
+
+// Step 4 (the mark and the second end of songs) runs once more after a short wait on a deadlock.
+const markCalls = () =>
+  globalThis.__ad.calls.filter((c) => c[0] === 'query' && /UPDATE public\.users SET deleted_at/.test(c[1]));
+const txBegins = () => globalThis.__ad.calls.filter((c) => c[0] === 'tx' && c[1] === 'begin');
+const DEADLOCK = { code: '40P01', message: 'deadlock detected' };
+
+test('step 4: a deadlock once, then success: a new transaction after a short wait, deletion completes', async () => {
+  const mod = await loadRoute({ subIds: ['sub_a'], dbErrors: { 'UPDATE public\\.users': { ...DEADLOCK, times: 1 } } });
+  const res = await mod.DELETE(makeReq({ confirm_email: USER.email }));
+  assert.equal(res.status, 204);
+  assert.equal(markCalls().length, 2, 'exactly 2 attempts');
+  const begins = txBegins();
+  assert.equal(begins.length, 3, 'the erase transaction, then step 4 twice');
+  assert.ok(begins[2][2] - begins[1][2] >= 90, `waited before the second attempt (${begins[2][2] - begins[1][2]} ms)`);
+  assert.ok(begins[2][2] - begins[1][2] < 1000, `the wait is short (${begins[2][2] - begins[1][2]} ms)`);
+  const txs = globalThis.__ad.calls.filter((c) => c[0] === 'tx').map((c) => c[1]);
+  assert.deepEqual(txs, ['begin', 'commit', 'begin', 'rollback', 'begin', 'commit']);
+  // The second attempt sets the same timeouts, then marks, locks and ends the songs again.
+  const after = globalThis.__ad.calls.slice(globalThis.__ad.calls.indexOf(begins[2]));
+  const q = after.filter((c) => c[0] === 'query').map((c) => c[1]);
+  assert.match(q[0], /set_config\('lock_timeout'/);
+  assert.match(q[1], /UPDATE public\.users SET deleted_at/);
+  assert.match(q[2], /pg_advisory_xact_lock/);
+  assert.match(q[3], /UPDATE public\.jobs/);
+  assert.equal(auditInserts().length, 1);
+  assert.ok(names().includes('deleteAuthUser'));
+});
+
+test('step 4: a deadlock twice is a 500 DELETE_FAILED after exactly 2 attempts, nothing after it runs', async () => {
+  const mod = await loadRoute({ subIds: ['sub_a'], dbErrors: { 'UPDATE public\\.users': { ...DEADLOCK, times: 2 } } });
+  const res = await mod.DELETE(makeReq({ confirm_email: USER.email }));
+  assert.equal(res.status, 500);
+  assert.equal(res.body.code, 'DELETE_FAILED');
+  assert.equal(markCalls().length, 2, 'exactly 2 attempts');
+  assert.equal(txBegins().length, 3);
+  assert.equal(auditInserts().length, 0);
+  assert.ok(!names().includes('deleteAuthUser'));
+});
+
+for (const code of ['55P03', '40001', '42703']) {
+  test(`step 4: SQLSTATE ${code} is not retried (1 attempt)`, async () => {
+    const mod = await loadRoute({ subIds: ['sub_a'], dbErrors: { 'UPDATE public\\.users': { code, message: 'x', times: 1 } } });
+    const res = await mod.DELETE(makeReq({ confirm_email: USER.email }));
+    assert.equal(markCalls().length, 1, 'exactly 1 attempt');
+    assert.equal(txBegins().length, 2);
+    // As before: 42703 (no deleted_at column) is tolerated, any other code is a 500.
+    assert.equal(res.status, code === '42703' ? 204 : 500);
+  });
+}
+
+for (const [code, message, status, n] of [['40P01', 'x', 204, 2], ['XX000', 'deadlock detected', 500, 1]]) {
+  test(`step 4: the retry goes by SQLSTATE, not the message (${code}: ${n} attempt(s))`, async () => {
+    const mod = await loadRoute({ subIds: ['sub_a'], dbErrors: { 'UPDATE public\\.users': { code, message, times: 1 } } });
+    assert.equal((await mod.DELETE(makeReq({ confirm_email: USER.email }))).status, status);
+    assert.equal(markCalls().length, n);
+  });
+}
+
+test('step 4 sets lock_timeout 5s and statement_timeout 10s first, on its own transaction client', async () => {
+  const mod = await loadRoute({ subIds: ['sub_a'] });
+  assert.equal((await mod.DELETE(makeReq({ confirm_email: USER.email }))).status, 204);
+  const calls = globalThis.__ad.calls;
+  const begins = txBegins();
+  assert.equal(begins.length, 2);
+  const step4 = calls.slice(calls.indexOf(begins[1])).filter((c) => c[0] === 'query');
+  assert.match(step4[0][1], /^SELECT set_config\('lock_timeout', \$1, true\), set_config\('statement_timeout', \$2, true\)$/);
+  assert.deepEqual(step4[0][2], ['5s', '10s']);
+  assert.equal(step4[1][1], 'UPDATE public.users SET deleted_at = now() WHERE id = $1::uuid');
+  assert.deepEqual(step4[1][2], [USER.user_id], 'only this user is marked');
+  const txq = globalThis.__ad.txq ?? [];
+  assert.equal(txq.filter((t) => /set_config\('lock_timeout'/.test(t)).length, 2, 'both transactions set it on the tx client');
+});
+
+test('step 4: all four statements run on its own transaction client, on both attempts', async () => {
+  const mod = await loadRoute({ subIds: ['sub_a'], dbErrors: { 'UPDATE public\\.users': { ...DEADLOCK, message: 'deadlock (tx client test)', times: 1 } } });
+  assert.equal((await mod.DELETE(makeReq({ confirm_email: USER.email }))).status, 204);
+  const txq = (globalThis.__ad.txq ?? []).slice(-6);
+  const want = [
+    /set_config\('lock_timeout'/, /UPDATE public\.users SET deleted_at/, // attempt 1: the deadlock
+    /set_config\('lock_timeout'/, /UPDATE public\.users SET deleted_at/, /pg_advisory_xact_lock/, /UPDATE public\.jobs/,
+  ];
+  assert.equal(txq.length, want.length);
+  want.forEach((re, i) => assert.match(txq[i], re, `tx-client statement ${i}`));
 });
 
 // W1 overnight 2026-11-12: deleting the account used to leave the user's live jobs

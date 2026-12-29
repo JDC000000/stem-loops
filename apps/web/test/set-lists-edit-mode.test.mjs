@@ -121,7 +121,7 @@ test('#7 default: each row is number, title and status only; no handle, no Up or
       await dom.mount(React.createElement(SetListView, { id: LIST }));
       await dom.act();
       // UI audit 12-23: a playable row ends in a quiet "›" play mark (aria-hidden), not a chip.
-      assert.deepEqual(rows(dom).map((r) => r.textContent), ['1Wonderwall›', '2CreepAudio expiredMake it again: CreepUses 1 of your monthly songs', '3my-take.wav›']);
+      assert.deepEqual(rows(dom).map((r) => r.textContent), ['1Wonderwall›', '2CreepAudio expiredMake it againUses 1 of your monthly songs', '3my-take.wav›']);
       assert.equal(rows(dom)[0].querySelector('a').lastElementChild.getAttribute('aria-hidden'), 'true', 'the › is decorative');
       for (const [i, r] of rows(dom).entries()) {
         // Only the song whose audio is gone has one: the way to bring it back (add-songs.test.mjs).

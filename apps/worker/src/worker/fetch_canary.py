@@ -14,6 +14,9 @@ user, with two checks on one daemon thread:
   cannot (a bot wall, expired cookies, an extractor break). A full YouTube extraction is
   ~0.25-0.6 MB through the proxy, so at 2/day it is ~15-40 MB/month (plus one per restart).
   The proxy plan is metered (1 GB/month): this is why the full probe is NOT the frequent one.
+  YouTube turns away most single exits, and a real song asks again through a new one, so a
+  bot wall is only reported after ``FULL_CHECK_TRIES`` exits in a row met it. A real song that
+  downloads also clears a failed full check (``note_song_downloaded``).
 
 Alerting, per check, with hysteresis (QA-65): a check alerts only once it has failed
 ``alert_after`` times IN A ROW: ``FETCH_CANARY_PROXY_ALERT_AFTER`` (default 2) for the proxy
@@ -64,6 +67,11 @@ DEFAULT_TIMEOUT_S = 45.0
 DEFAULT_PROXY_TIMEOUT_S = 10.0
 DEFAULT_PROXY_ALERT_AFTER = 2
 RECOVERY_LEVEL = "info"
+# YouTube turned away 62% of single exits (measured 2026-12-19), so one try reported "blocked" at
+# most start-ups while real songs, which retry, downloaded. Six blocked exits in a row is about
+# 1 in 17 by chance. Only a bot wall is tried again, and the first good answer ends it.
+FULL_CHECK_TRIES = 6
+FULL_CHECK_PAUSE_S = 2.0
 MIN_SLEEP_S = 60.0
 _VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
@@ -327,7 +335,14 @@ def _default_full_probe():
     from .downloader import ytdlp_client
 
     url = f"https://www.youtube.com/watch?v={canary_video_id()}"
-    return ytdlp_client.canary_probe(url, timeout_s())
+    for tries in range(1, FULL_CHECK_TRIES + 1):
+        result = ytdlp_client.canary_probe(url, timeout_s())  # a new proxy exit each time
+        if result.ok or result.cause != ytdlp_client.YOUTUBE_BOT_CHECK:
+            break
+        if tries < FULL_CHECK_TRIES:
+            time.sleep(FULL_CHECK_PAUSE_S)
+    log_structured("INFO", "fetch_canary_full_check", ok=result.ok, cause=result.cause, tries=tries)
+    return result
 
 
 def _run(check: str, probe) -> dict:
@@ -355,6 +370,21 @@ def run_proxy_check(probe=None) -> dict:
 def run_full_check(probe=None) -> dict:
     """The yt-dlp metadata check (~0.25-0.6 MB). Never raises."""
     return _run("youtube", probe or _default_full_probe)
+
+
+class _SongDownloaded:
+    ok = True
+    cause = None
+
+
+def note_song_downloaded() -> None:
+    """A real song just came through yt-dlp: a FAILED full check is out of date, so clear it now
+    and not at the next check, up to 12 h later. Does nothing in any other state. Never raises."""
+    with contextlib.suppress(Exception):
+        with _state_lock:
+            failing = _state["youtube"]["ok"] is False
+        if failing:
+            _record("youtube", _SongDownloaded())
 
 
 def _loop() -> None:

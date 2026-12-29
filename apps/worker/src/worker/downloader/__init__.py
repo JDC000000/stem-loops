@@ -35,6 +35,7 @@ from ..errors import (
     FetchProxyFailedError,
     StemLoopsError,
     VideoBlocklistedError,
+    VideoGoneError,
 )
 from ..fetch_alerts import burst_detector
 from ..logger import log_structured
@@ -126,7 +127,8 @@ def download_audio(
     except StemLoopsError as e:
         final = _attribute_block_to_outage(e, job_id)
         with contextlib.suppress(Exception):  # telemetry never changes the outcome
-            burst_detector.record_failure(final.error_code, video_id)
+            if not isinstance(final, VideoGoneError):  # the video's own state, no outage sign
+                burst_detector.record_failure(final.error_code, video_id)
         if final is e:
             raise
         raise final from e
@@ -137,6 +139,8 @@ def download_audio(
             proxy_data.check()  # never raises
     with contextlib.suppress(Exception):
         burst_detector.record_success()
+    if result[1] == "ytdlp":
+        fetch_canary.note_song_downloaded()  # never raises
     return result
 
 
@@ -189,10 +193,12 @@ def _fetch(
     # that leg can have. Cobalt is therefore tried only when ``declared`` is a number at or
     # under the cap -- never for an unreadable length and never for a long video.
     declared: float | None = None
+    seen = False  # YouTube has told us something about this video, so it exists
     ytdlp_client.clear_probe_proxy()
     if max_duration_sec is not None:
         probed = ytdlp_client.probe_metadata(fetch_url)
         declared = probed.duration_sec
+        seen = declared is not None or bool(probed.title)
         if meta is not None:
             meta["title"] = probed.title
         if declared is not None and declared > max_duration_sec:
@@ -262,6 +268,12 @@ def _fetch(
             elif not isinstance(e, _RETRYABLE):
                 raise
             last_exc = e
+            # "Blocked" is also what a missing video looks like from here. Asked once per song.
+            if not seen and isinstance(e, _RETRYABLE):
+                seen = True
+                if _video_is_gone(video_id):
+                    log_structured("INFO", "fetch_video_gone", job_id=job_id, attempt=attempt)
+                    raise VideoGoneError("YouTube has no such video") from e
             if attempt >= YTDLP_MAX_ATTEMPTS:
                 break
             if not ytdlp_client.time_for_an_attempt():
@@ -341,6 +353,12 @@ def _fetch(
 
     # 3/4. typed error -> the user is offered "drop the file" (never behind a switch).
     raise last_exc if last_exc is not None else DownloadBlockedError("no fetch path available")
+
+
+def _video_is_gone(video_id: str) -> bool:
+    from .. import title_lookup  # it imports this package
+
+    return title_lookup.video_is_gone(video_id)
 
 
 def _log_unknown_length_cut(job_id: str | None, attempt: int, path: str, outcome: str) -> None:

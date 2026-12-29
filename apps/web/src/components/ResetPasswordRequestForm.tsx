@@ -99,7 +99,7 @@ export default function ResetPasswordRequestForm({ botCheck = false }: { botChec
         <h1 ref={sentHeadingRef} tabIndex={-1} style={{ fontSize: 'var(--text-2xl)', margin: 0, color: 'var(--text-primary)' }}>Check your email</h1>
         <p role="status" style={{ color: 'var(--text-secondary)', margin: 0 }}>
           If an account exists for <strong>{email}</strong>, a reset link is on its way.
-          Open the link in this browser to continue. {ASK_AGAIN_WAIT}
+          Open the link to continue. {ASK_AGAIN_WAIT}
         </p>
         <p style={{ color: 'var(--text-muted)', fontSize: 14, margin: 0 }}>
           Can&apos;t find the email? Check your spam folder.

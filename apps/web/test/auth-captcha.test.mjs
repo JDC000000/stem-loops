@@ -516,6 +516,26 @@ test('a Sign in bot check line does not carry its Google hint over to Reset pass
   await f.press('Forgot password?');
   assert.equal(f.alert(), copy.RESET_BOT_CHECK_REFUSED);
 }));
+test('"Back to sign in" gives a Reset password bot check line its Sign in wording again', () => withForm(LoginForm, { botCheck: true, initialMode: 'reset' }, async (f) => {
+  await f.submit(); assert.equal(f.alert(), copy.RESET_BOT_CHECK_NEEDED);
+  await f.press('Back to sign in');
+  assert.equal(f.dom.find('h1').textContent, 'Sign in');
+  assert.equal(f.alert(), copy.BOT_CHECK_NEEDED);
+  await f.press('Forgot password?'); await f.fill(); await f.solve('t1');
+  f.answers.push({ code: 'captcha_failed', message: 'x' });
+  await f.submit(); assert.equal(f.alert(), copy.RESET_BOT_CHECK_REFUSED);
+  await f.press('Back to sign in');
+  assert.equal(f.alert(), copy.BOT_CHECK_REFUSED);
+}));
+test('another error line stays as it is on "Back to sign in"', () => withForm(LoginForm, { botCheck: true, initialMode: 'reset' }, async (f) => {
+  await f.fill(); await f.solve('t1');
+  f.answers.push({ name: 'AuthApiError', status: 500, code: 'unexpected_failure', message: 'x' });
+  await f.submit();
+  const line = f.alert();
+  assert.ok(line && !/bot check/.test(line), line);
+  await f.press('Back to sign in');
+  assert.equal(f.alert(), line);
+}));
 test('reset on /login: solving the check clears the reminder', () => withForm(LoginForm, { botCheck: true, initialMode: 'reset' }, async (f) => {
   await f.submit(); assert.equal(f.alert(), copy.RESET_BOT_CHECK_NEEDED);
   await f.solve('t1'); assert.equal(f.alert(), null);

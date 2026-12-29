@@ -341,6 +341,46 @@ test('a one-time link signs in in a browser that never asked for it, and keeps i
   for (const next of EVIL) assert.equal(loc(await post(good({ type: 'magiclink', next }))), `${SITE}/history`, JSON.stringify(next));
 });
 
+const NOTE = 'sl-signed-in-note';
+
+test('a one-time link sign-in sets the short-lived signed-in note cookie, holding no account detail', async () => {
+  const res = await post(good({ type: 'magiclink', next: PENDING }));
+  assert.equal(loc(res), SITE + PENDING);
+  const note = res.cookies.get(NOTE);
+  assert.ok(note, 'note cookie set');
+  assert.equal(note.value, '1');
+  assert.equal(note.path, '/');
+  assert.equal(note.maxAge, 120);
+  assert.equal(note.sameSite, 'lax');
+  assert.ok(!note.httpOnly, 'the page clears it');
+  assert.doesNotMatch(res.headers.get('set-cookie'), /ana@example\.com/);
+});
+
+test('the signed-in note is not set for sign-up or reset links, nor when a one-time link fails', async () => {
+  for (const type of ['email', 'signup', 'recovery']) {
+    assert.equal((await post(good({ type }))).cookies.get(NOTE), undefined, type);
+  }
+  for (const status of [403, 500]) {
+    answer = { status, body: { code: 'otp_expired', message: 'x' } };
+    assert.equal((await post(good({ type: 'magiclink' }))).cookies.get(NOTE), undefined, String(status));
+  }
+  assert.equal((await post({ type: 'magiclink' })).cookies.get(NOTE), undefined, 'no token');
+});
+
+test('the signed-in note cookie is Secure in production and only there', async () => {
+  const before = process.env.NODE_ENV;
+  try {
+    process.env.NODE_ENV = 'production';
+    assert.equal((await post(good({ type: 'magiclink' }))).cookies.get(NOTE).secure, true, 'production');
+    for (const env of ['development', 'test', undefined]) {
+      if (env === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = env;
+      assert.ok(!(await post(good({ type: 'magiclink' }))).cookies.get(NOTE).secure, String(env));
+    }
+  } finally {
+    if (before === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = before;
+  }
+});
+
 test('a used or expired reset or one-time link says so and how to get a new one, never "your account was created"', async () => {
   answer = { status: 403, body: { code: 'otp_expired', message: 'x' } };
   assert.equal(loc(await post(good({ type: 'recovery', next: '/jobs/a' }))), failedAt('auth_reset_link_failed', '/account/reset-password'));

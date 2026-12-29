@@ -104,7 +104,7 @@ const measure = () => {
       row: box(li),
       posVisible: !!pos && getComputedStyle(pos).display !== 'none' && pos.getBoundingClientRect().width > 0,
       buttons: [...li.querySelectorAll('button')].map((b) => ({
-        kind: b.dataset.moveToggle !== undefined ? 'name' : b.dataset.remove !== undefined ? 'x' : (b.dataset.move ?? b.textContent),
+        kind: b.dataset.moveToggle !== undefined ? 'name' : b.dataset.remove !== undefined ? 'x' : (b.dataset.move ?? (b.getAttribute('aria-label') ? `${b.textContent} [${b.getAttribute('aria-label')}]` : b.textContent)),
         ...box(b),
       })),
       handle: handle ? box(handle) : null,
@@ -162,7 +162,8 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
         if (rick.lines > 1 && rick.titleW < rick.row.w * 0.6) f.push(`${tag}: read mode: the title gets ${rick.titleW.toFixed(0)}px of a ${rick.row.w.toFixed(0)}px row`);
       }
       for (const x of r.rows) {
-        const want = x.title === 'Creep' ? 'Make it again: Creep' : '';
+        // The visible label, then the name (aria-label) with the song title, so the label starts the name.
+        const want = x.title === 'Creep' ? 'Make it again [Make it again: Creep]' : '';
         const got = x.buttons.map((b) => b.kind).join(' | ');
         if (got !== want) f.push(`${tag}: read mode: "${x.title}" has buttons "${got}", want "${want}"`);
         for (const b of x.buttons) {

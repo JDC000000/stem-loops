@@ -18,7 +18,12 @@ import psycopg
 import pytest
 
 from worker import consumer, pipeline
-from worker.errors import DownloadBlockedError, DownloadTimeoutError, StemLoopsError
+from worker.errors import (
+    DownloadBlockedError,
+    DownloadTimeoutError,
+    StemLoopsError,
+    VideoGoneError,
+)
 
 DB = os.environ.get("DATABASE_URL")
 needs_db = pytest.mark.skipif(not DB, reason="DATABASE_URL not set")
@@ -337,6 +342,19 @@ def test_pipeline_with_auto_retry_off_fails_on_the_first_block(db, monkeypatch):
         asyncio.run(pipeline._run_pipeline(job_id))
     assert _row(job_id)[:2] == ("failed", "DOWNLOAD_BLOCKED")
     assert _markers(job_id) == []
+
+
+@needs_db
+def test_a_video_that_does_not_exist_fails_at_once_and_says_so(db, monkeypatch):
+    calls = _rig(monkeypatch, [VideoGoneError("gone")])
+    job_id = _seed("downloading")
+    with pytest.raises(VideoGoneError):
+        asyncio.run(pipeline._run_pipeline(job_id))
+    assert _row(job_id)[:2] == ("failed", "DOWNLOAD_BLOCKED")
+    with psycopg.connect(DB) as c:
+        said = c.execute("SELECT error_message_user FROM jobs WHERE id=%s", (job_id,)).fetchone()[0]
+    assert said.startswith(VideoGoneError.user_message)
+    assert _markers(job_id) == [] and calls == [job_id]
 
 
 @needs_db

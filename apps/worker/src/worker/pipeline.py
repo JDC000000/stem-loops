@@ -67,6 +67,7 @@ from .errors import (
     StemLoopsError,
     UploadFailedError,
     UploadInvalidError,
+    VideoGoneError,
     YoutubeInputDisabledError,
 )
 from .extractor import loop_extractor
@@ -2444,7 +2445,10 @@ async def _run_pipeline(job_id: str, gates: contextlib.AsyncExitStack | None = N
         # the queue ONCE, held for AUTO_RETRY_DELAY_SECONDS, instead of failing. Blocks come in
         # bursts, so the same song often downloads fine minutes later. Nothing is charged or
         # refunded here: only the final failure gives anything back (job_failure LINK GIVE-BACK).
-        if await _schedule_auto_retry(job_id, exc.error_code):
+        # A video that YouTube says does not exist is not asked for again.
+        if not isinstance(exc, VideoGoneError) and await _schedule_auto_retry(
+            job_id, exc.error_code
+        ):
             return
         # User/input-caused typed errors (DOWNLOAD_BLOCKED, UPLOAD_TOO_LONG, etc.) are the
         # designed paths working as intended and are NOT sent to Sentry - that would be noise.

@@ -2167,7 +2167,7 @@ test('QA F1 (29C 12-24 R3): a rename opened from Song info returns focus to the 
 test('QA F1 (29C 12-24 R3): the title button CSS: 44px box over the BPM line, the h1 lets it show, a focus mark, the landscape row clips sideways only', () => {
   const css = read('src/components/play/Player.module.css');
   const b = cssBlock(css, '.titleButton');
-  for (const re of [/position:\s*relative;/, /z-index:\s*1;/, /min-width:\s*44px;/, /max-width:\s*calc\(100% \+ 10px\);/, /margin:\s*-2px -5px -16px;/, /padding:\s*2px 5px 16px;/, /white-space:\s*nowrap;/, /overflow:\s*hidden;/, /text-overflow:\s*ellipsis;/]) assert.match(b, re, `.titleButton ${re}`);
+  for (const re of [/position:\s*relative;/, /z-index:\s*1;/, /min-width:\s*44px;/, /max-width:\s*calc\(100% \+ 8px\);/, /margin:\s*-2px -4px -16px;/, /padding:\s*2px 4px 16px;/, /white-space:\s*nowrap;/, /overflow:\s*hidden;/, /text-overflow:\s*ellipsis;/]) assert.match(b, re, `.titleButton ${re}`);
   assert.match(css, /\.title:has\(> \.titleButton\)\s*\{\s*overflow:\s*visible;\s*min-width:\s*0;\s*\}/);
   // Focus: the accent ring round the title's own line (j8 counts outlines), the reach over the BPM line dropped on both sides.
   const fv = cssBlock(css, '.titleButton:focus-visible');
@@ -2178,11 +2178,11 @@ test('QA F1 (29C 12-24 R3): the title button CSS: 44px box over the BPM line, th
     // In the landscape block that holds the 44px title row (the one with the static title button).
     const blocks = css.split(/\n(?=@media )/).filter((x) => x.startsWith('@media (max-height: 499px) and (min-width: 560px) {'));
     const land = blocks.find((x) => /\.titleButton\s*\{\s*position:\s*static;/.test(x)) ?? '';
-    assert.match(land, /\.titles\s*\{\s*padding-left:\s*5px;\s*margin-left:\s*-5px;\s*\}/);
+    assert.match(land, /\.titles\s*\{\s*padding-left:\s*4px;\s*margin-left:\s*-4px;\s*\}/);
   }
   assert.match(cssBlock(css, '.titleButton:active'), /opacity:\s*0\.6;/);
   // Landscape row: centred 9px reach, not lifted over the chords.
-  assert.match(css, /\.titleButton\s*\{\s*position:\s*static;\s*margin:\s*-9px -5px;\s*padding:\s*9px 5px;\s*\}/);
+  assert.match(css, /\.titleButton\s*\{\s*position:\s*static;\s*margin:\s*-9px -4px;\s*padding:\s*9px 4px;\s*\}/);
   assert.match(css, /\.titles\s*\{[^}]*overflow:\s*clip visible;/);
   // The hint is announced, never drawn.
   const h = decode(ssr());

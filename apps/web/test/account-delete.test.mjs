@@ -553,6 +553,18 @@ test('step 4 sets lock_timeout 5s and statement_timeout 10s first, on its own tr
   assert.equal(txq.filter((t) => /set_config\('lock_timeout'/.test(t)).length, 2, 'both transactions set it on the tx client');
 });
 
+test('step 4: all four statements run on its own transaction client, on both attempts', async () => {
+  const mod = await loadRoute({ subIds: ['sub_a'], dbErrors: { 'UPDATE public\\.users': { ...DEADLOCK, message: 'deadlock (tx client test)', times: 1 } } });
+  assert.equal((await mod.DELETE(makeReq({ confirm_email: USER.email }))).status, 204);
+  const txq = (globalThis.__ad.txq ?? []).slice(-6);
+  const want = [
+    /set_config\('lock_timeout'/, /UPDATE public\.users SET deleted_at/, // attempt 1: the deadlock
+    /set_config\('lock_timeout'/, /UPDATE public\.users SET deleted_at/, /pg_advisory_xact_lock/, /UPDATE public\.jobs/,
+  ];
+  assert.equal(txq.length, want.length);
+  want.forEach((re, i) => assert.match(txq[i], re, `tx-client statement ${i}`));
+});
+
 // W1 overnight 2026-11-12: deleting the account used to leave the user's live jobs
 // (audio, stems, loops; up to 24 h) in place with user_id flipped to NULL by the
 // FK's ON DELETE SET NULL. An ownerless job is the ANONYMOUS posture: any link

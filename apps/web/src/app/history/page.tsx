@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { getHistoryEntries } from '@/lib/history';
 import {
   historyRetentionNote,
@@ -41,6 +41,9 @@ export default function HistoryPage() {
   // PR-20 (28C, #925 F4): pending until it answers; no retention note while pending, so a paid
   // viewer never sees the Free note flash (lib/library.ts historyRetentionNote).
   const [plan, setPlan] = useState<PlanRead>({ kind: 'pending' });
+  // Every listed song removed or deleted on this visit (LibraryList keeps the list itself).
+  const [emptied, setEmptied] = useState(false);
+  const onEmptied = useCallback(() => setEmptied(true), []);
 
   useEffect(() => {
     const local = getHistoryEntries();
@@ -154,14 +157,15 @@ export default function HistoryPage() {
       ) : songs.length === 0 && lib.kind === 'error' ? null : songs.length === 0 ? (
         <StarterSongs newSongInHeader={signedIn} />
       ) : (
-        <LibraryList songs={songs} newSongInHeader={signedIn} />
+        <LibraryList songs={songs} newSongInHeader={signedIn} onEmptied={onEmptied} />
       )}
       {lib.kind === 'ok' && lib.truncated && (
         <p style={{ color: 'var(--text-muted)' }}>Showing your newest 500 songs.</p>
       )}
       {/* The plan note is a quiet footnote directly under the song list (a Free viewer's 24 h
-          warning), above the demo sets; not between the tabs and the search. */}
-      {retentionNote !== null && (
+          warning), above the demo sets; not between the tabs and the search. Only once there are
+          songs: an empty library has nothing to download. */}
+      {retentionNote !== null && songs.length > 0 && !emptied && (
         <p className={kit.meta} style={{ marginTop: 16, fontSize: 13 }} data-testid="history-retention-note">
           {retentionNote.endsWith(LIBRARY_NOTE_LINK) ? (
             <>

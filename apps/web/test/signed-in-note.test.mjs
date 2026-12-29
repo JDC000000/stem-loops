@@ -128,3 +128,25 @@ test('hasSignedInNote reads only its own cookie set to 1', () => {
   assert.equal(hasSignedInNote(`${SIGNED_IN_NOTE_COOKIE}=10`), false);
   assert.equal(hasSignedInNote(`my-${SIGNED_IN_NOTE_COOKIE}=1`), false);
 });
+
+test('"Not you? Sign out" sends its origin from any page, a shared set (no-referrer) included', async () => {
+  await mountNote({ cookie: `${SIGNED_IN_NOTE_COOKIE}=1; path=/` }, async (dom, out) => {
+    const form = dom.find('[data-testid="signed-in-note"] form');
+    const submit = new dom.window.Event('submit', { bubbles: true, cancelable: true });
+    await dom.act(async () => { form.dispatchEvent(submit); await settle(); });
+    assert.equal(submit.defaultPrevented, true, 'a form POST from /s/ carries Origin: null');
+    const [url, init] = out.fetches.at(-1);
+    assert.equal(url, '/api/auth/signout');
+    assert.equal(init.method, 'POST');
+    assert.equal(init.referrerPolicy, 'strict-origin');
+  });
+});
+
+test('the note is centred on the full width and a long email wraps', async () => {
+  await mountNote({ cookie: `${SIGNED_IN_NOTE_COOKIE}=1; path=/` }, async (dom) => {
+    const note = dom.find('[data-testid="signed-in-note"]');
+    assert.equal(note.style.width, 'fit-content');
+    assert.equal(note.style.transform, '', 'left:50% halves the width the note can use on a phone');
+    assert.equal(note.querySelector('span').style.overflowWrap, 'anywhere');
+  });
+});

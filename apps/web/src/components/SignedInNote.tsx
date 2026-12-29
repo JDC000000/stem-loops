@@ -8,7 +8,9 @@
 // shows it again. The email is asked of /api/auth/me (the server session); nothing in the URL or
 // the cookie names an account. No session, or any failure: nothing is shown.
 //
-// Sign out is the same plain form POST as on /account (components/AccountActions.tsx).
+// Sign out posts to the same route as on /account (components/AccountActions.tsx), but with
+// fetch and referrerPolicy 'strict-origin' so it sends the page's origin from every page, then
+// goes to `/` as the route's 303 would.
 
 import { useEffect, useState } from 'react';
 import { forgetLocalUserState } from '@/lib/forget-local-state';
@@ -33,13 +35,23 @@ export default function SignedInNote() {
       .catch(() => { /* the note is a courtesy: nothing shown */ });
   }, []);
 
+  // fetch, not the browser's own form POST: a shared set (/s/..) is sent with no-referrer, so a
+  // form POST from it carries `Origin: null` and the sign-out route refuses it.
+  const signOut = (e: { preventDefault: () => void }) => {
+    e.preventDefault();
+    forgetLocalUserState();
+    void fetch('/api/auth/signout', { method: 'POST', referrerPolicy: 'strict-origin', redirect: 'manual' })
+      .catch(() => { /* the home page shows whether it worked */ })
+      .finally(() => window.location.assign('/'));
+  };
+
   if (!email) return null;
   return (
     <div
       role="status"
       data-testid="signed-in-note"
       style={{
-        position: 'fixed', top: 'calc(12px + env(safe-area-inset-top, 0px))', left: '50%', transform: 'translateX(-50%)',
+        position: 'fixed', top: 'calc(12px + env(safe-area-inset-top, 0px))', left: 0, right: 0, margin: '0 auto', width: 'fit-content',
         maxWidth: 'calc(100vw - 32px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))', padding: '6px 8px 6px 16px', borderRadius: 'var(--radius-md)', zIndex: 1000,
         background: 'var(--bg-card, #151515)', color: 'var(--text-primary)',
         border: '1px solid var(--border-default, #444)', fontSize: 14,
@@ -47,7 +59,7 @@ export default function SignedInNote() {
       }}
     >
       <span style={{ overflowWrap: 'anywhere' }}>Signed in as {email}.</span>
-      <form method="post" action="/api/auth/signout" onSubmit={forgetLocalUserState} style={{ margin: 0 }}>
+      <form method="post" action="/api/auth/signout" onSubmit={signOut} style={{ margin: 0 }}>
         <button type="submit" style={{ ...textButton, fontSize: 14 }}>Not you? Sign out</button>
       </form>
       <button

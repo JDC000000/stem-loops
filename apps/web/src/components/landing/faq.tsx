@@ -50,7 +50,7 @@ export function faqEntries(chords: boolean = chordsLineShown()): Record<string, 
       // Linux, QA round 4), which is not Safari on a Mac. When an iPhone check passes, change the last sentence only.
       <p>
         Your phone or your computer: the player is built for both, and tested in Chrome. On a phone it loads lighter
-        audio so every part fits in memory. Safari's engine has had a first check on a computer. iPhones and other
+        audio so every part fits in memory. Safari&apos;s engine has had a first check on a computer. iPhones and other
         browsers are not tested yet.
       </p>
     ),

@@ -32,6 +32,7 @@ from dataclasses import dataclass
 import httpx
 import psycopg
 
+from . import fetch_canary
 from .cleanup import PURGED_MARKER, RETAINED_UNTIL_SQL
 from .downloader import ytdlp_client
 from .logger import log_structured
@@ -45,6 +46,9 @@ CALL_BUDGET_S = 6.0  # a slow, dripping body is cut here (checked after every ch
 # a song waiting (pipeline) stops waiting here, whatever the network does.
 LOOKUP_WALL_S = 20.0
 MAX_BODY_BYTES = 64 * 1024
+# ``video_is_gone`` runs inside a download, which holds the one-at-a-time gate: no answer by then
+# means "not known to be gone", and the song carries on.
+GONE_WALL_S = 12.0
 _VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 
 FOUND = "found"
@@ -102,6 +106,41 @@ def lookup_title(youtube_url: str | None) -> Lookup:
         if proxy:
             result = _ask(video_id, proxy)
     return result
+
+
+def _status(video_id: str) -> int | None:
+    """What oEmbed answers for this video, asked directly; no body is read. None: no answer."""
+    params = {"url": f"https://www.youtube.com/watch?v={video_id}", "format": "json"}
+    try:
+        with _client(None) as client, client.stream("GET", OEMBED_URL, params=params) as r:
+            return r.status_code
+    except Exception:  # noqa: BLE001 - no answer is not an answer about the video
+        return None
+
+
+def video_is_gone(video_id: str) -> bool:
+    """True only when YouTube says twice that this video does not exist AND, asked the same way
+    in between, says that a video known to exist does. So one odd answer, a refusal of this
+    machine, or a change to the endpoint never reads as a missing video. 401 and 403 (private, or
+    no embedding allowed) are not "gone": some of those videos play. Never uses the proxy, never
+    takes longer than ``GONE_WALL_S``, never raises."""
+    known = fetch_canary.canary_video_id()
+    if not _VIDEO_ID.fullmatch(video_id) or video_id == known:
+        return False
+    answer: list[bool] = []
+
+    def ask() -> None:
+        no = (400, 404)
+        answer.append(_status(video_id) in no and _status(known) == 200 and _status(video_id) in no)
+
+    try:
+        # A daemon: httpx's own limits do not cover slow headers or name resolution.
+        asking = threading.Thread(target=ask, name="video-gone", daemon=True)
+        asking.start()
+        asking.join(GONE_WALL_S)
+    except RuntimeError:  # no thread to be had
+        return False
+    return answer == [True]
 
 
 # ------------------------------------------------------------------ finished songs with no name

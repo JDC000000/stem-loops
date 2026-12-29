@@ -36,6 +36,15 @@ class DownloadBlockedError(StemLoopsError):
     )
 
 
+class VideoGoneError(DownloadBlockedError):
+    """YouTube itself says there is no such video (``title_lookup.video_is_gone``), so asking
+    again gets the same answer. Same error_code as its parent, so what comes back to the user is
+    decided by the same rule as before; only the sentence and the retries differ.
+    apps/web/src/lib/jobs/retry-policy.ts knows this failure by the first sentence."""
+
+    user_message = "We couldn't find that video on YouTube. Check the link, or try another one."
+
+
 class DownloadTimeoutError(StemLoopsError):
     error_code = "DOWNLOAD_TIMEOUT"
     user_message = "We couldn't reach that video in time. Check the link and try again."

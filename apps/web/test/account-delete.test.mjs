@@ -494,6 +494,7 @@ test('step 4: a deadlock once, then success: a new transaction after a short wai
   const begins = txBegins();
   assert.equal(begins.length, 3, 'the erase transaction, then step 4 twice');
   assert.ok(begins[2][2] - begins[1][2] >= 90, `waited before the second attempt (${begins[2][2] - begins[1][2]} ms)`);
+  assert.ok(begins[2][2] - begins[1][2] < 1000, `the wait is short (${begins[2][2] - begins[1][2]} ms)`);
   const txs = globalThis.__ad.calls.filter((c) => c[0] === 'tx').map((c) => c[1]);
   assert.deepEqual(txs, ['begin', 'commit', 'begin', 'rollback', 'begin', 'commit']);
   // The second attempt sets the same timeouts, then marks, locks and ends the songs again.
@@ -529,6 +530,14 @@ for (const code of ['55P03', '40001', '42703']) {
   });
 }
 
+for (const [code, message, status, n] of [['40P01', 'x', 204, 2], ['XX000', 'deadlock detected', 500, 1]]) {
+  test(`step 4: the retry goes by SQLSTATE, not the message (${code}: ${n} attempt(s))`, async () => {
+    const mod = await loadRoute({ subIds: ['sub_a'], dbErrors: { 'UPDATE public\\.users': { code, message, times: 1 } } });
+    assert.equal((await mod.DELETE(makeReq({ confirm_email: USER.email }))).status, status);
+    assert.equal(markCalls().length, n);
+  });
+}
+
 test('step 4 sets lock_timeout 5s and statement_timeout 10s first, on its own transaction client', async () => {
   const mod = await loadRoute({ subIds: ['sub_a'] });
   assert.equal((await mod.DELETE(makeReq({ confirm_email: USER.email }))).status, 204);
@@ -538,7 +547,8 @@ test('step 4 sets lock_timeout 5s and statement_timeout 10s first, on its own tr
   const step4 = calls.slice(calls.indexOf(begins[1])).filter((c) => c[0] === 'query');
   assert.match(step4[0][1], /^SELECT set_config\('lock_timeout', \$1, true\), set_config\('statement_timeout', \$2, true\)$/);
   assert.deepEqual(step4[0][2], ['5s', '10s']);
-  assert.match(step4[1][1], /UPDATE public\.users SET deleted_at/);
+  assert.equal(step4[1][1], 'UPDATE public.users SET deleted_at = now() WHERE id = $1::uuid');
+  assert.deepEqual(step4[1][2], [USER.user_id], 'only this user is marked');
   const txq = globalThis.__ad.txq ?? [];
   assert.equal(txq.filter((t) => /set_config\('lock_timeout'/.test(t)).length, 2, 'both transactions set it on the tx client');
 });

@@ -436,7 +436,7 @@ test('the back link: "Back to song library" signed in, "Back to home" signed out
   for (const s of [true, false]) assert.doesNotMatch(JobViewMod.backLink(s).label, /\(|\/| or /);
   assert.match(decode(ssr({ back: JobViewMod.backLink(false) })), /href="\/" aria-label="Back to home"/);
   const page = read('src/app/jobs/[id]/page.tsx');
-  assert.match(page, /<JobView id=\{params\.id\} signedIn \/>/);
+  assert.match(page, /<JobView id=\{params\.id\} signedIn signInHref=\{signInHref\} \/>/);
 });
 
 test('P1.1: the notice bar sits at the top of the stage; error > degraded > loading; errors are alerts', () => {

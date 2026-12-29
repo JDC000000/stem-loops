@@ -35,6 +35,7 @@ import type { Metadata, Viewport } from 'next';
 import { redirect } from 'next/navigation';
 import { getUser } from '@/lib/auth/supabase';
 import { isDemoJob } from '@/lib/demo-songs';
+import { jobSignInHref } from '@/lib/set-lists';
 import JobView from './JobView';
 
 export const metadata: Metadata = { title: 'Play along', robots: { index: false, follow: false } };
@@ -47,8 +48,13 @@ export const dynamic = 'force-dynamic';
 // it stays, harmlessly, as a local guarantee for the player.
 export const viewport: Viewport = { viewportFit: 'cover' };
 
-export default async function JobPage(props: { params: Promise<{ id: string }> }) {
+export default async function JobPage(props: {
+  params: Promise<{ id: string }>;
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const params = await props.params;
+  // Sign-in comes back here with the set it was opened from, so "Next song" still works.
+  const signInHref = jobSignInHref(params.id, (await props.searchParams)?.set);
   const user = await getUser();
   if (!user) {
     // DEMO SONGS PLAY SIGNED OUT (Slice 2a; DB-12a, Jon 2026-11-17: "should people play the
@@ -58,9 +64,9 @@ export default async function JobPage(props: { params: Promise<{ id: string }> }
     // included, still goes to /login exactly as before. As above, this is not the
     // authorisation boundary: the API routes apply the same rule (lib/job-access.ts).
     if (await isDemoJob(params.id)) return <JobView id={params.id} signedIn={false} />;
-    redirect(`/login?return_to=${encodeURIComponent(`/jobs/${params.id}`)}`);
+    redirect(signInHref);
   }
 
   // Signed in, always, past the gate above: the back arrow goes to the library.
-  return <JobView id={params.id} signedIn />;
+  return <JobView id={params.id} signedIn signInHref={signInHref} />;
 }

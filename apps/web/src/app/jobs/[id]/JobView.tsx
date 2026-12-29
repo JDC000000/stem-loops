@@ -266,8 +266,11 @@ export default function JobView({
   onBack,
   backLabel,
   demo = false,
+  signInHref = `/login?return_to=${encodeURIComponent(`/jobs/${id}`)}`,
 }: {
   id: string;
+  /** "Sign in again": the page's own sign-in link (page.tsx keeps the set it was opened from). */
+  signInHref?: string;
   /** The page already knows this is a demo song: ask for its stem list at once (early-manifest.ts). */
   demo?: boolean;
   signedIn?: boolean;
@@ -519,7 +522,7 @@ export default function JobView({
     : job?.status === 'failed'
       ? { text: failedJobMessage(job), failed: { heading: failedHeading(job), action: FAILED_NEXT_LABEL, onAction: leaveFailedPlayer } }
       : sessionLapsed
-        ? { text: FINISHING_SIGNED_OUT_LINE, link: { href: `/login?return_to=${encodeURIComponent(`/jobs/${id}`)}`, label: 'Sign in again' } }
+        ? { text: FINISHING_SIGNED_OUT_LINE, link: { href: signInHref, label: 'Sign in again' } }
         : notAvailable || missing
           ? { text: NOT_AVAILABLE_LINE }
           : trouble
@@ -783,7 +786,7 @@ export default function JobView({
           <p style={{ margin: 0, color: 'var(--text-muted)' }}>
             Sign in again to see this song. If it&apos;s still processing, it keeps going while you&apos;re signed out.
           </p>
-          <a href={`/login?return_to=${encodeURIComponent(`/jobs/${id}`)}`}>Sign in again</a>
+          <a href={signInHref}>Sign in again</a>
         </div>
       ) : notAvailable ? (
         <div

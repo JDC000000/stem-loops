@@ -92,7 +92,9 @@ async function loadPage(user) {
     .replace(/from ['"]\.\/JobView['"]/g, `from '${jobViewMod}'`)
     // Slice 2a: the signed-out branch asks whether the id is a demo song. The stub records
     // every id it is asked about and answers from globalThis.__demoIds.
-    .replace(/from ['"]@\/lib\/demo-songs['"]/g, `from '${demoMod}'`);
+    .replace(/from ['"]@\/lib\/demo-songs['"]/g, `from '${demoMod}'`)
+    // The real set-id rules (no I/O): the sign-in link keeps a valid ?set= and nothing else.
+    .replace(/from ['"]@\/lib\/set-lists['"]/g, `from '${pathToFileURL(join(WEB, 'src/lib/set-lists.ts')).href}'`);
 
   const name = `page-${loadSeq++}.mjs`;
   writeFileSync(join(dir, name), js);
@@ -217,4 +219,39 @@ test('a signed-IN visitor never triggers the demo lookup (the signed-in path is 
   const el = await mod.default({ params: { id: DEMO } });
   assert.deepEqual(globalThis.__demoAsked, [], 'the signed-in path made the extra demo read');
   assert.equal(el.props.signedIn, true);
+});
+
+// ═══ a song opened from a set keeps its set through sign-in ══════════════════
+
+const SET = '5e7a1b2c-3d4e-4f50-8a6b-7c8d9e0f1a2b';
+const returnToOf = (url) => new URL(url, 'https://x.test').searchParams.get('return_to');
+
+test('signed OUT from a set: return_to is this job with its ?set=, so Next song works after sign-in', async () => {
+  for (const set of [SET, 'demo', [SET, 'demo']]) {
+    const mod = await loadPage(null);
+    await assert.rejects(
+      () => mod.default({ params: { id: 'abc-123' }, searchParams: Promise.resolve({ set, other: 'x' }) }),
+      (e) => e.digest === 'NEXT_REDIRECT',
+    );
+    const want = `/jobs/abc-123?set=${Array.isArray(set) ? set[0] : set}`;
+    assert.equal(returnToOf(globalThis.__redirects[0]), want, String(set));
+    assert.equal(globalThis.__redirects[0], `/login?return_to=${encodeURIComponent(want)}`);
+  }
+});
+
+test('signed OUT: a ?set= that is not a set id, or none, is dropped; nothing else from the query comes along', async () => {
+  for (const sp of [{ set: 'nope' }, { set: '//evil.com' }, { set: ['nope', SET] }, { other: SET }, {}, undefined]) {
+    const mod = await loadPage(null);
+    await mod.default({ params: { id: 'abc-123' }, searchParams: Promise.resolve(sp) }).catch(() => {});
+    assert.equal(globalThis.__redirects[0], '/login?return_to=%2Fjobs%2Fabc-123', JSON.stringify(sp));
+  }
+});
+
+test('signed IN from a set: JobView gets the same sign-in link for "Sign in again"', async () => {
+  const mod = await loadPage(SIGNED_IN);
+  const el = await mod.default({ params: { id: 'abc-123' }, searchParams: Promise.resolve({ set: SET }) });
+  assert.equal(el.props.signInHref, `/login?return_to=${encodeURIComponent(`/jobs/abc-123?set=${SET}`)}`);
+  const plain = await loadPage(SIGNED_IN);
+  const el2 = await plain.default({ params: { id: 'abc-123' } });
+  assert.equal(el2.props.signInHref, '/login?return_to=%2Fjobs%2Fabc-123');
 });

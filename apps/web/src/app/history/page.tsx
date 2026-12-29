@@ -160,8 +160,9 @@ export default function HistoryPage() {
         <p style={{ color: 'var(--text-muted)' }}>Showing your newest 500 songs.</p>
       )}
       {/* The plan note is a quiet footnote directly under the song list (a Free viewer's 24 h
-          warning), above the demo sets; not between the tabs and the search. */}
-      {retentionNote !== null && (
+          warning), above the demo sets; not between the tabs and the search. Only once there are
+          songs: an empty library has nothing to download. */}
+      {retentionNote !== null && songs.length > 0 && (
         <p className={kit.meta} style={{ marginTop: 16, fontSize: 13 }} data-testid="history-retention-note">
           {retentionNote.endsWith(LIBRARY_NOTE_LINK) ? (
             <>

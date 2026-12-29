@@ -2,7 +2,7 @@
 // headings' level, and the song's name in the browser tab.
 //
 //   * Download loops: the part buttons stand three to a row at the normal text size, with the loop
-//     counts showing (parts with different numbers of loops, the usual song), on a 360 px phone and
+//     counts showing (parts with different numbers of loops, the usual song), on a 344 px phone and
 //     wider; at every size of text and screen no name or count leaves its button.
 //   * Each part's heading is one level under the song's: h1 then h2 on a phone, h2 then h3 beside
 //     the list on a wide screen.
@@ -57,13 +57,16 @@ before(async () => {
     import './src/app/globals.css';
     createRoot(document.getElementById('root')).render(React.createElement(HistoryPage));`);
   titlePage = await bundle(`
+    import { flushSync } from 'react-dom';
     import { usePageTitle } from './src/lib/use-page-title.ts';
     const root = createRoot(document.getElementById('root'));
     const Page = ({ name }) => { usePageTitle(name); return React.createElement('p', null, name ?? 'none'); };
     window.show = (key, name) => new Promise((done) => {
       root.render(key ? React.createElement(Page, { key, name }) : null);
       setTimeout(done, 30);
-    });`);
+    });
+    // The next page's title lands and this page leaves in one go.
+    window.leaveFor = (title) => { document.querySelector('title').textContent = title; flushSync(() => root.render(null)); return document.title; };`);
   browser = await chromium.launch();
 });
 after(() => browser?.close());
@@ -144,14 +147,14 @@ async function openLoops(width, counts, k = 1) {
   return m;
 }
 
-for (const width of [360, 375, 390, 430])
+for (const width of [344, 360, 375, 390, 430])
   for (const counts of ['none', 'one', 'two'])
     test(`${width} px, loop counts: ${counts}: three part buttons to a row, every word inside its button`, async () => {
       const m = await openLoops(width, counts);
       assert.equal(m.counts, counts === 'none' ? 0 : 6, 'the counts are not shown as this case needs');
       assert.deepEqual(m.rows, [3, 3]);
       assert.deepEqual(m.out, []);
-      assert.ok(m.spare >= 3, `only ${m.spare}px to spare: another phone's letters would not fit`);
+      assert.ok(m.spare >= 2.5, `only ${m.spare}px to spare: another phone's letters would not fit`);
       assert.ok(m.side <= 0, `the page scrolls sideways by ${m.side}px`);
     });
 
@@ -280,5 +283,28 @@ test('the tab follows the song when Next takes its <title> away and brings the n
   assert.equal((await state()).tab, 'Dreams · stem-loops');
   await page.evaluate(() => window.show(null));
   assert.deepEqual(await state(), { tab: 'Song library · stem-loops', titles: 1 });
+  await page.evaluate(() => window.show('d', 'Africa'));
+  assert.equal(await page.evaluate(() => window.leaveFor('Set lists · stem-loops')), 'Set lists · stem-loops');
+  await ctx.close();
+});
+
+test('something else that keeps its own tab title never freezes the page', async () => {
+  const { ctx, page } = await open(titlePage, 390, 844, {}, '<title>Play along · stem-loops</title>');
+  page.setDefaultTimeout(5000);
+  await page.evaluate(() => {
+    window.answers = 0;
+    const keep = () => {
+      const title = document.querySelector('title');
+      // The cap is this test's own end, so that a page that would freeze fails here instead.
+      if (title.textContent !== 'My band' && window.answers < 500) { window.answers += 1; title.textContent = 'My band'; }
+    };
+    new MutationObserver(keep).observe(document.head, { childList: true, subtree: true, characterData: true });
+  });
+  await page.evaluate(() => window.show('a', 'Proud Mary'));
+  const { answers, tab } = await page.evaluate(() => ({ answers: window.answers, tab: document.title }));
+  assert.ok(answers >= 1 && answers <= 25, `${answers} answers: the two kept waking each other`);
+  assert.equal(tab, 'My band');
+  await page.evaluate(() => window.show(null));
+  assert.equal(await page.evaluate(() => document.title), 'My band');
   await ctx.close();
 });

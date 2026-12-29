@@ -493,8 +493,8 @@
 }
 .lp-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 639.98px) {
-  /* three equal columns; with large text a name that needs more room takes it, and fewer fit a row */
-  .lp-chip { flex: 0 0 calc((100% - 16px) / 3 - 0.1px); min-width: max-content; }
+  /* three equal columns; a button never gets narrower than its words, so with large text fewer fit a row */
+  .lp-chip { flex: 0 0 calc((100% - 16px) / 3 - 0.1px); }
 }
 .lp-chip {
   display: inline-flex;
@@ -514,7 +514,7 @@
 .lp-chip:hover { background: var(--bg-hover); }
 /* phones: close enough for three to a row with the loop counts showing */
 @media (max-width: 639.98px) {
-  .lp-chip { gap: 6px; padding: 0 8px; }
+  .lp-chip { gap: 6px; padding: 0 6px; }
 }
 /* the mark is the chip's checkbox, in its stem hue: hollow off, filled with a tick on */
 .lp-chip-mark {

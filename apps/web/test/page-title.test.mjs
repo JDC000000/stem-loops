@@ -47,12 +47,14 @@ test('the name takes the place of the plain title, follows a change, and is take
     assert.equal(document.title, 'Play along · stem-loops');
   }));
 
-test('a title the next page has already set is left alone', () =>
+test('the name stays while the page is open; leaving shows the title Next set meanwhile', () =>
   withDom(async (dom) => {
     const show = page(dom);
     document.title = 'Play along · stem-loops';
     await show('Proud Mary');
     document.title = 'Song library · stem-loops';
+    await dom.act(async () => {});
+    assert.equal(document.title, 'Proud Mary · stem-loops');
     await show(null);
     assert.equal(document.title, 'Song library · stem-loops');
   }));

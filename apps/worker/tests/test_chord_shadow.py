@@ -410,9 +410,13 @@ def test_non_klangio_result_means_no_shadow(hook):
 LOOP = {"stem": "drums", "start_sec": 0.0, "end_sec": 8.0}
 
 
-def _drive_hook(monkeypatch, hook_fn):
+def _drive_hook(monkeypatch, hook_fn, recorded=None):
     seen = _drive(monkeypatch, lambda *a, **k: ([LOOP], {"bpm": 120.0, "musical_key": "C"}, {}, {}))
     monkeypatch.setattr(pipeline, "_maybe_run_chord_recognition", hook_fn)
+    if recorded is not None:
+        monkeypatch.setattr(
+            pipeline, "record_loops", lambda _j, _l, tags, *a, **k: recorded.append(tags) or 1
+        )
     asyncio.run(pipeline._run_pipeline(JOB))
     return seen
 
@@ -433,6 +437,22 @@ def test_flag_off_is_the_exact_old_call_and_detail(monkeypatch):
     assert len(calls) == 1 and calls[0][1] == {} and len(calls[0][0]) == 3
     assert _extracting(seen) == [{"chords": "ok"}]
     assert all("chords_shadow" not in (d or {}) for _s, _p, d in seen["events"])
+
+
+@pytest.mark.parametrize("sooner", ["0", "1"])
+def test_the_loops_are_recorded_with_the_key_that_fits_the_chords(monkeypatch, sooner):
+    monkeypatch.setenv("PLAY_SOONER", sooner)
+    fixed = {"bpm": 120.0, "musical_key": "A major"}
+    asked, recorded = [], []
+
+    def fit(_job, tags, outcome):
+        asked.append((tags["musical_key"], outcome["chords"]))
+        return fixed
+
+    monkeypatch.setattr(pipeline, "_fit_key_to_chords", fit)
+    _drive_hook(monkeypatch, lambda *a: {"chords": "ok", "reason": None}, recorded)
+    assert asked == [("C", "ok")]
+    assert recorded == [fixed]
 
 
 def test_flag_on_puts_agreement_on_the_existing_row(monkeypatch):

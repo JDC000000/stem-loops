@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import type { CSSProperties } from 'react';
 import { getUser } from '@/lib/auth/supabase';
 import { serverGet, type CreditsBalance } from '@/lib/billing/server-fetch';
 
@@ -6,6 +7,19 @@ export const metadata: Metadata = { title: 'Thank you', robots: { index: false, 
 export const dynamic = 'force-dynamic';
 
 const PACKS = new Set(['20', '60', '180']);
+// The page's one action, signed in ("Go to your account") or out ("Sign in"): a full-size button
+// either way (QA F9: signed out it was a 51x20 text link).
+const primaryAction: CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  minHeight: 44,
+  padding: '0 16px',
+  borderRadius: 8,
+  background: 'var(--btn-primary-bg, var(--accent))',
+  color: 'var(--btn-primary-text, #000)',
+  textDecoration: 'none',
+  fontWeight: 600,
+};
 
 export default async function SuccessPage(
   props: {
@@ -44,7 +58,7 @@ export default async function SuccessPage(
               Your plan is active once the payment is confirmed. It can take a minute.
             </p>
           )}
-          <a href="/account" style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, padding: '0 16px', borderRadius: 8, background: 'var(--btn-primary-bg, var(--accent))', color: 'var(--btn-primary-text, #000)', textDecoration: 'none', fontWeight: 600 }}>
+          <a href="/account" style={primaryAction}>
             Go to your account
           </a>
         </>
@@ -52,7 +66,9 @@ export default async function SuccessPage(
         <>
           <h1 style={{ fontSize: 28, margin: 0, color: 'var(--text-primary)' }}>Your purchase</h1>
           <p style={{ color: 'var(--text-secondary)' }}>Sign in to see your purchase.</p>
-          <a href="/login?return_to=/account" style={{ color: 'var(--accent)' }}>Sign in</a>
+          <a href="/login?return_to=/account" style={primaryAction}>
+            Sign in
+          </a>
         </>
       )}
     </main>

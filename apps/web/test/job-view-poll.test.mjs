@@ -1181,6 +1181,19 @@ test('default props, LAPSED session (probe 401): "Sign in again" at the first 40
   );
 });
 
+test('LAPSED session with the page\'s sign-in link: "Sign in again" keeps the set the song was opened from', async () => {
+  const signInHref = '/login?return_to=%2Fjobs%2Fjob-poll-1%3Fset%3Ddemo';
+  await drive(
+    NF,
+    async (p) => {
+      assert.ok(p.has(LAPSED), 'no sign-in prompt after a 404 with no session');
+      assert.equal(p.dom.find(`${LAPSED} a`).getAttribute('href'), signInHref);
+    },
+    { signInHref },
+    NO_SESSION,
+  );
+});
+
 test('default props: the session probe FAILING claims nothing: retries, then the unreachable panel', async () => {
   for (const session of [() => ({ status: 503 }), () => new TypeError('fetch failed')]) {
     await drive(
@@ -2294,6 +2307,13 @@ test('play sooner: when nothing is heard, or the wait is too long, the line stop
     await says(p, 'You\'ve been signed out.');
     assert.deepEqual(player().finishing.link, { href: '/login?return_to=%2Fjobs%2Fjob-poll-1', label: 'Sign in again' });
   });
+  // Signed out, opened from a set: the page's own sign-in link, set kept.
+  await drive(() => ({ body: early() }), async (p) => {
+    p.serve(NF);
+    p.session(NO_SESSION);
+    await p.advance(POLL_MS);
+    assert.deepEqual(player().finishing.link, { href: '/login?return_to=%2Fjobs%2Fjob-poll-1%3Fset%3Ddemo', label: 'Sign in again' });
+  }, { signInHref: '/login?return_to=%2Fjobs%2Fjob-poll-1%3Fset%3Ddemo' });
   // Deleted somewhere else.
   await drive(() => ({ body: early() }), async (p) => {
     p.serve(NF);

@@ -121,7 +121,7 @@ export function MixSheet({
         </button>
       </div>
       <div className={styles.list} role="group" aria-label="Parts">
-        <Mixer stems={stems} onGain={onGain} onMute={onMute} onSolo={onSolo} onTouch={onTouch} jobId={jobId} layout="rows" />
+        <Mixer stems={stems} onGain={onGain} onMute={onMute} onSolo={onSolo} onTouch={onTouch} jobId={jobId} layout="rows" headed />
       </div>
     </Sheet>
   );

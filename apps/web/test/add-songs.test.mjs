@@ -876,13 +876,16 @@ test('make it again: the cost before the tap, one request for two fast taps, the
   const g = gate();
   await withSet({ on: { [AUDIO(2)]: () => g.promise } }, async (dom, f) => {
     const b = id(dom, 'set-make-again');
-    assert.equal(b.textContent, 'Make it again: Creep');
+    assert.equal(b.textContent, 'Make it again');
+    // QA F4: the name is one string with no space before the colon.
+    assert.equal(b.getAttribute('aria-label'), 'Make it again: Creep');
     assert.equal(dom.window.document.getElementById(b.getAttribute('aria-describedby')).textContent, 'Uses 1 of your monthly songs');
     assert.equal(dom.findAll('[data-testid="set-make-again"]').length, 1, 'only on the song without audio');
     b.focus();
     await dom.act(async () => { b.click(); b.click(); });
     await tap(dom, b);
     assert.equal(b.firstChild.textContent, 'Starting…');
+    assert.equal(b.getAttribute('aria-label'), 'Starting…: Creep', 'the name follows the busy label');
     assert.deepEqual([b.getAttribute('aria-disabled'), b.hasAttribute('disabled')], ['true', false]);
     g.open([201, { id: JOB(9), status: 'queued' }]);
     await settle(dom);

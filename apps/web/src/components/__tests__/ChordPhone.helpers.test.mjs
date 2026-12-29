@@ -774,3 +774,15 @@ test('phoneSlotLabel: " — edit" only on a cell that opens the editor', async (
   assert.equal(phoneSlotLabel(run, 2, false), 'E minor 7, 2 beats');
   assert.equal(phoneSlotLabel(run, 2, true), 'E minor 7, 2 beats — edit');
 });
+
+test('phoneSlotLabel: a hold said as "1" is "1 beat", never "1 beats" (WebKit QA 12-25)', () => {
+  const run = { kind: 'chord', label: 'A' };
+  for (const b of [0.8, 0.95, 1, 1.05, 1.2]) {
+    const l = phoneSlotLabel(run, b, false);
+    assert.match(l, /, 1 beat$/, `${b} → ${l}`);
+  }
+  assert.match(phoneSlotLabel(run, 0.5, false), /, 0\.5 beats$/);
+  assert.match(phoneSlotLabel(run, 1.3, false), /, 1\.5 beats$/);
+  assert.match(phoneSlotLabel(run, 2, false), /, 2 beats$/);
+  assert.match(phoneSlotLabel(run, 0.2, false), /, 0 beats$/);
+});

@@ -158,11 +158,14 @@ export function LibraryList({
   songs,
   deps = browserLibraryDeps,
   newSongInHeader = true,
+  onEmptied,
 }: {
   songs: ListedSong[];
   deps?: LibraryListDeps;
   /** False when the page header shows no "+ New song" (signed out, failed read): the empty panel then links to it. */
   newSongInHeader?: boolean;
+  /** Told once every listed song has been removed or deleted here. */
+  onEmptied?: () => void;
 }) {
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortMode>('recent');
@@ -231,6 +234,10 @@ export function LibraryList({
   );
 
   const libraryEmpty = useMemo(() => songs.every((s) => removed.has(s.key)), [songs, removed]);
+
+  useEffect(() => {
+    if (libraryEmpty) onEmptied?.();
+  }, [libraryEmpty, onEmptied]);
 
   async function remake(s: ListedSong) {
     if (!s.entryId || busy) return;

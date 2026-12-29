@@ -104,7 +104,7 @@ test('the sent view says to wait a minute before asking again, in the same words
       await mountForm(dom);
       await sendOk(dom, email);
       const text = dom.find('p[role="status"]').textContent.replace(/\s+/g, ' ').trim();
-      assert.equal(text, `If an account exists for ${email}, a reset link is on its way. Open the link in this browser to continue. If you asked a moment ago, wait a minute before asking again.`);
+      assert.equal(text, `If an account exists for ${email}, a reset link is on its way. Open the link to continue. If you asked a moment ago, wait a minute before asking again.`);
       assert.ok(text.endsWith(' ' + ASK_AGAIN_WAIT), 'not the /login sentence');
       assert.ok(RESET_LINK_SENT.endsWith(' ' + ASK_AGAIN_WAIT), 'the /login line carries the same sentence');
     }));

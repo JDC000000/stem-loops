@@ -149,6 +149,8 @@ const CHECKOUT_EXPIRE_BUDGET_MS = 24_000;
 // transaction for up to its budget.
 const ERASE_TX_LOCK_TIMEOUT = '5s';
 const ERASE_TX_STATEMENT_TIMEOUT = '10s';
+// Step 4 runs once more after this wait when Postgres reports a deadlock (SQLSTATE 40P01).
+const DEADLOCK_RETRY_WAIT_MS = 100;
 
 /** Ends every song of the user (why it is written this way: step 3 below). */
 const END_SONGS_SQL = `UPDATE public.jobs SET expires_at = LEAST(expires_at, created_at), is_demo = false
@@ -378,21 +380,30 @@ export async function DELETE(req: NextRequest) {
 
     // 4. Tombstone, and end any song started since step 3 (best-effort if migration 021 is not
     //    applied yet).
+    //    A deadlock (40P01) rolls the transaction back, so it is run once more in a new one after
+    //    a short wait; any other error, or a second deadlock, is handled as below.
+    const markAndEndSongs = async (client: Pick<typeof db, 'query'>) => {
+      await client.query(
+        `SELECT set_config('lock_timeout', $1, true), set_config('statement_timeout', $2, true)`,
+        [ERASE_TX_LOCK_TIMEOUT, ERASE_TX_STATEMENT_TIMEOUT],
+      );
+      // LOCK ORDER: the mark first. Its triggers delete the user's library entries and sets, and
+      // a Re-make locks its entry before the start lock below; the other order can deadlock.
+      await client.query(`UPDATE public.users SET deleted_at = now() WHERE id = $1::uuid`, [user.user_id]);
+      // The per-user start lock of claimAccountSlot (lib/admission.ts), held to COMMIT: a start
+      // that has it first commits before the UPDATE below sees the jobs; one that waits for it
+      // finds the mark and is refused.
+      await client.query(`SELECT pg_advisory_xact_lock(hashtext($1 || ':' || $2::text))`, ['job_burst', user.user_id]);
+      await client.query(END_SONGS_SQL, [user.user_id]);
+    };
     try {
-      await db.tx(async (client) => {
-        await client.query(
-          `SELECT set_config('lock_timeout', $1, true), set_config('statement_timeout', $2, true)`,
-          [ERASE_TX_LOCK_TIMEOUT, ERASE_TX_STATEMENT_TIMEOUT],
-        );
-        // LOCK ORDER: the mark first. Its triggers delete the user's library entries and sets, and
-        // a Re-make locks its entry before the start lock below; the other order can deadlock.
-        await client.query(`UPDATE public.users SET deleted_at = now() WHERE id = $1::uuid`, [user.user_id]);
-        // The per-user start lock of claimAccountSlot (lib/admission.ts), held to COMMIT: a start
-        // that has it first commits before the UPDATE below sees the jobs; one that waits for it
-        // finds the mark and is refused.
-        await client.query(`SELECT pg_advisory_xact_lock(hashtext($1 || ':' || $2::text))`, ['job_burst', user.user_id]);
-        await client.query(END_SONGS_SQL, [user.user_id]);
-      });
+      try {
+        await db.tx(markAndEndSongs);
+      } catch (e) {
+        if ((e as { code?: string } | null)?.code !== '40P01') throw e; // 40P01 = deadlock_detected
+        await new Promise((resolve) => setTimeout(resolve, DEADLOCK_RETRY_WAIT_MS));
+        await db.tx(markAndEndSongs);
+      }
     } catch (e) {
       const code = (e as { code?: string } | null)?.code;
       if (code !== '42703') throw e; // 42703 = undefined_column

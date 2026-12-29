@@ -175,3 +175,10 @@ test('no implementation names on the home page, /help, /terms or in the footer',
     for (const t of [page.textSpaced, page.textTight, page.metaSpaced]) assert.doesNotMatch(t, NAMES, where);
   }
 });
+
+test('Help says only what was tested about browsers: Chrome, a first check of Safari’s engine on a computer, no iPhone yet (29C prep)', () => {
+  const help = flatten(HELP.html).replace(/&#x27;/g, "'");
+  assert.match(help, /tested in Chrome\./);
+  assert.match(help, /Safari's engine has had a first check on a computer\. iPhones and other browsers are not tested yet\./);
+  assert.doesNotMatch(help, /(?:tested|works?|supported) (?:on|in|with) (?:Safari on )?(?:an )?iPhone|iPhones? (?:is|are) supported|(?:tested|works?) in Safari\b|Safari (?:is|was) tested/i);
+});

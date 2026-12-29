@@ -61,6 +61,8 @@ export default function LoginForm({
     focusHeadingNext.current = true;
     // Reset password has no Google button: a bot check line from Sign in that names it changes with the view.
     if (next === 'reset') setError((cur) => (cur === BOT_CHECK_NEEDED ? RESET_BOT_CHECK_NEEDED : cur === BOT_CHECK_REFUSED ? RESET_BOT_CHECK_REFUSED : cur));
+    // And back: leaving Reset password, its bot check line takes the wording that names Google again.
+    else setError((cur) => (cur === RESET_BOT_CHECK_NEEDED ? BOT_CHECK_NEEDED : cur === RESET_BOT_CHECK_REFUSED ? BOT_CHECK_REFUSED : cur));
     modeRef.current = next;
     setMode(next);
   }

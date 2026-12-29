@@ -1167,3 +1167,17 @@ test("the links-off sentences are the worker's own", () => {
   const py = read('../worker/src/worker/errors.py');
   for (const m of policy.LINKS_OFF_MESSAGES) assert.ok(py.includes(`user_message = "${m} Upload the audio file instead."`), m);
 });
+
+test("a video YouTube doesn't have gets no retry, and an upload still gets round it", withYoutube(async () => {
+  const py = read('../worker/src/worker/errors.py');
+  const stored = `${policy.VIDEO_GONE_MESSAGE} Check the link, or try another one.`;
+  assert.ok(py.includes(`user_message = "${stored}"`));
+  // With and without the "didn't count" sentence the worker may add.
+  for (const m of [stored, `${stored} This didn't count toward your monthly songs.`]) {
+    assert.equal(policy.decideRetry(failedLink({ error_message_user: m }), USER, NOW).kind, 'none', m);
+  }
+  assert.equal(policy.decideRetry(failedLink({ error_message_user: 'YouTube is busy.' }), USER, NOW).kind, 'eligible');
+  const w = W0({ parent: { error_message_user: stored } });
+  const r = await get(w);
+  assert.deepEqual([r.body.action, r.body.options.upload_helps], ['none', true]);
+}));

@@ -237,7 +237,7 @@ export function LibraryList({
   const removal = (s: ListedSong): Removal =>
     s.entryId
       ? { key: s.key, label: s.label, kind: 'remove', run: () => deps.remove(s.entryId as string) }
-      : { key: s.key, label: s.label, kind: 'delete', run: () => deps.deleteSong(s.id as string) };
+      : { key: s.key, label: s.label, kind: 'delete', failed: s.state === 'failed', run: () => deps.deleteSong(s.id as string) };
   const ask = (items: readonly Removal[], el: HTMLElement) => {
     opener.current = el;
     setRemovedNote('');
@@ -296,6 +296,7 @@ export function LibraryList({
       <SelectBar
         selecting={selecting}
         picked={pickedSongs.length}
+        removing={pickedSongs.length > 0 && pickedSongs.every((s) => s.entryId !== null)}
         canSelect={kept.filter(canRemove).length >= SELECT_FROM_SONGS}
         note={removedNote}
         noteRef={note}
@@ -343,7 +344,8 @@ export function LibraryList({
         </ul>
       )}
 
-      {matching.length > shown.length ? (
+      {/* Not while picking: leaving would drop the picks. The search reaches every song. */}
+      {matching.length > shown.length && !selecting ? (
         <p style={{ margin: '4px 0 0' }}>
           <a href="/history" className="jp-all-songs" data-testid="home-all-songs">
             All {matching.length} songs

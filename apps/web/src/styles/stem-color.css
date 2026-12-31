@@ -125,13 +125,9 @@ a.jp-primary { display: inline-flex; align-items: center; min-height: var(--h-fi
 /* A row with one more action beside it (the library's Delete song): the row stays the link. */
 .jp-list > li.jp-with-action { display: flex; align-items: stretch; }
 .jp-with-action > a.jp-row { flex: 1 1 auto; min-width: 0; }
-/* The bin brings its own space, so the arrow moves next to it and a long title keeps the room. */
-.jp-list > li.jp-with-action > a.jp-row { padding-right: 18px; }
-.jp-list > li.jp-with-action > a.jp-row::after { right: 4px; }
-@media (max-width: 379px) { /* narrow phones: the words come before the arrow */
-  .jp-list > li.jp-with-action > a.jp-row { padding-right: 0; }
-  .jp-list > li.jp-with-action > a.jp-row::after { content: none; }
-}
+/* The bin takes the arrow's place, here and on Download loops, so a long title keeps the room. */
+.jp-list > li.jp-with-action > a.jp-row { padding-right: 0; }
+.jp-list > li.jp-with-action > a.jp-row::after { content: none; }
 .jp-action { flex: none; width: 48px; display: inline-flex; align-items: center; justify-content: center; padding: 0;
   background: none; border: 0; color: #8f8f8f; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .jp-action:hover { color: #e5e5e5; }
@@ -139,14 +135,17 @@ a.jp-primary { display: inline-flex; align-items: center; min-height: var(--h-fi
 /* Deleting songs, one or several (components/library/SongRemoval.tsx). The line over the list: what
    just happened, then Select. While songs are being picked it stays on screen over a long list. */
 .jp-select-bar { display: flex; align-items: center; gap: 4px 12px; min-height: 44px; margin: 0 0 4px; }
+/* Nothing to say and nothing to select (one song): no empty line, but the status line stays for screen readers. */
+.jp-select-bar[data-empty="true"] { min-height: 16px; margin: 0; }
 .jp-select-bar > p { flex: 1 1 auto; min-width: 0; margin: 0; color: var(--text-muted); font-size: 14px; line-height: 1.4;
   overflow-wrap: anywhere; outline: none; }
-.jp-select-bar[data-selecting="true"] { position: sticky; top: 0; z-index: 4; background: var(--bg-page); }
+.jp-select-bar[data-selecting="true"] { position: sticky; top: 0; z-index: 4; background: var(--bg-page);
+  box-shadow: 0 1px 0 var(--border-default); }
 .jp-select-toggle, .jp-select-delete { flex: none; min-height: 44px; min-width: 44px; padding: 0 4px; background: none; border: 0;
   font: inherit; font-size: 14px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .jp-select-toggle { color: var(--text-secondary); text-decoration: underline; text-underline-offset: 4px; }
 .jp-select-toggle:hover { color: var(--text-primary); }
-.jp-select-delete { min-height: 36px; padding: 0 12px; border: 1.5px solid var(--status-failed); border-radius: var(--radius-md);
+.jp-select-delete { padding: 0 12px; border: 1.5px solid var(--status-failed); border-radius: var(--radius-md);
   color: var(--status-failed); font-weight: 600; white-space: nowrap; }
 .jp-select-delete[aria-disabled="true"] { border-color: var(--border-default); color: var(--text-muted); cursor: default; }
 .jp-select-toggle:focus-visible, .jp-select-delete:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }

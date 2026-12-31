@@ -111,6 +111,51 @@ test('Download loops: a song that didn\'t finish has a bin; one in the making an
   });
 });
 
+test('a song that did not finish: the sheet does not talk of sets or a monthly song; mixed picks do', async () => {
+  await withDom(async (dom) => {
+    await loops(dom, [row(0, { status: 'failed' }), row(1, { status: 'failed' }), row(2)]);
+    const said = () => q(dom, 'library-remove-sheet').textContent;
+    const close = async () => { skipped += 600; await click(dom, [...q(dom, 'library-remove-sheet').querySelectorAll('button')].at(-1)); };
+    await click(dom, bin(dom, 'Alpha'));
+    assert.match(said(), /It didn’t finish, so there is nothing to play\. Deleting it doesn’t change your monthly songs\. This can’t be undone\./);
+    assert.doesNotMatch(said(), /sets/);
+    await close();
+    await click(dom, q(dom, 'select-toggle'));
+    await pick(dom, 'Alpha');
+    await pick(dom, 'Bravo');
+    await click(dom, q(dom, 'select-delete'));
+    assert.match(said(), /They didn’t finish, so there is nothing to play\./);
+    await close();
+    await pick(dom, 'Charlie');
+    await click(dom, q(dom, 'select-delete'));
+    assert.match(said(), /they stop playing in your sets/);
+  });
+});
+
+test('Song library: only lines without audio picked: the bar says Remove, as the sheet does', async () => {
+  await withDom(async (dom) => {
+    const entry = (n) => ({ entry_id: `e${n}`, state: 'expired', input_kind: 'upload', original_filename: `Old ${n}.wav`, title: `Old ${n}`, created_at: iso(NOW - 90 * HOUR) });
+    const calls = [];
+    await dom.mount(React.createElement(LibraryList, { songs: listedSongs([row(0, { status: 'failed' })], [], NOW, [entry(1), entry(2)]), deps: listDeps(calls) }));
+    await settle(dom);
+    await click(dom, bin(dom, 'Alpha'));
+    assert.match(q(dom, 'library-remove-sheet').textContent, /It didn’t finish/);
+    skipped += 600;
+    await click(dom, [...q(dom, 'library-remove-sheet').querySelectorAll('button')].at(-1));
+    await click(dom, q(dom, 'select-toggle'));
+    assert.equal(q(dom, 'select-delete').textContent, 'Delete');
+    await pick(dom, 'Old 1');
+    assert.equal(q(dom, 'select-delete').textContent, 'Remove');
+    await pick(dom, 'Old 2');
+    assert.equal(q(dom, 'select-delete').textContent, 'Remove 2 songs');
+    await click(dom, q(dom, 'select-delete'));
+    assert.match(q(dom, 'library-remove-sheet').textContent, /Remove 2 songs from your library\?/);
+    await confirmIt(dom);
+    assert.deepEqual(calls, ['entry:e1', 'entry:e2']);
+    assert.equal(q(dom, 'library-removed-note').textContent, 'Removed 2 songs from your library.');
+  });
+});
+
 test('Download loops: search from 8 songs, by title and artist, accents aside; picks outlive it and the sheet names them', async () => {
   await withDom(async (dom) => {
     await loops(dom, rowsOf(7));
@@ -152,7 +197,7 @@ test('Download loops: several go one after another, with the count; Select ends;
     assert.equal(q(dom, 'select-delete').textContent, 'Delete 3 songs');
     await click(dom, q(dom, 'select-delete'));
     assert.match(q(dom, 'library-remove-sheet').textContent, /Delete 3 songs\?/);
-    assert.match(q(dom, 'library-remove-sheet').textContent, /Their files are deleted.*You don’t get the monthly songs back\. This can’t be undone\./);
+    assert.match(q(dom, 'library-remove-sheet').textContent, /Their files are deleted.*Deleting doesn’t give monthly songs back\. This can’t be undone\./);
     await confirmIt(dom);
     assert.equal(q(dom, 'library-remove-confirm').textContent, 'Deleting 1 of 3…');
     await confirmIt(dom);
@@ -287,11 +332,28 @@ test('Song library: a song and an expired line picked together, each through its
     assert.equal(pickRow(dom, 'Charlie').querySelector('input'), null, 'in the making: not to be picked');
     await pick(dom, 'Alpha');
     await pick(dom, 'Old Tune');
+    assert.equal(q(dom, 'select-delete').textContent, 'Delete 2 songs');
     await click(dom, q(dom, 'select-delete'));
     await confirmIt(dom);
     assert.deepEqual(calls, [idOf(0), 'entry:e1']);
     assert.equal(q(dom, 'library-removed-note').textContent, 'Deleted 2 songs.');
     assert.equal(q(dom, 'select-toggle'), null, 'one song left that can go: no Select');
+  });
+});
+
+test('Song library: one that could not be deleted stays picked, still in Select', async () => {
+  await withDom(async (dom) => {
+    await dom.mount(React.createElement(LibraryList, { songs: listedSongs(rowsOf(3), []), deps: listDeps([], (id) => (id === idOf(0) ? REFUSED : OK)) }));
+    await settle(dom);
+    await click(dom, q(dom, 'select-toggle'));
+    await pick(dom, 'Alpha');
+    await pick(dom, 'Bravo');
+    await click(dom, q(dom, 'select-delete'));
+    await confirmIt(dom);
+    skipped += 600;
+    await click(dom, [...q(dom, 'library-remove-sheet').querySelectorAll('button')].at(-1));
+    assert.equal(q(dom, 'library-removed-note').textContent, '1 picked');
+    assert.equal(pickRow(dom, 'Alpha').querySelector('input').checked, true);
   });
 });
 
@@ -333,7 +395,7 @@ test('Play along: a visitor makes no request and sees nothing; a 401, an error o
       assert.equal(q(dom, 'your-songs'), null);
     });
   });
-  for (const answer of [[401, { error_code: 'AUTH_REQUIRED' }], [500, {}], [200, { songs: [] }], [200, {}]]) {
+  for (const answer of [[401, { error_code: 'AUTH_REQUIRED' }], [500, { songs: rowsOf(3) }], [200, { songs: [] }], [200, {}]]) {
     await withDom(async (dom) => {
       signIn(dom);
       await withFetch(() => answer, async (calls) => {
@@ -361,6 +423,9 @@ test('Play along: the newest five, search over all of them, a link to the rest; 
       assert.equal(libTitles(dom).length, 8, 'a search is not cut');
       assert.equal(q(dom, 'home-all-songs'), null);
       await dom.act(() => setNativeValue(q(dom, 'library-search'), ''));
+      await click(dom, q(dom, 'select-toggle'));
+      assert.equal(q(dom, 'home-all-songs'), null, 'no way to lose the picks');
+      await click(dom, q(dom, 'select-toggle'));
       globalThis.__sdForgot.length = 0;
       await click(dom, bin(dom, 'Alpha'));
       await confirmIt(dom);
@@ -401,11 +466,13 @@ test('Play along: a page restored by Back reads the songs again', async () => {
         await dom.act(() => dom.window.dispatchEvent(e));
         await settle(dom);
       };
-      songs = [row(3)];
+      songs = [row(3), row(4)];
+      await click(dom, q(dom, 'select-toggle'));
       await show(false);
       assert.equal(calls.length, 1, 'an ordinary load reads once');
       await show(true);
-      assert.deepEqual(libTitles(dom), ['Delta']);
+      assert.deepEqual(libTitles(dom), ['Delta', 'Echo']);
+      assert.equal(q(dom, 'select-toggle').textContent, 'Select', 'and starts the list afresh');
     });
   });
 });

@@ -210,6 +210,8 @@
   grid-template-areas: 'title title' 'meta state'; }
 .jp-with-action > .lp-song[data-lines='1'] { grid-template-areas: 'title state'; }
 .jp-with-action > .lp-song > .lp-chev { display: none; }
+/* The open song's highlight runs under its bin too. */
+.lp-song-list > li.jp-with-action:has(> .lp-song[aria-current='true']) { background: var(--bg-selected); }
 .lp-song-list[hidden] { display: none; }
 /* Rows while songs are being picked: no arrow either, the checkbox comes first. */
 .jp-pick > .lp-song { grid-template-columns: minmax(0, 1fr) auto; cursor: inherit; }

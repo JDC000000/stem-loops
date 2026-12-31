@@ -265,7 +265,10 @@ export const DELETE_NOTE =
 /** The same two lines for several songs at once. */
 export const REMOVE_NOTE_MANY = 'Their links, titles, BPM and keys are deleted. This can’t be undone.';
 export const DELETE_NOTE_MANY =
-  'Their files are deleted, and they stop playing in your sets and in sets you shared. You don’t get the monthly songs back. This can’t be undone.';
+  'Their files are deleted, and they stop playing in your sets and in sets you shared. Deleting doesn’t give monthly songs back. This can’t be undone.';
+/** Songs that didn’t finish: nothing of them ever played, and what they cost is settled already. */
+export const DELETE_NOTE_FAILED = 'It didn’t finish, so there is nothing to play. Deleting it doesn’t change your monthly songs. This can’t be undone.';
+export const DELETE_NOTE_FAILED_MANY = 'They didn’t finish, so there is nothing to play. Deleting them doesn’t change your monthly songs. This can’t be undone.';
 
 /**
  * The retention line under the page heading (design audit 2026-11-30, #1). Free's figure stays

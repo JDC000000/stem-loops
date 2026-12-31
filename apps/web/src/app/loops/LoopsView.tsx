@@ -595,7 +595,7 @@ export default function LoopsView({
   // The list is read through a ref so the 10 s list poll (a new array each time) does not re-fetch
   // and remount the open song, which would lose a running "Making loops…" state.
   const songsRef = useRef<SongEntry[] | null>(songs);
-  songsRef.current = songs && songs.filter((s) => !deletedIds.has(s.id));
+  songsRef.current = songs;
   const songsLoaded = songs !== null;
 
   useEffect(() => {
@@ -804,6 +804,7 @@ export default function LoopsView({
     key: s.id,
     label: s.label || UNNAMED_SONG,
     kind: 'delete',
+    failed: s.failed === true,
     run: () => deps.deleteSong!(s.id),
   });
   const ask = (items: readonly Removal[], el: HTMLElement) => {

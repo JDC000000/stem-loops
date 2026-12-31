@@ -13,7 +13,7 @@ import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import { Sheet } from '@/components/play/Sheet';
 import { kit } from '@/components/ui/PageKit';
 import { removeFromHistory } from '@/lib/history';
-import { DELETE_LABEL, DELETE_NOTE, DELETE_NOTE_MANY, REMOVE_NOTE, REMOVE_NOTE_MANY } from '@/lib/library';
+import { DELETE_LABEL, DELETE_NOTE, DELETE_NOTE_FAILED, DELETE_NOTE_FAILED_MANY, DELETE_NOTE_MANY, REMOVE_NOTE, REMOVE_NOTE_MANY } from '@/lib/library';
 import { purgeStemCacheJob } from '@/lib/play/stem-cache';
 import { SONG_DELETED_EVENT } from '@/lib/song-events';
 
@@ -59,6 +59,8 @@ export type Removal = {
   label: string;
   /** 'delete' a song that has audio; 'remove' the line of one whose audio is already gone. */
   kind: 'delete' | 'remove';
+  /** A song that didn't finish: the sheet does not talk of music it never had. */
+  failed?: boolean;
   run: () => Promise<DeleteResult>;
 };
 
@@ -125,6 +127,12 @@ export function RemoveSongsSheet({
   const left = (items ?? []).filter((i) => !gone.includes(i));
   const many = (items ?? []).length > 1;
   const deleting = left.some((i) => i.kind === 'delete');
+  const failedOnly = left.length > 0 && left.every((i) => i.failed);
+  const note = !deleting
+    ? many ? REMOVE_NOTE_MANY : REMOVE_NOTE
+    : failedOnly
+      ? many ? DELETE_NOTE_FAILED_MANY : DELETE_NOTE_FAILED
+      : many ? DELETE_NOTE_MANY : DELETE_NOTE;
 
   async function run(e: ReactMouseEvent) {
     if (!items || running || isRepeat(e)) return;
@@ -199,7 +207,7 @@ export function RemoveSongsSheet({
           </ul>
         ) : null}
         <p style={{ color: 'var(--text-muted)', margin: 0, fontSize: 14 }}>
-          {deleting ? (many ? DELETE_NOTE_MANY : DELETE_NOTE) : many ? REMOVE_NOTE_MANY : REMOVE_NOTE}
+          {note}
         </p>
         {error ? (
           <p role="alert" style={{ color: 'var(--status-failed)', margin: 0, fontSize: 14 }}>
@@ -257,6 +265,7 @@ export function BinButton({ label, name, onPress }: { label: string; name: strin
 export function SelectBar({
   selecting,
   picked,
+  removing = false,
   canSelect,
   note,
   noteRef,
@@ -265,14 +274,17 @@ export function SelectBar({
 }: {
   selecting: boolean;
   picked: number;
+  /** Everything picked is a line without audio: the button says "Remove", as the sheet will. */
+  removing?: boolean;
   canSelect: boolean;
   note: string;
   noteRef: React.Ref<HTMLParagraphElement>;
   onToggle: () => void;
   onDelete: (el: HTMLElement) => void;
 }) {
+  const verb = removing ? 'Remove' : 'Delete';
   return (
-    <div className="jp-select-bar" data-selecting={selecting ? 'true' : undefined} data-testid="select-bar">
+    <div className="jp-select-bar" data-empty={!selecting && !canSelect && !note ? 'true' : undefined} data-selecting={selecting ? 'true' : undefined} data-testid="select-bar">
       <p ref={noteRef} role="status" tabIndex={-1} data-testid="library-removed-note">
         {selecting ? (picked === 0 ? 'Pick the songs to delete.' : `${picked} picked`) : note}
       </p>
@@ -284,7 +296,7 @@ export function SelectBar({
           onClick={(e) => { if (picked > 0) onDelete(e.currentTarget); }}
           data-testid="select-delete"
         >
-          {picked > 1 ? `Delete ${picked} songs` : 'Delete'}
+          {picked > 1 ? `${verb} ${picked} songs` : verb}
         </button>
       ) : null}
       {canSelect || selecting ? (

@@ -344,8 +344,12 @@ export function LibraryList({
         </ul>
       )}
 
-      {/* Not while picking: leaving would drop the picks. The search reaches every song. */}
-      {matching.length > shown.length && !selecting ? (
+      {/* While picking there is no link: leaving would drop the picks, and the search reaches every song. */}
+      {matching.length > shown.length && selecting ? (
+        <p style={{ margin: '12px 4px 0', color: 'var(--text-muted)', fontSize: 14 }} data-testid="home-search-hint">
+          Search to pick from all {matching.length} songs.
+        </p>
+      ) : matching.length > shown.length ? (
         <p style={{ margin: '4px 0 0' }}>
           <a href="/history" className="jp-all-songs" data-testid="home-all-songs">
             All {matching.length} songs

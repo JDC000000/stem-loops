@@ -8,10 +8,12 @@ import { buildModuleGraph } from './helpers/module-graph.mjs';
 import { setNativeValue, withDom } from './helpers/dom.mjs';
 
 globalThis.__sdForgot = [];
+globalThis.__sdPurged = [];
 const graph = buildModuleGraph({
   name: 'songs-delete-several',
   entries: ['app/loops/LoopsView.tsx', 'components/library/LibraryList.tsx', 'components/landing/YourSongs.tsx', 'components/landing/PickUpCard.tsx'],
   overrides: {
+    'lib/play/stem-cache.ts': 'export const noteStemRetention = async () => {}; export const purgeStemCacheJob = async (id) => { globalThis.__sdPurged.push(id); };',
     'components/LoopResults.tsx': 'export const LoopResults = () => null;',
     'lib/history.ts': 'export const getStoredHistoryEntries = () => []; export const getHistoryEntries = () => []; export const removeFromHistory = (id) => { globalThis.__sdForgot.push(id); };',
   },
@@ -117,14 +119,14 @@ test('a song that did not finish: the sheet does not talk of sets or a monthly s
     const said = () => q(dom, 'library-remove-sheet').textContent;
     const close = async () => { skipped += 600; await click(dom, [...q(dom, 'library-remove-sheet').querySelectorAll('button')].at(-1)); };
     await click(dom, bin(dom, 'Alpha'));
-    assert.match(said(), /It didn’t finish, so there is nothing to play\. Deleting it doesn’t change your monthly songs\. This can’t be undone\./);
+    assert.match(said(), /It didn’t finish, so there is nothing to play\. Its “Try again” goes too\. Your monthly song count stays the same\. This can’t be undone\./);
     assert.doesNotMatch(said(), /sets/);
     await close();
     await click(dom, q(dom, 'select-toggle'));
     await pick(dom, 'Alpha');
     await pick(dom, 'Bravo');
     await click(dom, q(dom, 'select-delete'));
-    assert.match(said(), /They didn’t finish, so there is nothing to play\./);
+    assert.match(said(), /They didn’t finish, so there is nothing to play\. Their “Try again” goes too\./);
     await close();
     await pick(dom, 'Charlie');
     await click(dom, q(dom, 'select-delete'));
@@ -162,6 +164,10 @@ test('Download loops: search from 8 songs, by title and artist, accents aside; p
     assert.equal(q(dom, 'library-search'), null, '7 songs: no search');
   });
   await withDom(async (dom) => {
+    await loops(dom, rowsOf(8));
+    assert.ok(q(dom, 'library-search'), '8 songs: a search');
+  });
+  await withDom(async (dom) => {
     const calls = await loops(dom, rowsOf(9));
     const type = async (t) => { await dom.act(() => setNativeValue(q(dom, 'library-search'), t)); await settle(dom); };
     await type('hoppipolla ros');
@@ -189,8 +195,14 @@ test('Download loops: several go one after another, with the count; Select ends;
     const calls = await loops(dom, rowsOf(4), { answer: () => new Promise((r) => waiting.push(r)) });
     await click(dom, q(dom, 'select-toggle'));
     assert.equal(q(dom, 'library-removed-note').textContent, 'Pick the songs to delete.');
+    assert.equal(q(dom, 'select-delete').getAttribute('aria-disabled'), 'true');
     await click(dom, q(dom, 'select-delete'));
     assert.equal(q(dom, 'library-remove-confirm'), null, 'nothing picked: no sheet');
+    await pick(dom, 'Delta');
+    assert.equal(q(dom, 'select-delete').getAttribute('aria-disabled'), null);
+    await click(dom, q(dom, 'select-toggle')); // Cancel
+    await click(dom, q(dom, 'select-toggle'));
+    assert.equal(q(dom, 'library-removed-note').textContent, 'Pick the songs to delete.', 'Cancel forgot the pick');
     for (const n of ['Alpha', 'Bravo', 'Charlie']) await pick(dom, n);
     await pick(dom, 'Charlie'); // and off again
     await pick(dom, 'Delta');
@@ -200,6 +212,7 @@ test('Download loops: several go one after another, with the count; Select ends;
     assert.match(q(dom, 'library-remove-sheet').textContent, /Their files are deleted.*Deleting doesn’t give monthly songs back\. This can’t be undone\./);
     await confirmIt(dom);
     assert.equal(q(dom, 'library-remove-confirm').textContent, 'Deleting 1 of 3…');
+    assert.equal(q(dom, 'library-remove-confirm').getAttribute('aria-disabled'), 'true');
     await confirmIt(dom);
     assert.deepEqual(calls.deleted, [idOf(0)], 'one at a time, and a second press starts nothing');
     await dom.act(() => [...q(dom, 'library-remove-sheet').querySelectorAll('button')].find((b) => b.textContent === 'Keep them').click());
@@ -247,6 +260,43 @@ test('Download loops: one refusal does not stop the rest, and stays on the sheet
       assert.deepEqual(all(dom, 'pick-row').length, 3, 'the two that are left are still listed');
     });
   }
+});
+
+test('a second partial run counts from the start; signed out wins over an earlier refusal; a new sheet starts clean', async () => {
+  await withDom(async (dom) => {
+    let round = 0;
+    const calls = await loops(dom, rowsOf(4), {
+      answer: (id) => {
+        if (id === idOf(0)) return OK;
+        if (id === idOf(1)) return round === 0 ? REFUSED : OK;
+        return REFUSED;
+      },
+    });
+    const alert = () => q(dom, 'library-remove-sheet').querySelector('[role="alert"]');
+    await click(dom, q(dom, 'select-toggle'));
+    for (const n of ['Alpha', 'Bravo', 'Charlie']) await pick(dom, n);
+    await click(dom, q(dom, 'select-delete'));
+    await confirmIt(dom);
+    assert.match(alert().textContent, /^Deleted 1 of 3\. /);
+    round = 1;
+    await confirmIt(dom);
+    assert.match(alert().textContent, /^Deleted 2 of 3\. /);
+    skipped += 600;
+    await click(dom, [...q(dom, 'library-remove-sheet').querySelectorAll('button')].at(-1));
+    await click(dom, q(dom, 'select-delete'));
+    assert.equal(alert(), null, 'the old error is not on a new sheet');
+    assert.equal(calls.deleted.length, 5);
+  });
+  await withDom(async (dom) => {
+    await loops(dom, rowsOf(4), { answer: (id) => (id === idOf(0) ? REFUSED : SIGNED_OUT) });
+    await click(dom, q(dom, 'select-toggle'));
+    for (const n of ['Alpha', 'Bravo']) await pick(dom, n);
+    await click(dom, q(dom, 'select-delete'));
+    await confirmIt(dom);
+    const alert = q(dom, 'library-remove-sheet').querySelector('[role="alert"]');
+    assert.ok(alert.textContent.startsWith(SIGNED_OUT.message));
+    assert.ok(alert.querySelector('a'), 'with the link to sign in');
+  });
 });
 
 test('Download loops: deleting the open song closes it; on a wide screen the next song that is LEFT opens', async () => {
@@ -425,13 +475,43 @@ test('Play along: the newest five, search over all of them, a link to the rest; 
       await dom.act(() => setNativeValue(q(dom, 'library-search'), ''));
       await click(dom, q(dom, 'select-toggle'));
       assert.equal(q(dom, 'home-all-songs'), null, 'no way to lose the picks');
+      assert.equal(q(dom, 'home-search-hint').textContent, 'Search to pick from all 9 songs.');
+      // A pick outlives a search, also one that hides it.
+      await pick(dom, 'Bravo');
+      await dom.act(() => setNativeValue(q(dom, 'library-search'), 'india'));
+      await pick(dom, 'India');
+      assert.equal(q(dom, 'library-removed-note').textContent, '2 picked');
+      await click(dom, q(dom, 'select-delete'));
+      assert.equal(q(dom, 'library-remove-names').querySelectorAll('li').length, 2);
+      skipped += 600;
+      await click(dom, [...q(dom, 'library-remove-sheet').querySelectorAll('button')].at(-1));
+      await dom.act(() => setNativeValue(q(dom, 'library-search'), ''));
       await click(dom, q(dom, 'select-toggle'));
+      assert.equal(q(dom, 'home-search-hint'), null);
       globalThis.__sdForgot.length = 0;
+      globalThis.__sdPurged.length = 0;
       await click(dom, bin(dom, 'Alpha'));
       await confirmIt(dom);
       assert.deepEqual(calls.slice(1), [`DELETE /api/library/songs/${idOf(0)}`]);
       assert.deepEqual(globalThis.__sdForgot, [idOf(0)]);
+      assert.deepEqual(globalThis.__sdPurged, [idOf(0)], 'the audio this browser kept goes too');
       assert.deepEqual(libTitles(dom), ['Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot']);
+    });
+  });
+});
+
+test('Play along: signed out meanwhile: the sheet says so and links to signing in', async () => {
+  await withDom(async (dom) => {
+    signIn(dom);
+    await withFetch((_u, m) => (m === 'DELETE' ? [401, { error_code: 'AUTH_REQUIRED', message: 'Sign in again to delete this song.' }] : [200, { songs: rowsOf(2) }]), async () => {
+      await dom.mount(React.createElement(YourSongs));
+      await settle(dom);
+      await click(dom, bin(dom, 'Alpha'));
+      await confirmIt(dom);
+      const alert = q(dom, 'library-remove-sheet').querySelector('[role="alert"]');
+      assert.match(alert.textContent, /^Sign in again to delete this song\./);
+      assert.equal(alert.querySelector('a').getAttribute('href'), '/login');
+      assert.equal(libTitles(dom).length, 2, 'the song stays');
     });
   });
 });

@@ -57,6 +57,12 @@ function depth(): number {
   return typeof n === 'number' ? n : 0;
 }
 
+/** The mark of the current entry, for a caller that replaces the entry's state while a layer may be
+ *  closing: without it the entry could no longer be stepped back over. */
+export function layerMark(): Record<string, number> {
+  return depth() > 0 ? { [KEY]: depth() } : {};
+}
+
 function sync(): void {
   queued = false;
   if (typeof window === 'undefined' || leaving > 0 || stepping()) return;

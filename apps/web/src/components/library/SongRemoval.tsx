@@ -61,6 +61,8 @@ export type Removal = {
   kind: 'delete' | 'remove';
   /** A song that didn't finish: the sheet does not talk of music it never had. */
   failed?: boolean;
+  /** Said after the name in the sheet's list, so a failed try and the good copy can be told apart. */
+  detail?: string;
   run: () => Promise<DeleteResult>;
 };
 
@@ -108,6 +110,10 @@ export function RemoveSongsSheet({
   const [error, setError] = useState<{ message: string; signedOut?: boolean } | null>(null);
   // Which song of how many is being deleted now; null = nothing is.
   const [running, setRunning] = useState<{ at: number; of: number } | null>(null);
+  // "Stop" during a run of several: the song under way finishes, the next one is not sent.
+  const stop = useRef(false);
+  const [stopping, setStopping] = useState(false);
+  useEffect(() => () => { stop.current = true; }, []);
   // When the sheet opened, or when a press on it was last ignored. Set once it is on screen, not at the tap.
   const guardFrom = useRef(0);
   useEffect(() => {
@@ -137,9 +143,11 @@ export function RemoveSongsSheet({
   async function run(e: ReactMouseEvent) {
     if (!items || running || isRepeat(e)) return;
     setError(null);
+    stop.current = false;
     const done = [...gone];
     let failed: Extract<DeleteResult, { ok: false }> | null = null;
     for (const [i, item] of left.entries()) {
+      if (stop.current) break;
       setRunning({ at: i + 1, of: left.length });
       const r = await item.run();
       if (r.ok) {
@@ -156,14 +164,21 @@ export function RemoveSongsSheet({
       }
     }
     setRunning(null);
-    if (failed) setError({ message: done.length > 0 ? `Deleted ${done.length} of ${items.length}. ${failed.message}` : failed.message, signedOut: failed.signedOut });
+    setStopping(false);
+    if (failed) setError({ message: done.length > 0 ? `${done.some((d) => d.kind === 'delete') ? 'Deleted' : 'Removed'} ${done.length} of ${items.length}. ${failed.message}` : failed.message, signedOut: failed.signedOut });
     else onClose(done);
   }
 
   // Songs being deleted keep the sheet open until the answer: closing it would hide a failure.
+  // Closing it during a run of several stops the run instead, after the song under way.
   const close = () => {
-    if (!running) onClose(gone);
+    if (!running) return onClose(gone);
+    if (running.at < running.of) {
+      stop.current = true;
+      setStopping(true);
+    }
   };
+  const canStop = running !== null && running.at < running.of && !stopping;
 
   const title = many
     ? `${deleting ? 'Delete' : 'Remove'} ${left.length} ${left.length === 1 ? 'song' : 'songs'}${deleting ? '' : ' from your library'}?`
@@ -202,7 +217,10 @@ export function RemoveSongsSheet({
         {many ? (
           <ul className="jp-remove-names" data-testid="library-remove-names">
             {left.map((i) => (
-              <li key={i.key}>{i.label}</li>
+              <li key={i.key}>
+                {i.label}
+                {i.detail ? <span className="jp-remove-detail"> · {i.detail}</span> : null}
+              </li>
             ))}
           </ul>
         ) : null}
@@ -231,8 +249,8 @@ export function RemoveSongsSheet({
         >
           {action}
         </button>
-        <button type="button" data-autofocus onClick={(e) => { if (!isRepeat(e)) close(); }} style={secondary}>
-          {many ? 'Keep them' : 'Keep it'}
+        <button type="button" data-autofocus onClick={(e) => { if (!isRepeat(e)) close(); }} aria-disabled={(running !== null && !canStop) || undefined} data-testid="library-remove-keep" style={secondary}>
+          {stopping ? 'Stopping…' : canStop ? 'Stop' : many ? 'Keep them' : 'Keep it'}
         </button>
       </div>
     </Sheet>

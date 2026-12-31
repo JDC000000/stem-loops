@@ -1,7 +1,7 @@
 'use client';
 
 // "Your songs" on Play along (Jon, 2026-12-30, 30V): a returning player finds a song they already
-// have, or deletes the ones they no longer want, without leaving the page. The newest few, a search
+// have, or deletes the ones they no longer want, without leaving the page. The few they opened last, a search
 // over all of them, and a link to the rest in the Song library.
 //
 // Signed-in only. A visitor makes no request and downloads none of the list's code: without a session

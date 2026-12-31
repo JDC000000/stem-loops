@@ -267,8 +267,8 @@ export const REMOVE_NOTE_MANY = 'Their links, titles, BPM and keys are deleted. 
 export const DELETE_NOTE_MANY =
   'Their files are deleted, and they stop playing in your sets and in sets you shared. Deleting doesn’t give monthly songs back. This can’t be undone.';
 /** Songs that didn’t finish: nothing of them ever played, but "Try again" (free for some of them) goes with the song. */
-export const DELETE_NOTE_FAILED = 'It didn’t finish, so there is nothing to play. Its “Try again” goes too. Your monthly song count stays the same. This can’t be undone.';
-export const DELETE_NOTE_FAILED_MANY = 'They didn’t finish, so there is nothing to play. Their “Try again” goes too. Your monthly song count stays the same. This can’t be undone.';
+export const DELETE_NOTE_FAILED = 'It didn’t finish, so there is nothing to play. Any free “Try again” goes too. Your monthly song count stays the same. This can’t be undone.';
+export const DELETE_NOTE_FAILED_MANY = 'They didn’t finish, so there is nothing to play. Any free “Try again” goes too. Your monthly song count stays the same. This can’t be undone.';
 
 /**
  * The retention line under the page heading (design audit 2026-11-30, #1). Free's figure stays

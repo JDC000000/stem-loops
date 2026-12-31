@@ -190,6 +190,38 @@ function seedNine(userId) {
   });
 }
 
+/** Download loops on a computer: a song is open by itself. Deleting it opens the next one, and Back
+ *  leaves the page, never for the deleted song. */
+async function walkWideBack(j) {
+  const user = mintUser('j11-delete-wide');
+  seedNine(user.user_id);
+  const { ctx, log } = await newContext({ user, viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  const at = (id) => page.locator(`[data-testid="${id}"]`);
+  try {
+    await page.goto('/history');
+    await page.goto('/loops');
+    await page.waitForURL(/job=/, { timeout: 20_000 });
+    const first = page.url();
+    const name = (await page.locator('[data-testid="lp-song"][aria-current="true"] .lp-song-id').innerText()).trim();
+    await page.getByRole('button', { name: new RegExp(`^Delete song: ${name}\\b`) }).click();
+    await at('library-remove-sheet').waitFor({ timeout: 10_000 });
+    await page.waitForTimeout(DELETE_GUARD_MS);
+    await at('library-remove-confirm').click();
+    await at('library-remove-sheet').waitFor({ state: 'hidden', timeout: 15_000 });
+    await page.waitForTimeout(800); // the sheet's own step back
+    j.check('/loops wide: the next song is open', /job=/.test(page.url()) && page.url() !== first, page.url());
+    await page.goBack();
+    await page.waitForTimeout(800);
+    j.check('/loops wide: Back leaves the page, not for the deleted song', new URL(page.url()).pathname === '/history', page.url());
+  } catch (e) {
+    j.step('/loops wide: aborted', 'fail', String(e).slice(0, 300));
+  } finally {
+    await ctx.close();
+  }
+  return log.http;
+}
+
 async function walkDelete(j, list) {
   const tag = list.name;
   const user = mintUser(`j11-delete${list.path.replace('/', '-')}`);
@@ -287,6 +319,7 @@ export default async function run() {
       logs.http.push(...log.http);
     }
     for (const list of LISTS) await walkDelete(j, list);
+    logs.http.push(...await walkWideBack(j));
     const { ctx, log } = await newContext({ viewport: VIEWPORTS[0], isMobile: true, hasTouch: true });
     const p = await ctx.newPage();
     try {

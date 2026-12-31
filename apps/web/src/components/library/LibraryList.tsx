@@ -236,8 +236,8 @@ export function LibraryList({
 
   const removal = (s: ListedSong): Removal =>
     s.entryId
-      ? { key: s.key, label: s.label, kind: 'remove', run: () => deps.remove(s.entryId as string) }
-      : { key: s.key, label: s.label, kind: 'delete', failed: s.state === 'failed', run: () => deps.deleteSong(s.id as string) };
+      ? { key: s.key, label: s.label, kind: 'remove', detail: stateChip(s.state) ?? undefined, run: () => deps.remove(s.entryId as string) }
+      : { key: s.key, label: s.label, kind: 'delete', failed: s.state === 'failed', detail: s.state === 'failed' ? stateChip(s.state) ?? undefined : undefined, run: () => deps.deleteSong(s.id as string) };
   const ask = (items: readonly Removal[], el: HTMLElement) => {
     opener.current = el;
     setRemovedNote('');
@@ -321,7 +321,7 @@ export function LibraryList({
           {shown.map((s) =>
             selecting ? (
               <li key={s.key}>
-                <PickRow name={s.label} checked={picked.has(s.key)} onToggle={canRemove(s) ? () => togglePick(s.key) : null}>
+                <PickRow name={spokenName(s)} checked={picked.has(s.key)} onToggle={canRemove(s) ? () => togglePick(s.key) : null}>
                   <span className="jp-row" data-source={s.source} data-state={s.state} style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 13 }}>
                     <SongFace s={s} />
                   </span>
@@ -385,6 +385,9 @@ function SongMeta({ artist, facts }: { artist: string | null; facts: string | nu
   );
 }
 
+/** "Self, 100 BPM · A major", "Self, Didn’t finish": what a row shows, for a control that stands for the song. */
+const spokenName = (s: ListedSong): string => [s.label, s.meta, stateChip(s.state)].filter(Boolean).join(', ');
+
 /** A song's picture, name and facts: what a row shows, whether it is a link or a checkbox. */
 function SongFace({ s }: { s: ListedSong }) {
   const chip = stateChip(s.state);
@@ -430,7 +433,7 @@ function LiveRow({ s, onDelete }: { s: ListedSong; onDelete: (el: HTMLElement) =
       >
         <SongFace s={s} />
       </a>
-      {removable ? <BinButton label={DELETE_LABEL} name={s.label} onPress={onDelete} /> : null}
+      {removable ? <BinButton label={DELETE_LABEL} name={s.state === 'failed' ? spokenName(s) : s.label} onPress={onDelete} /> : null}
     </li>
   );
 }

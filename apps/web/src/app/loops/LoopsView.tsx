@@ -69,6 +69,7 @@ import {
   type Removal,
 } from '@/components/library/SongRemoval';
 import { getStoredHistoryEntries } from '@/lib/history';
+import { layerMark } from '@/lib/ui/back-to-close';
 import { jobLabel } from '@/lib/job-label';
 import { DELETE_LABEL, SEARCH_FROM_SONGS, matchesSearch, searchFold } from '@/lib/library';
 import { UPLOAD_AGAIN_LABEL, failedJobMessage, linksOffStep, otherWaysActions, uploadCostNote } from '@/lib/error-copy';
@@ -266,7 +267,7 @@ export const productionDeps: LoopsViewDeps = {
   isWide: () => typeof window.matchMedia === 'function' && window.matchMedia(`(min-width: ${WIDE_MIN_PX}px)`).matches,
   replaceUrl: (id) => {
     try {
-      window.history.replaceState({ lpJob: id }, '', id ? `/loops?job=${id}` : '/loops');
+      window.history.replaceState({ lpJob: id, ...layerMark() }, '', id ? `/loops?job=${id}` : '/loops');
     } catch {
       /* the view still works without the address bar following it */
     }
@@ -559,10 +560,20 @@ export default function LoopsView({
     setReturnTick((n) => n + 1);
   }, [deps, pick]);
 
+  const shownRef = useRef({ jobId, deletedIds });
+  shownRef.current = { jobId, deletedIds };
   // Browser Back/Forward: follow the address bar without pushing.
   useEffect(() => {
     if (!deps.subscribeUrl) return;
     return deps.subscribeUrl((id) => {
+      // A sheet closing steps back over its own entry: same song, nothing to follow.
+      if (id === shownRef.current.jobId) return;
+      // The entry of a song deleted here (the one under the confirm sheet, or an older one): there is
+      // nothing to go back to, so the entry gets the address of what is open now.
+      if (id && shownRef.current.deletedIds.has(id)) {
+        deps.replaceUrl?.(shownRef.current.jobId);
+        return;
+      }
       pushedRef.current = false;
       setJobId(id);
       if (!id) setReturnTick((n) => n + 1);
@@ -805,6 +816,7 @@ export default function LoopsView({
     label: s.label || UNNAMED_SONG,
     kind: 'delete',
     failed: s.failed === true,
+    detail: s.failed ? ROW_STATE_COPY.failed : undefined,
     run: () => deps.deleteSong!(s.id),
   });
   const ask = (items: readonly Removal[], el: HTMLElement) => {
@@ -968,7 +980,7 @@ export default function LoopsView({
                         </a>
                       )}
                       {!selecting && canDelete(s) && (
-                        <BinButton label={DELETE_LABEL} name={name} onPress={(el) => ask([removal(s)], el)} />
+                        <BinButton label={DELETE_LABEL} name={side ? `${name}, ${side}` : name} onPress={(el) => ask([removal(s)], el)} />
                       )}
                     </li>
                   );

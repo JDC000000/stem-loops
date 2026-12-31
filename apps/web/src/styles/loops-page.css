@@ -203,6 +203,21 @@
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+/* A song that can be deleted: the row stays the link, its bin beside it. The bin takes the arrow's
+   place (stem-color.css .jp-action), so a title keeps its room in the 340px column. */
+.lp-song-list > li.jp-with-action { display: flex; align-items: stretch; }
+.jp-with-action > .lp-song { flex: 1 1 auto; min-width: 0; grid-template-columns: minmax(0, 1fr) auto; padding-right: 0;
+  grid-template-areas: 'title title' 'meta state'; }
+.jp-with-action > .lp-song[data-lines='1'] { grid-template-areas: 'title state'; }
+.jp-with-action > .lp-song > .lp-chev { display: none; }
+.lp-song-list[hidden] { display: none; }
+/* Rows while songs are being picked: no arrow either, the checkbox comes first. */
+.jp-pick > .lp-song { grid-template-columns: minmax(0, 1fr) auto; cursor: inherit; }
+.jp-pick > .lp-song:hover { background: none; }
+.jp-pick > .lp-song[data-lines='1']:not([data-state='failed']) { grid-template-areas: 'title state'; }
+.jp-pick > .lp-song[data-lines='2']:not([data-state='failed']) { grid-template-areas: 'title title' 'meta state'; }
+.jp-pick > .lp-song[data-state='failed'] { grid-template-areas: 'title title' 'meta meta' 'state state'; }
+.jp-pick > .lp-song[data-state='failed'][data-lines='1'] { grid-template-areas: 'title title' 'state state'; }
 /* the text wrapper dissolves so the title, meta and state sit on the row's own grid */
 .lp-song-text { display: contents; }
 .lp-song-id {

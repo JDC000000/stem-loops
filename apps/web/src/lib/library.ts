@@ -185,11 +185,17 @@ export function listedSongs(
   return Array.from(out.values()).sort((a, b) => b.createdAtMs - a.createdAtMs);
 }
 
+/** Fewer songs than this fit on one screen: a search box would only push them down. */
+export const SEARCH_FROM_SONGS = 8;
+
+/** True when `folded` (text already through searchFold) contains every word of `query`. */
+export function matchesSearch(folded: string, query: string): boolean {
+  return searchFold(query).split(' ').filter(Boolean).every((w) => folded.includes(w));
+}
+
 /** Songs whose title (or a demo song's artist) contains every word of `query`. */
 export function filterSongs(songs: readonly ListedSong[], query: string): ListedSong[] {
-  const words = searchFold(query).split(' ').filter(Boolean);
-  if (!words.length) return songs.slice();
-  return songs.filter((s) => words.every((w) => s.searchText.includes(w)));
+  return songs.filter((s) => matchesSearch(s.searchText, query));
 }
 
 // Design audit 2026-11-30, #11: no "Newest" (by created) beside Recent (by last opened); a user
@@ -256,6 +262,13 @@ export const REMOVE_NOTE = 'Its link, title, BPM and key are deleted. This can�
 export const DELETE_LABEL = 'Delete song';
 export const DELETE_NOTE =
   'Its files are deleted, and it stops playing in your sets and in sets you shared. You don’t get the monthly song back. This can’t be undone.';
+/** The same two lines for several songs at once. */
+export const REMOVE_NOTE_MANY = 'Their links, titles, BPM and keys are deleted. This can’t be undone.';
+export const DELETE_NOTE_MANY =
+  'Their files are deleted, and they stop playing in your sets and in sets you shared. Deleting doesn’t give monthly songs back. This can’t be undone.';
+/** Songs that didn’t finish: nothing of them ever played, but "Try again" (free for some of them) goes with the song. */
+export const DELETE_NOTE_FAILED = 'It didn’t finish, so there is nothing to play. Any free “Try again” goes too. Your monthly song count stays the same. This can’t be undone.';
+export const DELETE_NOTE_FAILED_MANY = 'They didn’t finish, so there is nothing to play. Any free “Try again” goes too. Your monthly song count stays the same. This can’t be undone.';
 
 /**
  * The retention line under the page heading (design audit 2026-11-30, #1). Free's figure stays

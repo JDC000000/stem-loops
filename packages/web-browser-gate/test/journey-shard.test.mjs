@@ -70,8 +70,8 @@ test('a journey with no measured weight is still placed (default weight), exactl
 
 test('PINNED: the shipped N=2 split (ties resolve in suite order)', () => {
   assert.deepEqual(partitionJourneys(ALL, 2), [
-    ['j2-anonymous', 'j3-job-states', 'j6-pricing', 'j7-mobile', 'j11-library', 'j13-retry', 'j15-sign-up'],
-    ['j1-first-run', 'j4-capacity', 'j5-account', 'j8-a11y', 'j9-demo-signed-out', 'j10-link-signin-first', 'j12-set-lists', 'j14-admin-404', 'j16-buy-and-cancel', 'j17-share-set'],
+    ['j3-job-states', 'j4-capacity', 'j5-account', 'j6-pricing', 'j7-mobile', 'j8-a11y', 'j11-library', 'j13-retry'],
+    ['j1-first-run', 'j2-anonymous', 'j9-demo-signed-out', 'j10-link-signin-first', 'j12-set-lists', 'j14-admin-404', 'j15-sign-up', 'j16-buy-and-cancel', 'j17-share-set'],
   ]);
 });
 

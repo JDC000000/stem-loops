@@ -443,7 +443,7 @@ test('Delete song: two taps on the confirm send one request, and the sheet stays
   });
 });
 
-test('Delete song: only on a finished song of the account; not on a demo, a failed one or one in the making', async () => {
+test('Delete song: on a song that plays or didn\'t finish; not on a demo or one in the making', async () => {
   await withDom(async (dom) => {
     const one = LIBRARY.songs[0];
     const songs = [{ ...one, status: 'failed' }, { ...one, id: NEWJOB, status: 'separating' }, { ...one, id: LINK2, is_demo: true }];
@@ -451,7 +451,8 @@ test('Delete song: only on a finished song of the account; not on a demo, a fail
     try {
       await mountPage(dom);
       assert.equal(dom.window.document.querySelectorAll('a.jp-row[data-source="library"]').length, 3);
-      assert.equal(bin(dom), null);
+      const bins = dom.findAll('[data-testid="library-delete"]');
+      assert.deepEqual(bins.map((b) => b.closest('li').querySelector('a').getAttribute('data-state')), ['failed']);
     } finally {
       f.restore();
     }
@@ -521,7 +522,7 @@ test('audit #1 #11: one-line retention note; search box named "Search your songs
       assert.match(search[0], /background-image: url\("data:image\/svg\+xml,/);
       assert.match(search[0], /background-position: 14px 50%;/);
       assert.match(search[0], /font-size: 16px;/, '16px: iOS does not zoom the page on focus');
-      assert.match(read('src/components/library/LibraryList.tsx'), /className=\{kit\.search\}/);
+      assert.match(read('src/components/library/SongRemoval.tsx'), /className=\{kit\.search\}/);
       assert.equal(box.getAttribute('aria-label'), 'Search your songs');
       assert.equal(box.getAttribute('placeholder'), 'Search your songs');
       assert.equal(box.getAttribute('type'), 'search');
@@ -653,7 +654,7 @@ const STUDIO = [200, { plan_code: 'studio' }];
 const ENT_503 = [503, { error: 'Entitlements unavailable.' }];
 const THROWS = 'throws';
 // LibraryList's (empty) removed-note live region sits above its <ul>; three songs show no search or sort.
-const TOOLS = 'library-removed-note';
+const TOOLS = 'select-bar';
 /** UI audit round 3: the retention note is a footnote after the song list, never above the rows. */
 function assertNoteUnderList(dom) {
   const main = dom.find('main');

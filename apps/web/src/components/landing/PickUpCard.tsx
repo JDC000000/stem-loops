@@ -29,6 +29,7 @@
 //
 // The page is static and CDN-cached, so all of this happens in the browser after mount.
 import { useEffect, useRef, useState } from 'react';
+import { SONG_DELETED_EVENT } from '@/lib/song-events';
 import { mayBeSignedIn } from '@/lib/session-hint';
 import { readLastOpened } from '@/lib/library';
 import { readPart, type Part } from '@/lib/play/presets';
@@ -182,10 +183,16 @@ export function PickUpCard({ deps = browserDeps, place }: { deps?: PickUpDeps; p
       if (e.persisted) void load(true);
     };
     window.addEventListener('pageshow', onShow);
+    // A song deleted from "Your songs" below may be the one on this card: ask again.
+    const onDeleted = () => {
+      if (shown) void load(true);
+    };
+    window.addEventListener(SONG_DELETED_EVENT, onDeleted);
     return () => {
       live = false;
       cancel();
       window.removeEventListener('pageshow', onShow);
+      window.removeEventListener(SONG_DELETED_EVENT, onDeleted);
     };
   }, [deps, place]);
 

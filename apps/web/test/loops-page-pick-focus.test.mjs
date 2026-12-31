@@ -11,6 +11,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import React from 'react';
+import { mapSongRemoval } from './helpers/song-removal-graph.mjs';
 import { withDom } from './helpers/dom.mjs';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -44,7 +45,7 @@ async function loadLoopsModule() {
   const previewUrl = stub('loop-pack-preview', `import { jsx } from 'react/jsx-runtime';
     export default function LoopPackPreview() { return jsx('figure', { 'data-testid': 'lp-preview' }); }`);
 
-  const js = ts
+  const js = mapSongRemoval(ts
     .transpileModule(readFileSync(join(WEB, 'src/app/loops/LoopsView.tsx'), 'utf8'), {
       compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
     })
@@ -63,7 +64,7 @@ async function loadLoopsModule() {
     .replace(/from ['"]@\/lib\/song-title['"]/g, `from '${real('src/lib/song-title.ts')}'`)
     .replace(/from ['"]@\/lib\/song-state['"]/g, `from '${real('src/lib/song-state.ts')}'`)
     .replace(/from ['"]@\/lib\/job-label['"]/g, `from '${real('src/lib/job-label.ts')}'`)
-    .replace(/from ['"]@\/lib\/loops\/availability['"]/g, `from '${real('src/lib/loops/availability.ts')}'`);
+    .replace(/from ['"]@\/lib\/loops\/availability['"]/g, `from '${real('src/lib/loops/availability.ts')}'`));
   // Guard: an import this loader does not know about would fail to resolve and
   // the suite would die before saying why. Name it instead.
   const unknown = [...js.matchAll(/from ['"](@\/[^'"]+)['"]/g)].map((m) => m[1]);

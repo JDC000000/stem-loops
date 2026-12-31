@@ -28,7 +28,8 @@ export const JOURNEY_WEIGHTS_S = Object.freeze({
   'j8-a11y': 14,
   'j9-demo-signed-out': 25,
   'j10-link-signin-first': 4,
-  'j11-library': 2,
+  // 30V: 16 s with the three delete walks, on a local stack (the 34 older checks took 2 s in CI).
+  'j11-library': 18,
   'j12-set-lists': 33,
   'j13-retry': 7,
   // #603: measured on its own single-runner job 142192821382 (2026-11-30, "▶ j14-admin-404"

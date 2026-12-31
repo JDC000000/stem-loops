@@ -166,6 +166,8 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 
 /* sections */
 .section { padding-block: var(--sl-section) 0; }
+/* A signed-in player's own songs come right after the paste box: the hero's own bottom space is enough. */
+.section.your-songs { padding-top: 0; }
 .section h2 { font-size: var(--text-h2); line-height: 1.15; letter-spacing: -0.01em; }
 .section h2 + p { margin-top: var(--space-3); }
 .body-lg { font-size: var(--text-lg); color: var(--text-muted); max-width: 65ch; line-height: 1.5; }

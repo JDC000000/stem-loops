@@ -29,6 +29,7 @@
 import { ToolForm } from '@/components/landing/ToolForm';
 import { HomeDemo } from '@/components/landing/HomeDemo';
 import { PickUpCard } from '@/components/landing/PickUpCard';
+import { YourSongs } from '@/components/landing/YourSongs';
 import { SiteFooter, SiteHeader } from '@/components/landing/SiteChrome';
 import type { Metadata } from 'next';
 import { FaqItem, homeFaq } from '@/components/landing/faq';
@@ -115,6 +116,9 @@ export default function HomePage() {
             <HomeDemo />
           </div>
         </section>
+
+        {/* A signed-in player's own songs: search, play, delete (YourSongs.tsx). Nothing for a visitor. */}
+        <YourSongs />
 
         {/* 2 and 3 are for a visitor: with a session cookie in the browser both are left out before
             first paint (landing.css .signed-out-only). The plans and Help stay one tap away in the footer. */}

@@ -7,6 +7,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
@@ -25,7 +26,7 @@ else {
 }
 if (skip && process.env.CI) throw new Error(`CI=true but ${skip}`);
 
-let pool, job, library, songs, loops;
+let pool, job, library, songs, loops, server;
 if (!skip) {
   const { Pool } = require('pg');
   pool = new Pool({ connectionString: DB_URL, max: 6 });
@@ -55,6 +56,7 @@ if (!skip) {
   loops = await import(graph.url('app/api/jobs/[id]/loops/route.ts'));
   songs = await import(graph.url('app/api/library/songs/[jobId]/route.ts'));
   library = await import(graph.url('app/api/library/route.ts'));
+  server = await import(graph.url('lib/library-server.ts'));
 }
 
 const EMAIL_PREFIX = 'test-web-delete-song-';
@@ -95,13 +97,13 @@ async function user() {
   );
   return { user_id: id };
 }
-async function song(u, { url = null, status = 'done', demo = false } = {}) {
+async function song(u, { url = null, status = 'done', demo = false, code = null, predicted = false } = {}) {
   const id = randomUUID();
   made.push(id);
   await pool.query(
-    `INSERT INTO public.jobs (id, input_kind, youtube_url, upload_r2_key, original_filename, status, client_ip_hash, client_fingerprint, user_id, loop_length_bars, title, is_demo)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, 'fp', $8, 4, 'My song', $9)`,
-    [id, url ? 'youtube' : 'upload', url, url ? null : `${id}/_input.mp3`, url ? null : 'take.mp3', status, PROBE, u?.user_id ?? null, demo],
+    `INSERT INTO public.jobs (id, input_kind, youtube_url, upload_r2_key, original_filename, status, client_ip_hash, client_fingerprint, user_id, loop_length_bars, title, is_demo, error_code, replicate_prediction_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, 'fp', $8, 4, 'My song', $9, $10, $11)`,
+    [id, url ? 'youtube' : 'upload', url, url ? null : `${id}/_input.mp3`, url ? null : 'take.mp3', status, PROBE, u?.user_id ?? null, demo, code, predicted ? 'p' : null],
   );
   return id;
 }
@@ -166,11 +168,85 @@ test('not the owner, signed out, another site, a demo, an unfinished song: refus
   const nobodys = await song(null);
   assert.equal((await del(u, nobodys)).status, 404, 'a song made without an account');
   assert.equal((await rowOf(nobodys)).ended, false);
-  for (const over of [{ demo: true }, { status: 'queued' }, { status: 'failed' }]) {
+  for (const over of [{ demo: true }, { demo: true, status: 'failed' }, { status: 'queued' }, { status: 'separating' }]) {
     const s = await song(u, over);
     assert.equal((await del(u, s)).status, 404, JSON.stringify(over));
     assert.equal((await rowOf(s)).user_id, u.user_id, JSON.stringify(over));
   }
+});
+
+// JON 30V-DELETE: a song that didn't finish can be deleted too.
+const LINK = () => `https://www.youtube.com/watch?v=${randomUUID().slice(0, 11)}`;
+const used = async (u) => (await pool.query('SELECT jobs_used FROM entitlements WHERE user_id = $1', [u.user_id])).rows[0].jobs_used;
+const debit = (u, id, restored = false) =>
+  pool.query(
+    `INSERT INTO job_allowance_debits (job_id, user_id, allowance_period_start, restored_at, allowance_restored, trial_restored)
+     SELECT $1, $2, period_start, CASE WHEN $3 THEN now() END, CASE WHEN $3 THEN true END, CASE WHEN $3 THEN false END FROM entitlements WHERE user_id = $2`,
+    [id, u.user_id, restored],
+  );
+
+test('a song that did not finish is deleted like any other, and the monthly count stays', { skip }, async () => {
+  const u = await user();
+  for (const over of [{ url: LINK(), code: 'DOWNLOAD_PRIVATE' }, { code: 'EXTRACTION_FAILED', predicted: true }, { code: null }]) {
+    const id = await song(u, { status: 'failed', ...over });
+    await debit(u, id);
+    assert.equal((await listOf(u)).songs.length, 1, 'listed');
+    assert.equal((await del(await user(), id)).status, 404, 'another account');
+    assert.equal((await rowOf(id)).user_id, u.user_id);
+    assert.equal((await del(u, id)).status, 200, JSON.stringify(over));
+    assert.deepEqual((await listOf(u)).songs, []);
+    assert.deepEqual(await rowOf(id), { user_id: null, ended: true, ip: 'deleted', fp: 'deleted', status: 'failed' });
+    assert.equal(await open(u, id), 404);
+    assert.equal(await used(u), 3);
+  }
+});
+
+test('a failed link leaves the entry of its earlier copy in the library: that one is a song of its own', { skip }, async () => {
+  const u = await user();
+  const url = LINK();
+  await pool.query("INSERT INTO library_entries (user_id, input_kind, youtube_url, title) VALUES ($1, 'youtube', $2, 'Old')", [u.user_id, url]);
+  const id = await song(u, { url, status: 'failed', code: 'DOWNLOAD_PRIVATE' });
+  assert.equal((await del(u, id)).status, 200);
+  assert.deepEqual((await listOf(u)).entries.map((e) => e.youtube_url), [url]);
+});
+
+test('while its monthly song is still owed back, a failed song waits; once given back (or never owed) it goes', { skip }, async () => {
+  const u = await user();
+  const ago = (id, t) => pool.query('UPDATE jobs SET updated_at = now() - $2::interval WHERE id = $1', [id, t]);
+  const link = { url: LINK() };
+  for (const [over, age, waits] of [
+    ...server.OUR_FAULT_CODES.flatMap((code) => [[{ ...link, code }, '6 days', true], [{ code, predicted: true }, '6 days', true]]),
+    [{ ...link, code: 'INTERNAL_ERROR' }, '8 days', false],
+    ...server.LINK_GIVEBACK_CODES.flatMap((code) => [[{ ...link, code }, '50 minutes', true], [{ ...link, code }, '70 minutes', false]]),
+    [{ code: 'DOWNLOAD_BLOCKED', predicted: true }, '1 minute', false],
+    [{ code: 'FILE_CORRUPT' }, '1 minute', true],
+    [{ code: 'FILE_CORRUPT', predicted: true }, '1 minute', false],
+    [{ code: 'UPLOAD_TOO_LONG' }, '1 minute', false],
+    [{ ...link, code: 'DOWNLOAD_PRIVATE' }, '1 minute', false],
+  ]) {
+    const what = JSON.stringify([over, age]);
+    const id = await song(u, { status: 'failed', ...over });
+    await debit(u, id);
+    await ago(id, age);
+    const r = await del(u, id);
+    assert.equal(r.status, waits ? 409 : 200, what);
+    if (!waits) continue;
+    assert.equal(r.body.error_code, 'GIVING_BACK');
+    assert.match(r.body.message, /giving this song back to your monthly songs\. Try again in a few minutes\.$/);
+    assert.equal((await rowOf(id)).user_id, u.user_id, what);
+    await pool.query('UPDATE job_allowance_debits SET restored_at = now(), allowance_restored = true, trial_restored = false WHERE job_id = $1', [id]);
+    assert.equal((await del(u, id)).status, 200, `${what} once given back`);
+  }
+  assert.equal(await used(u), 3);
+  // No debit row (a credit paid, or nothing was spent): nothing to wait for.
+  assert.equal((await del(u, await song(u, { status: 'failed', code: 'INTERNAL_ERROR' }))).status, 200);
+});
+
+test('the give-back codes and windows are the song server\'s own', { skip }, () => {
+  const py = (f) => readFileSync(join(WEB, `../worker/src/worker/${f}.py`), 'utf8');
+  const tuple = (name) => [...py('job_failure').match(new RegExp(`^${name} = \\(([^)]*)\\)`, 'm'))[1].matchAll(/"([A-Z_]+)"/g)].map((m) => m[1]);
+  for (const name of ['OUR_FAULT_CODES', 'LINK_GIVEBACK_CODES', 'NEVER_REFUNDED_CODES']) assert.deepEqual([...server[name]], tuple(name), name);
+  for (const name of ['ALLOWANCE_RETRY_WINDOW', 'LINK_GIVEBACK_RETRY_WINDOW']) assert.equal(server[name], py('reaper').match(new RegExp(`^${name} = "([^"]+)"`, 'm'))[1], name);
 });
 
 test('while its loops are being cut the song waits; once they are done it goes', { skip }, async () => {

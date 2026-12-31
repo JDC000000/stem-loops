@@ -93,10 +93,35 @@ export async function removeOwnedEntry(db: Queryable, userId: string, entryId: s
   }
 }
 
-export type DeleteSongResult = 'deleted' | 'not_found' | 'loops_running';
+export type DeleteSongResult = 'deleted' | 'not_found' | 'loops_running' | 'giving_back';
 
 /**
- * Delete one of the caller's songs that still plays (JON 30B-DELETE). For good, like the end of
+ * A failed song whose monthly song is still owed back to its owner. The worker normally gives it back
+ * in the moment the song fails; when that write errors, its reaper tries again every minute, and
+ * only while the row still has its owner. So such a song can't be deleted yet: deleting it would
+ * lose the give-back (JON 30V-DELETE: a delete never changes the monthly count). "Owed" is what the
+ * reaper would still pick up (apps/worker/src/worker/reaper.py _ALLOWANCE_RETRY_SELECT): the same
+ * codes and time windows, pinned to the worker's by test/library-delete-pg.test.mjs. The give-back
+ * always marks the row (restored_at), also when nothing is due, so this never blocks for long. Paid
+ * credits need no guard: their refund never reads the song's owner, and a song a credit paid for
+ * keeps its row.
+ */
+export const OUR_FAULT_CODES = ['SEPARATION_FAILED', 'UPLOAD_FAILED', 'INTERNAL_ERROR', 'FETCH_PROXY_FAILED'] as const;
+export const LINK_GIVEBACK_CODES = ['DOWNLOAD_BLOCKED', 'DOWNLOAD_TIMEOUT'] as const;
+export const NEVER_REFUNDED_CODES = ['UPLOAD_TOO_LONG'] as const;
+export const ALLOWANCE_RETRY_WINDOW = '7 days';
+export const LINK_GIVEBACK_RETRY_WINDOW = '1 hour';
+const GIVE_BACK_OWED_SQL = `SELECT 1 FROM jobs j JOIN job_allowance_debits d ON d.job_id = j.id
+  WHERE j.id = $1::uuid AND j.status = 'failed' AND d.restored_at IS NULL AND d.user_id = j.user_id
+    AND j.updated_at > now() - $5::interval AND j.error_code IS NOT NULL
+    AND (j.error_code = ANY($2::text[])
+         OR (j.input_kind = 'upload' AND j.replicate_prediction_id IS NULL AND j.error_code <> ALL($4::text[]))
+         OR (j.input_kind = 'youtube' AND j.error_code = ANY($3::text[]) AND j.updated_at > now() - $6::interval))
+  LIMIT 1`;
+
+/**
+ * Delete one of the caller's finished songs: one that still plays (JON 30B-DELETE), or one that
+ * didn't finish (JON 30V-DELETE). For good, like the end of
  * its retention, only now: every route answers 404 at once, and the worker's retention sweep
  * (cleanup.py, every 15 minutes) deletes the files and the row. One UPDATE does it:
  *   expires_at -> created_at   the shape account deletion uses (api/users/me): it is in the past and
@@ -106,24 +131,29 @@ export type DeleteSongResult = 'deleted' | 'not_found' | 'loops_running';
  *   client_ip_hash,            so the row counts as nobody's signed-out song (lib/admission.ts) and no
  *   client_fingerprint         account can claim it (api/users/me/claim-jobs). NOT 'purged': the sweep
  *                              skips that mark, and the files would stay.
- * Its entry from an earlier, expired copy of the same link goes too, and with it the bandmates'
- * kept charts of that copy. The monthly song is not given back: no usage row is touched.
- * Only a finished song: one in the making has no Delete, and a failed one doesn't play. A song whose
- * loops are being cut waits, or the cutter could write files after the sweep took the row.
+ * A playing song's entry from an earlier, expired copy of the same link goes too, and with it the
+ * bandmates' kept charts of that copy. A failed song's does not: while the only newer try failed, the
+ * library lists that entry as a song of its own. The monthly song is not given back: no usage row is touched.
+ * One still in the making has no Delete. A song whose loops are being cut waits, or the cutter could
+ * write files after the sweep took the row.
  */
 export async function deleteOwnedSong(db: { tx: <T>(fn: (c: Queryable) => Promise<T>) => Promise<T> }, userId: string, jobId: string): Promise<DeleteSongResult> {
   return db.tx(async (c) => {
     // FOR UPDATE waits for a loop_requests INSERT under way (it holds this row), so the check below
     // sees it; one that starts later finds the song ended (POST /api/jobs/:id/loops).
     const job = await c.query(
-      `SELECT jobs.youtube_url FROM jobs
-        WHERE jobs.id = $1::uuid AND jobs.user_id = $2::uuid AND jobs.status = 'done' AND NOT jobs.is_demo
+      `SELECT jobs.youtube_url, jobs.status FROM jobs
+        WHERE jobs.id = $1::uuid AND jobs.user_id = $2::uuid AND jobs.status IN ('done', 'failed') AND NOT jobs.is_demo
           AND ${JOB_RETAINED_UNTIL_SQL} > now()
         FOR UPDATE`,
       [jobId, userId],
     );
-    const row = job.rows[0] as { youtube_url: string | null } | undefined;
+    const row = job.rows[0] as { youtube_url: string | null; status: string } | undefined;
     if (!row) return 'not_found';
+    if (row.status === 'failed') {
+      const owed = await c.query(GIVE_BACK_OWED_SQL, [jobId, OUR_FAULT_CODES, LINK_GIVEBACK_CODES, NEVER_REFUNDED_CODES, ALLOWANCE_RETRY_WINDOW, LINK_GIVEBACK_RETRY_WINDOW]);
+      if (owed.rows.length) return 'giving_back';
+    }
     const cutting = await c.query(`SELECT 1 FROM loop_requests WHERE job_id = $1::uuid AND status IN ('queued', 'running') LIMIT 1`, [jobId]);
     if (cutting.rows.length) return 'loops_running';
     await c.query(
@@ -131,7 +161,7 @@ export async function deleteOwnedSong(db: { tx: <T>(fn: (c: Queryable) => Promis
         WHERE id = $1::uuid`,
       [jobId],
     );
-    if (row.youtube_url) {
+    if (row.youtube_url && row.status === 'done') {
       await c.query(`DELETE FROM library_entries WHERE user_id = $1::uuid AND youtube_url = $2`, [userId, row.youtube_url]);
     }
     return 'deleted';

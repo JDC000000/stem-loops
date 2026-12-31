@@ -56,8 +56,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Job } from '@stem-loops/types';
 import { LoopResults } from '@/components/LoopResults';
+import {
+  BinButton,
+  PickRow,
+  RemoveSongsSheet,
+  SELECT_FROM_SONGS,
+  SelectBar,
+  SongSearch,
+  deleteSong,
+  removedLine,
+  type DeleteResult,
+  type Removal,
+} from '@/components/library/SongRemoval';
 import { getStoredHistoryEntries } from '@/lib/history';
+import { layerMark } from '@/lib/ui/back-to-close';
 import { jobLabel } from '@/lib/job-label';
+import { DELETE_LABEL, SEARCH_FROM_SONGS, matchesSearch, searchFold } from '@/lib/library';
 import { UPLOAD_AGAIN_LABEL, failedJobMessage, linksOffStep, otherWaysActions, uploadCostNote } from '@/lib/error-copy';
 import { loadRetryInfo } from '@/lib/job-retry-info';
 import type { FailedSongOptions } from '@/lib/jobs/retry-policy';
@@ -90,6 +104,8 @@ export interface SongEntry {
   readonly processing?: boolean;
   /** Every loop is already cut (library `loops_cut`, when the server sends it). Absent: unknown until opened. */
   readonly loopsCut?: boolean;
+  /** The account's own song, done or failed: it can be deleted from here (library entries only). */
+  readonly canDelete?: boolean;
 }
 
 /** What reading the signed-in library came back with. */
@@ -143,8 +159,10 @@ export interface LoopsViewDeps {
   fetchRetryInfo?(id: string, signal?: AbortSignal): Promise<FailedInfo | null>;
   /** True at 1024px and wider (master/detail), where a song opens by itself. Optional: absent = never. */
   isWide?(): boolean;
-  /** Set ?job= WITHOUT a history entry (the desktop auto-open). Optional: absent leaves the address bar. */
-  replaceUrl?(id: string): void;
+  /** Set ?job= WITHOUT a history entry (the desktop auto-open; null once the open song is deleted). Optional: absent leaves the address bar. */
+  replaceUrl?(id: string | null): void;
+  /** Delete one of the account's songs, for good. Optional: absent offers no delete. */
+  deleteSong?(id: string): Promise<DeleteResult>;
 }
 
 /** The width from which /loops is master/detail and opens a song by itself (loops-page.css). */
@@ -249,7 +267,7 @@ export const productionDeps: LoopsViewDeps = {
   isWide: () => typeof window.matchMedia === 'function' && window.matchMedia(`(min-width: ${WIDE_MIN_PX}px)`).matches,
   replaceUrl: (id) => {
     try {
-      window.history.replaceState({ lpJob: id }, '', `/loops?job=${id}`);
+      window.history.replaceState({ lpJob: id, ...layerMark() }, '', id ? `/loops?job=${id}` : '/loops');
     } catch {
       /* the view still works without the address bar following it */
     }
@@ -260,6 +278,7 @@ export const productionDeps: LoopsViewDeps = {
     return () => window.removeEventListener('popstate', on);
   },
   fetchRetryInfo: async (id, signal) => (await loadRetryInfo(id, { signal })) as FailedInfo | null,
+  deleteSong,
   now: () => Date.now(),
 };
 
@@ -320,6 +339,8 @@ type LibrarySongWire = {
   status?: string;
   /** True when every loop of the song is cut (GET /api/library, 29C). Older servers omit it. */
   loops_cut?: boolean | null;
+  /** One of our demo songs: never the account's to delete. */
+  is_demo?: boolean;
 };
 
 export function songFromLibrary(r: LibrarySongWire): SongEntry {
@@ -331,6 +352,7 @@ export function songFromLibrary(r: LibrarySongWire): SongEntry {
     failed: r.status === 'failed',
     processing: typeof r.status === 'string' && r.status !== 'done' && r.status !== 'failed',
     ...(typeof r.loops_cut === 'boolean' ? { loopsCut: r.loops_cut } : {}),
+    ...((r.status === 'done' || r.status === 'failed') && r.is_demo !== true ? { canDelete: true } : {}),
   };
 }
 
@@ -454,6 +476,16 @@ export default function LoopsView({
   const [announce, setAnnounce] = useState('');
   // Songs whose loops are being made right now (told by the open song's LoopResults).
   const [makingIds, setMakingIds] = useState<readonly string[]>([]);
+  // Search, and deleting one song or several (30V). `deletedIds` also keeps a list read that was
+  // already on its way from bringing a deleted song back.
+  const [query, setQuery] = useState('');
+  const [deletedIds, setDeletedIds] = useState<ReadonlySet<string>>(new Set());
+  const [confirm, setConfirm] = useState<readonly Removal[] | null>(null);
+  const [selecting, setSelecting] = useState(false);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const [removedNote, setRemovedNote] = useState('');
+  const removeOpener = useRef<HTMLElement | null>(null);
+  const noteRef = useRef<HTMLParagraphElement | null>(null);
 
   // localStorage only exists in the browser, so it is read in an effect, the
   // same shape as app/history/page.tsx. The library is merged in when it answers.
@@ -528,10 +560,20 @@ export default function LoopsView({
     setReturnTick((n) => n + 1);
   }, [deps, pick]);
 
+  const shownRef = useRef({ jobId, deletedIds });
+  shownRef.current = { jobId, deletedIds };
   // Browser Back/Forward: follow the address bar without pushing.
   useEffect(() => {
     if (!deps.subscribeUrl) return;
     return deps.subscribeUrl((id) => {
+      // A sheet closing steps back over its own entry: same song, nothing to follow.
+      if (id === shownRef.current.jobId) return;
+      // The entry of a song deleted here (the one under the confirm sheet, or an older one): there is
+      // nothing to go back to, so the entry gets the address of what is open now.
+      if (id && shownRef.current.deletedIds.has(id)) {
+        deps.replaceUrl?.(shownRef.current.jobId);
+        return;
+      }
       pushedRef.current = false;
       setJobId(id);
       if (!id) setReturnTick((n) => n + 1);
@@ -668,7 +710,7 @@ export default function LoopsView({
   // Re-read on every render, including the idle timer's `tick` at a song's closing moment, so the
   // open pane's Make is re-checked then too (#821) without a second timer.
   const now = deps.now();
-  const list = songs ?? [];
+  const list = (songs ?? []).filter((s) => !deletedIds.has(s.id));
   const knownSong = jobId ? list.find((s) => s.id === jobId) : undefined;
 
   const rowState = (s: SongEntry): RowState => {
@@ -768,6 +810,49 @@ export default function LoopsView({
     // `wide` (round 5, Fable m2): a narrow window made wide re-runs this, so the pane fills then too.
   }, [jobId, nextId, deps, wide]);
 
+  const canDelete = (s: SongEntry) => Boolean(deps.deleteSong) && s.canDelete === true;
+  const removal = (s: SongEntry): Removal => ({
+    key: s.id,
+    label: s.label || UNNAMED_SONG,
+    kind: 'delete',
+    failed: s.failed === true,
+    detail: s.failed ? ROW_STATE_COPY.failed : undefined,
+    run: () => deps.deleteSong!(s.id),
+  });
+  const ask = (items: readonly Removal[], el: HTMLElement) => {
+    removeOpener.current = el;
+    setRemovedNote('');
+    setConfirm(items);
+  };
+  const deletable = list.filter(canDelete).length;
+  const pickedSongs = list.filter((s) => picked.has(s.id));
+  const matching = list.filter((s) => matchesSearch(searchFold(s.label || UNNAMED_SONG), query));
+  const togglePick = (id: string) =>
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  const onRemoved = (item: Removal) => {
+    setDeletedIds((prev) => new Set(prev).add(item.key));
+  };
+  const onConfirmClosed = (gone: readonly Removal[]) => {
+    setConfirm(null);
+    if (gone.length === 0) return;
+    if (gone.some((g) => g.key === jobId)) {
+      // The open song is gone: its pane closes, and on a wide screen the next song opens by itself.
+      // Only now, not as each song goes, so that next song is never one of those still to be deleted.
+      pushedRef.current = false;
+      setJobId(null);
+      deps.replaceUrl?.(null);
+    }
+    // Some songs may still be picked (they could not be deleted): stay in Select, so they are one press away.
+    if (selecting && pickedSongs.some((s) => !gone.some((g) => g.key === s.id))) return;
+    setSelecting(false);
+    setPicked(new Set());
+    setRemovedNote(removedLine(gone));
+  };
+
   return (
     <main className="lp-wrap" data-mode={jobId ? 'song' : 'list'} data-empty={empty ? 'true' : undefined}>
       <p className="lp-sr" role="status" aria-live="polite" data-testid="lp-announce">
@@ -784,6 +869,23 @@ export default function LoopsView({
           <h2 id="lp-songs-h" className="lp-sr">
             Your songs
           </h2>
+          {!empty && (songs ?? []).length >= SEARCH_FROM_SONGS && <SongSearch id="lp-search" value={query} onChange={setQuery} />}
+          {/* Also over the empty state: after the last song is deleted it says so, and holds the focus. */}
+          {(removedNote !== '' || selecting || deletable >= SELECT_FROM_SONGS) && (
+            <SelectBar
+              selecting={selecting}
+              picked={pickedSongs.length}
+              canSelect={deletable >= SELECT_FROM_SONGS}
+              note={removedNote}
+              noteRef={noteRef}
+              onToggle={() => {
+                setSelecting(!selecting);
+                setPicked(new Set());
+                setRemovedNote('');
+              }}
+              onDelete={(el) => ask(pickedSongs.map(removal), el)}
+            />
+          )}
           {songs === null ? (
             <div className="lp-skeleton" aria-hidden="true">
               <span />
@@ -800,42 +902,27 @@ export default function LoopsView({
                   row per part and bar waveform misrepresented the real list. */}
             </div>
           ) : (
-            <ul className="lp-song-list" data-testid="lp-song-list">
-              {list.map((s) => {
-                const st = rowState(s);
-                const name = s.label || UNNAMED_SONG;
-                const { title, artist } = splitSongName(name);
-                // Round 4 (code review M4): no row shows its own deletion date (lib/retention.ts, Jon
-                // 2026-11-30). An open row carries no words; the exceptions are said.
-                const side = ROW_STATE_COPY[st] || null;
-                // Round 3 (R2 minor 1 / m8): line 2 is the artist or nothing; a song without one is a
-                // one-line row (data-lines="1"), never a blank second line.
-                const meta = artist;
-                const metaId = `lp-meta-${s.id}`;
-                const selected = jobId === s.id;
-                return (
-                  <li key={s.id}>
-                    <a
-                      href={`/loops?job=${s.id}`}
-                      className="lp-song"
-                      data-testid="lp-song"
-                      data-song-id={s.id}
-                      data-state={st}
-                      data-open={String(st !== 'failed' && st !== 'expired')}
-                      data-lines={meta ? '2' : '1'}
-                      aria-current={selected ? 'true' : undefined}
-                      aria-label={side ? `${name}, ${side}` : name}
-                      aria-describedby={meta ? metaId : undefined}
-                      onClick={(e) => {
-                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-                        e.preventDefault();
-                        if (!selected) pick(s.id);
-                        else {
-                          const h = jobHeadingRef.current;
-                          if (h) revealRef.current(h);
-                        }
-                      }}
-                    >
+            <>
+              {matching.length === 0 && (
+                <p className="lp-quiet" role="status" data-testid="library-no-match">
+                  No songs match “{query.trim()}”.
+                </p>
+              )}
+              <ul className="lp-song-list" data-testid="lp-song-list" hidden={matching.length === 0}>
+                {matching.map((s) => {
+                  const st = rowState(s);
+                  const name = s.label || UNNAMED_SONG;
+                  const { title, artist } = splitSongName(name);
+                  // Round 4 (code review M4): no row shows its own deletion date (lib/retention.ts, Jon
+                  // 2026-11-30). An open row carries no words; the exceptions are said.
+                  const side = ROW_STATE_COPY[st] || null;
+                  // Round 3 (R2 minor 1 / m8): line 2 is the artist or nothing; a song without one is a
+                  // one-line row (data-lines="1"), never a blank second line.
+                  const meta = artist;
+                  const metaId = `lp-meta-${s.id}`;
+                  const selected = jobId === s.id;
+                  const face = (
+                    <>
                       <span className="lp-song-text">
                         <span className="lp-song-id">{title}</span>
                         {meta && (
@@ -850,14 +937,56 @@ export default function LoopsView({
                           {side}
                         </span>
                       )}
-                      <span className="lp-chev" aria-hidden="true">
-                        ›
-                      </span>
-                    </a>
-                  </li>
-                );
-              })}
-            </ul>
+                    </>
+                  );
+                  return (
+                    <li key={s.id} className={!selecting && canDelete(s) ? 'jp-with-action' : undefined}>
+                      {selecting ? (
+                        <PickRow
+                          name={side ? `${name}, ${side}` : name}
+                          checked={picked.has(s.id)}
+                          onToggle={canDelete(s) ? () => togglePick(s.id) : null}
+                        >
+                          <span className="lp-song" data-testid="lp-song-pick" data-song-id={s.id} data-state={st} data-lines={meta ? '2' : '1'}>
+                            {face}
+                          </span>
+                        </PickRow>
+                      ) : (
+                        <a
+                          href={`/loops?job=${s.id}`}
+                          className="lp-song"
+                          data-testid="lp-song"
+                          data-song-id={s.id}
+                          data-state={st}
+                          data-open={String(st !== 'failed' && st !== 'expired')}
+                          data-lines={meta ? '2' : '1'}
+                          aria-current={selected ? 'true' : undefined}
+                          aria-label={side ? `${name}, ${side}` : name}
+                          aria-describedby={meta ? metaId : undefined}
+                          onClick={(e) => {
+                            if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                            e.preventDefault();
+                            if (!selected) pick(s.id);
+                            else {
+                              const h = jobHeadingRef.current;
+                              if (h) revealRef.current(h);
+                            }
+                          }}
+                        >
+                          {face}
+                          <span className="lp-chev" aria-hidden="true">
+                            ›
+                          </span>
+                        </a>
+                      )}
+                      {!selecting && canDelete(s) && (
+                        <BinButton label={DELETE_LABEL} name={side ? `${name}, ${side}` : name} onPress={(el) => ask([removal(s)], el)} />
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
           )}
 
         </section>
@@ -998,6 +1127,13 @@ export default function LoopsView({
           </a>
         </section>
       ) : null}
+      <RemoveSongsSheet
+        items={confirm}
+        onRemoved={onRemoved}
+        onClose={onConfirmClosed}
+        returnFocus={() => (removeOpener.current?.isConnected ? removeOpener.current : noteRef.current)}
+        signInHref="/login?return_to=/loops"
+      />
     </main>
   );
 }
